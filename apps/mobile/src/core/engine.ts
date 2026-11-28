@@ -4,6 +4,7 @@ import { platform } from '@crewmap/platform';
 import { b64, concat, fromUtf8, sodium, splitLegacySharing, unb64, utf8, type DeviceIdentity, type LegacySharingSettings, type RelayPool } from '@crewmap/p2p';
 import { setLang } from '@crewmap/shared/i18n';
 import { ALL_VISIBLE, aggregateFor, computeStats, shareableStats } from '@crewmap/shared/stats';
+import { loadRiskingIt } from './riskingIt';
 import { needsMigration, normalizePlace, type Place, type RawPlace } from '@crewmap/shared/places';
 import { deleteIdentity, loadOrCreateIdentity } from './circle';
 import { Chat } from './chat';
@@ -246,7 +247,12 @@ class Engine {
   private async publishStats(): Promise<void> {
     const me = useApp.getState().me;
     if (!me || !this.net.router) return;
-    const input = { trips: await db.tripSummaries(), walks: await db.walks(), visits: await db.visits() };
+    const input = {
+      trips: await db.tripSummaries(),
+      walks: await db.walks(),
+      visits: await db.visits(),
+      riskingItAt: await loadRiskingIt(),
+    };
     const now = Date.now();
     const tz = tzOffsetMin();
     const periods = ['week', 'month', 'all'] as const;

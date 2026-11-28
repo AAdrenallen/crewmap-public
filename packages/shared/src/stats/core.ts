@@ -195,7 +195,7 @@ export interface StatsVisibility {
 export const DEFAULT_VISIBILITY: StatsVisibility = {
   score: true,
   distance: true,
-  topSpeed: false,
+  topSpeed: true,
   events: false,
   trips: true,
   places: false,

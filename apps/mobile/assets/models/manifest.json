@@ -154,24 +154,24 @@
     ]
   },
   "avatarTris": {
-    "worstCaseTris": 13864
+    "worstCaseTris": 14620
   },
   "cars": {
     "bathtub": 2144,
     "carpet": 2192,
-    "cart": 2876,
-    "compact": 3654,
-    "convertible": 3532,
-    "hatchback": 3838,
-    "hotdog": 3296,
-    "motorcycle": 2376,
-    "pickup": 3816,
-    "rocket": 1536,
+    "cart": 3980,
+    "compact": 3666,
+    "convertible": 3700,
+    "hatchback": 3850,
+    "hotdog": 3136,
+    "motorcycle": 3080,
+    "pickup": 3856,
+    "rocket": 1636,
     "scooter": 936,
     "skateboard": 1348,
-    "sports": 3658,
-    "suv": 3978,
-    "van": 3912
+    "sports": 3706,
+    "suv": 3994,
+    "van": 3924
   },
   "rides": {
     "compact": {
@@ -498,7 +498,7 @@
       "seat": [
         0,
         0.06,
-        0.495
+        0.502
       ],
       "rider": 0.62,
       "pose": {

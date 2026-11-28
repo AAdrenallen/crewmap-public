@@ -28,6 +28,11 @@ def base(name):
 
 def visible(name):
     name = base(name)
+    has_hat = LOOK.get("hat", "none") != "none"
+    if has_hat and "_H_" in name:
+        return False
+    if not has_hat and "_W_" in name:
+        return False
     for key, val in LOOK.items():
         if name.startswith(key + "_"):
             return name == f"{key}_{val}" or name.startswith(f"{key}_{val}_")

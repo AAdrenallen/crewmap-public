@@ -366,13 +366,14 @@ FITS = {"-".join(g): (*(max(BODIES[b][i] for b in g) for i in range(4)), sum(BOD
 
 
 def jaw(c):
-    """Head shaping in unit space: narrower jaw and chin, slightly fuller cheeks."""
+    """Head shaping in unit space: narrower tapered chin, fuller soft chibi cheeks."""
     if c.z < 0:
-        t = (-c.z) ** 1.6
-        c.x *= 1 - 0.22 * t
-        c.y *= 1 - 0.1 * t
-    if c.y < 0 and -0.6 < c.z < 0.1:
-        c.x *= 1 + 0.03 * math.cos((c.z + 0.25) * 4)
+        t = (-c.z) ** 1.55
+        c.x *= 1 - 0.24 * t
+        c.y *= 1 - 0.11 * t
+    if c.y < 0 and -0.65 < c.z < 0.15:
+        c.x *= 1 + 0.05 * math.cos((c.z + 0.22) * 3.8)
+        c.y *= 1 + 0.025 * math.cos((c.z + 0.22) * 3.8)
     return c
 
 
@@ -393,14 +394,14 @@ def face_pt(x, z, out=0.0):
 
 def build_avatar():
     reset()
-    SKIN = mat("skin", (0.85, 0.62, 0.45), rough=0.55, sheen=0.2)
-    HAIR = mat("hair", (0.25, 0.16, 0.10), rough=0.42, double=True)
-    TOP = mat("top", (0.36, 0.42, 1.0), rough=0.85, sheen=0.4)
-    BOTTOM = mat("bottom", (0.17, 0.24, 0.44), rough=0.8, sheen=0.3)
-    INK = mat("ink", (0.04, 0.035, 0.05), rough=0.35)
-    WHITE = mat("white", (0.97, 0.97, 0.96), rough=0.35)
-    SHINE = mat("shine", (1.0, 1.0, 1.0), rough=0.2, emit=2.0)
-    IRIS = mat("iris", (0.16, 0.09, 0.05), rough=0.15)
+    SKIN = mat("skin", (0.85, 0.62, 0.45), rough=0.5, sheen=0.25)
+    HAIR = mat("hair", (0.25, 0.16, 0.10), rough=0.36, sheen=0.35, double=True)
+    TOP = mat("top", (0.36, 0.42, 1.0), rough=0.8, sheen=0.45)
+    BOTTOM = mat("bottom", (0.17, 0.24, 0.44), rough=0.78, sheen=0.32)
+    INK = mat("ink", (0.04, 0.035, 0.05), rough=0.3)
+    WHITE = mat("white", (0.97, 0.97, 0.96), rough=0.3)
+    SHINE = mat("shine", (1.0, 1.0, 1.0), rough=0.15, emit=2.4)
+    IRIS = mat("iris", (0.16, 0.09, 0.05), rough=0.1, coat=0.9)
     MOUTH = mat("mouth", (0.33, 0.07, 0.09), rough=0.5)
     TONGUE = mat("tongue", (0.92, 0.42, 0.44), rough=0.5)
     RUBBER = mat("rubber", (0.16, 0.14, 0.13), rough=0.8)
@@ -424,14 +425,14 @@ def build_avatar():
     head = empty("head", (0, 0, 0), root)
 
     # --- shared head: skull, ears, nose, neck
-    ellip("head_skull", HR, HEAD_C, SKIN, head, seg=28, rings=18, deform=jaw)
+    ellip("head_skull", HR, HEAD_C, SKIN, head, seg=32, rings=20, deform=jaw)
     for side in (-1, 1):
         s = "L" if side < 0 else "R"
-        ellip(f"ear_{s}", (0.022, 0.034, 0.046), (side * 0.192, 0.012, HEAD_C.z - 0.02), SKIN, head, seg=12, rings=8, rot=(0, 0, side * 0.35))
-        ellip(f"ear_{s}_in", (0.01, 0.02, 0.028), (side * 0.205, 0.004, HEAD_C.z - 0.02), SKIN, head, seg=8, rings=6, rot=(0, 0, side * 0.35))
-    p, r = surf(0, -0.045, -0.006)
-    ellip("nose", (0.02, 0.016, 0.015), p, SKIN, head, seg=12, rings=8, rot=r)
-    lathe("neck", [(0.5, 0.044), (0.6, 0.042), (0.64, 0.045)], SKIN, root, seg=14, caps=(False, False))
+        ellip(f"ear_{s}", (0.025, 0.036, 0.048), (side * 0.194, 0.012, HEAD_C.z - 0.02), SKIN, head, seg=14, rings=8, rot=(0, 0, side * 0.35))
+        ellip(f"ear_{s}_in", (0.011, 0.021, 0.03), (side * 0.207, 0.004, HEAD_C.z - 0.02), SKIN, head, seg=8, rings=6, rot=(0, 0, side * 0.35))
+    p, r = surf(0, -0.045, -0.004)
+    ellip("nose", (0.022, 0.018, 0.016), p, SKIN, head, seg=14, rings=8, rot=r)
+    lathe("neck", [(0.5, 0.046), (0.6, 0.043), (0.64, 0.046)], SKIN, root, seg=16, caps=(False, False))
 
     # pivots for the walk cycle
     hipL, hipR = empty("legL", (-0.06, 0, HIP_Z), root), empty("legR", (0.06, 0, HIP_Z), root)
@@ -453,14 +454,14 @@ def build_avatar():
     for name, (sw, d, ww, hw) in BODIES.items():
         manifest["body"].append(name)
         grp = empty(f"body_{name}", (0, 0, 0), root)
-        lathe(f"body_{name}_torso", torso_prof(sw, d, ww, hw) + [(0.6, 0.0)], SKIN, grp, seg=20, caps=(True, False))
+        lathe(f"body_{name}_torso", torso_prof(sw, d, ww, hw) + [(0.6, 0.0)], SKIN, grp, seg=24, caps=(True, False))
         for side, sp, hp in ((-1, shL, hipL), (1, shR, hipR)):
             s = "L" if side < 0 else "R"
-            lathe(f"body_{name}_arm{s}", [(-ARM_LEN, 0.025), (-0.1, 0.028), (-0.02, 0.033), (0.01, 0.03), (0.03, 0.0)], SKIN, sp, seg=12, M=arm_M(side, sw), caps=(True, False))
+            lathe(f"body_{name}_arm{s}", [(-ARM_LEN, 0.026), (-0.1, 0.03), (-0.02, 0.036), (0.012, 0.034), (0.032, 0.0)], SKIN, sp, seg=14, M=arm_M(side, sw), caps=(True, False))
             h = hand_pos(side, sw)
-            ellip(f"body_{name}_hand{s}", (0.03, 0.024, 0.038), h, SKIN, sp, seg=12, rings=8, rot=(0, -side * ARM_TILT, 0))
-            ellip(f"body_{name}_thumb{s}", (0.012, 0.012, 0.018), h + Vector((-side * 0.004, -0.018, 0.008)), SKIN, sp, seg=8, rings=6, rot=(0.4, 0, 0))
-            lathe(f"body_{name}_leg{s}", [(0.04, 0.034), (0.1, 0.036), (0.2, 0.044), (0.31, 0.052)], SKIN, hp, seg=12, M=T((side * LEG_X, 0, 0)), caps=(True, False))
+            ellip(f"body_{name}_hand{s}", (0.032, 0.026, 0.04), h, SKIN, sp, seg=14, rings=8, rot=(0, -side * ARM_TILT, 0))
+            ellip(f"body_{name}_thumb{s}", (0.013, 0.013, 0.02), h + Vector((-side * 0.005, -0.019, 0.009)), SKIN, sp, seg=8, rings=6, rot=(0.4, 0, 0))
+            lathe(f"body_{name}_leg{s}", [(0.04, 0.035), (0.1, 0.038), (0.2, 0.046), (0.31, 0.054)], SKIN, hp, seg=14, M=T((side * LEG_X, 0, 0)), caps=(True, False))
 
     # --- faces
     EYE_X, EYE_Z = 0.074, -0.006
@@ -468,27 +469,27 @@ def build_avatar():
     def eye_open(pre, grp, side, big=1.0):
         x = side * EYE_X
         p, r = surf(x, EYE_Z, -0.004)
-        ellip(f"{pre}_sclera", (0.034 * big, 0.012, 0.043 * big), p, WHITE, grp, seg=12, rings=8, rot=r)
+        ellip(f"{pre}_sclera", (0.038 * big, 0.013, 0.047 * big), p, WHITE, grp, seg=14, rings=8, rot=r)
         p, r = surf(x + side * 0.002, EYE_Z - 0.003, 0.002)
-        ellip(f"{pre}_iris", (0.026 * big, 0.008, 0.033 * big), p, IRIS, grp, seg=12, rings=8, rot=r)
+        ellip(f"{pre}_iris", (0.029 * big, 0.009, 0.036 * big), p, IRIS, grp, seg=14, rings=8, rot=r)
         p, r = surf(x + side * 0.002, EYE_Z - 0.004, 0.006)
-        ellip(f"{pre}_pupil", (0.013 * big, 0.005, 0.017 * big), p, INK, grp, seg=10, rings=6, rot=r)
-        ellip(f"{pre}_shine", (0.0085 * big,) * 3, face_pt(x - 0.009, EYE_Z + 0.013, 0.011), SHINE, grp, seg=6, rings=4)
-        ellip(f"{pre}_shine2", (0.0042 * big,) * 3, face_pt(x + 0.01, EYE_Z - 0.016, 0.01), SHINE, grp, seg=6, rings=4)
+        ellip(f"{pre}_pupil", (0.015 * big, 0.005, 0.019 * big), p, INK, grp, seg=10, rings=6, rot=r)
+        ellip(f"{pre}_shine", (0.0095 * big,) * 3, face_pt(x - 0.01, EYE_Z + 0.014, 0.012), SHINE, grp, seg=6, rings=4)
+        ellip(f"{pre}_shine2", (0.0048 * big,) * 3, face_pt(x + 0.011, EYE_Z - 0.017, 0.011), SHINE, grp, seg=6, rings=4)
         # upper lash line, thicker towards the outside with a small flick
         pts, radii = [], []
         for k in range(7):
             a = math.radians(195 - k * 30) if side > 0 else math.radians(-15 + k * 30)
-            pts.append(face_pt(x + 0.037 * big * math.cos(a), EYE_Z + 0.044 * big * math.sin(a) * (1 if math.sin(a) > 0 else 0.3), 0.003))
-            radii.append(0.6 + 0.6 * (k / 6 if side > 0 else 1 - k / 6))
-        flick = face_pt(x + side * 0.048 * big, EYE_Z + 0.018, 0.0)
+            pts.append(face_pt(x + 0.041 * big * math.cos(a), EYE_Z + 0.048 * big * math.sin(a) * (1 if math.sin(a) > 0 else 0.3), 0.003))
+            radii.append(0.65 + 0.65 * (k / 6 if side > 0 else 1 - k / 6))
+        flick = face_pt(x + side * 0.052 * big, EYE_Z + 0.02, 0.0)
         if side > 0:
             pts.append(flick)
-            radii.append(0.4)
+            radii.append(0.45)
         else:
             pts.insert(0, flick)
-            radii.insert(0, 0.4)
-        tube(f"{pre}_lash", pts, 0.0048, INK, grp, radii=radii)
+            radii.insert(0, 0.45)
+        tube(f"{pre}_lash", pts, 0.0052, INK, grp, radii=radii)
 
     def eye_closed(pre, grp, side, happy=True):
         x = side * EYE_X
@@ -859,15 +860,17 @@ def build_avatar():
                     ring(f"{tg}_cuff{s}", sp[0][1] + 0.002, 0.008, M @ Vector((0, 0, -sleeve + 0.006)), TOP2W if name == "jersey" else TOP, piv, rot=(0, -side * ARM_TILT, 0), n=14)
             fz = lambda z: prof_at(prof, z)[2]  # front depth of the shell at height z
             if name == "hoodie":
-                ellip(f"{tg}_hood", (sw * 0.95, 0.08, 0.07), (0, d * 0.8, 0.6), TOP, grp, seg=16, rings=10, deform=lambda c: Vector((c.x, c.y, c.z * (1.2 if c.y > 0 else 0.7))))
+                ellip(f"{tg}_hood", (sw * 1.02, 0.095, 0.082), (0, d * 0.82, 0.605), TOP, grp, seg=18, rings=10, deform=lambda c: Vector((c.x, c.y, c.z * (1.22 if c.y > 0 else 0.72))))
                 for side in (-1, 1):
-                    tube(f"{tg}_string{side}", [(side * 0.028, -fz(0.56) - 0.006, 0.56), (side * 0.03, -fz(0.52) - 0.008, 0.52), (side * 0.026, -fz(0.47) - 0.008, 0.47)], 0.005, TOP2W, grp)
-                rbox(f"{tg}_pocket", (0.15, 0.03, 0.075), (0, -fz(0.36) - 0.008, 0.36), TOP, grp, b=0.3, taper=(0.82, 1.0))
+                    tube(f"{tg}_string{side}", [(side * 0.028, -fz(0.56) - 0.006, 0.56), (side * 0.032, -fz(0.515) - 0.009, 0.515), (side * 0.026, -fz(0.46) - 0.009, 0.46)], 0.0055, TOP2W, grp)
+                    ellip(f"{tg}_aglet{side}", (0.006, 0.006, 0.011), (side * 0.026, -fz(0.455) - 0.009, 0.452), METAL, grp, seg=6, rings=4)
+                rbox(f"{tg}_pocket", (0.16, 0.032, 0.08), (0, -fz(0.36) - 0.009, 0.36), TOP, grp, b=0.35, taper=(0.8, 1.0))
             elif name == "jacket":
-                tube(f"{tg}_zip", [(0, -fz(0.29) - 0.004, 0.29), (0, -fz(0.43) - 0.004, 0.43), (0, -fz(0.55) - 0.003, 0.55)], 0.0055, METAL, grp)
+                tube(f"{tg}_zip", [(0, -fz(0.29) - 0.004, 0.29), (0, -fz(0.43) - 0.004, 0.43), (0, -fz(0.55) - 0.003, 0.55)], 0.006, METAL, grp)
+                rbox(f"{tg}_zippull", (0.012, 0.006, 0.022), (0, -fz(0.53) - 0.009, 0.525), METAL, grp, seg=0)
                 for side in (-1, 1):
-                    rbox(f"{tg}_lapel{side}", (0.05, 0.016, 0.07), (side * 0.045, -fz(0.56) + 0.004, 0.585), TOP, grp, b=0.35, rot=(0.35, 0, side * 0.5))
-                    rbox(f"{tg}_pocket{side}", (0.05, 0.008, 0.006), (side * 0.075, -fz(0.37) * 0.96 - 0.002, 0.37), TOP2I, grp, b=0.4, rot=(0, 0, -side * 0.3))
+                    rbox(f"{tg}_lapel{side}", (0.056, 0.018, 0.078), (side * 0.048, -fz(0.56) + 0.004, 0.585), TOP, grp, b=0.35, rot=(0.35, 0, side * 0.5))
+                    rbox(f"{tg}_pocket{side}", (0.052, 0.009, 0.007), (side * 0.075, -fz(0.37) * 0.96 - 0.002, 0.37), TOP2I, grp, b=0.4, rot=(0, 0, -side * 0.3))
             elif name == "sweater":
                 for z in (0.29, 0.305):
                     ring(f"{tg}_rib{int(z * 1000)}", 1.0, 0.006, (0, 0, z), TOP, grp, n=24, scale=(hem[1] + 0.006, hem[2] + 0.006))
@@ -1691,8 +1694,8 @@ def build_cars():
 
     def wheel(pre, x, y, r, parent, w=0.26, side=1):
         M = T((x, y, r)) @ R((0, math.pi / 2 * side, 0))
-        lathe(f"{pre}_tyre", [(-w / 2, r * 0.62), (-w / 2, r * 0.9), (-w / 2 + 0.03, r), (w / 2 - 0.03, r), (w / 2, r * 0.9), (w / 2, r * 0.62)], TYRE, parent, seg=16, M=M, caps=(False, False))
-        lathe(f"{pre}_rim", [(-w / 2 + 0.01, r * 0.64), (w / 2 - 0.035, r * 0.64), (w / 2 - 0.02, r * 0.6), (w / 2 - 0.03, r * 0.2), (w / 2 - 0.005, r * 0.16), (w / 2 + 0.005, 0.0)], ACC_RIM, parent, seg=16, M=M, caps=(True, False))
+        lathe(f"{pre}_tyre", [(-w / 2, r * 0.62), (-w / 2, r * 0.9), (-w / 2 + 0.03, r), (w / 2 - 0.03, r), (w / 2, r * 0.9), (w / 2, r * 0.62)], TYRE, parent, seg=14, M=M, caps=(False, False))
+        lathe(f"{pre}_rim", [(-w / 2 + 0.01, r * 0.64), (w / 2 - 0.035, r * 0.64), (w / 2 - 0.02, r * 0.6), (w / 2 - 0.03, r * 0.2), (w / 2 - 0.005, r * 0.16), (w / 2 + 0.005, 0.0)], ACC_RIM, parent, seg=14, M=M, caps=(True, False))
         for k in range(5):
             a = k * 2 * math.pi / 5 + 0.3
             c = M @ Vector((math.cos(a) * r * 0.4, math.sin(a) * r * 0.4, w / 2 - 0.022))
@@ -1709,14 +1712,17 @@ def build_cars():
         lathe(f"{pre}_tyre", [(-w / 2, r * 0.6), (-w / 2, r * 0.88), (-w / 2 + w * 0.2, r), (w / 2 - w * 0.2, r), (w / 2, r * 0.88), (w / 2, r * 0.6)], tyre or TYRE, parent, seg=14, M=M, caps=(False, False))
         lathe(f"{pre}_hub", [(-w / 2 + 0.002, r * 0.62), (w / 2 - 0.002, r * 0.62), (w / 2 + 0.002, 0.0)], rim or ACC_RIM, parent, seg=12, M=M, caps=(True, False))
 
-    def car(name, L, W, wr, hood, belt, roof, nose, deck, ws, rf, rr, rb, cabin_w=0.86, tumble=0.82, wheel_y=0.32, glass=True, rider=0.65):
+    def car(name, L, W, wr, hood, belt, roof, nose, deck, ws, rf, rr, rb, cabin_w=0.86, tumble=0.82, wheel_y=0.32, glass=True, rider=0.65, wheel_w=0.3):
         """Side-profile car: hood/belt/roof heights, windscreen base ws, roof front rf / rear rr, rear base rb (y).
         Registers the driver seat: left seat, under the front of the roof, rider sized to fit under it."""
         pre = f"car_{name}"
         root = empty(pre)
         h, t = L / 2, wr * 0.55
-        body = [(-h, t), (-h, nose), (-h + 0.12, hood - 0.02), (-h + 0.5, hood), (ws, belt), (rb, belt), (h - 0.25, deck), (h, deck - 0.08), (h, t)]
-        extrude_profile(f"{pre}_body", body, W, PAINT, root, top_taper=0.97, z_split=hood - 0.05, bevel=0.17, seg=3)
+        body = [(-h, t), (-h, nose), (-h + 0.14, hood - 0.02), (-h + 0.52, hood), (ws, belt), (rb, belt), (h - 0.25, deck), (h, deck - 0.08), (h, t)]
+        extrude_profile(f"{pre}_body", body, W, PAINT, root, top_taper=0.94, z_split=hood - 0.05, bevel=0.18, seg=3)
+        # Subtle sculpted hood bulge for cleaner automotive silhouette
+        hood_len = max(0.3, ws - (-h + 0.35))
+        rbox(f"{pre}_hoodbulge", (W * 0.56, hood_len * 0.78, 0.045), (0, (-h + 0.32 + ws) / 2, (hood + belt) / 2 - 0.015), PAINT, root, b=0.4, seg=0, taper=(0.82, 0.92))
         seat_y = rf + min(0.55, (rr - rf) * 0.4)
         if glass:
             g = [(ws - 0.02, belt - 0.03), (rf, roof), (rr, roof), (rb + 0.02, belt - 0.03)]
@@ -1736,35 +1742,51 @@ def build_cars():
                     rbox(f"{pre}_roof{a:.2f}", (rw, b_ - a, 0.07), (0, (a + b_) / 2, roof), PAINT, root, b=0.35, seg=2)
             for side in (-1, 1):
                 rbox(f"{pre}_rail{side}", ((rw - hole_w) / 2, hole_l + 0.02, 0.07), (side * (rw + hole_w) / 4, seat_y, roof), PAINT, root, b=0.35, seg=1)
+            # Dark rubber sunroof frame around the opening
+            for ay in (y0, y1):
+                rbox(f"{pre}_srfy{ay:.2f}", (hole_w + 0.06, 0.04, 0.04), (0, ay, roof + 0.015), TRIM, root, seg=0)
+            for side in (-1, 1):
+                rbox(f"{pre}_srfx{side}", (0.04, hole_l + 0.06, 0.04), (side * (hole_w / 2 + 0.01), seat_y, roof + 0.015), TRIM, root, seg=0)
             # B pillars
             mid = (rf + rr) / 2
             for side in (-1, 1):
                 rbox(f"{pre}_pillar{side}", (0.05, 0.1, roof - belt), (side * (W * cabin_w * (1 + tumble) / 4 + 0.005), mid, (roof + belt) / 2), PAINT, root, b=0.3, rot=(0, -side * math.atan((1 - tumble) * W * cabin_w / 2 / (roof - belt)), 0))
-                rbox(f"{pre}_mirror{side}", (0.16, 0.08, 0.09), (side * (W / 2 + 0.05), ws + 0.12, belt + 0.035), PAINT, root, b=0.4)
+                rbox(f"{pre}_mirror{side}", (0.16, 0.09, 0.095), (side * (W / 2 + 0.055), ws + 0.12, belt + 0.035), PAINT, root, b=0.4)
                 rbox(f"{pre}_mglass{side}", (0.1, 0.012, 0.06), (side * (W / 2 + 0.06), ws + 0.165, belt + 0.035), CHROME, root, seg=0)
                 # window frames: A and C pillars along the glass edges, a sill along the belt
                 xb, xr = side * (W * cabin_w / 2 - 0.01), side * (W * cabin_w * tumble / 2 - 0.01)
-                tube(f"{pre}_apillar{side}", [(xb, ws, belt), (xr, rf, roof)], 0.032, PAINT, root)
-                tube(f"{pre}_cpillar{side}", [(xr, rr, roof), (xb, rb, belt)], 0.04, PAINT, root)
+                tube(f"{pre}_apillar{side}", [(xb, ws, belt), (xr, rf, roof)], 0.034, PAINT, root)
+                tube(f"{pre}_cpillar{side}", [(xr, rr, roof), (xb, rb, belt)], 0.042, PAINT, root)
                 rbox(f"{pre}_sill{side}", (0.05, rb - ws, 0.04), (xb, (rb + ws) / 2, belt), TRIM, root, seg=0)
         for sx in (-1, 1):
             for sy in (-1, 1):
-                wheel(f"{pre}_w{'L' if sx < 0 else 'R'}{'F' if sy < 0 else 'B'}", sx * (W / 2 - 0.1), sy * L * wheel_y, wr, root, side=sx)
-            rbox(f"{pre}_skirt{sx}", (0.04, L * 0.36, 0.07), (sx * (W / 2 + 0.005), 0, t + 0.05), TRIM, root, b=0.4, seg=1)
-            tube(f"{pre}_handle{sx}", [(sx * (W / 2 + 0.005), ws + 0.55, belt - 0.12), (sx * (W / 2 + 0.01), ws + 0.65, belt - 0.12)], 0.02, CHROME, root)
-        rbox(f"{pre}_bumperF", (W * 0.96, 0.14, 0.16), (0, -h - 0.02, t + 0.08), TRIM, root, b=0.4)
-        rbox(f"{pre}_bumperR", (W * 0.96, 0.14, 0.16), (0, h + 0.02, t + 0.08), TRIM, root, b=0.4)
-        rbox(f"{pre}_grille", (W * 0.4, 0.05, (nose - t) * 0.45), (0, -h - 0.005, (nose + t) / 2 + 0.06), TRIM, root, b=0.35, seg=1)
+                wy = sy * L * wheel_y
+                wheel(f"{pre}_w{'L' if sx < 0 else 'R'}{'F' if sy < 0 else 'B'}", sx * (W / 2 - 0.08), wy, wr, root, w=wheel_w, side=sx)
+                # Sculpted wheel-arch fender flare
+                arch_pts = [(sx * (W / 2 + 0.025), wy + math.cos(a) * (wr + 0.055), wr + math.sin(a) * (wr + 0.055)) for a in [math.radians(d) for d in (15, 50, 90, 130, 165)]]
+                tube(f"{pre}_arch{'L' if sx < 0 else 'R'}{'F' if sy < 0 else 'B'}", arch_pts, 0.042, TRIM, root, res=1, bev=0)
+            rbox(f"{pre}_skirt{sx}", (0.055, L * 0.4, 0.08), (sx * (W / 2 + 0.012), 0, t + 0.05), TRIM, root, b=0.4, seg=1)
+            tube(f"{pre}_handle{sx}", [(sx * (W / 2 + 0.008), ws + 0.55, belt - 0.12), (sx * (W / 2 + 0.014), ws + 0.66, belt - 0.12)], 0.022, CHROME, root)
+        rbox(f"{pre}_bumperF", (W * 0.98, 0.16, 0.17), (0, -h - 0.02, t + 0.08), TRIM, root, b=0.4, seg=1)
+        rbox(f"{pre}_lipF", (W * 0.9, 0.1, 0.05), (0, -h - 0.05, t + 0.015), ACCENT, root, seg=0)
+        rbox(f"{pre}_bumperR", (W * 0.98, 0.16, 0.17), (0, h + 0.02, t + 0.08), TRIM, root, b=0.4, seg=1)
+        for sx in (-1, 1):
+            lathe(f"{pre}_exhaust{sx}", [(-0.06, 0.038), (0.06, 0.038)], CHROME, root, seg=6, M=T((sx * (W * 0.28), h + 0.06, t + 0.045)) @ R((math.pi / 2, 0, 0)), caps=(True, True))
+        rbox(f"{pre}_grille", (W * 0.44, 0.06, (nose - t) * 0.48), (0, -h - 0.008, (nose + t) / 2 + 0.06), TRIM, root, b=0.35, seg=1)
         lights(pre, root, W / 2, -h + 0.01, h - 0.01, (nose + t) / 2 + 0.12)
+        # Rear taillight connector strip + front fog lamps
+        rbox(f"{pre}_tbar", (W * 0.62, 0.03, 0.045), (0, h + 0.005, (nose + t) / 2 + 0.16), TAIL, root, b=0.3, seg=0)
+        for sx in (-1, 1):
+            rbox(f"{pre}_fog{sx}", (0.14, 0.04, 0.065), (sx * (W * 0.34), -h - 0.04, t + 0.11), LIGHT, root, b=0.4, seg=0)
         for sy in (-1, 1):
             rbox(f"{pre}_plate{sy}", (0.42, 0.03, 0.12), (0, sy * (h + 0.1), t + 0.1), WHITE, root, b=0.3, seg=1)
         for sx in (-1, 1):  # accent pinstripe along the flank, door shut lines
-            rbox(f"{pre}_stripe{sx}", (0.02, L * 0.62, 0.05), (sx * (W / 2 + 0.004), 0.05, min(belt, hood) - 0.13), ACCENT, root, b=0.3, seg=1)
+            rbox(f"{pre}_stripe{sx}", (0.022, L * 0.62, 0.055), (sx * (W / 2 + 0.006), 0.05, min(belt, hood) - 0.13), ACCENT, root, b=0.3, seg=1)
             if glass:
                 for dy in (ws + 0.08, seat_y + 0.35):
                     rbox(f"{pre}_door{sx}{dy:.2f}", (0.012, 0.018, belt - t - 0.12), (sx * (W / 2 + 0.002), dy, (belt + t) / 2), TRIM, root, seg=0)
         for k in range(3):  # grille slats
-            rbox(f"{pre}_slat{k}", (W * 0.38, 0.02, 0.018), (0, -h - 0.035, (nose + t) / 2 + 0.06 + (k - 1) * (nose - t) * 0.13), CHROME, root, seg=0)
+            rbox(f"{pre}_slat{k}", (W * 0.42, 0.022, 0.02), (0, -h - 0.038, (nose + t) / 2 + 0.06 + (k - 1) * (nose - t) * 0.13), CHROME, root, seg=0)
         if glass:
             # rider at 0.65 reads at map size; the chin clears the roof top
             # (roof + 0.035) by 0.03, so no part of the head is ever inside the car whatever the heading
@@ -1774,65 +1796,76 @@ def build_cars():
 
     car("compact", 3.4, 1.62, 0.3, 0.78, 0.82, 1.42, 0.66, 0.86, -0.75, -0.25, 0.75, 1.3)
     hb = car("hatchback", 3.9, 1.72, 0.32, 0.82, 0.88, 1.48, 0.68, 0.98, -0.8, -0.25, 1.4, 1.75)
-    rbox("car_hatchback_lip", (1.2, 0.22, 0.04), (0, 1.36, 1.49), PAINT, hb, b=0.4, seg=1, rot=(0.12, 0, 0))  # roof spoiler
-    sv = car("suv", 4.5, 1.92, 0.42, 1.12, 1.18, 1.9, 0.95, 1.2, -1.0, -0.45, 1.75, 2.05)
+    rbox("car_hatchback_lip", (1.24, 0.24, 0.045), (0, 1.36, 1.49), PAINT, hb, b=0.4, seg=1, rot=(0.12, 0, 0))  # roof spoiler
+    sv = car("suv", 4.5, 1.92, 0.42, 1.12, 1.18, 1.9, 0.95, 1.2, -1.0, -0.45, 1.75, 2.05, wheel_w=0.34)
     M = T((0, 2.33, 0.95)) @ R((math.pi / 2, 0, 0))  # tailgate spare wheel
-    lathe("car_suv_spare_tyre", [(-0.1, 0.18), (-0.1, 0.3), (0.1, 0.3), (0.1, 0.18)], TYRE, sv, seg=14, M=M, caps=(False, False))
-    lathe("car_suv_spare_cover", [(0.09, 0.2), (0.11, 0.1), (0.115, 0.0)], ACCENT, sv, seg=14, M=M, caps=(True, False))
-    rbox("car_suv_guard", (1.3, 0.08, 0.18), (0, -2.33, 0.5), CHROME, sv, b=0.35, seg=1)
-    sp = car("sports", 4.3, 1.88, 0.33, 0.66, 0.74, 1.18, 0.5, 0.78, -0.55, 0.0, 0.7, 1.4, cabin_w=0.8, tumble=0.78)
-    rbox("car_sports_wing", (1.7, 0.26, 0.04), (0, 1.9, 0.96), ACCENT, sp, b=0.4, seg=1, rot=(-0.12, 0, 0))
+    lathe("car_suv_spare_tyre", [(-0.1, 0.18), (-0.1, 0.3), (0.1, 0.3), (0.1, 0.18)], TYRE, sv, seg=12, M=M, caps=(False, False))
+    lathe("car_suv_spare_cover", [(0.09, 0.2), (0.11, 0.1), (0.115, 0.0)], ACCENT, sv, seg=12, M=M, caps=(True, False))
+    rbox("car_suv_guard", (1.34, 0.09, 0.2), (0, -2.33, 0.52), CHROME, sv, b=0.35, seg=1)
+    for side in (-1, 1):  # SUV roof rack rails flush within roof envelope
+        rbox(f"car_suv_rack{side}", (0.055, 1.9, 0.045), (side * 0.6, 0.65, 1.91), TRIM, sv, seg=0)
+    sp = car("sports", 4.3, 1.88, 0.33, 0.66, 0.74, 1.18, 0.5, 0.78, -0.55, 0.0, 0.7, 1.4, cabin_w=0.8, tumble=0.78, wheel_w=0.34)
+    rbox("car_sports_wing", (1.76, 0.28, 0.045), (0, 1.9, 0.97), ACCENT, sp, b=0.4, seg=1, rot=(-0.12, 0, 0))
     for side in (-1, 1):
-        rbox(f"car_sports_strut{side}", (0.04, 0.08, 0.22), (side * 0.6, 1.9, 0.84), TRIM, sp, seg=0)
-        rbox(f"car_sports_intake{side}", (0.03, 0.4, 0.12), (side * 0.945, 0.9, 0.5), TRIM, sp, b=0.3, seg=1)
-    vn = car("van", 5.0, 1.98, 0.37, 1.05, 1.32, 2.15, 0.9, 1.4, -1.65, -1.2, 2.3, 2.45, cabin_w=0.92, tumble=0.92, wheel_y=0.34)
+        rbox(f"car_sports_strut{side}", (0.045, 0.08, 0.22), (side * 0.6, 1.9, 0.85), TRIM, sp, seg=0)
+        rbox(f"car_sports_intake{side}", (0.035, 0.44, 0.13), (side * 0.945, 0.9, 0.5), TRIM, sp, b=0.3, seg=1)
+    for k in (-1, 0, 1):
+        rbox(f"car_sports_diff{k}", (0.035, 0.14, 0.1), (k * 0.22, 2.15, 0.22), TRIM, sp, seg=0)
+    vn = car("van", 5.0, 1.98, 0.37, 1.05, 1.32, 2.15, 0.9, 1.4, -1.65, -1.2, 2.3, 2.45, cabin_w=0.92, tumble=0.92, wheel_y=0.34, wheel_w=0.32)
     for side in (-1, 1):  # sliding-door track and seam
-        rbox(f"car_van_track{side}", (0.02, 1.6, 0.03), (side * 1.0, 0.6, 1.2), TRIM, vn, seg=0)
-        rbox(f"car_van_seam{side}", (0.012, 0.018, 0.75), (side * 0.995, 1.4, 0.88), TRIM, vn, seg=0)
-    pk = car("pickup", 5.2, 1.95, 0.42, 1.12, 1.18, 1.86, 0.98, 1.18, -1.05, -0.6, 0.3, 0.45)
+        rbox(f"car_van_track{side}", (0.025, 1.65, 0.035), (side * 1.0, 0.6, 1.2), TRIM, vn, seg=0)
+        rbox(f"car_van_seam{side}", (0.014, 0.02, 0.75), (side * 0.995, 1.4, 0.88), TRIM, vn, seg=0)
+    pk = car("pickup", 5.2, 1.95, 0.42, 1.12, 1.18, 1.86, 0.98, 1.18, -1.05, -0.6, 0.3, 0.45, wheel_w=0.34)
     rbox("car_pickup_bed", (1.95 * 0.86, 1.95, 0.08), (0, 1.55, 1.15), ACC_TRIM, pk, b=0.3, seg=1)
     for side in (-1, 1):
-        rbox(f"car_pickup_bedrail{side}", (0.06, 2.0, 0.06), (side * 0.9, 1.55, 1.21), CHROME, pk, b=0.4, seg=1)
+        rbox(f"car_pickup_bedrail{side}", (0.065, 2.0, 0.065), (side * 0.9, 1.55, 1.21), CHROME, pk, b=0.4, seg=1)
+    tube("car_pickup_rollbar", [(-0.78, 0.62, 1.2), (-0.68, 0.62, 1.62), (0.68, 0.62, 1.62), (0.78, 0.62, 1.2)], 0.042, CHROME, pk, res=1, bev=0)
     rbox("car_pickup_tailgate", (1.86, 0.06, 0.12), (0, 2.55, 1.22), PAINT, pk, b=0.4, seg=1)
     rbox("car_pickup_gatehandle", (0.24, 0.02, 0.05), (0, 2.6, 1.02), CHROME, pk, seg=0)
 
-    # convertible: open top, low doors, tilted windscreen, two seats and roll hoops; the rider's head and shoulders
-    # clear the doors and the free arm waves
-    cv = car("convertible", 4.2, 1.82, 0.33, 0.72, 0.8, 0.0, 0.55, 0.84, -0.6, 0.0, 0.0, 1.0, glass=False)
+    # convertible: open top, low doors, tilted windscreen, two seats, steering wheel, and roll hoops
+    cv = car("convertible", 4.2, 1.82, 0.33, 0.72, 0.8, 0.0, 0.55, 0.84, -0.6, 0.0, 0.0, 1.0, glass=False, wheel_w=0.32)
     rbox("car_convertible_screen", (1.82 * 0.82, 0.04, 0.34), (0, -0.62, 0.98), GLASS, cv, b=0.3, rot=(-0.55, 0, 0))
     tube("car_convertible_frame", [(-0.75, -0.6, 0.8), (-0.74, -0.73, 1.12), (0.74, -0.73, 1.12), (0.75, -0.6, 0.8)], 0.025, CHROME, cv)
+    rbox("car_convertible_dash", (1.5, 0.24, 0.14), (0, -0.52, 0.78), TRIM, cv, b=0.35, seg=1)
+    ring("car_convertible_wheel", 0.14, 0.022, (-0.36, -0.36, 0.88), TRIM, cv, rot=(1.1, 0, 0), n=16, minor=5)
     for x in (-0.36, 0.36):
         rbox(f"car_convertible_seat{x}", (0.46, 0.4, 0.14), (x, 0.05, 0.62), ACC_TRIM, cv, b=0.35)
         rbox(f"car_convertible_back{x}", (0.44, 0.12, 0.34), (x, 0.32, 0.8), ACC_TRIM, cv, b=0.4, rot=(0.2, 0, 0))
         tube(f"car_convertible_hoop{x}", [(x - 0.18, 0.55, 0.82), (x - 0.15, 0.58, 1.12), (x + 0.15, 0.58, 1.12), (x + 0.18, 0.55, 0.82)], 0.03, CHROME, cv)
     ride("convertible", 0.3, (-0.36, 0.08, 0.74), 0.5, WAVE)
 
-    # motorcycle: seat pulled forward and bars pulled back so the short chibi arms reach them while leaning in
+    # motorcycle: sport-bike silhouette with sculpted tank, headlight cowl, side fairings, beefier tyres
     mc = empty("car_motorcycle")
-    for y, n in ((-0.78, "F"), (0.78, "B")):
+    for y, n, tw in ((-0.78, "F", 0.085), (0.78, "B", 0.105)):
         M = T((0, y, 0.34)) @ R((0, math.pi / 2, 0))
-        lathe(f"car_motorcycle_tyre{n}", [(-0.07, 0.24), (-0.075, 0.3), (-0.04, 0.34), (0.04, 0.34), (0.075, 0.3), (0.07, 0.24)], TYRE, mc, seg=20, M=M, caps=(False, False))
-        lathe(f"car_motorcycle_rim{n}", [(-0.05, 0.25), (0.05, 0.25), (0.04, 0.1), (0.06, 0.06), (0.065, 0.0)], ACC_RIM, mc, seg=20, M=M, caps=(False, False))
-    tube("car_motorcycle_frame", [(0, 0.78, 0.36), (0, 0.3, 0.55), (0, -0.25, 0.7), (0, -0.5, 0.85)], 0.05, CHROME, mc)
-    for fx in (-0.06, 0.06):  # twin fork legs, stanchion caps
-        tube(f"car_motorcycle_fork{fx}", [(fx, -0.78, 0.34), (fx, -0.62, 0.7), (fx * 0.6, -0.52, 1.0)], 0.03, CHROME, mc)
+        lathe(f"car_motorcycle_tyre{n}", [(-tw, 0.23), (-tw * 1.05, 0.3), (-tw * 0.55, 0.34), (tw * 0.55, 0.34), (tw * 1.05, 0.3), (tw, 0.23)], TYRE, mc, seg=20, M=M, caps=(False, False))
+        lathe(f"car_motorcycle_rim{n}", [(-tw * 0.7, 0.24), (tw * 0.7, 0.24), (tw * 0.55, 0.1), (tw * 0.8, 0.06), (tw * 0.85, 0.0)], ACC_RIM, mc, seg=20, M=M, caps=(False, False))
+    tube("car_motorcycle_frame", [(0, 0.78, 0.36), (0, 0.3, 0.55), (0, -0.25, 0.7), (0, -0.5, 0.85)], 0.055, CHROME, mc)
+    for fx in (-0.075, 0.075):  # twin fork legs & rear shocks
+        tube(f"car_motorcycle_fork{fx}", [(fx, -0.78, 0.34), (fx, -0.62, 0.7), (fx * 0.6, -0.52, 1.0)], 0.032, CHROME, mc)
+        tube(f"car_motorcycle_shock{fx}", [(fx * 1.4, 0.72, 0.38), (fx * 1.2, 0.42, 0.68)], 0.022, ACCENT, mc)
     for side in (-1, 1):
         rbox(f"car_motorcycle_peg{side}", (0.12, 0.04, 0.03), (side * 0.18, 0.15, 0.4), TRIM, mc, seg=0)
-    lathe("car_motorcycle_disc", [(0.075, 0.17), (0.085, 0.17), (0.085, 0.0)], RIM, mc, seg=16, M=T((0, -0.78, 0.34)) @ R((0, math.pi / 2, 0)), caps=(False, False))
+        rbox(f"car_motorcycle_fairing{side}", (0.045, 0.42, 0.22), (side * 0.16, -0.32, 0.66), PAINT, mc, b=0.4, seg=1, rot=(0.15, side * 0.12, side * 0.14))
+    lathe("car_motorcycle_disc", [(0.085, 0.17), (0.095, 0.17), (0.095, 0.0)], RIM, mc, seg=16, M=T((0, -0.78, 0.34)) @ R((0, math.pi / 2, 0)), caps=(False, False))
     rbox("car_motorcycle_stripe", (0.05, 0.5, 0.02), (0, -0.27, 0.99), ACCENT, mc, seg=0)
     mh = [hand(0.5, (0, 0.12, 0.9), 0.55, MOTO, s) for s in (-1, 1)]
     tube("car_motorcycle_bars", [(mh[0].x, mh[0].y, mh[0].z), (-0.12, -0.5, 1.0), (0.12, -0.5, 1.0), (mh[1].x, mh[1].y, mh[1].z)], 0.025, TRIM, mc)
     for side, hp in zip((-1, 1), mh):
         tube(f"car_motorcycle_grip{side}", [(hp.x - side * 0.05, hp.y - 0.02, hp.z), (hp.x + side * 0.05, hp.y + 0.02, hp.z)], 0.035, TYRE, mc)
     GEOM["motorcycle"] = {"grips": [[round(c, 4) for c in hp] for hp in mh]}
-    ellip("car_motorcycle_tank", (0.2, 0.3, 0.15), (0, -0.26, 0.84), PAINT, mc, seg=20, rings=12, deform=lambda c: Vector((c.x * (1 - 0.3 * max(0.0, c.y)), c.y, c.z)))
+    ellip("car_motorcycle_tank", (0.22, 0.32, 0.16), (0, -0.26, 0.85), PAINT, mc, seg=20, rings=12, deform=lambda c: Vector((c.x * (1 - 0.3 * max(0.0, c.y)), c.y, c.z)))
+    ellip("car_motorcycle_cowl", (0.15, 0.16, 0.13), (0, -0.54, 0.93), PAINT, mc, seg=16, rings=10)
+    rbox("car_motorcycle_flyscreen", (0.2, 0.03, 0.14), (0, -0.58, 1.05), GLASS, mc, b=0.4, seg=1, rot=(-0.55, 0, 0))
     rbox("car_motorcycle_seat", (0.26, 0.55, 0.09), (0, 0.18, 0.8), ACC_TRIM, mc, b=0.45, rot=(0.08, 0, 0))
-    ellip("car_motorcycle_fender", (0.12, 0.3, 0.2), (0, 0.78, 0.42), PAINT, mc, seg=16, rings=10, keep=lambda c: c.z > 0.3)
-    ellip("car_motorcycle_ffender", (0.11, 0.24, 0.16), (0, -0.8, 0.46), PAINT, mc, seg=16, rings=10, keep=lambda c: c.z > 0.3)
-    rbox("car_motorcycle_engine", (0.3, 0.4, 0.28), (0, 0.0, 0.5), RIM, mc, b=0.3)
-    tube("car_motorcycle_exhaust", [(0.18, -0.05, 0.4), (0.2, 0.4, 0.38), (0.2, 0.85, 0.48)], 0.045, CHROME, mc)
-    lathe("car_motorcycle_hl", [(0, 0.1), (0.04, 0.11), (0.06, 0.0)], LIGHT, mc, seg=16, M=T((0, -0.6, 0.92)) @ R((math.pi / 2, 0, 0)), caps=(True, False))
-    rbox("car_motorcycle_tl", (0.14, 0.04, 0.06), (0, 0.9, 0.6), TAIL, mc, b=0.4)
+    ellip("car_motorcycle_tailcowl", (0.15, 0.24, 0.09), (0, 0.66, 0.74), PAINT, mc, seg=14, rings=8)
+    ellip("car_motorcycle_fender", (0.13, 0.3, 0.2), (0, 0.78, 0.42), PAINT, mc, seg=16, rings=10, keep=lambda c: c.z > 0.3)
+    ellip("car_motorcycle_ffender", (0.12, 0.24, 0.16), (0, -0.8, 0.46), PAINT, mc, seg=16, rings=10, keep=lambda c: c.z > 0.3)
+    rbox("car_motorcycle_engine", (0.32, 0.42, 0.3), (0, 0.0, 0.5), RIM, mc, b=0.3)
+    tube("car_motorcycle_exhaust", [(0.19, -0.05, 0.4), (0.22, 0.4, 0.38), (0.22, 0.88, 0.5)], 0.048, CHROME, mc)
+    lathe("car_motorcycle_hl", [(0, 0.105), (0.04, 0.115), (0.06, 0.0)], LIGHT, mc, seg=16, M=T((0, -0.64, 0.92)) @ R((math.pi / 2, 0, 0)), caps=(True, False))
+    rbox("car_motorcycle_tl", (0.16, 0.04, 0.06), (0, 0.9, 0.72), TAIL, mc, b=0.4)
     ride("motorcycle", 0.5, (0, 0.12, 0.9), 0.55, MOTO)
 
     # the hot dog: open cockpit in the sausage (the rider pops out of the bun), mustard and ketchup squiggles, a little
@@ -1888,37 +1921,43 @@ def build_cars():
     ride("scooter", 1.0, sc_seat, 0.75, SCOOT)
     GEOM["scooter"] = {"grips": [[round(c, 4) for c in hp] for hp in hands]}
 
-    # rocket: hull along -Y, white nose band, porthole, four fins clear of the rider's legs, glowing exhaust
+    # rocket: retro-futuristic hull along -Y, accent nose tip & band, chrome rings, swept fins, plasma exhaust
     rk = empty("car_rocket")
     axis = T((0, 0, 0.34)) @ R((math.pi / 2, 0, 0))  # local +Z -> -Y (forward)
-    lathe("car_rocket_hull", [(-0.46, 0.085), (-0.42, 0.11), (-0.15, 0.125), (0.15, 0.12), (0.3, 0.095), (0.42, 0.045), (0.47, 0.0)], PAINT, rk, seg=24, M=axis, caps=(True, False))
-    lathe("car_rocket_band", [(0.18, 0.121), (0.24, 0.112)], ACCENT, rk, seg=24, M=axis, caps=(False, False))
-    lathe("car_rocket_nozzle", [(-0.56, 0.08), (-0.5, 0.065), (-0.46, 0.075)], RIM, rk, seg=20, M=axis, caps=(False, False))
-    lathe("car_rocket_flame", [(-0.82, 0.0), (-0.7, 0.045), (-0.58, 0.07), (-0.55, 0.0)], FLAME, rk, seg=16, M=axis, caps=(False, False))
-    lathe("car_rocket_core", [(-0.7, 0.0), (-0.62, 0.035), (-0.56, 0.045), (-0.55, 0.0)], LIGHT, rk, seg=12, M=axis, caps=(False, False))
+    lathe("car_rocket_hull", [(-0.46, 0.09), (-0.42, 0.115), (-0.15, 0.132), (0.15, 0.126), (0.32, 0.096), (0.43, 0.045), (0.49, 0.0)], PAINT, rk, seg=24, M=axis, caps=(True, False))
+    lathe("car_rocket_nose", [(0.36, 0.082), (0.44, 0.043), (0.50, 0.0)], ACCENT, rk, seg=20, M=axis, caps=(False, False))
+    lathe("car_rocket_band", [(0.17, 0.129), (0.24, 0.119)], ACCENT, rk, seg=24, M=axis, caps=(False, False))
+    lathe("car_rocket_collar", [(-0.36, 0.124), (-0.32, 0.128)], CHROME, rk, seg=20, M=axis, caps=(False, False))
+    lathe("car_rocket_nozzle", [(-0.58, 0.088), (-0.51, 0.07), (-0.46, 0.08)], RIM, rk, seg=20, M=axis, caps=(False, False))
+    lathe("car_rocket_flame", [(-0.88, 0.0), (-0.72, 0.056), (-0.59, 0.08), (-0.56, 0.0)], FLAME, rk, seg=16, M=axis, caps=(False, False))
+    lathe("car_rocket_core", [(-0.75, 0.0), (-0.64, 0.04), (-0.57, 0.052), (-0.56, 0.0)], LIGHT, rk, seg=12, M=axis, caps=(False, False))
     for side in (-1, 1):
-        ring(f"car_rocket_port{side}", 0.035, 0.01, (side * 0.118, -0.16, 0.36), CHROME, rk, rot=(0, math.pi / 2, 0), n=14)
-        ellip(f"car_rocket_glass{side}", (0.01, 0.033, 0.033), (side * 0.116, -0.16, 0.36), GLASS, rk, seg=12, rings=6)
+        ring(f"car_rocket_port{side}", 0.038, 0.011, (side * 0.124, -0.16, 0.36), CHROME, rk, rot=(0, math.pi / 2, 0), n=14)
+        ellip(f"car_rocket_glass{side}", (0.011, 0.036, 0.036), (side * 0.122, -0.16, 0.36), GLASS, rk, seg=12, rings=6)
     for k in range(4):
         a = math.pi / 4 + k * math.pi / 2
-        c = Vector((math.cos(a) * 0.14, 0.34, 0.34 + math.sin(a) * 0.14))
-        rbox(f"car_rocket_fin{k}", (0.02, 0.2, 0.13), c, PAINT if k % 2 else ACCENT, rk, b=0.4, rot=(0, -a + math.pi / 2, 0), taper=(1.0, 0.5))
-    ride("rocket", 1.0, (0, 0.06, 0.34 + 0.125 + 0.03), 0.62, ASTRIDE)
+        c = Vector((math.cos(a) * 0.155, 0.36, 0.34 + math.sin(a) * 0.155))
+        rbox(f"car_rocket_fin{k}", (0.022, 0.24, 0.155), c, PAINT if k % 2 else ACCENT, rk, b=0.4, rot=(0, -a + math.pi / 2, 0), taper=(1.0, 0.45))
+    ride("rocket", 1.0, (0, 0.06, 0.34 + 0.132 + 0.03), 0.62, ASTRIDE)
 
-    # shopping cart: wire basket (light metal panels with ribs), coloured handle and bumper, swivel casters;
-    # the rider sits in the basket, hands up
+    # shopping cart: open chrome wire-grid basket, coloured corner guards/handle/bumper, swivel casters
     ct = empty("car_cart")
-    rbox("car_cart_floor", (0.34, 0.46, 0.012), (0, 0, 0.3), PAINT, ct, b=0.3, seg=1)
+    rbox("car_cart_floor", (0.34, 0.46, 0.014), (0, 0, 0.3), PAINT, ct, b=0.3, seg=1)
+    # Open wire-mesh basket: 3 horizontal chrome loops + vertical ribs + painted corner bumper posts
+    for k, (zw, sx, sy) in enumerate(((0.36, 0.182, 0.242), (0.45, 0.192, 0.252), (0.545, 0.202, 0.262))):
+        ring(f"car_cart_wire{k}", 1.0, 0.008 if k < 2 else 0.011, (0, 0, zw), ACC_CHROME, ct, n=24, scale=(sx, sy))
     for s in (-1, 1):
-        rbox(f"car_cart_side{s}", (0.012, 0.5, 0.24), (s * 0.18, 0, 0.42), PAINT, ct, b=0.3, seg=1, rot=(0, s * 0.08, 0))
-        for k in range(4):
-            tube(f"car_cart_rib{s}{k}", [(s * 0.188, -0.18 + k * 0.12, 0.3), (s * 0.2, -0.18 + k * 0.12, 0.545)], 0.006, ACC_CHROME, ct)
-    rbox("car_cart_front", (0.36, 0.012, 0.24), (0, -0.25, 0.42), PAINT, ct, b=0.3, seg=1)
-    rbox("car_cart_back", (0.36, 0.012, 0.24), (0, 0.25, 0.42), PAINT, ct, b=0.3, seg=1)
-    ring("car_cart_rim", 1.0, 0.01, (0, 0, 0.545), ACC_CHROME, ct, n=24, scale=(0.2, 0.26))
-    tube("car_cart_handle", [(-0.2, 0.34, 0.62), (0.2, 0.34, 0.62)], 0.022, ACCENT, ct)
+        for k in range(5):
+            tube(f"car_cart_rib{s}{k}", [(s * 0.175, -0.2 + k * 0.1, 0.3), (s * 0.2, -0.2 + k * 0.1, 0.545)], 0.006, ACC_CHROME, ct)
+        # Painted corner sleeves along the top corners so user's chosen paint colour pops cleanly
+        rbox(f"car_cart_cornerF{s}", (0.045, 0.045, 0.24), (s * 0.185, -0.24, 0.42), PAINT, ct, b=0.4, seg=1)
+        rbox(f"car_cart_cornerB{s}", (0.045, 0.045, 0.24), (s * 0.185, 0.24, 0.42), PAINT, ct, b=0.4, seg=1)
+    for k in range(-2, 3):
+        tube(f"car_cart_frib{k}", [(k * 0.075, -0.24, 0.3), (k * 0.08, -0.255, 0.545)], 0.006, ACC_CHROME, ct)
+        tube(f"car_cart_brib{k}", [(k * 0.075, 0.24, 0.3), (k * 0.08, 0.255, 0.545)], 0.006, ACC_CHROME, ct)
+    tube("car_cart_handle", [(-0.2, 0.34, 0.62), (0.2, 0.34, 0.62)], 0.024, ACCENT, ct)
     for s in (-1, 1):
-        tube(f"car_cart_post{s}", [(s * 0.19, 0.25, 0.3), (s * 0.19, 0.3, 0.48), (s * 0.19, 0.34, 0.62)], 0.012, ACC_CHROME, ct)
+        tube(f"car_cart_post{s}", [(s * 0.19, 0.25, 0.3), (s * 0.19, 0.3, 0.48), (s * 0.19, 0.34, 0.62)], 0.013, ACC_CHROME, ct)
         # chassis: bottom rail joining both casters, rear upright to the basket, front strut; each caster hangs from
         # a fork + swivel plate on the rail, so no wheel floats
         tube(f"car_cart_leg{s}", [(s * 0.17, -0.22, 0.09), (s * 0.18, 0.0, 0.18), (s * 0.18, 0.2, 0.3)], 0.012, ACC_CHROME, ct)
@@ -1931,7 +1970,7 @@ def build_cars():
             smallwheel(f"car_cart_w{s}{y}", s * 0.17, y, 0.035, 0.035, 0.025, ct)
     tube("car_cart_axle", [(-0.17, 0.25, 0.09), (0.17, 0.25, 0.09)], 0.01, ACC_CHROME, ct)
     tube("car_cart_crossF", [(-0.17, -0.25, 0.09), (0.17, -0.25, 0.09)], 0.01, ACC_CHROME, ct)
-    rbox("car_cart_bumper", (0.38, 0.03, 0.05), (0, -0.27, 0.32), ACCENT, ct, b=0.4)
+    rbox("car_cart_bumper", (0.39, 0.036, 0.055), (0, -0.27, 0.32), ACCENT, ct, b=0.4)
     ride("cart", 1.0, (0, 0.06, 0.42), 0.7, CART)
 
     # clawfoot bathtub: painted shell, porcelain inside, water with foam, gold feet, a rubber duck on the rim

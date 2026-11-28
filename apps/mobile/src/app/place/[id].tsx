@@ -13,7 +13,7 @@ import { computeTripInsight, type DoorToDoorInsight } from '../../core/tripInsig
 import { useBackClose } from '../../ui/useBackClose';
 import { Button, Card, H, SectionLabel, T } from '../../ui/kit';
 import { PlaceShareChips } from '../../ui/PlaceShareChips';
-import { PLACE_TYPE_ICON } from '../../ui/places';
+import { placeDisplayColor, PLACE_TYPE_ICON } from '../../ui/places';
 import { IconTile } from '../../ui/screens-common/Icon';
 import { useTheme } from '../../ui/theme';
 
@@ -54,7 +54,7 @@ export default function PlaceSheet() {
     <View style={{ flex: 1, backgroundColor: th.bg, padding: 16 }}>
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <IconTile name={PLACE_TYPE_ICON[p.type]} color={p.color} size={46} />
+          <IconTile name={PLACE_TYPE_ICON[p.type]} color={placeDisplayColor(p.color, th.dark)} size={46} />
           <View style={{ flex: 1, gap: 2 }}>
             <H>{p.name}</H>
             <T soft numberOfLines={1}>{meta}</T>

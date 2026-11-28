@@ -21,6 +21,10 @@ const FIELDS: Record<Exclude<keyof StatsAgg, 'k' | 'score'>, { max: number; int:
   homeReturns: { max: 100_000, int: true },
   noBrakeStreak: { max: 100_000, int: true },
   topKph: { max: 500, int: true },
+  riskingIt: { max: 100_000, int: true },
+  weekendKm: { max: 5_000_000, int: false },
+  shortTrips: { max: 100_000, int: true },
+  driveHours: { max: 100_000, int: false },
 };
 const PERIODS = ['week', 'month', 'all'] as const;
 

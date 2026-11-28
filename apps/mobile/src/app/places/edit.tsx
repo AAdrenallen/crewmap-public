@@ -13,7 +13,7 @@ import { searchForward, type SearchResult } from '../../core/mapbox';
 import { useApp } from '../../core/store';
 import { Bouncy, Button, Chip, Field, KeyboardScroll } from '../../ui/kit';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
-import { PLACE_COLORS, PLACE_TYPE_ICON } from '../../ui/places';
+import { PLACE_COLORS, placeDisplayColor, PLACE_TYPE_ICON } from '../../ui/places';
 import { PlaceShareChips } from '../../ui/PlaceShareChips';
 import { useTheme } from '../../ui/theme';
 import { ScreenHeader, SectionLabel } from '../../ui/screens-common/Layout';
@@ -33,6 +33,9 @@ export default function EditPlace() {
   const [type, setType] = useState<PlaceType>(existing?.type ?? 'home');
   const [color, setColor] = useState<string | null>(existing?.color ?? null);
   const shown = color ?? PLACE_TYPE_COLOR[type];
+  const shownDisplay = placeDisplayColor(shown, th.dark);
+  const darkMap = mapPreset === 'night' || mapPreset === 'dusk';
+  const mapColor = placeDisplayColor(shown, darkMap);
   const [radius, setRadius] = useState(existing?.radiusM ?? PLACE_DEFAULT_RADIUS_M);
   const [sharedWith, setSharedWith] = useState<string[]>(existing?.sharedWith ?? []);
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(
@@ -82,7 +85,7 @@ export default function EditPlace() {
 
   return (
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingTop: insets.top + 8, gap: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
-      <ScreenHeader title={existing ? existing.name : t('places.add')} right={<IconTile name={PLACE_TYPE_ICON[type]} color={shown} size={44} />} />
+      <ScreenHeader title={existing ? existing.name : t('places.add')} right={<IconTile name={PLACE_TYPE_ICON[type]} color={shownDisplay} size={44} />} />
       <Field testID="place-name" label={t('places.name')} value={name} onChangeText={setName} maxLength={PLACE_NAME_MAX} />
       <Field testID="place-search" label={t('map.search')} value={q} onChangeText={setQ} />
       {results.length > 0 && (
@@ -119,9 +122,9 @@ export default function EditPlace() {
               <CircleLayer
                 id="place-radius"
                 slot="top"
-                style={{ circleRadius: ['interpolate', ['exponential', 2], ['zoom'], 10, radius / mPerPx(10), 20, radius / mPerPx(20)], circleColor: shown, circleOpacity: 0.22, circleStrokeColor: shown, circleStrokeWidth: 2.5, circlePitchAlignment: 'map' }}
+                style={{ circleRadius: ['interpolate', ['exponential', 2], ['zoom'], 10, radius / mPerPx(10), 20, radius / mPerPx(20)], circleColor: mapColor, circleOpacity: darkMap ? 0.28 : 0.22, circleStrokeColor: mapColor, circleStrokeWidth: 2.5, circlePitchAlignment: 'map' }}
               />
-              <CircleLayer id="place-center" slot="top" style={{ circleRadius: 7, circleColor: shown, circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3 }} />
+              <CircleLayer id="place-center" slot="top" style={{ circleRadius: 7, circleColor: mapColor, circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3 }} />
             </ShapeSource>
           </MapView>
         </View>
@@ -131,7 +134,7 @@ export default function EditPlace() {
         <View style={styles.wrap}>
           {PLACE_TYPES.map((k) => {
             const on = type === k;
-            const c = on ? shown : PLACE_TYPE_COLOR[k];
+            const c = placeDisplayColor(on ? shown : PLACE_TYPE_COLOR[k], th.dark);
             return (
               <Bouncy key={k} testID={`place-type-${k}`} accessibilityRole="button" accessibilityLabel={t(`placeType.${k}`)} accessibilityState={{ selected: on }} onPress={() => setType(k)} style={[styles.typeBtn, { backgroundColor: on ? c : th.card, borderColor: on ? c : th.border }]}>
                 <Icon name={PLACE_TYPE_ICON[k]} color={on ? '#FFFFFF' : c} size={20} />
@@ -144,11 +147,14 @@ export default function EditPlace() {
       <View>
         <SectionLabel>{t('places.color')}</SectionLabel>
         <View style={styles.wrap}>
-          {PLACE_COLORS.map((c) => (
-            <Bouncy key={c} accessibilityRole="button" accessibilityLabel={c} accessibilityState={{ selected: shown === c }} onPress={() => setColor(c)} style={[styles.swatch, { borderColor: shown === c ? c : 'transparent' }]}>
-              <View style={[styles.swatchInner, { backgroundColor: c }]}>{shown === c && <Icon name="check" color="#FFFFFF" size={20} strokeWidth={3} />}</View>
-            </Bouncy>
-          ))}
+          {PLACE_COLORS.map((c) => {
+            const dc = placeDisplayColor(c, th.dark);
+            return (
+              <Bouncy key={c} accessibilityRole="button" accessibilityLabel={c} accessibilityState={{ selected: shown === c }} onPress={() => setColor(c)} style={[styles.swatch, { borderColor: shown === c ? dc : 'transparent' }]}>
+                <View style={[styles.swatchInner, { backgroundColor: dc }]}>{shown === c && <Icon name="check" color="#FFFFFF" size={20} strokeWidth={3} />}</View>
+              </Bouncy>
+            );
+          })}
         </View>
       </View>
       <View>

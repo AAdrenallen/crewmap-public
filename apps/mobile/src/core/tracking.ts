@@ -44,6 +44,7 @@ import { headingToMe, type EtaView } from '@crewmap/shared/etaRefresh';
 import { checkInActivity, checkInCrash, checkInFix, startCheckIn } from './checkIn';
 import { forgetParkedFromTrip, parkingFix, parkingTick, parkingTripEnded, parkingTripStarted } from './parking';
 import { mergeDriveRoughness, recordTripInsights } from './tripInsights';
+import { recordRiskingIt } from './riskingIt';
 
 /** On-device route learning: drives of previewed routes (actual vs predicted) and the last preview. */
 export const DRIVE_SAMPLES_KEY = 'routeDrives';
@@ -498,6 +499,7 @@ export class Tracking {
       this.lastBatPollAt = now;
       this.battery = await platform.power.battery().catch(() => this.battery);
       batChanged = batteryChanged(this.lastPresenceBat, this.battery);
+      void recordRiskingIt(this.battery, f, this.relevantPlaces(), now);
     }
     if (!timeOrMoveDue && !(batChanged && now - this.lastPresenceAt > BATTERY_PUBLISH_GAP_MS)) return;
     const st = useApp.getState();

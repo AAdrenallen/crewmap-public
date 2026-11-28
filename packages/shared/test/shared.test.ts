@@ -89,7 +89,7 @@ describe('F5 / F1e stats', () => {
 
   it('shares only the fields the owner allowed; leaderboards use only shared fields', () => {
     const s = computeStats({ trips: [trip(0), trip(1)], walks: [], visits: [] }, 'month', NOW, TZ);
-    const shared = shareableStats(s, { ...DEFAULT_VISIBILITY, score: false, distance: true }, NOW);
+    const shared = shareableStats(s, { ...DEFAULT_VISIBILITY, score: false, topSpeed: false, distance: true }, NOW);
     expect(shared.avgScore).toBeUndefined();
     expect(shared.scoreTrend).toBeUndefined();
     expect(shared.topSpeedKph).toBeUndefined();

@@ -45,17 +45,20 @@ const EVENTS: { k: 'hardBrake' | 'rapidAccel' | 'cornering' | 'speeding' | 'phon
 ];
 const CAT_LOOK: Record<CategoryId, { icon: IconName; color: string }> = {
   driven: { icon: 'car', color: palette.brand },
+  topSpeed: { icon: 'speed', color: '#FFB224' },
+  riskingIt: { icon: 'battery', color: '#E5484D' },
+  driveHours: { icon: 'clock', color: '#5B6CFF' },
+  weekendKm: { icon: 'flame', color: '#FB8C00' },
+  shortTrips: { icon: 'shop', color: '#2EC4B6' },
   walked: { icon: 'walk', color: palette.ok },
   longest: { icon: 'road', color: palette.brandDeep },
   drives: { icon: 'route', color: '#6E56CF' },
   score: { icon: 'shield', color: palette.ok },
   smooth: { icon: 'butter', color: '#F59E0B' },
   noBrake: { icon: 'brake', color: '#E5484D' },
-  topSpeed: { icon: 'speed', color: '#FFB224' },
   homeRuns: { icon: 'home', color: '#5B6CFF' },
   nightOwl: { icon: 'owl', color: '#3C46C9' },
   earlyBird: { icon: 'sunrise', color: '#EA580C' },
-  places: { icon: 'pin', color: '#FB8C00' },
 };
 const MEDAL = ['#F5B400', '#A8B3C4', '#C7834A'];
 const GAP = 10;
@@ -68,6 +71,7 @@ const HERO: { k: 'drivenKm' | 'walkedKm'; icon: IconName; tint: string; label: '
 function catValue(c: Category, v: number): string {
   if (c.unit === 'km') return formatKm(v, lang());
   if (c.unit === 'kph') return formatSpeed(v, lang());
+  if (c.unit === 'hours') return t('age.h', { n: v });
   if (c.unit === 'per100') return `${v} ${t('lb.per100')}`;
   return String(v);
 }

@@ -25,8 +25,16 @@ export interface StatsAgg {
   homeReturns?: number;
   /** Most recent consecutive drives without a hard brake (all-time, like the clean streak). */
   noBrakeStreak?: number;
-  /** Highest speed recorded in the period (km/h), gated by the opt-in `topSpeed` visibility toggle. */
+  /** Highest speed recorded in the period (km/h), gated by the `topSpeed` visibility toggle. */
   topKph?: number;
+  /** Times caught with low battery (<= 20%, unplugged) away from own or crewmates' homes. */
+  riskingIt?: number;
+  /** Kilometres driven on weekends (Sat/Sun local time). */
+  weekendKm?: number;
+  /** Quick errand drives under 3 km. */
+  shortTrips?: number;
+  /** Total hours spent driving in the period. */
+  driveHours?: number;
 }
 
 export type AggSet = Partial<Record<Period, StatsAgg>>;
@@ -73,7 +81,7 @@ export function homeTransitions(visits: Visit[], homeIds: ReadonlySet<string>, f
 }
 
 export function aggregateFor(
-  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[] },
+  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; riskingItAt?: number[] },
   period: Period,
   now: number,
   tz: number,
@@ -99,6 +107,13 @@ export function aggregateFor(
     if ((t.events.hardBrake ?? 0) > 0) break;
     noBrake++;
   }
+  const weekendM = drives.reduce((s, t) => {
+    const dow = new Date(t.startedAt + tz * 60_000).getUTCDay();
+    return dow === 0 || dow === 6 ? s + t.distanceM : s;
+  }, 0);
+  const shortTrips = drives.filter((t) => t.distanceM > 0 && t.distanceM < 3000).length;
+  const driveHours = round1(drives.reduce((s, t) => s + t.durationS, 0) / 3600);
+  const riskingIt = (input.riskingItAt ?? []).filter((ts) => ts >= from).length;
   const home = homeTransitions(input.visits, homeIds, from);
   return {
     k: period === 'all' ? 0 : from,
@@ -117,6 +132,10 @@ export function aggregateFor(
     homeReturns: home.returns,
     noBrakeStreak: noBrake,
     topKph: drives.reduce((m, t) => Math.max(m, t.topSpeedKph), 0),
+    riskingIt,
+    weekendKm: round1(weekendM / 1000),
+    shortTrips,
+    driveHours,
   };
 }
 
@@ -126,9 +145,9 @@ export type AggGroup = 'score' | 'distance' | 'events' | 'trips' | 'places' | 'h
 /** Stat group of each aggregate field (`longestKm` needs both distance and trips). */
 export const AGG_GROUPS: Record<AggGroup, (keyof StatsAgg)[]> = {
   score: ['score', 'scoredKm'],
-  distance: ['drivenKm', 'walkedKm', 'longestKm'],
+  distance: ['drivenKm', 'walkedKm', 'longestKm', 'weekendKm', 'driveHours'],
   events: ['eventsPer100', 'noBrakeStreak'],
-  trips: ['drives', 'walks', 'nightTrips', 'earlyTrips', 'longestKm'],
+  trips: ['drives', 'walks', 'nightTrips', 'earlyTrips', 'longestKm', 'shortTrips', 'riskingIt'],
   places: ['places'],
   home: ['homeLeaves', 'homeReturns'],
   topSpeed: ['topKph'],
@@ -163,11 +182,14 @@ export type CategoryId =
   | 'smooth'
   | 'nightOwl'
   | 'earlyBird'
-  | 'places'
   | 'noBrake'
-  | 'topSpeed';
+  | 'topSpeed'
+  | 'riskingIt'
+  | 'weekendKm'
+  | 'shortTrips'
+  | 'driveHours';
 
-export type CategoryUnit = 'km' | 'count' | 'score' | 'per100' | 'kph';
+export type CategoryUnit = 'km' | 'count' | 'score' | 'per100' | 'kph' | 'hours';
 
 export interface Category {
   id: CategoryId;
@@ -183,20 +205,23 @@ const pos = (x: number | null | undefined) => {
   return v !== null && v > 0 ? v : null;
 };
 
-/** Zero counts don't rank. `topSpeed` only ranks members who opted into sharing top speed. */
+/** Zero counts don't rank. Older builds ignore newer optional fields cleanly. */
 export const CATEGORIES: Category[] = [
   { id: 'driven', unit: 'km', dir: 'high', value: (a) => pos(a.drivenKm) },
+  { id: 'topSpeed', unit: 'kph', dir: 'high', value: (a) => pos(a.topKph) },
+  { id: 'riskingIt', unit: 'count', dir: 'high', value: (a) => pos(a.riskingIt) },
+  { id: 'driveHours', unit: 'hours', dir: 'high', value: (a) => pos(a.driveHours) },
+  { id: 'weekendKm', unit: 'km', dir: 'high', value: (a) => pos(a.weekendKm) },
+  { id: 'shortTrips', unit: 'count', dir: 'high', value: (a) => pos(a.shortTrips) },
   { id: 'walked', unit: 'km', dir: 'high', value: (a) => pos(a.walkedKm) },
   { id: 'longest', unit: 'km', dir: 'high', value: (a) => pos(a.longestKm) },
   { id: 'drives', unit: 'count', dir: 'high', value: (a) => pos(a.drives) },
   { id: 'score', unit: 'score', dir: 'high', value: (a) => ((a.scoredKm ?? 0) >= LEADER.minKmForQuality ? num(a.score) : null) },
   { id: 'smooth', unit: 'per100', dir: 'low', value: (a) => ((a.drivenKm ?? 0) >= LEADER.minKmForQuality ? num(a.eventsPer100) : null) },
   { id: 'noBrake', unit: 'count', dir: 'high', value: (a) => pos(a.noBrakeStreak) },
-  { id: 'topSpeed', unit: 'kph', dir: 'high', value: (a) => pos(a.topKph) },
   { id: 'homeRuns', unit: 'count', dir: 'high', value: (a) => pos((a.homeLeaves ?? 0) + (a.homeReturns ?? 0)) },
   { id: 'nightOwl', unit: 'count', dir: 'high', value: (a) => pos(a.nightTrips) },
   { id: 'earlyBird', unit: 'count', dir: 'high', value: (a) => pos(a.earlyTrips) },
-  { id: 'places', unit: 'count', dir: 'high', value: (a) => pos(a.places) },
 ];
 
 export interface RankRow {

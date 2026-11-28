@@ -127,9 +127,40 @@ describe('rankCategory', () => {
     expect(r.top.map((x) => x.id)).toEqual(['c', 'b']);
     expect(r.me).toBeNull();
   });
-  it('includes top-speed category and ranks by topKph', () => {
-    expect(CATEGORIES.map((c) => c.id)).toContain('topSpeed');
+  it('includes top-speed, risking-it, weekend-warrior, errand-runner, and wheel-time categories (and removes places)', () => {
+    const ids = CATEGORIES.map((c) => c.id);
+    expect(ids).toContain('topSpeed');
+    expect(ids).toContain('riskingIt');
+    expect(ids).toContain('weekendKm');
+    expect(ids).toContain('shortTrips');
+    expect(ids).toContain('driveHours');
+    expect(ids).not.toContain('places');
     const r = rankCategory([e('a', { topKph: 118 }), e('b', { topKph: 132 }), e('me', { topKph: 105 })], cat('topSpeed'), 'me');
     expect(r.top.map((x) => x.id)).toEqual(['b', 'a', 'me']);
+    const risk = rankCategory([e('a', { riskingIt: 4 }), e('b', { riskingIt: 1 }), e('me', { riskingIt: 2 })], cat('riskingIt'), 'me');
+    expect(risk.top.map((x) => x.id)).toEqual(['a', 'me', 'b']);
+  });
+
+  it('aggregates riskingIt, weekendKm, shortTrips, and driveHours cleanly', () => {
+    const sat = Date.UTC(2025, 0, 11, 14); // Saturday
+    const wed = Date.UTC(2025, 0, 15, 10); // Wednesday
+    const a = aggregateFor(
+      {
+        trips: [
+          trip('w1', sat, { distanceM: 12_000, durationS: 1800 }),
+          trip('s1', wed, { distanceM: 1_500, durationS: 300 }),
+        ],
+        walks: [],
+        visits: [],
+        riskingItAt: [sat + 1000, wed - 1000],
+      },
+      'month',
+      NOW,
+      0,
+    );
+    expect(a.riskingIt).toBe(2);
+    expect(a.weekendKm).toBe(12);
+    expect(a.shortTrips).toBe(1);
+    expect(a.driveHours).toBe(0.6);
   });
 });

@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeStats, type Period, type Stats, type StatsInput } from '@crewmap/shared/stats';
 import * as db from '../../core/db';
+import { loadRiskingIt } from '../../core/riskingIt';
 import { useApp } from '../../core/store';
 
-let cache: StatsInput | null = null;
+export type MyStatsInput = StatsInput & { riskingItAt: number[] };
+
+let cache: MyStatsInput | null = null;
 
 export interface MyStats {
-  input: StatsInput | null;
+  input: MyStatsInput | null;
   stats: Record<Period, Stats> | null;
   loading: boolean;
   refreshing: boolean;
@@ -21,7 +24,7 @@ export interface MyStats {
  */
 export function useMyStats(): MyStats {
   const tripStartedAt = useApp((s) => s.tripStartedAt);
-  const [input, setInput] = useState<StatsInput | null>(cache);
+  const [input, setInput] = useState<MyStatsInput | null>(cache);
   const [loading, setLoading] = useState(cache === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
@@ -32,7 +35,12 @@ export function useMyStats(): MyStats {
     let cancelled = false;
     void (async () => {
       try {
-        const next = { trips: await db.tripSummaries(), walks: await db.walks(), visits: await db.visits() };
+        const next: MyStatsInput = {
+          trips: await db.tripSummaries(),
+          walks: await db.walks(),
+          visits: await db.visits(),
+          riskingItAt: await loadRiskingIt(),
+        };
         cache = next;
         if (cancelled) return;
         setInput(next);
