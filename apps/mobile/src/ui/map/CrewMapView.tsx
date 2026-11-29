@@ -58,7 +58,7 @@ import { setMapBearing, setMapZoom, useMapBearing } from './mapBearing';
 import { CompanionRoutes } from './CompanionRoutes';
 import { useDriveAlong } from '../../core/companions';
 import { ParkedCar } from './ParkedCar';
-import { ROUTE_COLORS, alternativeFeatures, colorOfRoute, routeFeatures } from './routeColors';
+import { ROUTE_COLORS, alternativeFeatures, colorOfRoute, progressCum, routeGradient, routeLine, trimFraction } from './routeColors';
 import { fitBounds } from '@crewmap/shared/cameraFit';
 import { setProjector } from './projector';
 import { useFriendPose, useSelfMotion, useSelfPose } from './motion';
@@ -143,8 +143,9 @@ const S = {
   altLine: line({ lineColor: ['coalesce', ['get', 'color'], ROUTE_COLORS[1]], lineWidth: 6, lineOpacity: 0.8, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
   routeCasing: line({ lineColor: '#1F2A8A', lineWidth: 11, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
   routeCasingNav: line({ lineColor: '#1F2A8A', lineWidth: 13, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
-  routeLine: line({ lineColor: ['coalesce', ['get', 'color'], ROUTE_COLORS[0]], lineWidth: 8, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
-  routeLineNav: line({ lineColor: ['coalesce', ['get', 'color'], ROUTE_COLORS[0]], lineWidth: 9, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
+  // Colour comes from lineGradient (set per route in RouteLayer); a gradient line takes no lineColor.
+  routeLine: line({ lineWidth: 8, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
+  routeLineNav: line({ lineWidth: 9, lineCap: 'round', lineJoin: 'round', lineEmissiveStrength: 1 }),
   rampGlow: line({ lineColor: palette.sun, lineWidth: 18, lineOpacity: 0.45, lineBlur: 6, lineEmissiveStrength: 1 }),
   rampLine: line({ lineColor: '#FFFFFF', lineWidth: 5, lineDasharray: [2, 1.5], lineEmissiveStrength: 1 }),
   heat: heatmap({
@@ -266,15 +267,71 @@ const rampStepSel = (s: StoreState): number => {
   return s.nav.route.steps.findIndex((st) => st.isRamp && st.endAlongM >= p.alongM);
 };
 
+// Route traffic signals / stop / yield signs from Directions intersections (Streets v8 tiles carry none). Always mounted.
+const CONTROL_STYLE = circle({
+  circleRadius: ['interpolate', ['linear'], ['zoom'], 14, 3, 18, 7],
+  circleColor: ['match', ['get', 'kind'], 'stop', '#D32F2F', 'yield', '#F9A825', '#263238'],
+  circleStrokeColor: ['match', ['get', 'kind'], 'signal', '#FFC107', '#FFFFFF'],
+  circleStrokeWidth: 2,
+  circlePitchAlignment: 'map',
+});
+const TrafficControlsLayer = memo(function TrafficControlsLayer({ route, navigating }: { route: NavRoute | null; navigating: boolean }) {
+  // While navigating, controls already driven past go with the trimmed trail; rebuilt only when that count changes.
+  const fromM = useTrimFromM(route, navigating);
+  const controls = route?.trafficControls;
+  let passed = 0;
+  if (controls && fromM > 0) while (passed < controls.length && (controls[passed]!.alongM ?? Infinity) < fromM) passed++;
+  const shape = useMemo<GeoJSON.FeatureCollection>(
+    () => ({
+      type: 'FeatureCollection',
+      features: (controls ?? []).slice(passed).map((c) => ({ type: 'Feature', properties: { kind: c.kind }, geometry: { type: 'Point', coordinates: [c.lng, c.lat] } })),
+    }),
+    [controls, passed],
+  );
+  return (
+    <ShapeSource id="route-controls" shape={shape}>
+      <CircleLayer id="route-controls-dots" slot="top" minZoomLevel={14} style={CONTROL_STYLE} />
+    </ShapeSource>
+  );
+});
+
+/**
+ * Distance along `route` already driven (0 when not navigating). A switch/reroute replaces the route but keeps the
+ * old route's progress until the next fix: never trim the new route by it, or its start would vanish for a moment.
+ */
+function useTrimFromM(route: NavRoute | null, navigating: boolean): number {
+  const progress = useApp((s) => s.nav?.progress ?? null);
+  const seen = useRef<{ route: NavRoute | null; progress: typeof progress }>({ route, progress });
+  if (seen.current.route !== route) seen.current = { route, progress };
+  return navigating && progress && progress !== seen.current.progress ? progress.alongM : 0;
+}
+
 // Always mounted (empty when there is no route): unmounting the source while its layers update raced into
 // "Source 'route' is not in style" when navigation ended.
 const EMPTY_ROUTE: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 const RouteLayer = memo(function RouteLayer({ route, navigating, color }: { route: NavRoute | null; navigating: boolean; color: string }) {
-  const shape = useMemo(() => (route ? routeFeatures(route, color) : EMPTY_ROUTE), [route, color]);
+  // Geometry and traffic gradient are built once per route; per fix only the trim fraction (a style prop) changes.
+  const fromM = useTrimFromM(route, navigating);
+  const built = useMemo(() => {
+    const feature = route ? routeLine(route) : null;
+    if (!route || !feature) return null;
+    const prog = progressCum(route.geometry);
+    return { shape: feature, prog, gradient: routeGradient(route, color, prog) };
+  }, [route, color]);
+  const trim = built && route ? trimFraction(route.cum, built.prog, fromM) : 0;
+  const styles = useMemo(() => {
+    const lineTrimOffset: [number, number] = [0, trim];
+    const casing = navigating ? S.routeCasingNav : S.routeCasing;
+    const lineStyle = navigating ? S.routeLineNav : S.routeLine;
+    return {
+      casing: { ...casing, lineTrimOffset },
+      line: { ...lineStyle, lineGradient: (built?.gradient ?? ROUTE_COLORS[0]) as LineLayerStyle['lineGradient'], lineTrimOffset },
+    };
+  }, [built, trim, navigating]);
   return (
-    <ShapeSource id="route" shape={shape}>
-      <LineLayer id="route-casing" slot="middle" style={navigating ? S.routeCasingNav : S.routeCasing} />
-      <LineLayer id="route-line" slot="middle" style={navigating ? S.routeLineNav : S.routeLine} />
+    <ShapeSource id="route" shape={built?.shape ?? EMPTY_ROUTE} lineMetrics>
+      <LineLayer id="route-casing" slot="middle" style={styles.casing} />
+      <LineLayer id="route-line" slot="middle" style={styles.line} />
     </ShapeSource>
   );
 });
@@ -939,6 +996,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
           </ShapeSource>
         )}
         <RouteLayer route={route} navigating={navigating} color={routeLineColor} />
+        <TrafficControlsLayer route={route} navigating={navigating} />
         {navigating && <RampLayer />}
 
         <HazardLayers driving={driving} onPress={onHazardPress} />

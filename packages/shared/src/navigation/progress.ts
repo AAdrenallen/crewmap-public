@@ -1,22 +1,39 @@
 import { angleDiffDeg, bearingDeg, haversineM, pointAlong, projectOnPolyline, slicePolyline, type LatLng } from '../geo';
 import { t } from '../i18n';
-import { laneStrip } from './lanes';
+import { LANE_LIMITS, laneStrip } from './lanes';
 import type { Banner, Lane, NavRoute, NavStep } from './route';
 
 export const NAV_THRESHOLDS = {
-  /** Off-route when farther than max(this, 1.5 × accuracy) from the route… */
-  offRouteM: 40,
-  /** …for at least this long… */
-  offRouteS: 5,
-  /** …and heading differs from the route by more than this (when moving). */
+  /** Off-route when the perpendicular distance exceeds max(this, offRouteAccuracyK × accuracy)… */
+  offRouteM: 30,
+  offRouteAccuracyK: 1.5,
+  /** …for at least this many consecutive fixes spanning this long… */
+  offRouteFixes: 3,
+  offRouteS: 2,
+  /** …and heading differs from the route by more than this (when moving). A heading-matched fix only counts beyond
+   * offRouteFarK × tolerance, so a parallel road close by is not a false positive. */
   offRouteHeadingDeg: 60,
-  /** Minimum time between reroute requests. */
+  offRouteFarK: 2,
+  /** Minimum time between reroute requests (spam throttle). */
   rerouteBackoffS: 10,
+  /** After a failed reroute request: retry after this, doubling per failure up to the max. */
+  rerouteRetryS: 2,
+  rerouteRetryMaxS: 30,
   /** Projection search window ahead of the last snapped position. */
   searchAheadM: 1500,
   searchBehindM: 100,
   /** Arrived within this distance of the destination. */
   arriveM: 30,
+  /** End navigation at once within this radius when stopped / slow (below arriveStopKph)… */
+  arriveStopM: 20,
+  arriveStopKph: 8,
+  /** …or after staying within arriveNearM below driving speed for arriveDwellS without interruption. */
+  arriveNearM: 50,
+  arriveDriveKph: 15,
+  arriveDwellS: 120,
+  /** Once arrived: also end when driving on beyond arriveLeaveM (parked elsewhere), or arriveMaxS after arrival. */
+  arriveLeaveM: 150,
+  arriveMaxS: 600,
   /** F11: the following maneuver is emphasised when it is this close (≈150 m + tolerance) after the next one… */
   closeTurnM: 160,
   /** …or this close in time. */
@@ -56,6 +73,10 @@ export interface ProgressState {
   offRoute: boolean;
   shouldReroute: boolean;
   arrived: boolean;
+  /** True on exactly one update: the one where `arrived` first became true. */
+  arrivedNow: boolean;
+  /** Arrival is certain (stopped at the destination, or dwelling near it): end navigation. */
+  finished: boolean;
   /** Announcements that became due on this update, in order. */
   speak: string[];
   /** Upcoming ramp geometry (and its distance) to highlight on the map, if within range. */
@@ -78,18 +99,29 @@ export interface Fix {
 export class RouteProgress {
   private lastAlong = 0;
   private offSince: number | null = null;
-  private lastRerouteAt = -Infinity;
+  private offCount = 0;
+  private nextRerouteAt = -Infinity;
+  private rerouteFailures = 0;
   private readonly spoken = new Set<string>();
   private arrived = false;
+  private arrivedAt: number | null = null;
+  private nearSince: number | null = null;
 
   constructor(
     readonly route: NavRoute,
     private readonly th: typeof NAV_THRESHOLDS = NAV_THRESHOLDS,
   ) {}
 
-  /** Call when a reroute request is sent, to start the backoff window. */
+  /** Call when a reroute request is sent (or a new route was just applied), to start the throttle window. */
   markRerouted(t: number): void {
-    this.lastRerouteAt = t;
+    this.nextRerouteAt = Math.max(this.nextRerouteAt, t + this.th.rerouteBackoffS * 1000);
+  }
+
+  /** Call when a reroute request failed: the next attempt is allowed after an exponential backoff. */
+  markRerouteFailed(t: number): void {
+    this.rerouteFailures++;
+    const s = Math.min(this.th.rerouteRetryMaxS, this.th.rerouteRetryS * 2 ** (this.rerouteFailures - 1));
+    this.nextRerouteAt = t + s * 1000;
   }
 
   update(fix: Fix): ProgressState {
@@ -101,7 +133,7 @@ export class RouteProgress {
     const alongM = proj.alongM < this.lastAlong - 30 ? proj.alongM : Math.max(proj.alongM, this.lastAlong - 5);
 
     // Off-route hysteresis.
-    const tol = Math.max(this.th.offRouteM, fix.accuracy * 1.5);
+    const tol = Math.max(this.th.offRouteM, fix.accuracy * this.th.offRouteAccuracyK);
     let headingOff = true;
     if (fix.heading !== null && (fix.speed ?? 0) > 2) {
       const segStart = r.geometry[proj.segmentIndex]!;
@@ -109,10 +141,16 @@ export class RouteProgress {
       headingOff = Math.abs(angleDiffDeg(bearingDeg(segStart, segEnd), fix.heading)) > this.th.offRouteHeadingDeg;
     }
     const far = proj.distanceM > tol;
-    if (far && (headingOff || proj.distanceM > tol * 2)) this.offSince ??= fix.t;
-    else this.offSince = null;
-    const offRoute = this.offSince !== null && (fix.t - this.offSince) / 1000 >= this.th.offRouteS;
-    const shouldReroute = offRoute && (fix.t - this.lastRerouteAt) / 1000 >= this.th.rerouteBackoffS;
+    if (far && (headingOff || proj.distanceM > tol * this.th.offRouteFarK)) {
+      this.offSince ??= fix.t;
+      this.offCount++;
+    } else {
+      this.offSince = null;
+      this.offCount = 0;
+      this.rerouteFailures = 0;
+    }
+    const offRoute = this.offSince !== null && this.offCount >= this.th.offRouteFixes && (fix.t - this.offSince) / 1000 >= this.th.offRouteS;
+    const shouldReroute = offRoute && !this.arrived && fix.t >= this.nextRerouteAt;
 
     if (!offRoute) this.lastAlong = Math.max(0, alongM);
     const a = this.lastAlong;
@@ -122,9 +160,23 @@ export class RouteProgress {
     const remainingM = Math.max(0, total - a);
     const remainingS = this.remainingDuration(a);
     const destination = r.geometry[r.geometry.length - 1]!;
-    if (!this.arrived && (remainingM <= this.th.arriveM || haversineM(fix, destination) <= this.th.arriveM)) {
+    const toDestM = haversineM(fix, destination);
+    // Straight-line / stopped / dwell rules only near the route's end, or when the snap is not trustworthy (away from
+    // the searched part of the route, `a` frozen): a route that passes close to its destination earlier (loop, divided
+    // road, cul-de-sac) must not arrive or end mid-trip.
+    const nearEnd = far || offRoute || remainingM <= this.th.arriveLeaveM;
+    const arrivedNow = !this.arrived && (remainingM <= this.th.arriveM || (nearEnd && toDestM <= this.th.arriveM));
+    if (arrivedNow) {
       this.arrived = true;
+      this.arrivedAt = fix.t;
     }
+    const kph = (fix.speed ?? 0) * 3.6;
+    if (nearEnd && toDestM <= this.th.arriveNearM && kph <= this.th.arriveDriveKph) this.nearSince ??= fix.t;
+    else this.nearSince = null;
+    const finished =
+      (nearEnd && toDestM <= this.th.arriveStopM && kph <= this.th.arriveStopKph) ||
+      (this.nearSince !== null && (fix.t - this.nearSince) / 1000 >= this.th.arriveDwellS) ||
+      (this.arrivedAt !== null && (toDestM > this.th.arriveLeaveM || (fix.t - this.arrivedAt) / 1000 >= this.th.arriveMaxS));
 
     const nextStep = r.steps[stepIndex + 1] ?? null;
     const curStep = r.steps[stepIndex]!;
@@ -133,7 +185,10 @@ export class RouteProgress {
     let following: FollowingView | null = null;
     if (nextStep) {
       const banner = this.activeBanner(curStep, remainingInStep);
-      next = { step: nextStep, distanceM: Math.max(0, remainingInStep), banner, lanes: laneStrip(banner?.lanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes) };
+      // Mapbox only attaches `sub` lanes to the banner closest to the turn; borrow them once within lane range.
+      const showLanes = remainingInStep <= LANE_LIMITS.showWithinM;
+      const bannerLanes = banner?.lanes ?? (showLanes ? curStep.banners.find((b) => b.lanes)?.lanes : undefined);
+      next = { step: nextStep, distanceM: Math.max(0, remainingInStep), banner, lanes: showLanes || banner?.lanes ? laneStrip(bannerLanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes) : null };
       const followStep = r.steps[stepIndex + 2] ?? null;
       if (followStep) {
         const gapM = nextStep.endAlongM - nextStep.startAlongM;
@@ -168,6 +223,8 @@ export class RouteProgress {
       offRoute,
       shouldReroute,
       arrived: this.arrived,
+      arrivedNow,
+      finished,
       speak,
       upcomingRamp: this.upcomingRamp(a),
     };

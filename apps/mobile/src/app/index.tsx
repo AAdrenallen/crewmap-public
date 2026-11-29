@@ -29,6 +29,7 @@ import { EmoteOverlay } from '../ui/drive/EmoteOverlay';
 import { MsgBlips } from '../ui/chat/MsgBlips';
 import { CompanionOverlay } from '../ui/drive/Companions';
 import { GroupDriveCards } from '../ui/drive/GroupDrive';
+import { NavSummarySheet } from '../ui/nav/NavSummarySheet';
 import { AskCards } from '../ui/drive/AskCards';
 import {
   EtaPill,
@@ -519,6 +520,7 @@ export default function Home() {
         />
       )}
       <EmoteOverlay occupied={occupied} routePoints={EMPTY_ROUTE_PTS} />
+      <NavSummarySheet />
     </View>
   );
 }

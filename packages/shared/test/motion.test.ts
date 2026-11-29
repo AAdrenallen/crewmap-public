@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { angleDiffDeg, destination, haversineM } from '../src/geo';
-import { BearingSelector, COMPASS, CompassFilter, MotionSmoother, SELF_MOTION } from '../src/motion';
+import { angleDiffDeg, destination, haversineM, normalizeDeg } from '../src/geo';
+import { BearingSelector, CompassFilter, MotionSmoother, SELF_MOTION } from '../src/motion';
 
 const A = { lat: 45.65, lng: -74.33 };
 
@@ -66,7 +66,24 @@ describe('CompassFilter', () => {
 });
 
 describe('BearingSelector', () => {
-  it('compass when stopped, course when moving, with hysteresis', () => {
+  /** Deterministic pseudo-random noise in [-1, 1]. */
+  const noise = (seed: number) => {
+    let x = seed;
+    return () => {
+      x = (x * 1103515245 + 12345) % 2147483648;
+      return (x / 2147483648) * 2 - 1;
+    };
+  };
+  const run = (s: BearingSelector, ms: number, t0: number, f: (t: number) => [number | null, number | null, number | null, (number | null)?]) => {
+    const outs: number[] = [];
+    for (let t = t0; t < t0 + ms; t += 100) {
+      const [v, c, m, acc] = f(t);
+      outs.push(s.bearing(v, c, m, t, acc ?? null)!);
+    }
+    return outs;
+  };
+
+  it('compass only before any course; course moving (hysteresis); holds course when stopped', () => {
     const s = new BearingSelector();
     expect(s.bearing(0, 90, 10, 0)).toBe(10);
     expect(s.source).toBe('compass');
@@ -77,18 +94,66 @@ describe('BearingSelector', () => {
     s.bearing(2, 90, 10, 3000);
     expect(s.source).toBe('course'); // above offMps
     s.bearing(1, 90, 10, 4000);
-    expect(s.source).toBe('compass');
+    expect(s.source).toBe('hold');
+    const held = run(s, 20_000, 4100, () => [0, 200, 300]);
+    expect(held.at(-1)).toBeCloseTo(90, 5); // neither stopped-course noise nor compass moves it
   });
-  it('cross-fades at a switch', () => {
+
+  it('ignores the compass while driving even when it spins', () => {
     const s = new BearingSelector();
-    s.bearing(0, 90, 10, 0);
-    const mid = s.bearing(5, 90, 10, 1000 + COMPASS.blendMs / 2)!; // switch at this call: starts at 10
-    expect(mid).toBeCloseTo(10, 5);
-    const half = s.bearing(5, 90, 10, 1000 + COMPASS.blendMs)!;
-    expect(half).toBeGreaterThan(10);
-    expect(half).toBeLessThan(90);
-    expect(s.bearing(5, 90, 10, 10_000)).toBe(90);
-    expect(s.blending(10_000)).toBe(false);
+    const outs = run(s, 30_000, 0, (t) => [15, 45, (t / 10) % 360]);
+    expect(outs.every((b) => Math.abs(angleDiffDeg(45, b)) < 0.5)).toBe(true);
+  });
+
+  it('noisy course while driving: no 180° flips, stays near true heading', () => {
+    const s = new BearingSelector();
+    const n = noise(7);
+    const outs = run(s, 60_000, 0, (t) => {
+      // ±15° jitter plus an occasional reversed reading (1 in 20).
+      const flip = Math.floor(t / 100) % 20 === 13 ? 180 : 0;
+      return [12, normalizeDeg(120 + n() * 15 + flip), null];
+    });
+    expect(Math.max(...outs.slice(10).map((b) => Math.abs(angleDiffDeg(120, b))))).toBeLessThan(20);
+  });
+
+  it('rejects low-accuracy course values', () => {
+    const s = new BearingSelector();
+    run(s, 2000, 0, () => [12, 300, null, 5]);
+    const outs = run(s, 5000, 2000, () => [12, 30, null, 80]);
+    expect(outs.at(-1)).toBeCloseTo(300, 5);
+  });
+
+  it('follows a real sustained U-turn after confirmation, along the shortest arc', () => {
+    const s = new BearingSelector();
+    run(s, 3000, 0, () => [10, 350, null]);
+    const early = run(s, 1000, 3000, () => [10, 170, null]);
+    expect(early.every((b) => Math.abs(angleDiffDeg(350, b)) < 1)).toBe(true); // not yet confirmed
+    const later = run(s, 8000, 4000, () => [10, 170, null]);
+    expect(later.at(-1)).toBeCloseTo(170, 5);
+    // A normal 90° turn is followed through 0° without going the long way round.
+    const t = new BearingSelector();
+    run(t, 2000, 0, () => [10, 330, null]);
+    const turn = run(t, 3000, 2000, () => [10, 60, null]);
+    for (let i = 1; i < turn.length; i++) expect(Math.abs(angleDiffDeg(turn[i - 1]!, turn[i]!))).toBeLessThan(10);
+    expect(turn.at(-1)).toBeCloseTo(60, 5);
+    expect(t.blending(5000)).toBe(false);
+  });
+
+  it('dead band: small jitter around a settled heading does not rotate the map', () => {
+    const s = new BearingSelector();
+    run(s, 1000, 0, () => [10, 200, null]);
+    const n = noise(3);
+    const outs = run(s, 10_000, 1000, () => [10, 200 + n() * 2.5, null]);
+    expect(outs.every((b) => b === 200)).toBe(true);
+  });
+
+  it('a turn after a long settled / idle gap still animates instead of snapping', () => {
+    const s = new BearingSelector();
+    run(s, 1000, 0, () => [10, 200, null]);
+    run(s, 10_000, 1000, () => [10, 201, null]); // inside the dead band: settled
+    // Ticker paused for 5 s, then a 60° turn arrives on the next 1 Hz update.
+    const first = s.bearing(10, 260, null, 16_000)!;
+    expect(Math.abs(angleDiffDeg(200, first))).toBeLessThan(30);
   });
 });
 

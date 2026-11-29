@@ -133,11 +133,28 @@ describe('lanes — synthetic', () => {
     expect(laneStrip(mk(1, () => true), 'straight')).toBeNull(); // single lane
     expect(laneStrip(mk(9, (i) => i === 0), 'straight')).toHaveLength(9); // wide multi-lane highway
     expect(laneStrip(mk(11, (i) => i === 0), 'straight')).toBeNull(); // too many
-    expect(laneStrip(mk(3, () => false), 'straight')).toBeNull(); // all invalid
-    expect(laneStrip(mk(3, () => true), 'straight')).toBeNull(); // no choice
-    // valid lane only points left while we turn right → contradictory
-    expect(laneStrip(parseLanes([{ indications: ['left'], valid: true }, { indications: ['straight'], valid: false }]), 'right')).toBeNull();
+    expect(laneStrip(mk(3, () => false), 'right')).toBeNull(); // no lane can serve the turn
     expect(laneStrip(undefined, 'right')).toBeNull();
+  });
+
+  it('right turn on an urban 2-lane approach: shown even when every lane is valid (already right-most)', () => {
+    const l = parseLanes([{ indications: ['straight', 'right'], valid: true }, { indications: ['right'], valid: true }]);
+    expect(laneStrip(l, 'right')!.every((x) => x.valid)).toBe(true);
+  });
+
+  it('right turn with no valid flags: infers the right-pointing lanes', () => {
+    const l = parseLanes([{ indications: ['left', 'straight'] }, { indications: ['straight'] }, { indications: ['straight', 'right'] }]);
+    expect(laneStrip(l, 'right')!.map((x) => x.valid)).toEqual([false, false, true]);
+  });
+
+  it('unmarked lanes: right turn flags the right-most lane, left turn the left-most', () => {
+    const l = parseLanes([{ indications: [] }, { indications: [] }]);
+    expect(laneStrip(l, 'right')!.map((x) => x.valid)).toEqual([false, true]);
+    expect(laneStrip(l, 'left')!.map((x) => x.valid)).toEqual([true, false]);
+  });
+
+  it('valid lane whose arrows contradict the maneuver is still shown', () => {
+    expect(laneStrip(parseLanes([{ indications: ['left'], valid: true }, { indications: ['straight'], valid: false }]), 'right')).toHaveLength(2);
   });
 });
 

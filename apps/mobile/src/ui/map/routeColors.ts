@@ -27,23 +27,78 @@ export function colorOfRoute(routeId: string, candidates: readonly { route: { id
   return routeColor(Math.max(0, i));
 }
 
-export type LineFeature = GeoJSON.Feature<GeoJSON.LineString, { color: string }>;
-
-/** The selected route as congestion runs: `base` where traffic is free / unknown, traffic colours elsewhere. */
-export function routeFeatures(route: Pick<NavRoute, 'geometry' | 'congestion'>, base: string = ROUTE_COLORS[0]): { type: 'FeatureCollection'; features: LineFeature[] } {
-  const feats: LineFeature[] = [];
-  // Segment i joins geometry[i] and geometry[i + 1]; segments without congestion data take the base colour.
-  const segs = route.geometry.length - 1;
-  const colorAt = (i: number) => (i < route.congestion.length ? CONGESTION_COLOR[route.congestion[i]!] : null) ?? base;
-  let start = 0;
-  for (let i = 1; i <= segs; i++) {
-    if (i === segs || colorAt(i) !== colorAt(start)) {
-      const coords = route.geometry.slice(start, i + 1).map((p) => [p.lng, p.lat]);
-      feats.push({ type: 'Feature', properties: { color: colorAt(start) }, geometry: { type: 'LineString', coordinates: coords } });
-      start = i;
-    }
+/**
+ * Cumulative length of the route as Mapbox measures `line-progress` (Web Mercator plane, not metres), normalised
+ * to 0..1. Gradient stops and the trim fraction use this so they land exactly where the map draws them, even on
+ * long north-south routes where metres and Mercator length diverge.
+ */
+export function progressCum(geometry: NavRoute['geometry']): number[] {
+  const out = new Array<number>(geometry.length);
+  let acc = 0;
+  let prev: [number, number] | null = null;
+  for (let i = 0; i < geometry.length; i++) {
+    const p = geometry[i]!;
+    const lat = (Math.max(-85, Math.min(85, p.lat)) * Math.PI) / 180;
+    const xy: [number, number] = [(p.lng * Math.PI) / 180, Math.log(Math.tan(Math.PI / 4 + lat / 2))];
+    if (prev) acc += Math.hypot(xy[0] - prev[0], xy[1] - prev[1]);
+    out[i] = acc;
+    prev = xy;
   }
-  return { type: 'FeatureCollection', features: feats };
+  return acc > 0 ? out.map((v) => v / acc) : out.map(() => 0);
+}
+
+/** The whole route as one LineString, built once per route (the trim is a style prop, not a geometry cut). */
+export function routeLine(route: Pick<NavRoute, 'geometry'>): GeoJSON.Feature<GeoJSON.LineString> | null {
+  if (route.geometry.length < 2) return null;
+  return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: route.geometry.map((p) => [p.lng, p.lat]) } };
+}
+
+/**
+ * `line-gradient` for the selected route: `base` where traffic is free / unknown, congestion colours elsewhere,
+ * as hard `step` stops at each colour run's start (by `line-progress`, see progressCum).
+ */
+export function routeGradient(
+  route: Pick<NavRoute, 'geometry' | 'congestion'>,
+  base: string = ROUTE_COLORS[0],
+  prog: readonly number[] = progressCum(route.geometry),
+): string | unknown[] {
+  const colorAt = (i: number) => (i < route.congestion.length ? CONGESTION_COLOR[route.congestion[i]!] : null) ?? base;
+  const segs = route.geometry.length - 1;
+  if (segs < 1) return ['step', ['line-progress'], base];
+  const expr: unknown[] = ['step', ['line-progress'], colorAt(0)];
+  let cur = colorAt(0);
+  let last = 0;
+  for (let i = 1; i < segs; i++) {
+    const c = colorAt(i);
+    const at = prog[i] ?? 0;
+    if (c === cur) continue;
+    // Stops must strictly ascend; a zero-length run is invisible anyway, so its colour just replaces the previous.
+    if (at > last) expr.push(at, c);
+    else if (expr.length > 3) expr[expr.length - 1] = c;
+    else expr[2] = c;
+    cur = c;
+    last = Math.max(last, at);
+  }
+  return expr;
+}
+
+/**
+ * `line-progress` fraction already driven, from the distance along the route (`fromM`, metres, from `cum`).
+ * Located by distance, not by nearest vertex, so loops and self-crossing routes trim correctly.
+ */
+export function trimFraction(cum: readonly number[] | undefined, prog: readonly number[], fromM: number): number {
+  if (!cum || cum.length !== prog.length || cum.length < 2 || !(fromM > 0)) return 0;
+  if (fromM >= cum[cum.length - 1]!) return 1;
+  let lo = 0;
+  let hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid]! <= fromM) lo = mid;
+    else hi = mid;
+  }
+  const len = cum[lo + 1]! - cum[lo]!;
+  const t = len > 0 ? (fromM - cum[lo]!) / len : 0;
+  return Math.min(1, Math.max(0, prog[lo]! + (prog[lo + 1]! - prog[lo]!) * t));
 }
 
 /** Unselected candidates, each with its own colour (drawn under the selected route; tapping one selects it). */

@@ -64,6 +64,26 @@ describe('recommendation', () => {
       'x',
     );
     expect(r.controls).toEqual({ signals: 2, stops: 1, yields: 1, turns: 1, fastRoadM: 1500, leftTurns: 1, noRedRightTurns: 0, minorRoadM: 0, tertiaryRoadM: 0, tollM: 0 });
+    expect(r.trafficControls?.map((c) => c.kind)).toEqual(['signal', 'stop', 'yield', 'signal']);
+    expect(r.trafficControls?.[0]).toEqual({ lat: 45.6, lng: -74, kind: 'signal' });
+  });
+
+  it('places traffic controls along the route and keeps one marker at a leg boundary', () => {
+    const step = (type: string, dist: number, ints: object[]) => ({ distance: dist, duration: dist / 20, name: '', geometry: '', maneuver: { type, location: [-74, 45.6], bearing_after: 0, instruction: '' }, intersections: ints });
+    const r = parseMapboxRoute(
+      {
+        geometry: '_c`|@~bl_D??',
+        distance: 0,
+        duration: 0,
+        legs: [
+          { steps: [step('depart', 0, [{ location: [-74, 45.6], geometry_index: 0 }]), step('arrive', 0, [{ location: [-74.01, 45.61], geometry_index: 1, stop_sign: true }])] as never },
+          { steps: [step('depart', 0, [{ location: [-74.01, 45.61], geometry_index: 0, stop_sign: true }]), step('arrive', 0, [{ location: [-74, 45.6], geometry_index: 0 }])] as never },
+        ],
+      },
+      'x',
+    );
+    expect(r.trafficControls).toHaveLength(1);
+    expect(typeof r.trafficControls?.[0]?.alongM).toBe('number');
   });
 
   it('treats near-equal routes as a tie and prefers the predictable one', () => {

@@ -10,3 +10,4 @@ export * from './searchHistory';
 export * from './reevaluate';
 export * from './etaBias';
 export * from './routeCache';
+export * from './summary';

@@ -1,6 +1,6 @@
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
-import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace } from '@crewmap/shared/navigation';
+import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary } from '@crewmap/shared/navigation';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
 import { tIn, withLang, type Lang } from '@crewmap/shared/i18n';
@@ -12,6 +12,7 @@ import { DRIVE_SAMPLES_KEY, LAST_PREVIEW_KEY, type Tracking } from './tracking';
 import { budgetLevel, countSaved } from './apiBudget';
 import { crewBiases } from './etaTruth';
 import { roadWeather } from './roadWeather';
+import { etaCalibrationFactor, loadEtaCalibration, recordEtaCalibration } from './etaCalibration';
 
 /** Route searches of the last few minutes (preview re-opened, options toggled back): no new Directions calls. */
 const routeResults = new TtlCache<{ candidates: RouteCandidate[]; calls: number }>(ROUTE_CACHE.ttlMs, ROUTE_CACHE.maxEntries);
@@ -109,6 +110,11 @@ export class Navigator {
   private traces: TimedTrace[] = [];
   /** Accident / closure / jam hazards already seen on the corridor ahead (a new one triggers a check). */
   private corridorIds = new Set<string>();
+  /** What the end-of-navigation summary is built from (fixes, every route followed, the ETA at start). */
+  private log: { startedAt: number; expectedS: number; samples: NavSample[]; routes: NavRoute[]; arrived: boolean } | null = null;
+  /** Personal ETA calibration factor for this navigation (1 until learned). */
+  private etaCtx: EtaContext | null = null;
+  private etaK = 1;
   readonly confirmListeners = new Set<(hazardId: string | null) => void>();
 
   constructor(private readonly tracking: Tracking) {}
@@ -186,11 +192,21 @@ export class Navigator {
     if (!nav) return;
     void refreshVoices();
     this.progress = new RouteProgress(nav.route);
+    this.arrivalSaid = false;
+    this.rerouteSaid = false;
     this.announcer = new HazardAnnouncer();
     roadWeather.reset();
     this.reeval = { startedAt: Date.now(), lastCheckAt: null, checks: 0, busy: isBusy(jamAhead(nav.route, 0)) };
     this.reevalMem = emptyMemory();
     this.corridorIds = new Set();
+    const startedAt = Date.now();
+    this.log = { startedAt, expectedS: nav.route.durationS, samples: [], routes: [nav.route], arrived: false };
+    const ctx = etaContextOf(nav.route, startedAt);
+    this.etaCtx = ctx;
+    this.etaK = 1;
+    void loadEtaCalibration().then(() => {
+      if (this.etaCtx === ctx) this.etaK = etaCalibrationFactor(ctx);
+    });
     const dest = nav.destination;
     void Promise.all([db.routeTraces(), db.kvGet<DriveSample[]>(DRIVE_SAMPLES_KEY, [])]).then(([traces, samples]) => {
       const fix = useApp.getState().fix;
@@ -214,16 +230,50 @@ export class Navigator {
     });
   }
 
-  private arrivalTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Latches, reset on every new navigation: "arrived" and "rerouting" are each spoken once. */
+  private arrivalSaid = false;
+  private rerouteSaid = false;
 
   end(): void {
-    if (this.arrivalTimer) clearTimeout(this.arrivalTimer);
-    this.arrivalTimer = null;
     this.unsub?.();
     this.unsub = null;
     this.progress = null;
-    useApp.getState().set({ nav: null });
+    // A "still there?" prompt must not outlive the navigation (it also ends automatically on arrival).
+    if (this.pendingConfirm !== null) this.confirmAnswer();
+    const st = useApp.getState();
+    const summary = this.summarize(st.nav?.destination ?? null);
+    st.set(summary ? { nav: null, navSummary: summary } : { nav: null });
     this.tracking.setNavigating(false);
+  }
+
+  /** Clears the end-of-navigation summary (the UI's dismiss). */
+  dismissSummary(): void {
+    useApp.getState().set({ navSummary: null });
+  }
+
+  /** Snapshot on arrival or a manual end after NAV_SUMMARY.minDrivenM; feeds the personal ETA calibration. */
+  private summarize(dest: { name: string; lat: number; lng: number } | null): NavSummary | null {
+    const log = this.log;
+    this.log = null;
+    this.etaCtx = null;
+    this.etaK = 1;
+    if (!log || !dest || log.samples.length < 2 || !shouldSummarize(navPathLengthM(log.samples), log.arrived)) return null;
+    const st = useApp.getState();
+    const summary = buildNavSummary({
+      startedAt: log.startedAt,
+      endedAt: log.samples[log.samples.length - 1]!.t,
+      samples: log.samples,
+      events: st.liveEvents,
+      routes: log.routes,
+      expectedS: log.expectedS,
+      destination: dest,
+      places: st.places,
+      hasCrew: st.crews.length > 0,
+      arrived: log.arrived,
+    });
+    const c = summary.calibration;
+    if (c) void recordEtaCalibration(c.context, c.expectedS, c.actualS);
+    return summary;
   }
 
   /** Take the offered faster route (one tap, or automatically when settings.autoSwitchFaster). */
@@ -248,7 +298,12 @@ export class Navigator {
 
   /** New route mid-trip; the announcer keeps what it already said. */
   private switchTo(route: NavRoute, autoSwitchedSavesS?: number): void {
+    const prevProgress = this.progress;
     this.progress = new RouteProgress(route);
+    // Throttle: a fresh route that is immediately "off" must not trigger a burst of requests.
+    if (prevProgress) this.progress.markRerouted(useApp.getState().fix?.t ?? Date.now());
+    this.rerouteSaid = false;
+    this.log?.routes.push(route);
     useApp.getState().set({
       nav: {
         ...useApp.getState().nav!,
@@ -347,11 +402,22 @@ export class Navigator {
     if (!nav?.active || !fix || !this.progress) return;
     const vl = voiceLang();
     const progress = this.progress;
-    const p = withLang(vl, () => progress.update(fix));
+    const raw = withLang(vl, () => progress.update(fix));
+    // Displayed ETA: the router's remaining time × the personal calibration (1 until ≥ 3 similar drives).
+    const p = this.etaK === 1 ? raw : { ...raw, remainingS: raw.remainingS * this.etaK, eta: fix.t + raw.remainingS * this.etaK * 1000 };
+    if (this.log) {
+      this.log.samples.push({ t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, limitKph: p.limitKph });
+      if (p.arrived) this.log.arrived = true;
+    }
     useApp.getState().set({ nav: { ...nav, progress: p }, limitKph: p.limitKph });
     const steps = nav.route.steps;
     const names = [0, 1, 2].flatMap((k) => namesFromStep(steps[p.stepIndex + k]));
-    for (const text of p.speak) say(text, 'guidance', names);
+    // Mapbox's own arrival line (the last voice instruction before the arrive step) counts as the arrival announcement.
+    const finalLine = steps.length >= 2 ? steps[steps.length - 2]!.voice.at(-1)?.announcement : undefined;
+    for (const text of p.speak) {
+      say(text, 'guidance', names);
+      if (finalLine !== undefined && text.startsWith(finalLine)) this.arrivalSaid = true;
+    }
     if (s.settings.hazardAlerts) {
       for (const a of this.announcer.update(this.onRoute, p.alongM, p.next?.distanceM ?? null, { selfId: ownReports.selfId, now: Date.now(), lastOwnReportAt: ownReports.lastAt, ownIds: ownReports.anonIds })) {
         if (a.kind === 'announce') {
@@ -372,18 +438,22 @@ export class Navigator {
     }
     const bw = s.settings.hazardAlerts ? roadWeather.border(nav.route, p.alongM, Date.now()) : null;
     if (bw) say(tIn(vl, bw.minutes > 0 ? 'border.wait' : 'border.none', { name: bw.office, min: bw.minutes }), 'alert', [bw.office]);
-    if (p.arrived) {
-      say(tIn(vl, 'nav.arrived'), 'guidance');
-      if (this.arrivalTimer) clearTimeout(this.arrivalTimer);
-      this.arrivalTimer = setTimeout(() => {
-        this.arrivalTimer = null;
-        this.end();
-      }, 8000);
+    if (p.arrived || p.finished) {
+      if (!this.arrivalSaid) {
+        this.arrivalSaid = true;
+        say(tIn(vl, 'nav.arrived'), 'guidance');
+      }
+      if (p.finished) this.end();
       return;
     }
+    if (!p.offRoute) this.rerouteSaid = false;
     if (p.shouldReroute) {
       this.progress.markRerouted(fix.t);
       useApp.getState().set({ nav: { ...useApp.getState().nav!, rerouting: true } });
+      if (!this.rerouteSaid) {
+        this.rerouteSaid = true;
+        say(tIn(vl, 'nav.rerouting'), 'guidance');
+      }
       try {
         const routes = await directions(fix, nav.destination, (fix.speed ?? 0) >= 1.5 ? fix.heading : null, voiceLang(), excludeList(getRouteOptions()));
         // Same ranking as the preview and the re-evaluation (no extra calls): not just Directions' first answer.
@@ -392,11 +462,14 @@ export class Navigator {
           routes.map((route) => ({ route, source: 'base' as const, label })),
           { learned: this.learned, samples: this.samples, now: Date.now(), hazardCostS: hazardCost, traces: this.traces, crew: crewBiases() },
         )[0];
-        if (best) {
-          this.switchTo(best.route);
-        }
+        if (best && this.progress === progress) this.switchTo(best.route);
+        else if (!best) throw new Error('no route');
       } catch {
-        useApp.getState().set({ nav: { ...useApp.getState().nav!, rerouting: false } });
+        // Keep guiding on the old route; retry with backoff.
+        // Backoff counts from when the request failed, not from the fix that triggered it.
+        if (this.progress === progress) progress.markRerouteFailed(useApp.getState().fix?.t ?? fix.t);
+        const cur = useApp.getState().nav;
+        if (cur) useApp.getState().set({ nav: { ...cur, rerouting: false } });
       }
       return;
     }

@@ -14,7 +14,7 @@ const RESYNC_MS = 2000;
 
 /**
  * Own smoothed pose: one source for the follow camera (via CustomLocationProvider), the sprite and anything else
- * drawn at "me". `bearing` is the heading-up map bearing: GPS course while moving, compass while stopped (cross-faded).
+ * drawn at "me". `bearing` is the heading-up map bearing: GPS course / route bearing while moving, held when stopped (filtered).
  * Out of the app store so a 10 Hz tick re-renders only its two tiny subscribers.
  */
 export const useSelfPose = create<{ pose: Pose | null; bearing: number | null }>(() => ({ pose: null, bearing: null }));
@@ -46,7 +46,8 @@ export function useSelfMotion(headingUp: boolean): void {
       const now = clock();
       const pose = m.sample(now);
       const wall = Date.now();
-      const bearing = sel.bearing(useApp.getState().fix?.speed ?? null, pose?.heading ?? null, compass.current.filter.value, wall);
+      const fix = useApp.getState().fix;
+      const bearing = sel.bearing(fix?.speed ?? null, pose?.heading ?? null, compass.current.filter.value, wall, fix?.accuracy ?? null);
       useSelfPose.setState({ pose, bearing });
       if (!activeRef.current || (!m.animating(now) && !sel.blending(wall))) {
         stopTimer();

@@ -6,6 +6,8 @@ export const LANE_LIMITS = {
   maxLanes: 10,
   /** A single lane carries no choice — nothing to show. */
   minLanes: 2,
+  /** Lane strip appears this far (m) before the maneuver and stays until the step ends at the turn. */
+  showWithinM: 800,
 } as const;
 
 /** Canonical lane indication (Mapbox `directions` / `indications`, OSM `turn:lanes` spellings). */
@@ -84,8 +86,8 @@ export function matchingIndication(lane: Lane, modifier: ManeuverModifier | unde
 }
 
 /**
- * Lanes worth showing for a maneuver, or null to hide the strip: too few/many lanes, no valid lane, every lane
- * valid (no choice to make), or a valid lane whose arrows contradict the maneuver side.
+ * Lanes to show for a maneuver (every approach with 2+ lanes), or null when there are too few/many lanes or no lane
+ * can be flagged for the maneuver. Lanes are shown even when all are valid (e.g. already in the right-most lane).
  */
 export function laneStrip(
   bannerLanes: readonly Lane[] | null | undefined,
@@ -94,16 +96,25 @@ export function laneStrip(
 ): Lane[] | null {
   const lanes = reconcileLanes(bannerLanes, intersectionLanes);
   if (!lanes || lanes.length < LANE_LIMITS.minLanes || lanes.length > LANE_LIMITS.maxLanes) return null;
-  const valid = lanes.filter((l) => l.valid);
-  if (valid.length === 0 || valid.length === lanes.length) return null;
-  if (lanes.every((l) => l.directions.length === 1 && l.directions[0] === 'none')) return null;
+  const out = lanes.map((l) => ({ ...l }));
+  if (out.some((l) => l.valid)) return out;
+  // No lane flagged valid (common on urban OSM data): infer the lanes whose arrows serve the maneuver side.
   const m = normalizeIndication(modifier ?? 'straight') ?? 'straight';
   const side = Math.sign(SIDE[m]);
-  for (const l of valid) {
-    const sides = (l.directions as LaneIndication[]).filter((d) => d !== 'none').map((d) => Math.sign(SIDE[d]));
-    if (sides.length > 0 && m !== 'uturn' && !sides.includes(side)) return null;
+  const serves = (l: Lane): boolean => (l.directions as LaneIndication[]).some((d) => d !== 'none' && (m === 'uturn' ? d === 'uturn' : Math.sign(SIDE[d]) === side));
+  let inferred = out.filter(serves);
+  if (inferred.length === 0 && out.every((l) => l.directions.every((d) => d === 'none'))) {
+    // Unmarked lanes: a right turn is made from the right-most lane, a left/U-turn from the left-most.
+    if (side > 0) inferred = [out[out.length - 1]!];
+    else if (side < 0) inferred = [out[0]!];
+    else inferred = out;
   }
-  return lanes.map((l) => ({ ...l }));
+  if (inferred.length === 0) return null;
+  for (const l of inferred) {
+    l.valid = true;
+    l.active = true;
+  }
+  return out;
 }
 
 function merge(a: Lane, b: Lane): Lane {

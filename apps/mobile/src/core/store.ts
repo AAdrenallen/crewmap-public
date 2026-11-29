@@ -3,7 +3,7 @@ import type { FuelGrade, MergedHazard, Poi, SourceHealth } from '@crewmap/hazard
 import type { FriendPresence, QuipMeta, SharingPolicy, TransportConfig, UserOverride } from '@crewmap/p2p';
 import type { AvatarConfig, CarConfig } from '@crewmap/shared/avatar';
 import type { Activity, RiskyEvent } from '@crewmap/shared/driving';
-import type { FasterOffer, NavRoute, ProgressState, RouteCandidate } from '@crewmap/shared/navigation';
+import type { FasterOffer, NavRoute, NavSummary, ProgressState, RouteCandidate } from '@crewmap/shared/navigation';
 import type { Place, ProximityMoment } from '@crewmap/shared/places';
 import type { AggSet, Period, SharedStats } from '@crewmap/shared/stats';
 import type { EmoteMessage } from '@crewmap/shared/emotes';
@@ -157,6 +157,8 @@ export interface AppState {
   liveEvents: RiskyEvent[];
   limitKph: number | null;
   nav: NavSession | null;
+  /** End-of-navigation summary (shared/navigation/summary), set by Navigator.end, cleared by Navigator.dismissSummary. */
+  navSummary: NavSummary | null;
   hazards: MergedHazard[];
   hazardHealth: SourceHealth[];
   /** Fuel stations, chargers, traffic cameras around the view / route (D64), merged across sources. */
@@ -201,6 +203,7 @@ export const useApp = create<AppState>((set) => ({
   liveEvents: [],
   limitKph: null,
   nav: null,
+  navSummary: null,
   hazards: [],
   hazardHealth: [],
   pois: [],

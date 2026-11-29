@@ -221,11 +221,9 @@ export const COMPASS = {
   /** Emit at most this often, and only when the smoothed value moved at least `minStepDeg`. */
   minIntervalMs: 100,
   minStepDeg: 2,
-  /** Course is used above `onMps`, compass again below `offMps` (hysteresis). */
+  /** Course is followed above `onMps` and until speed drops below `offMps` (hysteresis); slower holds it. */
   onMps: 3,
   offMps: 1.5,
-  /** Cross-fade between the two sources. */
-  blendMs: 600,
 } as const;
 
 /** Shortest-angle exponential low-pass over compass readings, throttled. */
@@ -255,39 +253,98 @@ export class CompassFilter {
   }
 }
 
+/** Heading-up bearing filter tunables (BearingSelector). */
+export const HEADING = {
+  /** A course jump larger than this is treated as noise until it persists for `jumpConfirmMs`. */
+  jumpDeg: 100,
+  jumpConfirmMs: 1500,
+  /** Readings of a pending jump must stay within this of each other to count as persistent. */
+  jumpAgreeDeg: 35,
+  /** Course is ignored when the fix's position accuracy (m) is worse than this. */
+  maxAccuracyM: 30,
+  /** Output smoothing time constant and turn-rate cap. */
+  tauMs: 350,
+  maxRateDegPerS: 90,
+  /** While settled, target changes below this are ignored (no micro-rotation from noise). */
+  deadbandDeg: 3,
+  /** Longest time step one update may integrate (a tick after an idle gap must not snap the map round). */
+  maxStepMs: 250,
+} as const;
+
 /**
- * Picks the map bearing source: GPS course while moving, compass while stopped (course is noise at walking pace),
- * with speed hysteresis and a cross-fade at each switch so the map never jumps.
+ * Map bearing for heading-up follow. Moving: GPS course / route bearing only (the compass is unreliable in a car).
+ * Slow or stopped: holds the last good course; the compass is used only before any course was known (e.g. on foot
+ * at start-up). Course values with poor accuracy are dropped, jumps beyond `HEADING.jumpDeg` must persist before they
+ * are followed (no 180° flips from noise), and the output turns along the shortest arc, smoothed and rate-limited.
  */
 export class BearingSelector {
-  private src: 'compass' | 'course' = 'compass';
-  private switchedAt = -Infinity;
-  /** Bearing shown at the switch: the fade starts from it. */
-  private from: number | null = null;
-  private last: number | null = null;
+  private src: 'compass' | 'course' | 'hold' = 'compass';
+  private out: number | null = null;
+  private target: number | null = null;
+  private at = 0;
+  private settling = false;
+  /** Last accepted course. */
+  private good: number | null = null;
+  private pending: { deg: number; since: number } | null = null;
 
-  get source(): 'compass' | 'course' {
+  get source(): 'compass' | 'course' | 'hold' {
     return this.src;
   }
 
-  bearing(speed: number | null, course: number | null, compass: number | null, now: number): number | null {
+  bearing(speed: number | null, course: number | null, compass: number | null, now: number, accuracyM: number | null = null): number | null {
     const v = speed ?? 0;
-    const want = this.src === 'course' ? (v >= COMPASS.offMps && course !== null ? 'course' : 'compass') : v > COMPASS.onMps && course !== null ? 'course' : 'compass';
-    if (want !== this.src) {
-      this.src = want;
-      this.switchedAt = now;
-      this.from = this.last;
+    const usable = course !== null && Number.isFinite(course) && (accuracyM === null || accuracyM <= HEADING.maxAccuracyM);
+    const moving = this.src === 'course' ? v >= COMPASS.offMps : v > COMPASS.onMps;
+    if (moving && (usable || this.src === 'course')) {
+      this.src = 'course';
+      if (usable) this.acceptCourse(normalizeDeg(course!), now);
+    } else {
+      this.src = this.good !== null ? 'hold' : 'compass';
+      this.pending = null;
     }
-    const target = (this.src === 'course' ? course : compass) ?? course ?? compass ?? this.last;
-    if (target === null) return null;
-    const k = Math.min(1, Math.max(0, (now - this.switchedAt) / COMPASS.blendMs));
-    const out = this.from !== null && k < 1 ? normalizeDeg(this.from + angleDiffDeg(this.from, target) * easeOut(k)) : target;
-    this.last = out;
-    return out;
+    const want = this.src === 'compass' ? compass : this.good;
+    if (want !== null && Number.isFinite(want)) this.target = normalizeDeg(want);
+    return this.step(now);
   }
 
-  /** True while a cross-fade runs (callers keep ticking). */
-  blending(now: number): boolean {
-    return now - this.switchedAt < COMPASS.blendMs;
+  private acceptCourse(c: number, now: number): void {
+    const ref = this.good ?? this.out;
+    if (ref === null || Math.abs(angleDiffDeg(ref, c)) <= HEADING.jumpDeg) {
+      this.good = c;
+      this.pending = null;
+      return;
+    }
+    if (!this.pending || Math.abs(angleDiffDeg(this.pending.deg, c)) > HEADING.jumpAgreeDeg) {
+      this.pending = { deg: c, since: now };
+      return;
+    }
+    this.pending.deg = c;
+    if (now - this.pending.since >= HEADING.jumpConfirmMs) {
+      this.good = c;
+      this.pending = null;
+    }
+  }
+
+  private step(now: number): number | null {
+    // dt is capped: after an idle gap (settled in the deadband, or the ticker paused) the turn still animates.
+    const dt = Math.min(HEADING.maxStepMs, Math.max(0, now - this.at));
+    this.at = now;
+    if (this.target === null) return this.out;
+    if (this.out === null) {
+      this.out = this.target;
+      return this.out;
+    }
+    const d = angleDiffDeg(this.out, this.target);
+    if (!this.settling && Math.abs(d) < HEADING.deadbandDeg) return this.out;
+    const cap = (HEADING.maxRateDegPerS * dt) / 1000;
+    const move = Math.max(-cap, Math.min(cap, d * (1 - Math.exp(-dt / HEADING.tauMs))));
+    this.out = Math.abs(d - move) < 0.1 ? this.target : normalizeDeg(this.out + move);
+    this.settling = this.out !== this.target;
+    return this.out;
+  }
+
+  /** True while the output is still turning toward its target (callers keep ticking). */
+  blending(_now: number): boolean {
+    return this.settling;
   }
 }

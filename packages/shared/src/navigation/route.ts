@@ -139,6 +139,16 @@ export interface NavRoute {
   typicalEstimated?: boolean;
   /** Along-route positions (m) of traffic signals, ascending (convoy "N lights back", D65). Absent when unknown. */
   signalsAlongM?: number[];
+  /** Traffic signals, stop and yield signs at route intersections, for the map overlay. Absent when none. */
+  trafficControls?: TrafficControl[];
+}
+
+export interface TrafficControl {
+  lat: number;
+  lng: number;
+  kind: 'signal' | 'stop' | 'yield';
+  /** Position along the route (m); absent on responses without `geometry_index`. Ascending along the list. */
+  alongM?: number;
 }
 
 export interface RouteControls {
@@ -254,6 +264,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
   const segSpeedKph: (number | null)[] = [];
   const incidents: RouteIncident[] = [];
   const signalsAlongM: number[] = [];
+  const trafficControls: TrafficControl[] = [];
   let along = 0;
   let geomOffset = 0;
   const controls: RouteControls = { signals: 0, stops: 0, yields: 0, turns: 0, fastRoadM: 0, leftTurns: 0, noRedRightTurns: 0, minorRoadM: 0, tertiaryRoadM: 0, tollM: 0 };
@@ -307,6 +318,14 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
         if (x.traffic_signal && typeof x.geometry_index === 'number') signalsAlongM.push(cum[Math.min(geomOffset + x.geometry_index, cum.length - 1)] ?? 0);
         if (x.stop_sign) controls.stops++;
         if (x.yield_sign) controls.yields++;
+        const kind = x.traffic_signal ? 'signal' : x.stop_sign ? 'stop' : x.yield_sign ? 'yield' : null;
+        const prevC = trafficControls[trafficControls.length - 1];
+        // Leg boundaries repeat the waypoint intersection (arrive + depart): one marker.
+        if (kind && !(prevC && prevC.kind === kind && prevC.lat === x.location[1] && prevC.lng === x.location[0])) {
+          const c: TrafficControl = { lat: x.location[1], lng: x.location[0], kind };
+          if (typeof x.geometry_index === 'number') c.alongM = cum[Math.min(geomOffset + x.geometry_index, cum.length - 1)] ?? 0;
+          trafficControls.push(c);
+        }
       }
       if (!NOT_TURNS.has(st.maneuver.type) && !(st.maneuver.modifier ?? '').includes('straight')) controls.turns++;
       if (!NOT_TURNS.has(st.maneuver.type) && !NO_LEFT.has(st.maneuver.type) && (st.maneuver.modifier === 'left' || st.maneuver.modifier === 'sharp left')) controls.leftTurns!++;
@@ -430,6 +449,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
   if (segDurationS.length) route.segDurationS = segDurationS;
   if (segSpeedKph.length) route.segSpeedKph = segSpeedKph;
   if (signalsAlongM.length) route.signalsAlongM = signalsAlongM.sort((a, b) => a - b);
+  if (trafficControls.length) route.trafficControls = trafficControls;
   // Via-waypoint routes come back with `duration_typical: null`.
   if (typeof r.duration_typical === 'number') route.typicalDurationS = r.duration_typical;
   return route;

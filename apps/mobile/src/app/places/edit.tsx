@@ -21,7 +21,7 @@ import { Icon, IconTile } from '../../ui/screens-common/Icon';
 
 /** F7: add/edit a place by search or long-press (lat/lng params); free-text name, type (icon + default colour), per-crew sharing (default: none). */
 export default function EditPlace() {
-  const params = useLocalSearchParams<{ id?: string; lat?: string; lng?: string }>();
+  const params = useLocalSearchParams<{ id?: string; lat?: string; lng?: string; name?: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const th = useTheme();
@@ -29,7 +29,7 @@ export default function EditPlace() {
   const me = useApp((s) => s.me);
   const fix = useApp((s) => s.fix);
   const existing = useApp((s) => s.places.find((p) => p.id === params.id));
-  const [name, setName] = useState(existing?.name ?? '');
+  const [name, setName] = useState(existing?.name ?? (params.name ?? '').slice(0, PLACE_NAME_MAX));
   const [type, setType] = useState<PlaceType>(existing?.type ?? 'home');
   const [color, setColor] = useState<string | null>(existing?.color ?? null);
   const shown = color ?? PLACE_TYPE_COLOR[type];
