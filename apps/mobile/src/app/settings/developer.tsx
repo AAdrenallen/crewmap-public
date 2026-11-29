@@ -57,12 +57,16 @@ export default function Developer() {
   const circle = useApp((x) => x.circle);
   const me = useApp((x) => x.me);
   const [relay, setRelay] = useState(s.pcRelayUrl);
+  useEffect(() => {
+    setRelay(s.pcRelayUrl);
+  }, [s.pcRelayUrl]);
   const [hours, setHours] = useState('8');
   const [, force] = useState(0);
   const [report, setReport] = useState<{ report: BenchmarkReport; markdown: string } | null>(null);
   const stats = engine.net.router?.stats;
   const isOwner = circle?.ownerId === me?.deviceId;
   const cfg = engine.hazards?.config;
+  const relayNeeded = FNS.some((fn) => s.transport[fn] === 'relay') && s.pcRelayUrl === '';
 
   useEffect(() => {
     void benchmark.lastReport().then(setReport);
@@ -98,7 +102,12 @@ export default function Developer() {
           </View>
         ))}
         <Field testID="dev-relay-url" label={t('set.pcRelay')} value={relay} onChangeText={setRelay} autoCapitalize="none" autoCorrect={false} placeholder="wss://" />
-        <Button kind="ghost" label={t('common.save')} disabled={relay !== '' && !/^wss?:\/\//.test(relay)} onPress={() => void engine.saveSettings({ pcRelayUrl: relay.trim() })} />
+        <Button kind="ghost" label={t('common.save')} disabled={relay.trim() !== '' && !/^wss?:\/\//.test(relay.trim())} onPress={() => void engine.saveSettings({ pcRelayUrl: relay.trim() })} />
+        {relayNeeded && (
+          <T soft style={{ fontSize: 12 }} testID="dev-relay-warning">
+            {t('dev.noRelayUrl')}
+          </T>
+        )}
         {stats && (
           <T soft style={{ fontSize: 12 }} testID="dev-router-stats">
             direct {stats.sentDirect} · nostr {stats.sentNostr} · relay {stats.sentRelay} · in {stats.received} · rejected {stats.rejected} · wakes {stats.wakes} · {Math.round(stats.bytesOut / 1024)} KB
@@ -126,8 +135,22 @@ export default function Developer() {
         ))}
         {isOwner && cfg && (
           <>
-            <Toggle label={t('dev.wazeLive')} value={cfg.wazeEnabled} onChange={(v) => engine.hazards.setConfig({ wazeEnabled: v, paidEnabled: cfg.paidEnabled })} />
-            <Toggle label={t('dev.wazePaid')} value={cfg.paidEnabled} onChange={(v) => engine.hazards.setConfig({ wazeEnabled: cfg.wazeEnabled, paidEnabled: v })} />
+            <Toggle
+              label={t('dev.wazeLive')}
+              value={cfg.wazeEnabled}
+              onChange={(v) => {
+                engine.hazards.setConfig({ wazeEnabled: v, paidEnabled: cfg.paidEnabled });
+                force((n) => n + 1);
+              }}
+            />
+            <Toggle
+              label={t('dev.wazePaid')}
+              value={cfg.paidEnabled}
+              onChange={(v) => {
+                engine.hazards.setConfig({ wazeEnabled: cfg.wazeEnabled, paidEnabled: v });
+                force((n) => n + 1);
+              }}
+            />
           </>
         )}
       </Card>

@@ -8,6 +8,8 @@ export const CLUSTER = {
   overlapPxDriving: 68,
   /** Everyone within this many metres of each other counts as one spot (same building/lot incl. indoor GPS drift): group scene. */
   sameSpotM: 60,
+  /** Floor for zoom-adaptive same-spot grouping so zoomed-in markers stay on the exact building/spot. */
+  sameSpotMinM: 15,
   /** Tapping a cluster never zooms in further than this. */
   maxZoom: 19,
   /** At or above (maxZoom - this), a tap opens the list instead of zooming. */
@@ -137,6 +139,16 @@ export function spreadM(points: LatLng[]): number {
 
 export function isSameSpot(points: LatLng[], thresholdM: number = CLUSTER.sameSpotM): boolean {
   return points.length >= 2 && spreadM(points) <= thresholdM;
+}
+
+/** Web-Mercator ground resolution (512-px tiles) in metres per layout dp at `zoom` and `lat`. */
+export function metersPerDp(zoom: number, lat: number): number {
+  return (40075016.686 * Math.cos((lat * Math.PI) / 180)) / (512 * 2 ** zoom);
+}
+
+/** Zoom-adaptive same-spot radius in metres, clamped to [sameSpotMinM, sameSpotM]. */
+export function sameSpotForZoom(zoom: number, lat: number): number {
+  return Math.min(CLUSTER.sameSpotM, Math.max(CLUSTER.sameSpotMinM, metersPerDp(zoom, lat) * CLUSTER.overlapPx));
 }
 
 /** Web-Mercator zoom (512-px tiles, Mapbox GL) that fits `b` inside a viewW x viewH dp view minus padding. */

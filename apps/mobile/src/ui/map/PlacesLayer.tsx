@@ -5,7 +5,6 @@ import type { Place, PlaceType } from '@crewmap/shared/places';
 import { useApp } from '../../core/store';
 import { onMapboxImageMissing } from '../../core/errorLog';
 import { placeDisplayColor } from '../places';
-import { useMapLightPreset } from './CrewMapView';
 
 /** White type glyphs drawn on the coloured disc (assets/places/generate.mjs). */
 const GLYPH: Record<PlaceType, ImageSourcePropType> = {
@@ -47,11 +46,9 @@ const S = {
 };
 
 /** Place pins (D28: memoised, constant styles; only the shape changes when places change). */
-export const PlacesLayer = memo(function PlacesLayer({ onPress }: { onPress: (p: Place) => void }) {
+export const PlacesLayer = memo(function PlacesLayer({ onPress, darkMap }: { onPress: (p: Place) => void; darkMap: boolean }) {
   const places = useApp((s) => s.places);
   const me = useApp((s) => s.me?.deviceId);
-  const mapPreset = useMapLightPreset();
-  const darkMap = mapPreset === 'night' || mapPreset === 'dusk';
   // Select only owner initials as a primitive string so friend GPS fixes never rebuild the Places GeoJSON.
   const ownerInitials = useApp((s) =>
     s.places.map((p) => (s.allFriends[p.owner]?.profile.name ?? '').slice(0, 1).toUpperCase()).join('|'),

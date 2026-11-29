@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeStats, type Period, type Stats, type StatsInput } from '@crewmap/shared/stats';
+import { afterTransition } from '../afterTransition';
 import * as db from '../../core/db';
 import { loadRiskingIt } from '../../core/riskingIt';
 import { useApp } from '../../core/store';
@@ -33,32 +34,37 @@ export function useMyStats(): MyStats {
 
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      try {
-        const next: MyStatsInput = {
-          trips: await db.tripSummaries(),
-          walks: await db.walks(),
-          visits: await db.visits(),
-          riskingItAt: await loadRiskingIt(),
-        };
-        cache = next;
-        if (cancelled) return;
-        setInput(next);
-        setError(false);
-      } catch {
-        if (!cancelled) setError(true);
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-          setRefreshing(false);
+    const cancel = afterTransition(() => {
+      if (cancelled) return;
+      void (async () => {
+        try {
+          const [trips, walks, visits, riskingItAt] = await Promise.all([
+            db.tripSummaries(),
+            db.walks(),
+            db.visits(),
+            loadRiskingIt(),
+          ]);
+          const next: MyStatsInput = { trips, walks, visits, riskingItAt };
+          cache = next;
+          if (cancelled) return;
+          setInput(next);
+          setError(false);
+        } catch {
+          if (!cancelled) setError(true);
+        } finally {
+          if (!cancelled) {
+            setLoading(false);
+            setRefreshing(false);
+          }
+          const w = waiters.current;
+          waiters.current = [];
+          w.forEach((f) => f());
         }
-        const w = waiters.current;
-        waiters.current = [];
-        w.forEach((f) => f());
-      }
-    })();
+      })();
+    });
     return () => {
       cancelled = true;
+      cancel();
     };
   }, [tripStartedAt, nonce]);
 

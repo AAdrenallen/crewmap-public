@@ -14,6 +14,7 @@ import {
   CheckInMonitor,
   okCellKey,
   parseSurroundings,
+  pruneSurroundings,
   surroundingsQuery,
   type CheckInAction,
   type Stop,
@@ -56,6 +57,7 @@ const NOTIF_ID = 'checkin';
 const SURR_KEY = 'checkInSurroundings.v1';
 const OK_KEY = 'checkInOkCells.v1';
 const SURR_MAX_AGE_MS = 90 * 86_400_000;
+const SURR_CAP = 200;
 const MODEL_MAX_AGE_MS = 6 * 3600_000;
 const MODEL_TRIPS = 20;
 const FETCH_TIMEOUT_MS = 20_000;
@@ -127,6 +129,12 @@ export function checkInActivity(a: { t: number; activity: Activity }): void {
 export function answerCheckIn(): void {
   apply(monitor.answer(now()));
   pump();
+}
+
+/** Applies an updated wait threshold from Settings immediately (even while already stopped). */
+export function updateCheckInWait(min: number): void {
+  monitor.setWait(min);
+  if (started && active()) pump();
 }
 
 function pump(): void {
@@ -203,7 +211,7 @@ async function lookUp(s: Stop): Promise<void> {
         if (res.status !== 200) continue;
         const parsed = parseSurroundings(await res.json());
         if (!parsed) continue;
-        surr = { ...surr, [key]: { at: now(), s: parsed } };
+        surr = pruneSurroundings({ ...surr, [key]: { at: now(), s: parsed } }, now() - SURR_MAX_AGE_MS, SURR_CAP);
         await db.kvSet(SURR_KEY, surr);
         return;
       } catch {

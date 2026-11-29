@@ -1,11 +1,12 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { afterTransition } from '../../ui/afterTransition';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CircleLayer, LineLayer, MapView, ShapeSource, StyleImport } from '@rnmapbox/maps';
-import { useMapLightPreset } from '../../ui/map/CrewMapView';
+import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
 import { bboxOf } from '@crewmap/shared/geo';
 import { replayAt, speedSeries, type RiskyEvent, type Trip } from '@crewmap/shared/driving';
 import { formatClock, formatKm, formatMinutes, formatSpeed } from '@crewmap/shared/units';
@@ -20,6 +21,7 @@ import { useTheme } from '../../ui/theme';
 import { EmptyState, SectionLabel, SwitchRow } from '../../ui/screens-common/Layout';
 import { ScreenHeader } from '../../ui/kit';
 import { Icon, IconTile, type IconName } from '../../ui/kitIcons';
+import { useActiveInterval } from '../../ui/useActiveInterval';
 
 type EvKind = 'hardBrake' | 'rapidAccel' | 'cornering' | 'speeding' | 'phoneHandling' | 'lateNight' | 'crash';
 const EVENT_STYLE: Record<EvKind, { icon: IconName; color: string }> = {
@@ -41,7 +43,7 @@ export default function TripDetail() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const th = useTheme();
-  const mapPreset = useMapLightPreset();
+  const mapLook = useMapAppearance();
   const l = lang();
   const cam = useRef<React.ElementRef<typeof Camera>>(null);
   const [trip, setTrip] = useState<Trip | null | undefined>(undefined);
@@ -53,13 +55,22 @@ export default function TripDetail() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void db.loadTrip(id).then(
-      (x) => {
-        setTrip(x ?? null);
-        if (x) setTime(x.points[0]?.t ?? x.startedAt);
-      },
-      () => setTrip(null),
-    );
+    let live = true;
+    const cancel = afterTransition(() => {
+      if (!live) return;
+      void db.loadTrip(id).then(
+        (x) => {
+          if (!live) return;
+          setTrip(x ?? null);
+          if (x) setTime(x.points[0]?.t ?? x.startedAt);
+        },
+        () => live && setTrip(null),
+      );
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
   }, [id]);
 
   // Android hardware back: close the callout first, then leave (home when there is no history).
@@ -82,21 +93,17 @@ export default function TripDetail() {
   const last = trip?.points[trip.points.length - 1]?.t ?? 0;
   const series = useMemo(() => (trip ? speedSeries(trip.points) : []), [trip]);
 
-  // Replay clock.
+  // Replay clock (paused when backgrounded via useActiveInterval).
+  useActiveInterval(
+    () => {
+      setTime((p) => Math.min(last, p + TICK_MS * rate));
+    },
+    TICK_MS,
+    playing && last > first,
+  );
   useEffect(() => {
-    if (!playing) return;
-    const h = setInterval(() => {
-      setTime((p) => {
-        const n = p + TICK_MS * rate;
-        if (n >= last) {
-          setPlaying(false);
-          return last;
-        }
-        return n;
-      });
-    }, TICK_MS);
-    return () => clearInterval(h);
-  }, [playing, rate, last]);
+    if (playing && last > first && time >= last) setPlaying(false);
+  }, [playing, time, last, first]);
 
   const state = useMemo(() => (trip ? replayAt(trip.points, series, time) : null), [trip, series, time]);
 
@@ -216,7 +223,8 @@ export default function TripDetail() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
         <View style={{ height: 320 }} testID="trip-map">
           <MapView style={{ flex: 1 }} styleURL="mapbox://styles/mapbox/standard" scaleBarEnabled={false} onMapLoadingError={onMapboxLoadingError} compassEnabled={false} onPress={() => setSelected(null)}>
-            <StyleImport id="basemap" existing config={{ lightPreset: mapPreset }} />
+            <StyleImport id="basemap" existing config={{ lightPreset: mapLook.lightPreset, theme: mapLook.basemapTheme }} />
+            <MapMoodLayers appearance={mapLook} />
             <Camera ref={cam} defaultSettings={bounds ? { bounds } : undefined} />
             <ShapeSource id="trip" shape={segments}>
               <LineLayer id="trip-casing" slot="top" style={{ lineColor: '#FFFFFF', lineWidth: 9, lineCap: 'round', lineJoin: 'round', lineOpacity: 0.9 }} />

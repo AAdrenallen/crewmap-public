@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { driveTime, nearestWithin } from '@crewmap/shared/friend';
 import { haversineM } from '@crewmap/shared/geo';
 import { lang, t } from '@crewmap/shared/i18n';
@@ -23,10 +24,12 @@ export function awayLabel(f: FriendView, me: { lat: number; lng: number } | null
 
 /** "With Sam · 120 m": the closest other crewmate within the moments distance (replaces the proximity popup). */
 export function useWithFriend(f: FriendView | undefined): string | null {
-  return useApp((s) => {
+  const friends = useApp((s) => s.friends);
+  const friendsNearM = useApp((s) => s.settings.friendsNearM);
+  return useMemo(() => {
     const p = f?.presence;
     if (!f || !p || f.paused || p.prec !== 'p') return null;
-    const others = Object.values(s.friends)
+    const others = Object.values(friends)
       .filter((o) => o.presence && o.presence.prec === 'p' && !o.paused)
       .map((o) => ({
         id: o.profile.deviceId,
@@ -37,10 +40,10 @@ export function useWithFriend(f: FriendView | undefined): string | null {
     const n = nearestWithin(
       { id: f.profile.deviceId, lat: p.lat, lng: p.lng },
       others,
-      s.settings.friendsNearM,
+      friendsNearM,
     );
     return n
       ? t('friend.withFriend', { name: n.other.name, dist: formatDistance(n.distanceM, lang()) })
       : null;
-  });
+  }, [f, friends, friendsNearM]);
 }

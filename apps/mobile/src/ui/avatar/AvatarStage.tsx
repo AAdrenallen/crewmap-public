@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { afterTransition } from '../afterTransition';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Svg, { Defs, Ellipse, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -12,6 +13,7 @@ import { recordError } from '../../core/errorLog';
 import { Icon } from '../kitIcons';
 import { AvatarStill, SpriteBoundary } from '../map/Sprites';
 import { radius as radii, useTheme } from '../theme';
+import { useAppActive } from '../useActiveInterval';
 import { useReduceMotion } from '../useReduceMotion';
 import { RIDE_ICON } from './avatarParts';
 
@@ -264,6 +266,7 @@ export function AvatarStage({
 }) {
   const th = useTheme();
   const still = useReduceMotion();
+  const appActive = useAppActive();
   const a = useSettled(avatar, BUILD_SETTLE_MS);
   const c = useSettled(car, BUILD_SETTLE_MS);
   const [state, setState] = useState<StageState>('loading');
@@ -320,6 +323,8 @@ export function AvatarStage({
     orbit.current.tilt = 0;
     orbit.current.zoom = 1;
   }, [focus, ride]);
+  const [glReady, setGlReady] = useState(false);
+  useEffect(() => afterTransition(() => setGlReady(true)), []);
   useEffect(() => {
     if (state !== 'loading') return;
     const id = setTimeout(() => setState((s) => (s === 'loading' ? 'failed' : s)), FALLBACK_AFTER_MS);
@@ -346,7 +351,8 @@ export function AvatarStage({
       ) : (
         <SpriteBoundary size={size} fallback={fallback}>
           <View style={{ flex: 1, marginTop: insetTop }}>
-          <Canvas camera={camera} style={{ flex: 1 }} pointerEvents="none">
+          {glReady && (
+          <Canvas frameloop={appActive ? 'always' : 'never'} camera={camera} style={{ flex: 1 }} pointerEvents="none">
             <hemisphereLight args={['#ffffff', '#8899bb', 2.2]} />
             <directionalLight position={[2, 4, 3]} intensity={2.4} />
             <Suspense fallback={null}>
@@ -355,6 +361,7 @@ export function AvatarStage({
               </Framing>
             </Suspense>
           </Canvas>
+          )}
           {/* Touch layer above the GL view: the canvas can never steal the drag, so swiping turns the model in every tab. */}
           <GestureDetector gesture={gesture}>
             <View collapsable={false} style={StyleSheet.absoluteFill} testID={testID ? `${testID}-orbit` : undefined} />
@@ -362,7 +369,7 @@ export function AvatarStage({
           </View>
         </SpriteBoundary>
       )}
-      {state === 'loading' && <Shimmer size={size} still={still} />}
+      {state === 'loading' && <Shimmer size={size} still={still || !appActive} />}
       {children}
     </View>
   );

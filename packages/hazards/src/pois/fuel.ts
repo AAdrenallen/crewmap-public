@@ -116,6 +116,12 @@ export function isFuelQuery(q: string): boolean {
   return /^(gas|gas station|gasoline|petrol|fuel|diesel|essence|station d.?essence|station.service|poste d.?essence|carburant)(\s|$)/.test(s) || /^(азс|заправк|бензин|дизел|топлив)/.test(s);
 }
 
+/** Fuel price shown on a map pin: preferred grade first, falling back to Regular when unavailable. */
+export function fuelPinPrice(poi: Pick<Poi, 'kind' | 'prices'>, grade: FuelGrade): FuelPrice | undefined {
+  if (poi.kind !== 'fuel' || !poi.prices) return undefined;
+  return poi.prices[grade] ?? poi.prices.regular;
+}
+
 /** "166.4" from 1664. */
 export const formatC10 = (c10: number) => (c10 / 10).toFixed(1);
 

@@ -19,4 +19,5 @@ apps/mobile/ios/
 .DS_Store
 benchmark-reports/
 tools/blender/out/
+tools/voice/recordings/
 .claude/worktrees/

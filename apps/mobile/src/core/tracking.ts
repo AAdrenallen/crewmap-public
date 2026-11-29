@@ -33,7 +33,7 @@ import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
 import { LimitCache } from '@crewmap/shared/speedLimits';
 import type { Crews } from './crews';
-import { notify } from './notify';
+import { notify, syncNotificationLocale } from './notify';
 import { externalEta } from './externalStatus';
 import { useApp } from './store';
 import { rememberCenter } from './lastCenter';
@@ -119,20 +119,20 @@ export class Tracking {
   private lastLimitAt = 0;
   private limits: Promise<LimitCache> | null = null;
   private limitsSavedAt = 0;
+  private limitsDirty = false;
   private stopImu: (() => void) | null = null;
   private offs: (() => void)[] = [];
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   /** Location start was refused (background start restriction); retried on the next foreground. */
   private locationPending = false;
-  private retryArmed = false;
+  private retrySub: { remove(): void } | null = null;
 
   private retryLocationWhenActive(): void {
-    if (this.retryArmed) return;
-    this.retryArmed = true;
-    const sub = AppState.addEventListener('change', (s) => {
+    if (this.retrySub) return;
+    this.retrySub = AppState.addEventListener('change', (s) => {
       if (s !== 'active' || !this.locationPending) return;
-      sub.remove();
-      this.retryArmed = false;
+      this.retrySub?.remove();
+      this.retrySub = null;
       void this.applyProfile(this.profile, true);
     });
   }
@@ -201,6 +201,8 @@ export class Tracking {
   async stop(): Promise<void> {
     for (const o of this.offs) o();
     this.offs = [];
+    this.retrySub?.remove();
+    this.retrySub = null;
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.govTimer) clearTimeout(this.govTimer);
     this.govTimer = null;
@@ -295,6 +297,8 @@ export class Tracking {
     const prev = this.profile;
     this.profile = p;
     try {
+      // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
+      await syncNotificationLocale().catch(() => undefined);
       await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
       this.locationPending = false;
       this.checkLocationChurn();
@@ -350,7 +354,6 @@ export class Tracking {
 
   private async onFixes(fixes: Fix[]): Promise<void> {
     if (fixes.length === 0) return;
-    await db.appendHistory(fixes);
     const st = useApp.getState();
     // Read the crew docs once per batch, not per fix.
     let shared: Place[] | null = null;
@@ -436,7 +439,8 @@ export class Tracking {
   }
 
   private saveLimits(cache: LimitCache, now: number): void {
-    if (now - this.limitsSavedAt < 5 * 60_000) return;
+    if (!this.limitsDirty || now - this.limitsSavedAt < 5 * 60_000) return;
+    this.limitsDirty = false;
     this.limitsSavedAt = now;
     void db.kvSet(LIMIT_CACHE_KEY, cache.toJSON()).catch(() => undefined);
   }
@@ -449,7 +453,7 @@ export class Tracking {
       const limitKph = st.nav.progress?.limitKph ?? null;
       if (limitKph !== st.limitKph) useApp.getState().set({ limitKph });
       // The route's limits are free: remember them for drives without navigation.
-      cache.put(f, f.heading, limitKph, f.t);
+      if (cache.put(f, f.heading, limitKph, f.t)) this.limitsDirty = true;
       this.saveLimits(cache, f.t);
       return;
     }
@@ -467,7 +471,7 @@ export class Tracking {
     }
     try {
       const m = await matchLimits(this.recent);
-      for (const p of m.points) cache.put(p, p.heading, p.kph, f.t);
+      for (const p of m.points) if (cache.put(p, p.heading, p.kph, f.t)) this.limitsDirty = true;
       this.saveLimits(cache, f.t);
       useApp.getState().set({ limitKph: m.last });
     } catch {
@@ -487,6 +491,7 @@ export class Tracking {
   private lastBatPollAt = 0;
 
   private async maybePresence(f: Fix): Promise<void> {
+    if (!this.net.started) return;
     const now = Date.now();
     // A coarse (Wi-Fi/cell) fix jitters by its accuracy: only a move beyond it counts.
     const moved =
@@ -623,8 +628,9 @@ export class Tracking {
     await db.kvSet(LAST_PREVIEW_KEY, null);
   }
 
-  /** F6: arrival/leave on my own phone → send to subscribers over P2P. */
+  /** F6: arrival/leave on my own phone → send to subscribers over P2P (suppressed in ghost mode). */
   private async onArrival(e: ArrivalEvent): Promise<void> {
+    if (useApp.getState().settings.ghost) return;
     await this.beforeSend().catch(() => undefined);
     const me = useApp.getState().me;
     const router = this.net.router;
@@ -648,6 +654,7 @@ export class Tracking {
   private checkDrivingHome(f: Fix): void {
     if (this.drivingHomeSent || this.pipeline.state !== 'driving' || !this.tripStartFix) return;
     const st = useApp.getState();
+    if (st.settings.ghost) return;
     if (!st.tripStartedAt || f.t - st.tripStartedAt > 5 * 60_000) return;
     const home =
       this.myPlaces().find((p) => p.type === 'home' && p.visibility === 'shared') ??

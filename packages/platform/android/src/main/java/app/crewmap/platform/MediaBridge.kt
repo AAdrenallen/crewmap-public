@@ -205,7 +205,12 @@ internal class MediaBridge(private val ctx: Context) {
 
   // --- Installed players + preference ------------------------------------------------------------------------------
 
+  private var installedCache: List<Map<String, String>>? = null
+  private var installedCacheAt = 0L
+
   fun installed(): List<Map<String, String>> {
+    val now = android.os.SystemClock.elapsedRealtime()
+    installedCache?.let { if (now - installedCacheAt < 60_000L) return it }
     val pm = ctx.packageManager
     val pkgs = LinkedHashSet<String>()
     KNOWN_PLAYERS.filter { pm.getLaunchIntentForPackage(it) != null }.forEach { pkgs.add(it) }
@@ -216,7 +221,10 @@ internal class MediaBridge(private val ctx: Context) {
         .filter { it != ctx.packageName && pm.getLaunchIntentForPackage(it) != null }
         .forEach { pkgs.add(it) }
     }
-    return pkgs.map { mapOf("pkg" to it, "label" to (labelOf(it) ?: it)) }
+    val out = pkgs.map { mapOf("pkg" to it, "label" to (labelOf(it) ?: it)) }
+    installedCache = out
+    installedCacheAt = now
+    return out
   }
 
   private fun labelOf(pkg: String): String? = runCatching {

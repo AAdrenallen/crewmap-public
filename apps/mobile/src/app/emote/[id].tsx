@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EMOTE_EMOJI, EMOTE_LIMITS, type EmoteMessage, type EmotePreset } from '@crewmap/shared/emotes';
 import { EMOTE_SUGGEST, emoteStreakDays, orderGrid, rankFavourites, recentChips, suggestEmotes, type FriendNow } from '@crewmap/shared/emoteSuggest';
 import { agoParts, formatCountdown, startOfDay, type FriendEvent } from '@crewmap/shared/friend';
 import { t } from '@crewmap/shared/i18n';
+import { platform } from '@crewmap/platform';
 import { engine } from '../../core/engine';
 import { loadFriendLogs, logEmote, useFriendPrefs, type EmoteLogEntry } from '../../core/friendPrefs';
 import { loadPins, togglePin, useEmotePins } from '../../core/emotePins';
@@ -16,6 +17,7 @@ import { Bouncy, Button, EmptyState, SectionLabel } from '../../ui/kit';
 import { EmoteArt } from '../../ui/emotes/EmoteArt';
 import { QuipSection } from '../../ui/emotes/QuipSection';
 import { useNow } from '../../ui/friend/useNow';
+import { useActiveInterval, useAppActive } from '../../ui/useActiveInterval';
 import { font, palette, type, useTheme } from '../../ui/theme';
 import { ScreenHeader } from '../../ui/screens-common/Layout';
 import { Icon } from '../../ui/screens-common/Icon';
@@ -23,8 +25,58 @@ import { Icon } from '../../ui/screens-common/Icon';
 const NO_LOG: EmoteLogEntry[] = [];
 const NO_EVENTS: FriendEvent[] = [];
 const NO_PINS: string[] = [];
-const CHIP_W = 132;
+const CHIP_W = 124;
 const HOME = /home|maison|дом/i;
+
+interface SidePopItem {
+  key: number;
+  emoji: string;
+  side: 'left' | 'right';
+  yFrac: number;
+  tilt: number;
+  scale: number;
+  soft: boolean;
+}
+
+/** Life360-style buoyant side-popping emoji that springs in from the left/right edge and fades out. */
+function SidePopBubble({ item, screenH, onDone }: { item: SidePopItem; screenH: number; onDone: (k: number) => void }) {
+  const prog = useSharedValue(0);
+  useEffect(() => {
+    const dur = item.soft ? 950 : 1250;
+    prog.value = withTiming(1, { duration: dur, easing: Easing.linear });
+    const tmr = setTimeout(() => onDone(item.key), dur + 40);
+    return () => {
+      clearTimeout(tmr);
+      cancelAnimation(prog);
+    };
+  }, [item.key, item.soft, onDone, prog]);
+
+  const style = useAnimatedStyle(() => {
+    const tt = prog.value;
+    const k = Math.min(1, tt / 0.24);
+    const c = item.soft ? 0.3 : 1.7;
+    const inK = 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2);
+    const outK = tt > 0.72 ? (tt - 0.72) / 0.28 : 0;
+    const travel = item.soft ? 46 : 74;
+    const offset = travel * (1 - inK + outK * 0.85);
+    const dx = item.side === 'left' ? -offset : offset;
+    const dy = (item.soft ? 0 : Math.sin(tt * 10) * 5) - outK * 14;
+    const opacity = Math.min(1, tt / 0.14) * (1 - outK) * (item.soft ? 0.82 : 1);
+    const sc = item.scale * (item.soft ? 0.95 : 0.65 + 0.35 * inK);
+    return {
+      opacity,
+      transform: [{ translateX: dx }, { translateY: dy }, { rotate: `${item.tilt * (1 - k * 0.4)}deg` }, { scale: sc }],
+    };
+  });
+
+  const top = Math.round(screenH * item.yFrac);
+  const edgeStyle = item.side === 'left' ? { left: 10 } : { right: 10 };
+  return (
+    <Animated.Text style={[styles.sidePop, edgeStyle, { top }, style]} allowFontScaling={false}>
+      {item.emoji}
+    </Animated.Text>
+  );
+}
 
 /**
  * Emote wheel (also opened by tapping a friend's moving avatar). Custom clip: hold to record ≤ 5 s.
@@ -36,7 +88,31 @@ export default function EmotePicker() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const th = useTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const selfDriving = useApp((s) => s.driving || s.nav?.active === true);
+  const [sidePops, setSidePops] = useState<SidePopItem[]>([]);
+  const popSeq = useRef(0);
+  const tapStreak = useRef<{ preset: EmotePreset | null; count: number; at: number }>({ preset: null, count: 0, at: 0 });
+  const removeSidePop = useCallback((k: number) => {
+    setSidePops((prev) => prev.filter((p) => p.key !== k));
+  }, []);
+  const spawnSidePops = useCallback(
+    (emoji: string, streakCount: number, friendDriving: boolean) => {
+      const reduced = selfDriving || friendDriving;
+      const howMany = reduced ? 1 : Math.min(4, 1 + Math.floor(streakCount / 2));
+      const added: SidePopItem[] = [];
+      for (let i = 0; i < howMany; i++) {
+        const key = ++popSeq.current;
+        const side: 'left' | 'right' = (key + i) % 2 === 0 ? 'left' : 'right';
+        const yFrac = 0.22 + ((key * 37 + i * 19) % 48) / 100;
+        const tilt = (side === 'left' ? 1 : -1) * (8 + ((key * 13) % 14));
+        const scale = reduced ? 0.85 : Math.min(1.25, 0.92 + streakCount * 0.04 + (i % 2) * 0.08);
+        added.push({ key, emoji, side, yFrac, tilt, scale, soft: reduced });
+      }
+      setSidePops((prev) => [...prev.slice(-14), ...added]);
+    },
+    [selfDriving],
+  );
   const friend = useApp((s) => s.allFriends[id]);
   const name = friend?.profile.name ?? '';
   const mutedUser = useApp((s) => s.rideMutes.users.includes(id));
@@ -55,13 +131,16 @@ export default function EmotePicker() {
   const press = useSharedValue(1);
   const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value * press.value }] }));
 
+  useActiveInterval(() => setCooldown(engine.emotes.cooldown(id)), 1000, cooldown > 0);
+  const active = useAppActive();
   useEffect(() => {
-    const timer = setInterval(() => setCooldown(engine.emotes.cooldown(id)), 1000);
-    return () => clearInterval(timer);
-  }, [id]);
-  useEffect(() => {
+    if (!active) {
+      cancelAnimation(pulse);
+      return;
+    }
     pulse.value = recording ? withRepeat(withTiming(1.05, { duration: 450 }), -1, true) : withTiming(1, { duration: 150 });
-  }, [recording, pulse]);
+    return () => cancelAnimation(pulse);
+  }, [recording, pulse, active]);
   useEffect(() => {
     void loadFriendLogs(id).catch(() => undefined);
     void loadPins().catch(() => undefined);
@@ -88,18 +167,25 @@ export default function EmotePicker() {
   }, [friend?.presence, events, history, driving]);
   const suggested = useMemo(() => suggestEmotes(ctx, now), [ctx, now]);
   const favs = useMemo(() => rankFavourites(history, pins, now), [history, pins, now]);
-  const grid = useMemo(() => orderGrid(favs), [favs]);
+  // Freeze grid order on screen open (only re-order when pins change) so buttons NEVER swap places under your finger!
+  const pinsKey = pins.join(',');
+  const [grid, setGrid] = useState<EmotePreset[]>(() => orderGrid(rankFavourites(history, pins, now)));
+  const gridInit = useRef<string>(`${id}|${pinsKey}`);
+  useEffect(() => {
+    const nextKey = `${id}|${pinsKey}`;
+    if (gridInit.current !== nextKey) {
+      gridInit.current = nextKey;
+      setGrid(orderGrid(rankFavourites(history, pins, Date.now())));
+    }
+  }, [id, pinsKey]);
   const recent = useMemo(() => recentChips(history), [history]);
   const streak = useMemo(() => emoteStreakDays(history, now, startOfDay), [history, now]);
 
-  const deliver = async (msg: EmoteMessage, times = 1) => {
+  const deliverCustom = async (msg: EmoteMessage) => {
     setBusy(true);
     try {
-      let ok = true;
-      for (let i = 0; i < times && ok; i++) {
-        ok = await engine.emotes.send(id, msg);
-        void logEmote(id, { preset: msg.preset, mine: true, t: Date.now(), ok }).catch(() => undefined);
-      }
+      const ok = await engine.emotes.send(id, msg);
+      void logEmote(id, { preset: msg.preset, mine: true, t: Date.now(), ok }).catch(() => undefined);
       setCooldown(engine.emotes.cooldown(id));
       setFailed(ok ? null : msg);
     } catch {
@@ -109,8 +195,33 @@ export default function EmotePicker() {
       setBusy(false);
     }
   };
-  // A driving friend gets one at a time (their rate limit); a burst is 2–5 quick repeats otherwise.
-  const send = (preset: EmotePreset) => void deliver({ preset }, driving ? 1 : burst);
+
+  // Instant, zero-lag optimistic send: immediate haptic, Life360 gradual stacked sound, and side-popping emojis!
+  const send = (preset: EmotePreset) => {
+    if (cooldown > 0) return;
+    const nowMs = Date.now();
+    const cur = tapStreak.current;
+    const nextCount = cur.preset === preset && nowMs - cur.at < 2000 ? cur.count + 1 : 1;
+    tapStreak.current = { preset, count: nextCount, at: nowMs };
+    const times = driving ? 1 : burst;
+    platform.haptics.play('bounce');
+    engine.emotes.playSendPreview(preset, nextCount);
+    spawnSidePops(EMOTE_EMOJI[preset], nextCount, driving);
+    void (async () => {
+      try {
+        let ok = true;
+        for (let i = 0; i < times && ok; i++) {
+          ok = await engine.emotes.send(id, { preset });
+          void logEmote(id, { preset, mine: true, t: Date.now(), ok }).catch(() => undefined);
+        }
+        setCooldown(engine.emotes.cooldown(id));
+        setFailed(ok ? null : { preset });
+      } catch {
+        setFailed({ preset });
+        void logEmote(id, { preset, mine: true, t: Date.now(), ok: false }).catch(() => undefined);
+      }
+    })();
+  };
 
   // Bouncy owns onPressIn/onPressOut for its spring, so the hold-to-record button uses a plain Pressable.
   const recordStart = async () => {
@@ -124,7 +235,7 @@ export default function EmotePicker() {
         const t0 = Date.now();
         tick = setInterval(() => setLeftMs(Math.max(0, EMOTE_LIMITS.maxClipMs - (Date.now() - t0))), 100);
       });
-      if (clip) await deliver({ preset: 'custom', ...clip });
+      if (clip) await deliverCustom({ preset: 'custom', ...clip });
     } finally {
       if (tick) clearInterval(tick);
       setRecording(false);
@@ -139,12 +250,14 @@ export default function EmotePicker() {
     );
   }
 
-  const off = cooldown > 0 || busy;
+  const off = cooldown > 0;
+  const recOff = cooldown > 0 || busy;
   const label = (p: EmoteLogEntry['preset']) => (p === 'custom' ? t('emote.custom') : t(`emote.${p}`));
   // Four columns in portrait, more when wide (landscape / tablets), never below ~76 dp per cell.
   const cols = Math.max(4, Math.min(8, Math.floor((width - 32) / 86)));
   const cellW = `${100 / cols - 1.5}%` as const;
   return (
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
     <ScrollView
       testID="emote-scroll"
       style={{ flex: 1, backgroundColor: th.bg }}
@@ -175,14 +288,29 @@ export default function EmotePicker() {
         <View testID="emote-failed" style={[styles.banner, { backgroundColor: th.card, borderColor: palette.danger, borderWidth: 1.5 }]}>
           <Icon name="alert" color={palette.danger} size={18} />
           <Text style={[type.body, font('bold'), { color: palette.danger, flex: 1 }]}>{t('emote.failed')}</Text>
-          <Button kind="secondary" compact testID="emote-retry" label={t('common.retry')} onPress={() => void deliver(failed)} />
+          <Button
+            kind="secondary"
+            compact
+            testID="emote-retry"
+            label={t('common.retry')}
+            onPress={() => (failed.preset === 'custom' ? void deliverCustom(failed) : send(failed.preset))}
+          />
         </View>
       )}
       <SectionLabel>{driving ? t('emote.drivingSet') : t('emote.quick')}</SectionLabel>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} snapToInterval={CHIP_W + 8} decelerationRate="fast">
         {suggested.map((p) => (
-          <Bouncy key={p} testID={`emote-quick-${p}`} accessibilityLabel={t(`emote.${p}`)} disabled={off} onPress={() => send(p)} style={[styles.chip, { backgroundColor: th.card, opacity: off ? 0.4 : 1 }]}>
-            <Text style={styles.chipEmoji}>{EMOTE_EMOJI[p]}</Text>
+          <Bouncy
+            key={p}
+            testID={`emote-quick-${p}`}
+            accessibilityLabel={t(`emote.${p}`)}
+            disabled={off}
+            onPress={() => send(p)}
+            style={[styles.chip, { backgroundColor: th.card, borderColor: th.border, opacity: off ? 0.4 : 1 }]}
+          >
+            <View style={[styles.chipOrb, { backgroundColor: th.accentSoft }]}>
+              <Text style={styles.chipEmoji}>{EMOTE_EMOJI[p]}</Text>
+            </View>
             <Text style={[styles.chipLabel, { color: th.text }]} numberOfLines={2}>
               {t(`emote.${p}`)}
             </Text>
@@ -206,10 +334,10 @@ export default function EmotePicker() {
         </View>
       )}
       <View style={styles.grid}>
-        {grid.map((p, i) => {
+        {grid.map((p) => {
           const pinned = pins.includes(p);
           return (
-            <Animated.View key={p} entering={FadeInDown.delay(i * 20).duration(200)} style={{ width: cellW }}>
+            <View key={p} style={{ width: cellW }}>
               <Bouncy
                 testID={`emote-${p}`}
                 accessibilityLabel={t(`emote.${p}`)}
@@ -219,13 +347,15 @@ export default function EmotePicker() {
                 onLongPress={() => void togglePin(id, p)}
                 style={[styles.cell, { opacity: off ? 0.4 : 1 }]}
               >
-                <Text style={styles.emoji}>{EMOTE_EMOJI[p]}</Text>
+                <View style={[styles.orb, { backgroundColor: th.card, borderColor: pinned ? palette.brand : th.border }]}>
+                  <Text style={styles.emoji}>{EMOTE_EMOJI[p]}</Text>
+                </View>
                 <Text style={[styles.label, { color: th.text }]} numberOfLines={2}>
                   {t(`emote.${p}`)}
                 </Text>
                 {(pinned || favs.includes(p)) && <View style={[styles.favDot, { backgroundColor: pinned ? palette.brand : th.textFaint }]} />}
               </Bouncy>
-            </Animated.View>
+            </View>
           );
         })}
       </View>
@@ -264,19 +394,25 @@ export default function EmotePicker() {
           testID="emote-record"
           accessibilityRole="button"
           accessibilityLabel={t('emote.record')}
-          disabled={off}
+          disabled={recOff}
           onPressIn={() => void recordStart()}
           onPressOut={() => {
             press.value = withSpring(1);
             void engine.emotes.stopRecording();
           }}
-          style={[styles.record, { backgroundColor: recording ? palette.danger : th.card, borderColor: recording ? palette.danger : th.border, opacity: off ? 0.4 : 1 }]}
+          style={[styles.record, { backgroundColor: recording ? palette.danger : th.card, borderColor: recording ? palette.danger : th.border, opacity: recOff ? 0.4 : 1 }]}
         >
           <EmoteArt preset="custom" size={36} />
           <Text style={[styles.recLabel, { color: recording ? '#FFFFFF' : th.text }]}>{recording ? `${(leftMs / 1000).toFixed(1)} s` : t('emote.record')}</Text>
         </Pressable>
       </Animated.View>
     </ScrollView>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {sidePops.map((item) => (
+        <SidePopBubble key={item.key} item={item} screenH={height} onDone={removeSidePop} />
+      ))}
+    </View>
+    </View>
   );
 }
 
@@ -301,19 +437,22 @@ function MuteChip({ on, label, onPress, testID }: { on: boolean; label: string; 
 const styles = StyleSheet.create({
   mutes: { flexDirection: 'row', gap: 8 },
   muteChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: 17, flexShrink: 1 },
-  row: { gap: 8, paddingRight: 16 },
-  chip: { width: CHIP_W, minHeight: 92, borderRadius: 18, padding: 10, gap: 2, justifyContent: 'center' },
-  chipEmoji: { fontSize: 26, lineHeight: 32 },
-  chipLabel: { fontSize: 13, fontWeight: '700' },
+  row: { gap: 10, paddingRight: 16 },
+  chip: { width: CHIP_W, minHeight: 96, borderRadius: 26, borderWidth: 1, padding: 10, gap: 6, alignItems: 'center', justifyContent: 'center' },
+  chipOrb: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
+  chipEmoji: { fontSize: 24, lineHeight: 28 },
+  chipLabel: { fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
   bursts: { flexDirection: 'row', gap: 8 },
-  burst: { minWidth: 48, minHeight: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 18, columnGap: '1.5%' },
-  // No tile box: the emoji + label and the grid spacing carry the grouping (owner: boxes looked too boxy).
-  cell: { minHeight: 88, alignItems: 'center', justifyContent: 'center', padding: 4, gap: 4 },
-  emoji: { fontSize: 40, lineHeight: 48 },
+  burst: { minWidth: 48, minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 16, columnGap: '1.5%' },
+  // Soft Life360-style circular bubble medallions instead of blocky rectangles.
+  cell: { minHeight: 94, alignItems: 'center', justifyContent: 'flex-start', padding: 2, gap: 6 },
+  orb: { width: 62, height: 62, borderRadius: 31, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  emoji: { fontSize: 34, lineHeight: 40 },
   label: { fontSize: 11.5, fontWeight: '700', textAlign: 'center' },
-  favDot: { position: 'absolute', top: 2, right: 8, width: 8, height: 8, borderRadius: 4 },
-  banner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 48, borderRadius: 16 },
-  record: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: 28, minHeight: 64, borderWidth: 1.5 },
+  favDot: { position: 'absolute', top: 2, right: 10, width: 9, height: 9, borderRadius: 4.5 },
+  sidePop: { position: 'absolute', fontSize: 44, lineHeight: 50 },
+  banner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 48, borderRadius: 24 },
+  record: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: 999, minHeight: 62, borderWidth: 1.5 },
   recLabel: { fontSize: 16, fontWeight: '700' },
 });

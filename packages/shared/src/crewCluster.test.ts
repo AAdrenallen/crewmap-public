@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLUSTER, boundsOf, clusterByPixels, clusterCrew, clusterTap, fitZoom, isSameSpot, spreadM } from './crewCluster';
+import { CLUSTER, boundsOf, clusterByPixels, clusterCrew, clusterTap, fitZoom, isSameSpot, metersPerDp, sameSpotForZoom, spreadM } from './crewCluster';
 import { POSE_ACTIONS, POSE_MAX, POSE_MIN, pickGroupPose, posesFor } from './groupPoses';
 
 // Public landmark: around the Eiffel Tower.
@@ -39,6 +39,14 @@ describe('same spot', () => {
     expect(isSameSpot([P, off(0.001, 0)])).toBe(false); // ~111 m
     expect(isSameSpot([P])).toBe(false);
     expect(spreadM([P, off(0.0001, 0)])).toBeCloseTo(11.1, 0);
+  });
+
+  it('scales sameSpotForZoom between 15 m at max zoom and 60 m at city zoom', () => {
+    expect(metersPerDp(15, 45)).toBeGreaterThan(1.5);
+    expect(sameSpotForZoom(19.5, 45)).toBe(15);
+    expect(sameSpotForZoom(15, 45)).toBe(60);
+    expect(sameSpotForZoom(17, 45)).toBeGreaterThan(15);
+    expect(sameSpotForZoom(17, 45)).toBeLessThan(60);
   });
 });
 

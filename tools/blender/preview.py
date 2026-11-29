@@ -98,17 +98,21 @@ for i, (choice, colours) in enumerate(LOOKS):
 
 if MODE != "closeup":
     objs = import_glb(os.path.join(MODELS, "cars.glb"))
+    import json
+    rides_meta = json.load(open(os.path.join(MODELS, "manifest.json"))).get("rides", {})
     k = 0
     for o in objs:
         if o.parent is None and o.name.startswith("car_"):
-            s = 0.2 if MODE == "lineup" else 0.5
+            model = o.name[4:]
+            rscale = rides_meta.get(model, {}).get("scale", 0.3)
+            s = 0.2 if MODE == "lineup" else (0.5 if rscale < 0.4 else 0.75 if rscale < 0.8 else 1.25)
             o.scale = (s, s, s)
             o.rotation_mode = "XYZ"
             o.rotation_euler = (0, 0, math.radians(-145))
             if MODE == "lineup":
                 o.location = (-0.3 + (k % 4) * 0.85, 1.6 + (k // 4) * 1.2, 0)
             else:
-                o.location = ((k % 4) * 2.6, (k // 4) * 3.2, 0)
+                o.location = ((k % 5) * 2.6, (k // 5) * 2.8, 0)
             k += 1
 
 scene = bpy.context.scene
@@ -147,8 +151,8 @@ elif MODE == "closeup":
     cam.location = (0.38, -6.0, 1.55)
     cam.rotation_euler = (math.radians(82), 0, 0)
 else:
-    cam.data.ortho_scale = 11.5
-    cam.location = (3.9, -9.0, 9.2)
+    cam.data.ortho_scale = 14.5
+    cam.location = (5.2, -7.8, 10.6)
     cam.rotation_euler = (math.radians(50), 0, 0)
 scene.camera = cam
 

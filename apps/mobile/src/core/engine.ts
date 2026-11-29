@@ -1,5 +1,7 @@
 import { AppState } from 'react-native';
-import { File, Paths } from 'expo-file-system';
+import { clearErrors } from './errorLog';
+import { pruneUnusedSprites, wipeSprites } from '../avatar3d/baker';
+import { Directory, File, Paths } from 'expo-file-system';
 import { platform } from '@crewmap/platform';
 import { b64, concat, fromUtf8, sodium, splitLegacySharing, unb64, utf8, type DeviceIdentity, type LegacySharingSettings, type RelayPool } from '@crewmap/p2p';
 import { setLang } from '@crewmap/shared/i18n';
@@ -17,10 +19,10 @@ import { createRelayPool } from './relayPool';
 import * as db from './db';
 import { Emotes } from './emotes';
 import { Hazards } from './hazards';
-import { Navigator } from './nav';
+import { Navigator, refreshVoices } from './nav';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
-import { startCheckInReceiver } from './checkIn';
+import { startCheckInReceiver, updateCheckInWait } from './checkIn';
 import { loadLastCenter } from './lastCenter';
 import { loadApiBudget } from './apiBudget';
 
@@ -140,6 +142,7 @@ class Engine {
       if (__DEV__) console.warn('hazards start failed', e);
     });
     void platform.wake.register().catch(() => false);
+    void refreshVoices().catch(() => undefined);
     await this.crews.rotateIfStale();
     await this.maintenance();
     this.purgeTimer = setInterval(() => void this.maintenance(), 6 * 3600_000);
@@ -152,6 +155,10 @@ class Engine {
     const sub = AppState.addEventListener('change', () => this.governRadio());
     this.radioOffs.push(
       () => sub.remove(),
+      // Re-evaluate radio shutdown as soon as a drive-along session ends while backgrounded.
+      useDriveAlong.subscribe((st, prev) => {
+        if (Boolean(st.session) !== Boolean(prev.session)) this.governRadio();
+      }),
       // While the relays are closed this is the only listener for pushes from a live JS context.
       platform.wake.onPing(() => {
         if (!this.crews.started) void this.radioWindow();
@@ -234,13 +241,20 @@ class Engine {
     await this.run();
   }
 
-  /** Retention purge + publish the stats summary (every crew narrows it to its own visibility, D52). */
+  /** Retention purge + cache cleanup + publish the stats summary (every crew narrows it to its own visibility, D52). */
   async maintenance(): Promise<void> {
-    const s = useApp.getState().settings;
-    await db.purgeOlderThan(s.retentionDays, Date.now());
+    const st = useApp.getState();
+    await db.purgeOlderThan(st.settings.retentionDays, Date.now());
     await this.chat.refreshUnread();
     await this.publishStats();
     void this.memories.maintenance();
+    // Evict orphaned sprite PNGs & stale temp audio/backup/recap files so on-device storage stays lean.
+    const activeProfiles = [
+      ...(st.me ? [{ avatar: st.me.avatar, car: st.me.car }] : []),
+      ...Object.values(st.allFriends).map((f) => ({ avatar: f.profile.avatar, car: f.profile.car })),
+    ];
+    pruneUnusedSprites(activeProfiles);
+    sweepTempCache(false);
   }
 
   /** Stats summary into the crew docs, plus the leaderboard aggregate sealed per friend (D57). */
@@ -324,10 +338,27 @@ class Engine {
     const s = useApp.getState().settings;
     await db.kvSet('settings', s);
     if (p.lang) setLang(p.lang);
+    if (p.lang !== undefined || p.voiceLang !== undefined || p.namesOwnVoice !== undefined) void refreshVoices().catch(() => undefined);
     if (p.transport || p.pcRelayUrl !== undefined) this.net.applyTransportSettings();
-    if (p.ghost !== undefined && this.net.router) {
-      const fix = useApp.getState().fix;
-      if (fix) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+    if (p.anonReceive !== undefined) this.hazards?.syncAnonNow();
+    if (p.hazardAlerts !== undefined) this.nav?.refreshHazards();
+    if (p.autoSwitchFaster === true && useApp.getState().nav?.faster) this.nav?.acceptFaster();
+    if (p.checkInWaitMin !== undefined) updateCheckInWait(p.checkInWaitMin);
+    if (p.moments === false) useApp.getState().set({ moments: [] });
+    if (p.retentionDays !== undefined) {
+      if (this.running) void this.maintenance();
+      else if (this.booted) void db.purgeOlderThan(s.retentionDays, Date.now()).then(() => this.chat?.refreshUnread());
+    }
+    if (p.ghost !== undefined) {
+      if (p.ghost) void this.companions?.pauseForGhost();
+      if (this.net.router) {
+        const fix = useApp.getState().fix;
+        if (fix) {
+          await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+        } else if (p.ghost) {
+          await this.net.publishPresence({ lat: 0, lng: 0, acc: 0, spd: null, hdg: null, act: 'unknown', bat: null, chg: false, t: Date.now(), prec: 'p' });
+        }
+      }
     }
   }
 
@@ -437,6 +468,13 @@ class Engine {
     useAsks.setState({ entries: [] });
     await db.wipeAll();
     wipeMemoryPhotos();
+    wipeSprites();
+    try {
+      const quipsDir = new Directory(Paths.document, 'quips');
+      if (quipsDir.exists) quipsDir.delete();
+    } catch { /* ignore */ }
+    sweepTempCache(true);
+    clearErrors();
     await deleteIdentity();
     this.running = false;
     this.booted = null;
@@ -445,6 +483,30 @@ class Engine {
 }
 
 export const engine = new Engine();
+
+/** Removes stale temp audio clips, recap PNGs and exported backup files from Paths.cache. */
+function sweepTempCache(all: boolean): void {
+  try {
+    const cacheDir = new Directory(Paths.cache);
+    if (!cacheDir.exists) return;
+    const cutoff = Date.now() - 24 * 3600_000;
+    for (const f of cacheDir.list()) {
+      if (!(f instanceof File)) continue;
+      const n = f.name;
+      const isTemp =
+        (n.startsWith('emote-') && n.endsWith('.m4a')) ||
+        (n.startsWith('quip-') && n.endsWith('.m4a')) ||
+        (n.startsWith('crewmap-recap-') && n.endsWith('.png')) ||
+        (n.startsWith('crewmap-backup-') && n.endsWith('.cmb'));
+      if (!isTemp) continue;
+      if (all || (f.modificationTime !== null && f.modificationTime < cutoff)) {
+        try { f.delete(); } catch { /* ignore */ }
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+}
 
 /** The current battery reading for an out-of-cadence presence, so it never resets a friend's battery to unknown. */
 async function currentBattery(): Promise<{ bat: number | null; chg: boolean }> {

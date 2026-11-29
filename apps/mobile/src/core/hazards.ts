@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import Constants from 'expo-constants';
 import { platform } from '@crewmap/platform';
 import {
@@ -157,8 +158,13 @@ export class Hazards {
   private readonly notified = new Set<string>();
   private notifyPrimed = false;
   private lastNotifyAt = 0;
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private viewportTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastOfficialBroadcastAt = 0;
+  private lastHazardsSig = '';
+  private lastHealthSig = '';
+  private lastPoisSig = '';
+  private running = false;
   private offs: (() => void)[] = [];
   private _viewport: BBox | null = null;
 
@@ -167,6 +173,7 @@ export class Hazards {
     return this._viewport;
   }
   set viewport(b: BBox | null) {
+    const wasNull = this._viewport === null;
     this._viewport = b;
     if (!b) return;
     if (this.viewportTimer) clearTimeout(this.viewportTimer);
@@ -179,6 +186,7 @@ export class Hazards {
           if (changed) this.publish();
         });
       }
+      if (wasNull && AppState.currentState === 'active') void this.cycle();
     }, 250);
   }
 
@@ -221,12 +229,40 @@ export class Hazards {
       this.applyConfigFromDoc();
       this.publish();
     }));
-    this.timer = setInterval(() => void this.cycle(), 30_000);
+    const appSub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') {
+        void this.cycle();
+      } else {
+        const s = useApp.getState();
+        const now = Date.now();
+        const anyoneDriving = s.driving || Object.values(s.allFriends).some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
+        if (!anyoneDriving && !s.nav?.active) this.syncAnonSubscription(false);
+      }
+    });
+    this.offs.push(
+      () => appSub.remove(),
+      useApp.subscribe((s, prev) => {
+        const activeNow = s.driving || s.nav?.active === true;
+        const activePrev = prev.driving || prev.nav?.active === true;
+        if (activeNow && !activePrev) void this.cycle();
+      }),
+    );
+    this.running = true;
     void this.cycle();
   }
 
+  private scheduleNext(ms: number): void {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.cycle();
+    }, ms);
+  }
+
   stop(): void {
-    if (this.timer) clearInterval(this.timer);
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     if (this.viewportTimer) clearTimeout(this.viewportTimer);
     this.viewportTimer = null;
@@ -382,6 +418,16 @@ export class Hazards {
     });
   }
 
+  /** Re-evaluates the anonymous subscription and hazard list right away when `anonReceive` changes in Settings. */
+  syncAnonNow(): void {
+    const s = useApp.getState();
+    const now = Date.now();
+    const anyoneDriving = s.driving || Object.values(s.allFriends).some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
+    const mapOpen = this.viewport !== null && AppState.currentState === 'active';
+    this.syncAnonSubscription(anyoneDriving || mapOpen || !!s.nav?.active);
+    this.publish();
+  }
+
   /** Owner-only: sign and publish the hazard config (kill switch for the Waze adapter). */
   setConfig(c: Omit<HazardConfig, 'version'>): void {
     const st = this.net.circle.state;
@@ -395,6 +441,7 @@ export class Hazards {
     const st = this.net.circle.state;
     const signed = this.net.doc.config.get('hazards');
     if (!st || !signed) return;
+    if (signed.config.version <= this.service.getConfig().version) return;
     const next = applySignedConfig(this.service.getConfig(), signed, st.ownerId, (msg, sig, by) => {
       const m = st.members.get(by);
       return !!m && sodium().crypto_sign_verify_detached(unb64(sig), utf8(msg), unb64(m.signPk));
@@ -411,11 +458,16 @@ export class Hazards {
     const now = Date.now();
     const allFriends = Object.values(s.allFriends);
     const anyoneDriving = s.driving || allFriends.some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
-    const mapOpen = this.viewport !== null;
+    const mapOpen = this.viewport !== null && AppState.currentState === 'active';
+    const active = anyoneDriving || mapOpen || !!s.nav?.active;
     // Nobody driving, map closed: nothing to fetch for Waze and the chore-peer check (two native calls) is rarely
-    // useful, so run the whole cycle every IDLE_CYCLE_MS instead of every 30 s.
-    if (!anyoneDriving && !mapOpen && !s.nav?.active && now - this.lastIdleCycle < IDLE_CYCLE_MS) return;
-    if (!anyoneDriving && !mapOpen) this.lastIdleCycle = now;
+    // useful, so back off the timer to IDLE_CYCLE_MS instead of waking JS every 30 s.
+    if (!active && now - this.lastIdleCycle < IDLE_CYCLE_MS) {
+      this.scheduleNext(Math.max(1000, IDLE_CYCLE_MS - (now - this.lastIdleCycle)));
+      return;
+    }
+    if (!active) this.lastIdleCycle = now;
+    try {
     // Waze: only while someone in the circle drives or the map is open; ≤ 1 req / 2 min / area.
     if ((anyoneDriving || mapOpen) && now - this.lastWaze >= WAZE_EVERY_MS) {
       const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : this.viewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
@@ -435,9 +487,15 @@ export class Hazards {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
       if (pts.length) {
         const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : this.viewport ?? bboxOf(pts, 30_000);
+        const prevOfficialAt = this.service.officialFetchedAt;
         const qc = await this.service.fetchOfficial(bbox, now, anyoneDriving);
         if (this.osm.health().lastOkAt === now) void kvSet('osmCameras', this.osm.snapshot());
-        if (qc.length) void this.net.router?.broadcast('hazards', packHazards(qc.slice(0, 200)));
+        // Only broadcast when official feeds actually refreshed — never re-broadcast 28 KB of cached hazards every 30 s.
+        const fetchedAt = this.service.officialFetchedAt;
+        if (qc.length && fetchedAt > prevOfficialAt && fetchedAt !== this.lastOfficialBroadcastAt) {
+          this.lastOfficialBroadcastAt = fetchedAt;
+          void this.net.router?.broadcast('hazards', packHazards(qc.slice(0, 200)));
+        }
         await this.pois.choreRefresh(bbox, s.fix ?? pts[0]!, now);
       }
     }
@@ -448,6 +506,13 @@ export class Hazards {
     }
     this.net.doc.pruneReports((r) => reportAlive(r, now));
     this.publish();
+    } finally {
+      const cur = useApp.getState();
+      const tNow = Date.now();
+      const drivingNow = cur.driving || Object.values(cur.allFriends).some((f) => f.presence?.act === 'automotive' && tNow - f.presence.t < 10 * 60_000);
+      const mapNow = this.viewport !== null && AppState.currentState === 'active';
+      this.scheduleNext(drivingNow || mapNow || cur.nav?.active ? 30_000 : IDLE_CYCLE_MS);
+    }
   }
 
   /** Chore peer: prefer charging + Wi-Fi; fall back to one elected active peer on cellular (≥ 10 min cadence) so solo drivers aren't starved. */
@@ -484,14 +549,29 @@ export class Hazards {
     const fromFriends = hazardsFromReports(this.net.doc.allReports(), now);
     const osmArea = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : this.viewport;
     const osm = osmArea ? this.osm.cached(osmArea, now) : [];
-    const merged = this.service.merged([...this.local, ...fromRoute, ...fromFriends, ...osm, ...this.anon.hazards(now)], now);
+    const anonHazards = s.settings.anonReceive ? this.anon.hazards(now) : [];
+    const merged = this.service.merged([...this.local, ...fromRoute, ...fromFriends, ...osm, ...anonHazards], now);
     // On intercity routes (> 1°×1.5°), keep POIs visible around the driver/viewport instead of wiping them out.
     const poiBox = poiArea(osmArea) ? osmArea : poiArea(this.viewport) ? this.viewport : s.fix ? bboxOf([s.fix], 30_000) : null;
-    useApp.getState().set({
-      hazards: merged,
-      hazardHealth: [...this.service.health(), ...this.pois.health(), ...roadWeather.health(), wiki.health()],
-      pois: poiBox ? this.pois.within(poiBox, now) : [],
-    });
+    const pois = poiBox ? this.pois.within(poiBox, now) : [];
+    const health = [...this.service.health(), ...this.pois.health(), ...roadWeather.health(), wiki.health()];
+    const hSig = merged.map((h) => `${h.id}:${h.type}:${h.latestReportAt}:${h.confirmations}:${h.memberIds.length}:${Math.round(h.fade * 20)}:${h.level}:${h.endsAt ?? ''}`).join('|');
+    const sSig = health.map((x) => `${x.source}:${x.status}:${x.lastOkAt ?? ''}:${x.lastHttpStatus ?? ''}:${x.lastError ?? ''}`).join('|');
+    const pSig = pois.map((p) => `${p.id}:${p.at}:${p.prices?.regular?.c10 ?? ''}:${p.prices?.premium?.c10 ?? ''}:${p.prices?.diesel?.c10 ?? ''}`).join('|');
+    const patch: Partial<ReturnType<typeof useApp.getState>> = {};
+    if (hSig !== this.lastHazardsSig) {
+      this.lastHazardsSig = hSig;
+      patch.hazards = merged;
+    }
+    if (sSig !== this.lastHealthSig) {
+      this.lastHealthSig = sSig;
+      patch.hazardHealth = health;
+    }
+    if (pSig !== this.lastPoisSig) {
+      this.lastPoisSig = pSig;
+      patch.pois = pois;
+    }
+    if (Object.keys(patch).length > 0) useApp.getState().set(patch);
     this.notifyAhead(merged, now);
   }
 

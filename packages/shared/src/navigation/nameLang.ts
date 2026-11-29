@@ -175,3 +175,29 @@ export function singleVoice(segs: readonly SpeechSegment[], voice: SpeechLang): 
   const text = segs.map((s) => (s.lang === voice ? s.text : pronounceName(s.text, s.lang))).join(' ').trim();
   return text ? [{ text, lang: voice }] : [];
 }
+
+/**
+ * Resolves final TTS segments for an utterance: either mixed per-name languages (falling back cleanly to `voice`
+ * with abbreviation expansion and merged runs when a language's offline voice is missing) or a single speaker.
+ */
+export function buildUtteranceSegments(
+  text: string,
+  names: readonly string[],
+  voice: SpeechLang,
+  fallback: SpeechLang,
+  namesOwnVoice: boolean,
+  missingVoices: ReadonlySet<SpeechLang> = new Set(),
+): SpeechSegment[] {
+  const mixed = segmentUtterance(text, names, voice, fallback);
+  if (!namesOwnVoice) return singleVoice(mixed, voice);
+  const out: SpeechSegment[] = [];
+  for (const seg of mixed) {
+    const useFallback = seg.lang !== voice && missingVoices.has(seg.lang);
+    const lang = useFallback ? voice : seg.lang;
+    const body = useFallback ? pronounceName(seg.text, seg.lang) : seg.text;
+    const prev = out[out.length - 1];
+    if (prev && prev.lang === lang) prev.text = `${prev.text} ${body}`.trim();
+    else out.push({ text: body, lang });
+  }
+  return out;
+}

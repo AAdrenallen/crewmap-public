@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyName, inQuebec, namesFromStep, segmentUtterance, type SpeechLang } from '../src/navigation/nameLang';
+import { buildUtteranceSegments, classifyName, inQuebec, namesFromStep, segmentUtterance, type SpeechLang } from '../src/navigation/nameLang';
 
 const CASES: [string, SpeechLang | null][] = [
   ['Rue de la Gare', 'fr'],
@@ -120,5 +120,26 @@ describe('single voice', () => {
     expect(pronounceName('St Clair Avenue', 'en')).toBe('St Clair Avenue');
     const segs = segmentUtterance('Take exit 35 toward St-Hubert', ['St-Hubert'], 'en', 'fr');
     expect(singleVoice(segs, 'en')).toEqual([{ text: 'Take exit 35 toward Saint-Hubert', lang: 'en' }]);
+  });
+});
+
+describe('buildUtteranceSegments', () => {
+  it('uses mixed voices when namesOwnVoice is on and target voices are installed', () => {
+    expect(buildUtteranceSegments('Turn left onto Rue de la Gare.', ['Rue de la Gare'], 'en', 'fr', true)).toEqual([
+      { text: 'Turn left onto', lang: 'en' },
+      { text: 'Rue de la Gare.', lang: 'fr' },
+    ]);
+  });
+
+  it('expands French abbreviations and merges runs when the foreign voice is missing', () => {
+    expect(
+      buildUtteranceSegments('Turn left onto Boul. Saint-Laurent.', ['Boul. Saint-Laurent'], 'en', 'fr', true, new Set(['fr'])),
+    ).toEqual([{ text: 'Turn left onto Boulevard Saint-Laurent.', lang: 'en' }]);
+  });
+
+  it('collapses to a single speaker when namesOwnVoice is off', () => {
+    expect(buildUtteranceSegments('Take exit 35 toward St-Hubert', ['St-Hubert'], 'en', 'fr', false)).toEqual([
+      { text: 'Take exit 35 toward Saint-Hubert', lang: 'en' },
+    ]);
   });
 });

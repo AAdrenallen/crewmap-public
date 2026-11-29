@@ -4,6 +4,22 @@ import * as THREE from 'three';
 import { avatarKey, normalizeCar, rideKey, SPRITE_HEADINGS, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
 import { BakeBreaker, sheetFits } from './bakeGuard';
 import { actionPose, buildAvatar, buildParked, buildRide, pose } from './kit';
+import {
+  AVATAR_CELL,
+  AVATAR_HALF,
+  AVATAR_VIEW,
+  CAM_POS,
+  cellPos,
+  POSE_CELL,
+  POSE_HALF,
+  POSE_VIEW,
+  RIDE_CELL,
+  RIDE_HALF,
+  RIDE_VIEW,
+  SHEET_COLS,
+} from './spriteFrame';
+
+export { AVATAR_HALF, POSE_HALF, RIDE_HALF };
 
 /**
  * On-device sprite baking (spike b decision): compose the avatar (or the avatar riding their vehicle) from the GLB
@@ -15,13 +31,12 @@ import { actionPose, buildAvatar, buildParked, buildRide, pose } from './kit';
  *
  * Quality pipeline per cell: HDR (half-float when available) render at SUPERSAMPLE×, toon studio lighting
  * (key / fill / rim + hemispheric ambient), baked soft contact shadow;
- * then a composite pass box-downsamples to CELL, applies ACES filmic tone mapping + sRGB encoding, un-premultiplies
+ * then a composite pass box-downsamples to `cell`, applies ACES filmic tone mapping + sRGB encoding, un-premultiplies
  * and draws a subtle dark outline around the silhouette.
  *
- * CELL stays 192: a 16-heading row is 3072 px wide (256 would hit the 4096 px texture limit of many GPUs and cost
- * ~12 MB decoded per avatar sheet), and the map draws sprites at 64 dp ≈ 176–192 px on typical densities.
+ * Every sheet uses 8 columns × 2 rows per band so no output PNG exceeds MAX_DECODE_DIM (2048 px) on either side
+ * (RN Fresco DownsampleMode.AUTO halves bitmaps > 2048 px).
  */
-export const CELL = 192;
 export const AVATAR_FRAMES = 3; // idle, stride A, stride B
 export const POSE_SHEET_FRAMES = 8; // 8 expressive 3D group freeze-frame poses
 const SUPERSAMPLE = 2;
@@ -40,18 +55,26 @@ function hash(s: string): string {
   return (h >>> 0).toString(36);
 }
 
-export const SPRITE_VERSION = 'v13';
+function clampAction(action: number): number {
+  return Math.min(POSE_SHEET_FRAMES - 1, Math.max(0, Math.floor(action)));
+}
+
+export const SPRITE_VERSION = 'v14';
 
 export function avatarSheetFile(cfg: AvatarConfig): File {
   return new File(dir, `a-${SPRITE_VERSION}-${hash(avatarKey(cfg))}.png`);
+}
+
+export function idleSheetFile(cfg: AvatarConfig): File {
+  return new File(dir, `i-${SPRITE_VERSION}-${hash(avatarKey(cfg))}.png`);
 }
 
 export function portraitFile(cfg: AvatarConfig): File {
   return new File(dir, `p-${SPRITE_VERSION}-${hash(avatarKey(cfg))}.png`);
 }
 
-export function poseSheetFile(cfg: AvatarConfig): File {
-  return new File(dir, `g-${SPRITE_VERSION}-${hash(avatarKey(cfg))}.png`);
+export function poseSheetFile(cfg: AvatarConfig, action = 0): File {
+  return new File(dir, `g-${SPRITE_VERSION}-${hash(avatarKey(cfg))}-${clampAction(action)}.png`);
 }
 
 export function rideSheetFile(avatar: AvatarConfig, car: CarConfig): File {
@@ -65,6 +88,36 @@ function pruneOldSheets(): void {
     for (const f of dir.list()) if (f instanceof File && !f.name.includes(`-${SPRITE_VERSION}-`)) f.delete();
   } catch (e) {
     if (__DEV__) console.warn('sprite prune failed', e);
+  }
+}
+
+/** Delete baked PNGs that no longer belong to any active profile (e.g. after editing avatars/cars or leaving a crew). */
+export function pruneUnusedSprites(active: { avatar: AvatarConfig; car: CarConfig }[]): void {
+  try {
+    if (!dir.exists || active.length === 0) return;
+    const keep = new Set<string>();
+    for (const p of active) {
+      keep.add(avatarSheetFile(p.avatar).name);
+      keep.add(idleSheetFile(p.avatar).name);
+      keep.add(portraitFile(p.avatar).name);
+      for (let a = 0; a < POSE_SHEET_FRAMES; a++) keep.add(poseSheetFile(p.avatar, a).name);
+      keep.add(rideSheetFile(p.avatar, p.car).name);
+      keep.add(parkedSheetFile(p.car).name);
+    }
+    for (const f of dir.list()) {
+      if (f instanceof File && !keep.has(f.name)) f.delete();
+    }
+  } catch {
+    // non-fatal cache cleanup
+  }
+}
+
+/** Remove the entire on-device sprite cache (used on account deletion). */
+export function wipeSprites(): void {
+  try {
+    if (dir.exists) dir.delete();
+  } catch {
+    // ignore
   }
 }
 
@@ -177,21 +230,35 @@ void main() {
 interface BakeOpts {
   cols: number;
   rows: number;
+  /** Output pixel size per cell. */
+  cell: number;
   /** Half-height of the orthographic view (world units). */
   half: number;
   target: number;
   shadow: number;
-  /** Heading index (of SPRITE_HEADINGS) per column; default one column per heading. */
+  /** Heading index (of SPRITE_HEADINGS) per column; default 8×2 band layout. */
   headings?: readonly number[];
+}
+
+interface SnapTarget {
+  file: File;
+  rect: { x: number; y: number; width: number; height: number };
 }
 
 /** Session breaker: after repeated GL/bake failures, stop creating GL contexts (callers show a flat badge). */
 const breaker = new BakeBreaker();
 
-async function bake(opts: BakeOpts, drawCell: (col: number, row: number) => void, build: () => Promise<THREE.Object3D>, out: File, portrait?: File): Promise<string> {
+async function bake(
+  opts: BakeOpts,
+  drawBand: (band: number) => void,
+  build: () => Promise<THREE.Object3D>,
+  out: File | null,
+  extras?: SnapTarget[],
+  returnFile?: File,
+): Promise<string> {
   if (breaker.open) throw new Error('sprite baking disabled after repeated failures');
   try {
-    const uri = await bakeOnce(opts, drawCell, build, out, portrait);
+    const uri = await bakeOnce(opts, drawBand, build, out, extras, returnFile);
     breaker.ok();
     return uri;
   } catch (e) {
@@ -200,19 +267,26 @@ async function bake(opts: BakeOpts, drawCell: (col: number, row: number) => void
   }
 }
 
-async function bakeOnce(opts: BakeOpts, drawCell: (col: number, row: number) => void, build: () => Promise<THREE.Object3D>, out: File, portrait?: File): Promise<string> {
+async function bakeOnce(
+  opts: BakeOpts,
+  drawBand: (band: number) => void,
+  build: () => Promise<THREE.Object3D>,
+  out: File | null,
+  extras?: SnapTarget[],
+  returnFile?: File,
+): Promise<string> {
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   const t0 = Date.now();
-  const { cols, rows } = opts;
-  const w = cols * CELL;
-  const h = rows * CELL;
-  const big = CELL * SUPERSAMPLE;
+  const { cols, rows, cell } = opts;
+  const w = cols * cell;
+  const h = rows * cell;
+  const big = cell * SUPERSAMPLE;
   const gl = (await GLView.createContextAsync()) as ExpoWebGLRenderingContext;
   const disposables: { dispose(): void }[] = [];
   try {
     const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
     const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
-    if (!sheetFits(cols, rows, CELL, SUPERSAMPLE, maxTex, maxRb)) throw new Error(`sprite sheet ${w}x${h} exceeds GPU limits ${maxTex}/${maxRb}`);
+    if (!sheetFits(cols, rows, cell, SUPERSAMPLE, maxTex, maxRb)) throw new Error(`sprite sheet ${w}x${h} exceeds GPU limits ${maxTex}/${maxRb}`);
     const renderer = new THREE.WebGLRenderer({
       context: gl as unknown as WebGLRenderingContext,
       canvas: { width: w, height: h, style: {}, addEventListener: () => undefined, removeEventListener: () => undefined, clientHeight: h } as unknown as HTMLCanvasElement,
@@ -264,7 +338,7 @@ async function bakeOnce(opts: BakeOpts, drawCell: (col: number, row: number) => 
     // Map-like 3/4 camera: pitched ~30°, orthographic so every heading is the same size.
     const half = opts.half;
     const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 20);
-    cam.position.set(0, 2.6, 3.7);
+    cam.position.set(...CAM_POS);
     cam.lookAt(0, opts.target, 0);
 
     // --- composite pass (downsample + tone map + outline) into the sheet
@@ -298,19 +372,20 @@ async function bakeOnce(opts: BakeOpts, drawCell: (col: number, row: number) => 
     renderer.setScissorTest(false);
     renderer.clear();
     for (let r = 0; r < rows; r++) {
+      const band = Math.floor(r / 2);
       for (let c = 0; c < cols; c++) {
-        drawCell(c, r);
-        const heading = opts.headings?.[c] ?? c;
+        drawBand(band);
+        const heading = opts.headings?.[c] ?? (r % 2) * cols + c;
         model.rotation.y = (-heading / SPRITE_HEADINGS) * Math.PI * 2 + Math.PI; // heading 0 = moving north = seen from behind
         renderer.setRenderTarget(cellRT);
         renderer.setScissorTest(false);
         renderer.clear();
         renderer.render(scene, cam);
-        const x = c * CELL;
-        const y = h - (r + 1) * CELL;
+        const x = c * cell;
+        const y = h - (r + 1) * cell;
         // With a render target bound, three.js uses the target's own viewport/scissor.
-        sheet.viewport.set(x, y, CELL, CELL);
-        sheet.scissor.set(x, y, CELL, CELL);
+        sheet.viewport.set(x, y, cell, cell);
+        sheet.scissor.set(x, y, cell, cell);
         sheet.scissorTest = true;
         renderer.setRenderTarget(sheet);
         renderer.render(quadScene, quadCam);
@@ -321,18 +396,18 @@ async function bakeOnce(opts: BakeOpts, drawCell: (col: number, row: number) => 
     gl.flush();
     gl.getError();
     const framebuffer = (renderer.properties.get(sheet) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
-    const snap = await GLView.takeSnapshotAsync(gl, { framebuffer, rect: { x: 0, y: 0, width: w, height: h }, format: 'png', compress: 1, flip: false });
-    const src = new File(typeof snap.uri === 'string' ? snap.uri : String(snap.uri));
-    if (out.exists) out.delete();
-    src.move(out);
-    if (portrait) {
-      // The list portrait is the sheet's idle front-facing cell: one more snapshot, no second bake.
-      const p = await GLView.takeSnapshotAsync(gl, { framebuffer, rect: { x: PORTRAIT_HEADING * CELL, y: h - CELL, width: CELL, height: CELL }, format: 'png', compress: 1, flip: false });
-      if (portrait.exists) portrait.delete();
-      new File(typeof p.uri === 'string' ? p.uri : String(p.uri)).move(portrait);
-    }
-    if (__DEV__) console.log(`sprite bake ${out.name}: ${cols}×${rows} cells in ${Date.now() - t0} ms`);
-    return out.uri;
+    const snapTo = async (rect: { x: number; y: number; width: number; height: number }, dest: File) => {
+      const snap = await GLView.takeSnapshotAsync(gl, { framebuffer, rect, format: 'png', compress: 1, flip: false });
+      const src = new File(typeof snap.uri === 'string' ? snap.uri : String(snap.uri));
+      if (dest.exists) dest.delete();
+      src.move(dest);
+    };
+    if (out) await snapTo({ x: 0, y: 0, width: w, height: h }, out);
+    for (const s of extras ?? []) await snapTo(s.rect, s.file);
+    const result = out ?? returnFile ?? extras?.[0]?.file;
+    if (!result) throw new Error('sprite bake produced no output file');
+    if (__DEV__) console.log(`sprite bake ${result.name}: ${cols}×${rows} cells in ${Date.now() - t0} ms`);
+    return result.uri;
   } finally {
     for (const d of disposables.reverse()) {
       try {
@@ -349,45 +424,68 @@ async function bakeOnce(opts: BakeOpts, drawCell: (col: number, row: number) => 
   }
 }
 
-const AVATAR_VIEW = { half: 0.64, target: 0.48, shadow: 0.42 };
-/** Slightly wider framing so raised hands & mid-air star-jump limbs never clip on group freeze-frames. */
-export const POSE_HALF = 0.74;
-const POSE_VIEW = { half: POSE_HALF, target: 0.52, shadow: 0.42 };
-
 export async function avatarSheet(cfg: AvatarConfig): Promise<string> {
   const out = avatarSheetFile(cfg);
-  if (out.exists) return out.uri;
+  const idle = idleSheetFile(cfg);
+  if (out.exists && idle.exists) return out.uri;
   return enqueue(async () => {
-    if (out.exists) return out.uri;
+    if (out.exists && idle.exists) return out.uri;
     let rig: Awaited<ReturnType<typeof buildAvatar>> | null = null;
+    const w = SHEET_COLS * AVATAR_CELL;
+    const rows = AVATAR_FRAMES * 2;
+    const h = rows * AVATAR_CELL;
+    const pCell = cellPos(PORTRAIT_HEADING, 0);
     return bake(
-      { cols: SPRITE_HEADINGS, rows: AVATAR_FRAMES, ...AVATAR_VIEW },
-      (_c, row) => rig && pose(rig, row === 0 ? 0 : row === 1 ? 1 : -1),
+      { cols: SHEET_COLS, rows, cell: AVATAR_CELL, ...AVATAR_VIEW },
+      (band) => rig && pose(rig, band === 0 ? 0 : band === 1 ? 1 : -1),
       async () => {
         rig = await buildAvatar(cfg);
         return rig.root;
       },
       out,
-      portraitFile(cfg),
+      [
+        // Idle file is band 0 (rows 0..1) from the same walk bake.
+        { file: idle, rect: { x: 0, y: h - 2 * AVATAR_CELL, width: w, height: 2 * AVATAR_CELL } },
+        // List portrait is the idle front-facing cell: one more snapshot, no second bake.
+        { file: portraitFile(cfg), rect: { x: pCell.col * AVATAR_CELL, y: h - (pCell.row + 1) * AVATAR_CELL, width: AVATAR_CELL, height: AVATAR_CELL } },
+      ],
     );
   });
 }
 
-/** Lazy 16×8 expressive pose sheet baked only when crewmates cluster into a freeze-frame scene. */
-export async function poseSheet(cfg: AvatarConfig): Promise<string> {
-  const out = poseSheetFile(cfg);
+/** Idle 16-heading sheet (band 0 of the walk bake, 1792×448 px) for stationary avatars on the map. */
+export async function idleSheet(cfg: AvatarConfig): Promise<string> {
+  const out = idleSheetFile(cfg);
   if (out.exists) return out.uri;
+  await avatarSheet(cfg);
+  return out.uri;
+}
+
+/** Lazy 8-action expressive pose bands baked in one pass, each saved as its own 8×2 file `g-v14-<hash>-<action>.png`. */
+export async function poseSheet(cfg: AvatarConfig, action = 0): Promise<string> {
+  const act = clampAction(action);
+  const target = poseSheetFile(cfg, act);
+  if (target.exists) return target.uri;
   return enqueue(async () => {
-    if (out.exists) return out.uri;
+    if (target.exists) return target.uri;
     let rig: Awaited<ReturnType<typeof buildAvatar>> | null = null;
+    const w = SHEET_COLS * POSE_CELL;
+    const rows = POSE_SHEET_FRAMES * 2;
+    const h = rows * POSE_CELL;
+    const extras: SnapTarget[] = Array.from({ length: POSE_SHEET_FRAMES }, (_, band) => ({
+      file: poseSheetFile(cfg, band),
+      rect: { x: 0, y: h - (band * 2 + 2) * POSE_CELL, width: w, height: 2 * POSE_CELL },
+    }));
     return bake(
-      { cols: SPRITE_HEADINGS, rows: POSE_SHEET_FRAMES, ...POSE_VIEW },
-      (_c, row) => rig && actionPose(rig, row),
+      { cols: SHEET_COLS, rows, cell: POSE_CELL, ...POSE_VIEW },
+      (band) => rig && actionPose(rig, band),
       async () => {
         rig = await buildAvatar(cfg);
         return rig.root;
       },
-      out,
+      null,
+      extras,
+      target,
     );
   });
 }
@@ -396,43 +494,39 @@ export async function poseSheet(cfg: AvatarConfig): Promise<string> {
 export const PORTRAIT_HEADING = SPRITE_HEADINGS / 2;
 
 /**
- * One front-facing cell for lists and sheets: ~150 KB decoded instead of the 7 MB walk sheet. Normally written by
+ * One front-facing cell for lists and sheets: ~150 KB decoded instead of the walk sheet. Normally written by
  * the walk-sheet bake (the config is on the map anyway); a 1-cell bake only when that sheet already exists.
  */
 export async function avatarPortrait(cfg: AvatarConfig): Promise<string> {
   const out = portraitFile(cfg);
   if (out.exists) return out.uri;
-  if (!avatarSheetFile(cfg).exists) {
+  if (!avatarSheetFile(cfg).exists || !idleSheetFile(cfg).exists) {
     await avatarSheet(cfg);
     if (out.exists) return out.uri;
   }
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: 1, rows: 1, headings: [PORTRAIT_HEADING], ...AVATAR_VIEW }, () => undefined, async () => (await buildAvatar(cfg)).root, out),
+    out.exists ? out.uri : bake({ cols: 1, rows: 1, cell: AVATAR_CELL, headings: [PORTRAIT_HEADING], ...AVATAR_VIEW }, () => undefined, async () => (await buildAvatar(cfg)).root, out),
   );
 }
-
-/** Half-height of the ride sheet view; Sprites scales ride cells by RIDE_HALF / AVATAR_VIEW.half to keep world scale. */
-export const RIDE_HALF = 0.95;
-export const AVATAR_HALF = AVATAR_VIEW.half;
 
 export function parkedSheetFile(car: CarConfig): File {
   return new File(dir, `k-${SPRITE_VERSION}-${hash(JSON.stringify(normalizeCar(car)))}.png`);
 }
 
-/** The empty vehicle, 16 headings, framed like the ride sheet (the parked car marker, D67). */
+/** The empty vehicle, 16 headings (8×2 at 256 px), framed like the ride sheet (the parked car marker, D67). */
 export async function parkedSheet(car: CarConfig): Promise<string> {
   const out = parkedSheetFile(car);
   if (out.exists) return out.uri;
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: SPRITE_HEADINGS, rows: 1, half: RIDE_HALF, target: 0.3, shadow: 0.5 }, () => undefined, () => buildParked(car), out),
+    out.exists ? out.uri : bake({ cols: SHEET_COLS, rows: 2, cell: RIDE_CELL, ...RIDE_VIEW }, () => undefined, () => buildParked(car), out),
   );
 }
 
-/** The avatar riding their vehicle, 16 headings (shown while driving). */
+/** The avatar riding their vehicle, 16 headings (8×2 at 256 px, shown while driving). */
 export async function rideSheet(avatar: AvatarConfig, car: CarConfig): Promise<string> {
   const out = rideSheetFile(avatar, car);
   if (out.exists) return out.uri;
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: SPRITE_HEADINGS, rows: 1, half: RIDE_HALF, target: 0.3, shadow: 0.5 }, () => undefined, () => buildRide(avatar, car), out),
+    out.exists ? out.uri : bake({ cols: SHEET_COLS, rows: 2, cell: RIDE_CELL, ...RIDE_VIEW }, () => undefined, () => buildRide(avatar, car), out),
   );
 }

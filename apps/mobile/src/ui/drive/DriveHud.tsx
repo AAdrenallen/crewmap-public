@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown, FadeOut, FadeOutDown } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -123,7 +123,8 @@ export function useDriveQueue(motion: Motion): {
   released: number;
   clear: () => void;
 } {
-  const chat = useApp((s) => Object.values(s.chatUnread).reduce((n, x) => n + x, 0));
+  const chatUnread = useApp((s) => s.chatUnread);
+  const chat = useMemo(() => Object.values(chatUnread).reduce((n, x) => n + x, 0), [chatUnread]);
   const next = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
   const [q, setQ] = useState<Interrupt[]>([]);
   const [released, setReleased] = useState(0);
@@ -332,9 +333,10 @@ const styles = StyleSheet.create({
   detailsBtnText: { color: '#fff', fontSize: 17, fontWeight: '800' },
 });
 
-/** "Faster route · saves N min": one big Take tap, auto-dismiss, held back near a manoeuvre, spoken once (voice 'on'). */
+/** "Faster route · saves N min" (manual offer) or brief confirmation pill after `autoSwitchFaster`. */
 export function FasterOffer({ motion }: { motion: Motion }) {
   const offer = useApp((s) => s.nav?.faster ?? null);
+  const autoSwitched = useApp((s) => s.nav?.autoSwitched ?? null);
   const next = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
   const visible = offer !== null && routeInterrupt('faster', motion, next) === 'show';
   const spoken = useRef<number | null>(null);
@@ -345,6 +347,20 @@ export function FasterOffer({ motion }: { motion: Motion }) {
     const timer = setTimeout(() => engine.nav.dismissFaster(), DRIVE_UX.fasterAutoCloseMs);
     return () => clearTimeout(timer);
   }, [visible, offer]);
+  useEffect(() => {
+    if (!autoSwitched) return;
+    const timer = setTimeout(() => engine.nav.dismissAutoSwitched(), 6000);
+    return () => clearTimeout(timer);
+  }, [autoSwitched]);
+  if (autoSwitched && !visible) {
+    const min = Math.max(1, Math.round(autoSwitched.savesS / 60));
+    return (
+      <Animated.View entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(150)} style={styles.streak} testID="faster-auto-switched">
+        <Icon name="route" size={18} color="#3DD68C" />
+        <Text style={styles.streakText}>{t('nav.autoSwitched', { min })}</Text>
+      </Animated.View>
+    );
+  }
   if (!visible || !offer) return null;
   const min = Math.max(1, Math.round(offer.savesS / 60));
   return (

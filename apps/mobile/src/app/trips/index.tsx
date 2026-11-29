@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Modal, Pressable, RefreshControl, ScrollView, SectionList, Share, StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
+import { afterTransition } from '../../ui/afterTransition';
+import Animated, { cancelAnimation, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { filterTrips, groupByDay, NO_FILTER, tripToGpx, type ScoreBand, type TripFilter } from '@crewmap/shared/driving';
@@ -12,6 +13,7 @@ import { useApp } from '../../core/store';
 import { Bouncy, Card, Chip, IconButton, Toast } from '../../ui/kit';
 import { dateLocale, Glyph, RouteThumb, scoreColor } from '../../ui/charts';
 import { useTheme } from '../../ui/theme';
+import { useAppActive } from '../../ui/useActiveInterval';
 import { EmptyState } from '../../ui/screens-common/Layout';
 import { ScreenHeader } from '../../ui/kit';
 import { Icon } from '../../ui/kitIcons';
@@ -26,10 +28,13 @@ const Thumb = memo(function Thumb({ item, color }: { item: db.TripListItem; colo
 
 function Skeleton() {
   const th = useTheme();
+  const active = useAppActive();
   const o = useSharedValue(0.4);
   useEffect(() => {
+    if (!active) return;
     o.value = withRepeat(withTiming(1, { duration: 700 }), -1, true);
-  }, [o]);
+    return () => cancelAnimation(o);
+  }, [o, active]);
   const style = useAnimatedStyle(() => ({ opacity: o.value }));
   return (
     <View style={{ gap: 10, padding: 16 }} testID="trips-skeleton">
@@ -69,14 +74,16 @@ export default function Trips() {
       setTrips((p) => p ?? []);
     }
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load, tripStartedAt]);
+  useEffect(() => afterTransition(() => void load()), [load, tripStartedAt]);
   useEffect(() => {
     let live = true;
-    void db.backfillTripPolys().then((n) => { if (live && n > 0) void load(); }, () => undefined);
+    const cancel = afterTransition(() => {
+      if (!live) return;
+      void db.backfillTripPolys().then((n) => { if (live && n > 0) void load(); }, () => undefined);
+    });
     return () => {
       live = false;
+      cancel();
     };
   }, [load]);
   useEffect(() => () => void (undoTimer.current && clearTimeout(undoTimer.current)), []);

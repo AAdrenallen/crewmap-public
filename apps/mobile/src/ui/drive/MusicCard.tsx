@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Animated, AppState, Image, PanResponder, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { platform, type MediaAction, type NowPlaying } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { useTheme } from '../theme';
+import { useApp } from '../../core/store';
 import { MusicIcon, type MusicGlyph } from './MusicIcons';
 import { useMusicUi } from './musicState';
 
@@ -12,22 +13,38 @@ export const MUSIC_EXPAND_HYSTERESIS_KMH = 5;
 const TARGET = 60;
 
 export interface MusicCardProps {
-  /** Current speed; drives the auto-collapse. */
-  speedKmh: number;
+  /** Current speed; drives the auto-collapse (reads live GPS speed from store when omitted so Home stays calm). */
+  speedKmh?: number;
   /** Force icon-only (e.g. tight landscape HUD). */
   collapsed?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
 
-/** Subscribes to the active media session; null when nothing plays or Notification Access is missing. */
+/** Subscribes to the active media session while foregrounded (pauses in background so album art isn't decoded with screen off). */
 export function useNowPlaying(): NowPlaying | null {
   const [np, setNp] = useState<NowPlaying | null>(null);
   useEffect(() => {
     if (platform.os !== 'android' || !platform.media.hasAccess()) return;
-    const off = platform.media.onChange(setNp);
-    setNp(platform.media.current());
-    return off;
+    let off: (() => void) | null = null;
+    const start = () => {
+      if (off) return;
+      off = platform.media.onChange(setNp);
+      setNp(platform.media.current());
+    };
+    const stop = () => {
+      off?.();
+      off = null;
+    };
+    if (AppState.currentState === 'active') start();
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') start();
+      else stop();
+    });
+    return () => {
+      sub.remove();
+      stop();
+    };
   }, []);
   return np;
 }
@@ -43,8 +60,10 @@ export function musicCollapsed(speedKmh: number, wasCollapsed: boolean): boolean
  * - Swiping left, right, or down smoothly dismisses the popup card so it never covers the map!
  * - Hidden while MusicDrawer is open so controls are never duplicated.
  */
-export function MusicCard({ speedKmh, collapsed, style, testID = 'music-card' }: MusicCardProps) {
+export function MusicCard({ speedKmh: speedProp, collapsed, style, testID = 'music-card' }: MusicCardProps) {
   const th = useTheme();
+  const liveSpeedKmh = useApp((s) => (speedProp === undefined ? Math.round((s.fix?.speed ?? 0) * 3.6) : 0));
+  const speedKmh = speedProp ?? liveSpeedKmh;
   const np = useNowPlaying();
   const drawerOpen = useMusicUi((st) => st.drawerOpen);
   const cardDismissed = useMusicUi((st) => st.cardDismissed);

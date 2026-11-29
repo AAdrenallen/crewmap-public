@@ -22,9 +22,13 @@ describe('rideFallback', () => {
 });
 
 describe('sheetFits', () => {
-  it('fits the 16x3 avatar sheet on a 4096 GPU', () => expect(sheetFits(16, 3, 192, 2, 4096, 4096)).toBe(true));
-  it('rejects it on a 2048 GPU', () => expect(sheetFits(16, 3, 192, 2, 2048, 8192)).toBe(false));
-  it('rejects unknown limits', () => expect(sheetFits(1, 1, 192, 2, Number.NaN, 0)).toBe(false));
+  it('fits 8-column sheets (walk 8x6@224, pose 8x16@224, ride 8x2@256) on a 4096 GPU', () => {
+    expect(sheetFits(8, 6, 224, 2, 4096, 4096)).toBe(true);
+    expect(sheetFits(8, 16, 224, 2, 4096, 4096)).toBe(true);
+    expect(sheetFits(8, 2, 256, 2, 4096, 4096)).toBe(true);
+  });
+  it('rejects sheets exceeding a 2048 GPU limit', () => expect(sheetFits(8, 16, 224, 2, 2048, 8192)).toBe(false));
+  it('rejects unknown limits', () => expect(sheetFits(1, 1, 224, 2, Number.NaN, 0)).toBe(false));
 });
 
 describe('BakeBreaker', () => {

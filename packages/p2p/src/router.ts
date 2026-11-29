@@ -224,6 +224,7 @@ export class Router {
   }
 
   async broadcast(kind: Kind, payload: Uint8Array): Promise<string> {
+    if (!this.running) return '';
     const st = this.o.circle();
     const now = this.clock.now();
     const { id, wire: env } = sealWithId(st, this.o.self, kind, payload, now);
@@ -247,6 +248,7 @@ export class Router {
   }
 
   async sendTo(peer: string, kind: Kind, payload: Uint8Array): Promise<string> {
+    if (!this.running) return '';
     const st = this.o.circle();
     const now = this.clock.now();
     const { id, wire: env } = sealWithId(st, this.o.self, kind, payload, now);

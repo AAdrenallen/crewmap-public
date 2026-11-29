@@ -13,10 +13,12 @@ import {
 import { AppState, Dimensions, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { followPaddingFor, previewPaddingFor, useLayoutMode } from '../layout';
 import Mapbox, {
+  Atmosphere,
   Camera,
   CameraGestureObserver,
   CircleLayer,
   CustomLocationProvider,
+  FillLayer,
   HeatmapLayer,
   Images,
   LineLayer,
@@ -29,10 +31,12 @@ import Mapbox, {
   Terrain,
   VectorSource,
   type CircleLayerStyle,
+  type FillLayerStyle,
   type HeatmapLayerStyle,
   type LineLayerStyle,
   type SymbolLayerStyle,
 } from '@rnmapbox/maps';
+import { resolveMapAppearance, WORLD_TINT_GEOJSON, type ResolvedMapAppearance } from './mapAppearance';
 import { policeDensity, type MergedHazard } from '@crewmap/hazards';
 import { formatMinutes } from '@crewmap/shared/units';
 import { minutesLeft } from '@crewmap/shared/companions';
@@ -50,7 +54,7 @@ import { MapSprite } from './Sprites';
 import { HAZARD_ICON } from './hazardIcons';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
-import { setMapBearing, useMapBearing } from './mapBearing';
+import { setMapBearing, setMapZoom, useMapBearing } from './mapBearing';
 import { CompanionRoutes } from './CompanionRoutes';
 import { useDriveAlong } from '../../core/companions';
 import { ParkedCar } from './ParkedCar';
@@ -58,7 +62,7 @@ import { ROUTE_COLORS, alternativeFeatures, colorOfRoute, routeFeatures } from '
 import { fitBounds } from '@crewmap/shared/cameraFit';
 import { setProjector } from './projector';
 import { useFriendPose, useSelfMotion, useSelfPose } from './motion';
-import { CLUSTER, clusterCrew, clusterTap, isSameSpot } from '@crewmap/shared/crewCluster';
+import { CLUSTER, clusterCrew, clusterTap, isSameSpot, sameSpotForZoom } from '@crewmap/shared/crewCluster';
 import { ClusterMarker, ClusterSheet, type CrewCluster } from './CrewClusters';
 import { getLastCenter } from '../../core/lastCenter';
 import { finite } from '../../core/errorScrub';
@@ -210,9 +214,11 @@ const ATTRIB_W = 30;
 const HITBOX = { width: 24, height: 24 };
 const MARKER_ANCHOR = { x: 0.5, y: 0.85 };
 
-/** Light preset from settings (`adaptive` follows local sun once a minute; `light` = day; `dark` = night). */
-export function useMapLightPreset(): 'day' | 'night' | 'dawn' | 'dusk' {
+/** Resolved Mapbox Standard lighting, tone, atmosphere and tint from Settings. */
+export function useMapAppearance(): ResolvedMapAppearance {
   const mapTheme = useApp((s) => s.settings.mapTheme ?? 'adaptive');
+  const mapCustomLevel = useApp((s) => s.settings.mapCustomLevel ?? 'dusk');
+  const mapCustomTone = useApp((s) => s.settings.mapCustomTone ?? 'default');
   const hasFix = useApp((s) => s.fix !== null);
   const compute = () => {
     const f = useApp.getState().fix;
@@ -223,10 +229,35 @@ export function useMapLightPreset(): 'day' | 'night' | 'dawn' | 'dusk' {
     if (mapTheme === 'adaptive') setSunPreset(compute());
   }, [hasFix, mapTheme]);
   useActiveInterval(() => setSunPreset(compute()), PRESET_EVERY_MS, mapTheme === 'adaptive');
-  if (mapTheme === 'light') return 'day';
-  if (mapTheme === 'dark') return 'night';
-  return sunPreset;
+  return useMemo(
+    () => resolveMapAppearance(mapTheme, mapCustomLevel, mapCustomTone, sunPreset),
+    [mapTheme, mapCustomLevel, mapCustomTone, sunPreset],
+  );
 }
+
+/** Light preset from settings (`adaptive` follows local sun once a minute; `light` = day; `dark` = night; `custom` = chosen level). */
+export function useMapLightPreset(): 'day' | 'night' | 'dawn' | 'dusk' {
+  return useMapAppearance().lightPreset;
+}
+
+/** Optional custom-mood atmosphere + `slot="bottom"` ground tint (always keeps its ShapeSource mounted to avoid rnmapbox unmount races). */
+export const MapMoodLayers = memo(function MapMoodLayers({ appearance }: { appearance: ResolvedMapAppearance }) {
+  const tintStyle = useMemo<FillLayerStyle>(
+    () => ({
+      fillColor: appearance.groundTint?.color ?? '#000000',
+      fillOpacity: appearance.groundTint?.opacity ?? 0,
+    }),
+    [appearance.groundTint?.color, appearance.groundTint?.opacity],
+  );
+  return (
+    <>
+      {appearance.atmosphere && <Atmosphere style={appearance.atmosphere} />}
+      <ShapeSource id="map-mood-tint" shape={WORLD_TINT_GEOJSON}>
+        <FillLayer id="map-mood-tint-fill" slot="bottom" style={tintStyle} />
+      </ShapeSource>
+    </>
+  );
+});
 
 /** Index of the ramp step being highlighted (-1 when none): changes a few times per route, not per fix. */
 const rampStepSel = (s: StoreState): number => {
@@ -371,12 +402,13 @@ const FriendMarker = memo(function FriendMarker({
   // Convoy (D65): place in the line; the store changes only when the order does.
   const order = useDriveAlong((s) => s.convoyOrder[f.profile.deviceId] ?? null);
   const label = `${order !== null ? `${order}. ` : ''}${[f.profile.name, eta, once].filter(Boolean).join(' · ')}`;
+  const handlePress = useCallback(() => onPress(f.profile.deviceId), [onPress, f.profile.deviceId]);
   return (
     <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
       <View
         accessible
         accessibilityLabel={f.profile.name}
-        onTouchEnd={() => onPress(f.profile.deviceId)}
+        onTouchEnd={handlePress}
         style={[styles.marker, driving && styles.markerDrive]}
       >
         <MapSprite
@@ -598,7 +630,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     if (navigating) setFollow(true);
   }, [navigating]);
 
-  const preset = useMapLightPreset();
+  const appearance = useMapAppearance();
   // Heading-up like Google Maps / Waze: the camera bearing follows the provider bearing (GPS course moving, compass
   // stopped; it arrives as "heading", so course mode would never rotate). Rotation stays native; JS feeds poses.
   const headingUp = navigating || driving;
@@ -609,7 +641,8 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   // Buildings, landmarks and our raised bridge decks keep the 3D look.
   const styleConfig = useMemo(
     () => ({
-      lightPreset: preset,
+      lightPreset: appearance.lightPreset,
+      theme: appearance.basemapTheme,
       show3dObjects: true,
       show3dBuildings: true,
       show3dFacades: !navigating,
@@ -618,9 +651,9 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       showPointOfInterestLabels: !driving,
       showTransitLabels: false,
     }),
-    [preset, navigating, driving],
+    [appearance.lightPreset, appearance.basemapTheme, navigating, driving],
   );
-  const night = preset === 'night';
+  const night = appearance.lightPreset === 'night';
   const casingStyle = useMemo(
     () =>
       line({ lineColor: night ? '#C8D0E6' : '#FFFFFF', lineWidth: lineW(12, 2, 17, 12), lineOpacity: 0.85 }),
@@ -664,7 +697,9 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   const reclusterAt = useRef(0);
   const reclusterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recluster = useCallback(() => {
+    if (AppState.currentState !== 'active') return;
     const run = async () => {
+      if (AppState.currentState !== 'active') return;
       reclusterAt.current = Date.now();
       const m = mapRef.current;
       if (!m) return;
@@ -697,12 +732,19 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       const inPhysicalPx = dpr > 1.2 && rawPts.some((p) => (Number.isFinite(p.x) && p.x > win.width * 1.15) || (Number.isFinite(p.y) && p.y > win.height * 1.15));
       const pts = inPhysicalPx ? rawPts.map((p) => ({ ...p, x: p.x / dpr, y: p.y / dpr })) : rawPts;
       const byId = new Map(pts.map((p) => [p.id, p]));
-      const groups = clusterCrew(pts, drive ? CLUSTER.overlapPxDriving : CLUSTER.overlapPx).filter((g) => g.length > 1);
+      const centreLat = pts.reduce((s, p) => s + p.lat, 0) / pts.length;
+      const sameM = sameSpotForZoom(useMapBearing.getState().zoom, centreLat);
+      const groups = clusterCrew(pts, drive ? CLUSTER.overlapPxDriving : CLUSTER.overlapPx, sameM).filter((g) => g.length > 1);
       const next = groups.map((ids) => ({
         ids,
-        same: isSameSpot(ids.map((id) => byId.get(id)!)),
+        same: isSameSpot(ids.map((id) => byId.get(id)!), sameM),
       }));
-      setClusters((c) => (JSON.stringify(c) === JSON.stringify(next) ? c : next));
+      setClusters((c) => {
+        if (c.length === next.length && c.every((g, i) => g.same === next[i]!.same && g.ids.length === next[i]!.ids.length && g.ids.every((id, j) => id === next[i]!.ids[j]))) {
+          return c;
+        }
+        return next;
+      });
     };
     if (reclusterTimer.current) return;
     const wait = Math.max(0, reclusterAt.current + CLUSTER.recomputeMs - Date.now());
@@ -714,10 +756,15 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   useEffect(() => {
     recluster();
     const unsub = useApp.subscribe((s, prev) => {
-      if (s.friends !== prev.friends || s.driving !== prev.driving || s.fix !== prev.fix) recluster();
+      const drivingNow = s.driving || s.nav?.active === true;
+      if (s.friends !== prev.friends || s.driving !== prev.driving || (!drivingNow && s.fix !== prev.fix)) recluster();
+    });
+    const appSub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') recluster();
     });
     return () => {
       unsub();
+      appSub.remove();
       if (reclusterTimer.current) clearTimeout(reclusterTimer.current);
     };
   }, [recluster]);
@@ -772,9 +819,11 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       m.getVisibleBounds(),
       m.getCoordinateFromView([width / 2, height * 0.75]),
       m.getCoordinateFromView([width / 2, height * 0.35]),
+      m.getZoom(),
     ])
-      .then(([b, lo, hi]) => {
+      .then(([b, lo, hi, zoom]) => {
         setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
+        setMapZoom(zoom);
         const [ne, sw] = b;
         cb.current.onViewport?.({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
       })
@@ -786,6 +835,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     cb.current.onLongPress?.(c[1]!, c[0]!);
   }, []);
   const onFriendPress = useCallback((id: string) => cb.current.onFriendPress?.(id), []);
+  const onOpenSelf = useCallback(() => cb.current.onSelfPress?.(), []);
   const onHazardPress = useCallback((h: MergedHazard) => cb.current.onHazardPress?.(h), []);
   const onPlacePress = useCallback((p: Place) => cb.current.onPlacePress?.(p), []);
   const onAltPress = useCallback((e: { features: GeoJSON.Feature[] }) => {
@@ -810,6 +860,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       >
         <CameraGestureObserver quietPeriodMs={200} maxIntervalMs={CAMERA_POLL_MS} onMapSteady={onSteady} />
         <StyleImport id="basemap" existing config={styleConfig} />
+        <MapMoodLayers appearance={appearance} />
         <Camera
           ref={cam}
           followUserLocation={follow && hasFix && !previewBounds && appActive}
@@ -879,7 +930,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         </VectorSource>
 
         <PoisLayer />
-        <PlacesLayer onPress={onPlacePress} />
+        <PlacesLayer onPress={onPlacePress} darkMap={appearance.isDark} />
 
         {altShape.features.length > 0 && (
           <ShapeSource id="route-alts" shape={altShape} hitbox={HITBOX} onPress={onAltPress}>
@@ -902,7 +953,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         <SelfMarker clustered={selfClustered} />
       </MapView>
       {overlay}
-      <ClusterSheet ids={clusterList} onClose={closeClusterList} onOpen={openFromCluster} onOpenSelf={() => cb.current.onSelfPress?.()} />
+      <ClusterSheet ids={clusterList} onClose={closeClusterList} onOpen={openFromCluster} onOpenSelf={onOpenSelf} />
     </View>
   );
 });

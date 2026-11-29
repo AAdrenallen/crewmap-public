@@ -1,6 +1,6 @@
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
-import { DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, segmentUtterance, singleVoice, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace } from '@crewmap/shared/navigation';
+import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace } from '@crewmap/shared/navigation';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
 import { tIn, withLang, type Lang } from '@crewmap/shared/i18n';
@@ -59,14 +59,14 @@ export async function refreshVoices(): Promise<void> {
  * Every spoken output goes through here so the HUD mute (settings.voice) is always respected. `names` are road /
  * place names that may appear in `text`; each is spoken in the language it is written in (D-voice).
  */
-export function say(text: string, kind: 'guidance' | 'alert' | 'test', names: readonly string[] = []): void {  const v = useApp.getState().settings.voice;  if (kind !== 'test' && (v === 'off' || (v === 'alerts' && kind === 'guidance'))) return;
+export function say(text: string, kind: 'guidance' | 'alert' | 'test', names: readonly string[] = []): void {
+  const s = useApp.getState().settings;
+  const v = s.voice;
+  if (kind !== 'test' && (v === 'off' || (v === 'alerts' && kind === 'guidance'))) return;
   const voice = voiceLang();
   const fix = useApp.getState().fix;
   const fallback: SpeechLang = fix && !inQuebec(fix.lat, fix.lng) ? 'en' : 'fr';
-  const mixed = segmentUtterance(text, names, voice, fallback);
-  const segs = useApp.getState().settings.namesOwnVoice
-    ? mixed.map((s) => (missingVoices.has(s.lang) ? { ...s, lang: voice } : s))
-    : singleVoice(mixed, voice);
+  const segs = buildUtteranceSegments(text, names, voice, fallback, s.namesOwnVoice, missingVoices);
   void platform.audio.speakSegments(segs);
 }
 
@@ -79,6 +79,11 @@ export function sayReported(type: FriendReportType): void {
 /** Faster-route offer, spoken once and only in full voice mode ('guidance' is muted in alerts-only). */
 export function sayFaster(savesS: number): void {
   say(tIn(voiceLang(), 'nav.faster', { min: Math.max(1, Math.round(savesS / 60)) }), 'guidance');
+}
+
+/** Spoken confirmation when `autoSwitchFaster` switches routes automatically. */
+export function sayAutoSwitched(savesS: number): void {
+  say(tIn(voiceLang(), 'nav.autoSwitched', { min: Math.max(1, Math.round(savesS / 60)) }), 'guidance');
 }
 
 /** Ranking cost of the hazards currently known on a route (crashes, works, closures; direction-aware). */
@@ -179,6 +184,7 @@ export class Navigator {
   start(): void {
     const nav = useApp.getState().nav;
     if (!nav) return;
+    void refreshVoices();
     this.progress = new RouteProgress(nav.route);
     this.announcer = new HazardAnnouncer();
     roadWeather.reset();
@@ -193,7 +199,7 @@ export class Navigator {
       this.learned = fix && excludeList(getRouteOptions()).length === 0 ? learnedRoutes(traces, fix, dest, Date.now()) : [];
     });
     this.refreshHazards();
-    useApp.getState().set({ nav: { ...nav, active: true, faster: null } });
+    useApp.getState().set({ nav: { ...nav, active: true, faster: null, autoSwitched: null } });
     this.tracking.setNavigating(true);
     let lastFixT = 0;
     this.unsub = useApp.subscribe((s, prev) => {
@@ -235,10 +241,23 @@ export class Navigator {
     useApp.getState().set({ nav: { ...nav, faster: null } });
   }
 
+  dismissAutoSwitched(): void {
+    const nav = useApp.getState().nav;
+    if (nav?.autoSwitched) useApp.getState().set({ nav: { ...nav, autoSwitched: null } });
+  }
+
   /** New route mid-trip; the announcer keeps what it already said. */
-  private switchTo(route: NavRoute): void {
+  private switchTo(route: NavRoute, autoSwitchedSavesS?: number): void {
     this.progress = new RouteProgress(route);
-    useApp.getState().set({ nav: { ...useApp.getState().nav!, route, faster: null, rerouting: false } });
+    useApp.getState().set({
+      nav: {
+        ...useApp.getState().nav!,
+        route,
+        faster: null,
+        rerouting: false,
+        autoSwitched: autoSwitchedSavesS !== undefined ? { savesS: autoSwitchedSavesS, at: Date.now() } : null,
+      },
+    });
     this.reevalMem = emptyMemory();
     this.refreshHazards();
   }
@@ -281,8 +300,10 @@ export class Navigator {
       const { offer, memory } = decideFaster(current, alts, { learned: this.learned, samples: this.samples, now: Date.now(), hazardCostS: hazardCost, traces: this.traces, crew: crewBiases() }, this.reevalMem);
       this.reevalMem = memory;
       if (!offer) return;
-      if (useApp.getState().settings.autoSwitchFaster) this.switchTo(offer.route);
-      else useApp.getState().set({ nav: { ...useApp.getState().nav!, faster: offer } });
+      if (useApp.getState().settings.autoSwitchFaster) {
+        this.switchTo(offer.route, offer.savesS);
+        sayAutoSwitched(offer.savesS);
+      } else useApp.getState().set({ nav: { ...useApp.getState().nav!, faster: offer } });
     } catch {
       // Offline or quota: keep the current route; the next timer tick retries.
     } finally {
@@ -312,7 +333,7 @@ export class Navigator {
     return id;
   }
 
-  private refreshHazards(): void {
+  refreshHazards(): void {
     const nav = useApp.getState().nav;
     if (!nav) return;
     // Winter road conditions are spoken once per stretch by the road-weather warning instead (D70).
@@ -331,14 +352,16 @@ export class Navigator {
     const steps = nav.route.steps;
     const names = [0, 1, 2].flatMap((k) => namesFromStep(steps[p.stepIndex + k]));
     for (const text of p.speak) say(text, 'guidance', names);
-    for (const a of this.announcer.update(this.onRoute, p.alongM, p.next?.distanceM ?? null, { selfId: ownReports.selfId, now: Date.now(), lastOwnReportAt: ownReports.lastAt, ownIds: ownReports.anonIds })) {
-      if (a.kind === 'announce') {
-        say(tIn(vl, 'hz.ahead', { type: tIn(vl, `hz.${a.hazard.type}`), dist: formatDistance(a.distanceM, vl) }), 'alert');
-        platform.haptics.play('warning');
-      } else {
-        this.pendingConfirm = a.hazard.id;
-        for (const l of this.confirmListeners) l(a.hazard.id);
-        say(tIn(vl, 'nav.stillThere'), 'alert');
+    if (s.settings.hazardAlerts) {
+      for (const a of this.announcer.update(this.onRoute, p.alongM, p.next?.distanceM ?? null, { selfId: ownReports.selfId, now: Date.now(), lastOwnReportAt: ownReports.lastAt, ownIds: ownReports.anonIds })) {
+        if (a.kind === 'announce') {
+          say(tIn(vl, 'hz.ahead', { type: tIn(vl, `hz.${a.hazard.type}`), dist: formatDistance(a.distanceM, vl) }), 'alert');
+          platform.haptics.play('warning');
+        } else {
+          this.pendingConfirm = a.hazard.id;
+          for (const l of this.confirmListeners) l(a.hazard.id);
+          say(tIn(vl, 'nav.stillThere'), 'alert');
+        }
       }
     }
     const rw = s.settings.hazardAlerts ? roadWeather.update(nav.route, s.hazards, p.alongM, Date.now()) : null;
@@ -383,8 +406,8 @@ export class Navigator {
   }
 }
 
-/** Settings "Test voice": a sample instruction with two Québec road names, ignoring the mute setting. */
+/** Settings "Test voice": a sample instruction with mixed-language road names, ignoring the mute setting. */
 export async function speakTest(): Promise<void> {
   await refreshVoices();
-  say(tIn(voiceLang(), 'set.voiceSample'), 'test', ['Rue de la Gare', 'Avenue de la République']);
+  say(tIn(voiceLang(), 'set.voiceSample'), 'test', ['Cameron Street', 'Rue de la Gare', 'Avenue de la République']);
 }

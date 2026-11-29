@@ -84,9 +84,18 @@ export default function MemoryScreen() {
     if (!mem) return;
     setBusy('share');
     const uri = await card.current?.capture();
-    const ok = uri ? await platform.photos.share(uri, 'image/png', memoryTitle({ ...(mem.title ? { title: mem.title } : {}), start: mem.outing.start })).catch(() => false) : false;
-    setBusy(null);
-    if (!ok) setToast(t('mem.shareFailed'));
+    try {
+      const ok = uri ? await platform.photos.share(uri, 'image/png', memoryTitle({ ...(mem.title ? { title: mem.title } : {}), start: mem.outing.start })).catch(() => false) : false;
+      if (!ok) setToast(t('mem.shareFailed'));
+    } finally {
+      if (uri) {
+        try {
+          const { File } = await import('expo-file-system');
+          new File(uri).delete();
+        } catch { /* ignore */ }
+      }
+      setBusy(null);
+    }
   }, [mem]);
 
   if (mem === undefined) return <ActivityIndicator color={th.accent} style={{ flex: 1, backgroundColor: th.bg }} />;

@@ -9,7 +9,10 @@ import { useApp } from '../../core/store';
 import { LiveRow } from '../home/FriendCard';
 import { Icon } from '../kitIcons';
 import { font, radius, type, useTheme } from '../theme';
-import { AvatarStill, PosedSprite } from './Sprites';
+import { AVATAR_VIEW, feetFrac } from '../../avatar3d/spriteFrame';
+import { AvatarStill, POSE_SCALE, PosedSprite } from './Sprites';
+import { layoutGroupScene, type GroupSceneMetrics } from './groupSceneLayout';
+import { useMapBearing } from './mapBearing';
 
 export interface CrewCluster {
   ids: string[];
@@ -30,47 +33,95 @@ AppState.addEventListener('change', (st) => {
   if (st === 'active') usePoseSeed.getState().next();
 });
 
-const ANCHOR = { x: 0.5, y: 0.85 };
-const SCENE_W = 152;
-const SCENE_H = 106;
+const CHIP_H = 22;
 
-/** Expressive 3D freeze-frame group pose (supports both friends and `me` when together at the same spot!). */
-const GroupScene = memo(function GroupScene({ ids, max }: { ids: string[]; max: number }) {
+/**
+ * Expressive 3D freeze-frame group pose (supports both friends and `me` when together at the same spot!).
+ * Adapts size smoothly to map zoom and orbits 360° in lockstep with the camera bearing so you can inspect
+ * the freeze-frame from all sides!
+ */
+const GroupScene = memo(function GroupScene({ layout }: { layout: GroupSceneMetrics }) {
   const friends = useApp((s) => s.friends);
   const me = useApp((s) => s.me);
-  const seed = usePoseSeed((s) => s.seed);
-  useEffect(() => {
-    // Also pick a fresh freeze-frame when a new cluster mounts on the map.
-    usePoseSeed.getState().next();
-  }, []);
-  const scene = useMemo(() => pickGroupPose(ids.slice().sort().slice(0, max), seed), [ids, max, seed]);
-  const n = scene.members.length;
-  const size = n <= 2 ? 60 : n <= 4 ? 52 : 44;
-  const slots = scene.pose.slots
-    .map((s, i) => ({ s, id: scene.members[i]! }))
-    .sort((a, b) => a.s.z - b.s.z);
   return (
-    <View style={{ width: SCENE_W, height: SCENE_H }}>
-      {slots.map(({ s, id }) => {
-        const profile = friends[id]?.profile ?? (me?.deviceId === id ? me : null);
+    <View style={{ width: layout.width, height: layout.height }}>
+      {layout.members.map((m) => {
+        const profile = friends[m.id]?.profile ?? (me?.deviceId === m.id ? me : null);
         if (!profile) return null;
-        const sz = Math.round(size * s.scale);
-        const jumpPx = Math.round(s.jump * 20);
         return (
           <View
-            key={id}
+            key={m.id}
             style={{
               position: 'absolute',
-              left: SCENE_W / 2 + s.x * (SCENE_W / 2 - sz * 0.48) - sz / 2,
-              top: SCENE_H / 2 + s.y * (SCENE_H / 2 - sz * 0.52) - sz / 2 - jumpPx,
-              transform: [{ rotate: `${s.rot}deg` }, { scaleX: s.mirror ? -1 : 1 }],
+              left: m.left,
+              top: m.top,
+              transform: [{ rotate: `${m.slot.rot}deg` }],
             }}
           >
-            <PosedSprite avatar={profile.avatar} frame={s.frame} action={s.action} heading={s.heading} size={sz} />
+            <PosedSprite
+              avatar={profile.avatar}
+              frame={m.slot.frame}
+              action={m.slot.action}
+              heading={m.viewHeading}
+              size={m.size}
+            />
           </View>
         );
       })}
     </View>
+  );
+});
+
+const SameSpotClusterMarker = memo(function SameSpotClusterMarker({
+  c,
+  coord,
+  names,
+  chipLabel,
+  driving,
+  onPress,
+}: {
+  c: CrewCluster;
+  coord: number[];
+  names: string;
+  chipLabel: string;
+  driving: boolean;
+  onPress: (c: CrewCluster) => void;
+}) {
+  const seed = usePoseSeed((s) => s.seed);
+  const bearing = useMapBearing((s) => s.bearing);
+  const zoom = useMapBearing((s) => s.zoom);
+  useEffect(() => {
+    // Also pick a fresh freeze-frame when a new cluster mounts on the map.
+    usePoseSeed.getState().next();
+  }, []);
+  const max = driving ? CLUSTER.sceneMaxDriving : CLUSTER.sceneMax;
+  const scene = useMemo(() => pickGroupPose(c.ids.slice().sort().slice(0, max), seed), [c.ids, max, seed]);
+  const layout = useMemo(
+    () => layoutGroupScene(scene.pose.slots, scene.members, zoom, bearing, driving, POSE_SCALE),
+    [scene, zoom, bearing, driving],
+  );
+  const anchor = useMemo(() => ({ x: 0.5, y: layout.groundY / (layout.height + CHIP_H) }), [layout.groundY, layout.height]);
+  return (
+    <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={anchor}>
+      <View
+        testID={`crew-cluster-${c.ids.length}`}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={names}
+        onTouchEnd={() => onPress(c)}
+        style={styles.wrap}
+      >
+        <GroupScene layout={layout} />
+        <View style={styles.chipRow}>
+          <Text style={styles.chipText} numberOfLines={1}>
+            {chipLabel}
+          </Text>
+          <View style={[styles.countInline, driving && styles.countSmall]}>
+            <Text style={styles.countText}>{c.ids.length}</Text>
+          </View>
+        </View>
+      </View>
+    </MarkerView>
   );
 });
 
@@ -85,7 +136,8 @@ export const ClusterMarker = memo(function ClusterMarker({
 }) {
   const friends = useApp((s) => s.friends);
   const me = useApp((s) => s.me);
-  const fix = useApp((s) => s.fix);
+  const includesMe = !!me && c.ids.includes(me.deviceId);
+  const fix = useApp((s) => (includesMe ? s.fix : null));
   const coord = useMemo(() => {
     const pts = c.ids.flatMap((id) => {
       if (friends[id]?.presence) return [friends[id]!.presence!];
@@ -102,8 +154,17 @@ export const ClusterMarker = memo(function ClusterMarker({
   const names = nameList.join(', ');
   const chipLabel = nameList.length <= 2 ? nameList.join(' & ') : `${nameList[0]} +${nameList.length - 1}`;
 
+  if (c.same) {
+    return <SameSpotClusterMarker c={c} coord={coord} names={names} chipLabel={chipLabel} driving={driving} onPress={onPress} />;
+  }
+
+  const stillSize = driving ? 44 : 56;
+  const anchor = leadProfile
+    ? { x: 0.5, y: (stillSize * feetFrac(AVATAR_VIEW)) / (stillSize + CHIP_H) }
+    : { x: 0.5, y: 0.5 };
+
   return (
-    <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={ANCHOR}>
+    <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={anchor}>
       <View
         testID={`crew-cluster-${c.ids.length}`}
         accessible
@@ -112,11 +173,7 @@ export const ClusterMarker = memo(function ClusterMarker({
         onTouchEnd={() => onPress(c)}
         style={styles.wrap}
       >
-        {c.same ? (
-          <GroupScene ids={c.ids} max={driving ? CLUSTER.sceneMaxDriving : CLUSTER.sceneMax} />
-        ) : leadProfile ? (
-          <AvatarStill avatar={leadProfile.avatar} size={driving ? 44 : 56} />
-        ) : null}
+        {leadProfile ? <AvatarStill avatar={leadProfile.avatar} size={stillSize} /> : null}
         <View style={styles.chipRow}>
           <Text style={styles.chipText} numberOfLines={1}>
             {chipLabel}
@@ -183,7 +240,7 @@ export function ClusterSheet({
 const styles = StyleSheet.create({
   wrap: { alignItems: 'center' },
   chipRow: {
-    marginTop: -6,
+    height: CHIP_H,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,

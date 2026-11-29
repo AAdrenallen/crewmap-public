@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, type ComponentProps } from 'react';
 import { CircleLayer, ShapeSource, SymbolLayer, type CircleLayerStyle, type SymbolLayerStyle } from '@rnmapbox/maps';
 import { useRouter } from 'expo-router';
-import { formatC10, POI_TUNING } from '@crewmap/hazards';
+import { formatC10, fuelPinPrice, POI_TUNING } from '@crewmap/hazards';
 import { useApp } from '../../core/store';
 
 const COLOR = { fuel: '#F97316', charging: '#22A06B', trafficCamera: '#5B6CFF' } as const;
@@ -57,7 +57,7 @@ const UNPRICED_FUEL: Filter = ['all', ['==', ['get', 'kind'], 'fuel'], ['==', ['
 const CHARGER: Filter = ['==', ['get', 'kind'], 'charging'];
 const CAMERA_POI: Filter = ['==', ['get', 'kind'], 'trafficCamera'];
 
-/** Fuel stations (always showing quick small Regular price on the map, fallback to chosen grade or brand), EV chargers, and MTMD cameras. */
+/** Fuel stations (showing the chosen `fuelGrade` price on the map, falling back to Regular or brand), EV chargers, and MTMD cameras. */
 export const PoisLayer = memo(function PoisLayer() {
   const router = useRouter();
   const pois = useApp((s) => s.pois);
@@ -68,8 +68,8 @@ export const PoisLayer = memo(function PoisLayer() {
     return {
       type: 'FeatureCollection' as const,
       features: (on ? pois : []).map((p) => {
-        // Map shows Regular gas price for quick comparison at a glance (falling back to preferred grade if Regular is absent, e.g. diesel-only).
-        const regPrice = p.kind === 'fuel' ? (p.prices?.regular ?? p.prices?.[grade]) : undefined;
+        // Show the user's preferred fuelGrade price first, falling back to Regular when that grade is unavailable.
+        const regPrice = fuelPinPrice(p, grade);
         const priceLabel = regPrice ? `⛽ ${formatC10(regPrice.c10)}¢` : '';
         const brandLabel = p.kind === 'fuel' && !regPrice ? `⛽ ${(p.brand ?? p.name ?? '').slice(0, 14)}`.trim() : '';
         const old = regPrice ? now - regPrice.at > POI_TUNING.staleMs : false;

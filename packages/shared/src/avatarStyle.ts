@@ -44,10 +44,10 @@ export type TrimItem = (typeof TRIM_ITEMS)[number];
  */
 export const TRIM_STYLES: Record<TrimItem, readonly string[]> = {
   hair: ['braids', 'bun', 'pigtails', 'ponytail', 'spaceBuns', 'topKnot'],
-  top: ['hoodie', 'jacket', 'jersey'],
+  top: ['hoodie', 'jacket', 'jersey', 'tank', 'tee'],
   bottom: ['jeans', 'chinos', 'cutoffs', 'kilt', 'bikeshorts', 'boardshorts', 'bootcut', 'capri', 'flares', 'harem', 'joggers', 'overalls', 'palazzo'],
-  hat: ['beanie', 'bucket', 'cowboy', 'headband', 'party', 'pirate', 'propeller', 'sombrero', 'topHat', 'tuque', 'viking', 'wizard'],
-  accessory: ['backpack', 'cape', 'chain', 'eyePatch', 'headphones'],
+  hat: ['backCap', 'beanie', 'beret', 'bucket', 'cap', 'cowboy', 'headband', 'party', 'pirate', 'propeller', 'sombrero', 'topHat', 'tuque', 'viking', 'wizard'],
+  accessory: ['antennae', 'backpack', 'cape', 'chain', 'earrings', 'eyePatch', 'halo', 'headphones', 'scar'],
 };
 /** The see-through lens value. */
 export const CLEAR_LENS = 'clear';

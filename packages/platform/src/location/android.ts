@@ -83,7 +83,8 @@ export const androidLocation: LocationService = {
         foregroundService: {
           notificationTitle: notification.title,
           notificationBody: notification.body,
-          notificationColor: '#5B6CFF',
+          // Omit notificationColor so LocationTaskService keeps setColorized(false): colorized FGS notifications
+          // are promoted above silent/minimal notifications on Android instead of staying collapsed at the bottom.
           killServiceOnDestroy: false,
         },
       };

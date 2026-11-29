@@ -27,6 +27,7 @@ import { notify } from './notify';
 import { blipFor, useBlips } from './msgNotify';
 import { rideMuted } from './rideMutes';
 import { useApp } from './store';
+import { canSpeakChatNow, ChatSpeechQueue, formatChatSpeech, visibleBlipPreview } from './chatSpeech';
 
 /**
  * Chat (1:1 and crew). Messages ride router kind `chat` through the crew's policy; 1:1 text is sealed to the
@@ -36,6 +37,7 @@ export class Chat {
   readonly store = new ChatStore(chatDb);
   /** Envelope id → chat id, for delivery acks (this session). */
   private readonly pending = new Map<string, string>();
+  private readonly speechQueue = new ChatSpeechQueue();
   private offs: (() => void)[] = [];
   private deliveryHooked = false;
 
@@ -48,7 +50,17 @@ export class Chat {
     const r = this.crews.router;
     if (!r) return;
     this.stop();
-    this.offs.push(r.on('chat', (m, crewId) => void this.receive(m.payload, m.sender, crewId)));
+    this.offs.push(
+      r.on('chat', (m, crewId) => void this.receive(m.payload, m.sender, crewId)),
+      useApp.subscribe((s) => {
+        if (!s.settings.readChatAloud || s.settings.voice !== 'on') {
+          this.speechQueue.clear();
+          return;
+        }
+        const nextM = s.nav?.active ? (s.nav.progress?.next?.distanceM ?? null) : null;
+        for (const item of this.speechQueue.flush(nextM, Date.now())) say(item.text, 'guidance', item.names);
+      }),
+    );
     if (!this.deliveryHooked) {
       this.deliveryHooked = true;
       r.onDelivery((d) => {
@@ -65,6 +77,7 @@ export class Chat {
   stop(): void {
     for (const o of this.offs) o();
     this.offs = [];
+    this.speechQueue.clear();
   }
 
   /** Send text to a thread (friend deviceId or `crew:<id>`). Returns false when no crew may carry it. */
@@ -145,8 +158,8 @@ export class Chat {
     const foreground = AppState.currentState === 'active';
     // Foreground: the chat bubble (with smooth message snippet unless previews are hidden) plus a quiet banner; background: one updating notification.
     if (foreground) {
-      const preview = s.settings.hideChatPreviews ? t('notif.newMsg') : m.text;
-      blipFor({ thread, from: m.from, name, kind: crewName ? 'chatCrew' : 'chat1', viewing, muted, preview });
+      const preview = visibleBlipPreview(m.text, s.settings.hideChatPreviews);
+      blipFor({ thread, from: m.from, name, kind: crewName ? 'chatCrew' : 'chat1', viewing, muted, ...(preview !== undefined ? { preview } : {}) });
     }
     if (!(foreground && viewing) && !muted && notifyMode('chat', ctx, next) !== 'skip') {
       const n = chatNotif(
@@ -160,8 +173,12 @@ export class Chat {
         data: { type: 'chat', chatId: thread, friendId: m.from },
       }).catch(() => undefined);
     }
-    if (driving && !muted && s.settings.voice === 'on' && s.settings.readChatAloud)
-      say(`${name}. ${m.text}`, 'guidance');
-    else if (!driving && AppState.currentState === 'active') platform.haptics.play('bounce');
+    if (driving && !muted && s.settings.voice === 'on' && s.settings.readChatAloud) {
+      const speech = formatChatSpeech({ name, crewName, text: m.text });
+      if (speech.text) {
+        if (canSpeakChatNow(next)) say(speech.text, 'guidance', speech.names);
+        else this.speechQueue.push({ ...speech, at: Date.now() });
+      }
+    } else if (!driving && AppState.currentState === 'active') platform.haptics.play('bounce');
   }
 }

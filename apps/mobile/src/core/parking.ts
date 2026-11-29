@@ -88,6 +88,7 @@ export async function setParkingPrefs(p: Partial<ParkingPrefs>): Promise<void> {
   const prefs = { ...useParking.getState().prefs, ...p };
   useParking.setState({ prefs });
   if (!prefs.enabled) await apply({ type: 'forget' });
+  else if (p.forgetAfterH !== undefined) parkingTick(Date.now());
   await db.kvSet(PREFS_KEY, prefs).catch(() => undefined);
 }
 

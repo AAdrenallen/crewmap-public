@@ -28,7 +28,10 @@ class ActivityReceiver : BroadcastReceiver() {
   }
 
   private fun publish(ctx: Context, activity: String, confidence: Int, t: Long) {
-    CrewmapBus.prefs(ctx).edit()
+    val prefs = CrewmapBus.prefs(ctx)
+    // Skip redundant disk writes & JS wakeups when periodic recognition keeps reporting "still".
+    if (activity == "still" && prefs.getString("lastActivity", null) == "still") return
+    prefs.edit()
       .putString("lastActivity", activity)
       .putInt("lastActivityConfidence", confidence)
       .putLong("lastActivityAt", t)

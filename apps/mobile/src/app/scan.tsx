@@ -3,11 +3,12 @@ import { ActivityIndicator, BackHandler, Linking, StyleSheet, Text, useWindowDim
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming, Easing } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withTiming, Easing } from 'react-native-reanimated';
 import { t } from '@crewmap/shared/i18n';
 import { extractInviteLink } from '@crewmap/shared/links';
 import { Button, H, Icon, IconButton, ScreenHeader } from '../ui/kit';
 import { palette, type, useTheme } from '../ui/theme';
+import { useAppActive } from '../ui/useActiveInterval';
 
 const FRAME = 260;
 
@@ -35,10 +36,16 @@ export default function Scan() {
   const wide = width > height;
   const [perm, request] = useCameraPermissions();
   const [done, setDone] = useState(false);
+  const active = useAppActive();
   const sweep = useSharedValue(0);
   useEffect(() => {
+    if (!perm?.granted || done || !active) {
+      cancelAnimation(sweep);
+      return;
+    }
     sweep.value = withRepeat(withTiming(1, { duration: 1800, easing: Easing.inOut(Easing.quad) }), -1, true);
-  }, [sweep]);
+    return () => cancelAnimation(sweep);
+  }, [sweep, perm?.granted, done, active]);
   const line = useAnimatedStyle(() => ({ transform: [{ translateY: sweep.value * (FRAME - 24) }] }));
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
   useEffect(() => {

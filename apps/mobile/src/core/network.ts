@@ -162,6 +162,8 @@ export class Network {
     this.demand = null;
     this.aggs?.stop();
     this.aggs = null;
+    this.presencePub = null;
+    this.presenceBook = null;
     this.sync?.stop();
     this.router?.stop();
     this.router = null;
@@ -195,7 +197,7 @@ export class Network {
   }
 
   async publishPresence(p: Presence): Promise<void> {
-    if (!this.presencePub) return;
+    if (!this.router || !this.presencePub) return;
     const s = useApp.getState().settings;
     const members = this.circle.state?.members;
     await this.presencePub.publish(p, {

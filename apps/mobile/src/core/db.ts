@@ -53,6 +53,9 @@ const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS chat_unread ON chat(mine, read, thread);
    CREATE INDEX IF NOT EXISTS bench_kind_t ON bench(kind, t);
    CREATE INDEX IF NOT EXISTS visits_city_t ON visits(city, t);`,
+  // Indexes for retention purge on geocache and bench (eliminates full-table scans).
+  `CREATE INDEX IF NOT EXISTS geocache_t ON geocache(t);
+   CREATE INDEX IF NOT EXISTS bench_t ON bench(t);`,
 ];
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -82,6 +85,8 @@ function tx(fn: () => Promise<void>): Promise<void> {
   txQueue = run.catch(() => undefined);
   return run;
 }
+
+export const withTx = tx;
 
 function the(): SQLite.SQLiteDatabase {
   if (!db) throw new Error('db not open');
@@ -285,22 +290,30 @@ export async function appendHistory(points: { t: number; lat: number; lng: numbe
   });
 }
 
-/** Retention purge (X2): drop raw history, trips, walks and visits older than `days` in one transaction. */
+/** Retention purge (X2): drop raw history, trips, walks, visits, geocache & bench older than retention in one transaction. */
 export async function purgeOlderThan(days: number, now: number): Promise<{ history: number; trips: number }> {
   const cutoff = now - days * 86_400_000;
+  const geoCutoff = now - Math.min(days, 90) * 86_400_000;
+  const benchCutoff = now - 7 * 86_400_000;
   let history = 0;
   let trips = 0;
+  let totalDeleted = 0;
   await tx(async () => {
     history = (await the().runAsync('DELETE FROM history WHERE t < ?', cutoff)).changes;
     trips = (await the().runAsync('DELETE FROM trips WHERE ended_at < ?', cutoff)).changes;
-    await the().runAsync('DELETE FROM walks WHERE ended_at < ?', cutoff);
-    await the().runAsync('DELETE FROM route_traces WHERE ended_at < ?', cutoff);
-    await the().runAsync('DELETE FROM visits WHERE t < ?', cutoff);
-    await the().runAsync('DELETE FROM hazards WHERE expires_at < ?', now);
-    await the().runAsync('DELETE FROM chat WHERE t < ?', cutoff);
-    await the().runAsync('DELETE FROM mem_tracks WHERE t < ?', cutoff);
-    await the().runAsync('DELETE FROM mem_events WHERE t < ?', cutoff);
+    const walks = (await the().runAsync('DELETE FROM walks WHERE ended_at < ?', cutoff)).changes;
+    const traces = (await the().runAsync('DELETE FROM route_traces WHERE ended_at < ?', cutoff)).changes;
+    const visits = (await the().runAsync('DELETE FROM visits WHERE t < ?', cutoff)).changes;
+    const chat = (await the().runAsync('DELETE FROM chat WHERE t < ?', cutoff)).changes;
+    const mTracks = (await the().runAsync('DELETE FROM mem_tracks WHERE t < ?', cutoff)).changes;
+    const mEvents = (await the().runAsync('DELETE FROM mem_events WHERE t < ?', cutoff)).changes;
+    const geo = (await the().runAsync('DELETE FROM geocache WHERE t < ?', geoCutoff)).changes;
+    const bench = (await the().runAsync('DELETE FROM bench WHERE t < ?', benchCutoff)).changes;
+    totalDeleted = history + trips + walks + traces + visits + chat + mTracks + mEvents + geo + bench;
   });
+  if (totalDeleted > 0) {
+    await the().execAsync('PRAGMA wal_checkpoint(TRUNCATE);').catch(() => undefined);
+  }
   return { history, trips };
 }
 
@@ -341,20 +354,6 @@ export async function deletePlace(id: string): Promise<void> {
 export async function myPlaces(): Promise<Place[]> {
   const rows = await the().getAllAsync<{ json: string }>('SELECT json FROM places');
   return rows.map((r) => JSON.parse(r.json) as Place);
-}
-
-// --- outbox (acked messages survive restarts) -------------------------------------------------------------------------
-
-export async function outboxPut(id: string, to: string, kind: string, payload: Uint8Array, at: number): Promise<void> {
-  await the().runAsync('INSERT OR REPLACE INTO outbox (id, to_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)', id, to, kind, payload, at);
-}
-
-export async function outboxDelete(id: string): Promise<void> {
-  await the().runAsync('DELETE FROM outbox WHERE id = ?', id);
-}
-
-export async function outboxAll(): Promise<{ id: string; to_id: string; kind: string; payload: Uint8Array; created_at: number }[]> {
-  return the().getAllAsync('SELECT * FROM outbox ORDER BY created_at');
 }
 
 // --- chat (local history only; never sent to peers) ----------------------------------------------------------------

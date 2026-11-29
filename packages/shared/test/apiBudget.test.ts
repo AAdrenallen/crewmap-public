@@ -91,6 +91,9 @@ describe('speed-limit cache', () => {
     expect(c.size).toBe(2);
     expect(new LimitCache(JSON.parse(JSON.stringify(c))).get(P(0, 0), 90, T0)).toBe(70);
     expect(limitKey(P(0, 0), 359)).toBe(limitKey(P(0, 0), 1));
+    expect(c.put(P(0, 0), 90, 70, T0 + 1000)).toBe(false);
+    expect(c.put(P(0, 0), 90, 80, T0 + 2000)).toBe(true);
+    expect(c.put(P(0, 0), 90, 80, T0 + 2000 + 86_400_000)).toBe(true);
   });
 
   it('reads each matched point limit from the leg that ends at it', () => {

@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { minutesLeft } from '@crewmap/shared/companions';
 import { formatAge } from '@crewmap/shared/units';
@@ -10,7 +10,7 @@ import { BatteryIcon, Bouncy, CountBadge, PresenceDot, presenceState } from '../
 import { elevation, font, palette, radius, type, useTheme } from '../theme';
 
 /** Carousel card (also the collapsed-sheet card). */
-export function FriendCard({
+export const FriendCard = memo(function FriendCard({
   f,
   onPress,
   onLongPress,
@@ -87,7 +87,7 @@ export function FriendCard({
       </View>
     </Bouncy>
   );
-}
+});
 
 /** Subscribes to one friend only, so a position update re-renders this card and nothing else. */
 export const LiveCard = memo(function LiveCard({
@@ -102,8 +102,14 @@ export const LiveCard = memo(function LiveCard({
   fill?: boolean;
 }) {
   const f = useApp((s) => s.friends[id]);
+  const handlePress = useCallback(() => {
+    if (f) onOpen(f);
+  }, [onOpen, f]);
+  const handleLongPress = useCallback(() => {
+    if (f) onActions(f);
+  }, [onActions, f]);
   if (!f) return null;
-  return <FriendCard f={f} onPress={() => onOpen(f)} onLongPress={() => onActions(f)} fill={fill} />;
+  return <FriendCard f={f} onPress={handlePress} onLongPress={handleLongPress} fill={fill} />;
 });
 
 /** Dense list row: avatar, name, activity, distance / ETA, battery when shared. */
@@ -120,14 +126,20 @@ export const LiveRow = memo(function LiveRow({
   const f = useApp((s) => s.friends[id]);
   const unread = useApp((s) => s.chatUnread[id] ?? 0);
   const withFriend = useWithFriend(f);
+  const handlePress = useCallback(() => {
+    if (f) onOpen(f);
+  }, [onOpen, f]);
+  const handleLongPress = useCallback(() => {
+    if (f) onActions(f);
+  }, [onActions, f]);
   if (!f) return null;
   const p = f.presence;
   const me = useApp.getState().fix;
   const eta = driveLabel(f, me);
   return (
     <Bouncy
-      onPress={() => onOpen(f)}
-      onLongPress={() => onActions(f)}
+      onPress={handlePress}
+      onLongPress={handleLongPress}
       testID={`friend-card-${f.profile.name}`}
       accessibilityLabel={f.profile.name}
       scaleTo={0.985}

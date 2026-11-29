@@ -10,7 +10,7 @@ import { platform } from '@crewmap/platform';
 import { onMapboxLoadingError } from '../../core/errorLog';
 import { Bouncy, Chip } from '../kit';
 import { Glyph, Scrubber } from '../charts';
-import { useMapLightPreset } from '../map/CrewMapView';
+import { MapMoodLayers, useMapAppearance } from '../map/CrewMapView';
 import { MapSprite } from '../map/Sprites';
 import { useReduceMotion } from '../useReduceMotion';
 import { font, type, useTheme } from '../theme';
@@ -27,7 +27,7 @@ const BUBBLE_MS = 1400;
 export function PlaybackMap({ tracks, people, timeline, height = 340 }: { tracks: PlaybackTrack[]; people: Record<string, Person>; timeline: TimelineItem[]; height?: number }) {
   const th = useTheme();
   const reduce = useReduceMotion();
-  const mapPreset = useMapLightPreset();
+  const mapLook = useMapAppearance();
   const clock = useMemo(() => playbackClock(tracks), [tracks]);
   const [play, setPlay] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -113,7 +113,8 @@ export function PlaybackMap({ tracks, people, timeline, height = 340 }: { tracks
     <View>
       <View style={{ height }} testID="mem-playback">
         <MapView style={{ flex: 1 }} styleURL="mapbox://styles/mapbox/standard" scaleBarEnabled={false} compassEnabled={false} onMapLoadingError={onMapboxLoadingError} attributionPosition={{ bottom: 6, left: 6 }} logoPosition={{ bottom: 6, left: 80 }}>
-          <StyleImport id="basemap" existing config={{ lightPreset: mapPreset }} />
+          <StyleImport id="basemap" existing config={{ lightPreset: mapLook.lightPreset, theme: mapLook.basemapTheme }} />
+          <MapMoodLayers appearance={mapLook} />
           <Camera defaultSettings={{ bounds }} />
           <ShapeSource id="mem-full" shape={full}>
             <LineLayer id="mem-full-line" slot="top" style={{ lineColor: ['get', 'color'], lineWidth: 3, lineOpacity: 0.25, lineCap: 'round', lineJoin: 'round' }} />

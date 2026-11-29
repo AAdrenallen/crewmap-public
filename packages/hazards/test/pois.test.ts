@@ -5,6 +5,7 @@ import {
   decodeBodyText,
   decodePois,
   encodePois,
+  fuelPinPrice,
   gunzipBytes,
   isFuelQuery,
   isGzip,
@@ -281,5 +282,17 @@ describe('Open Charge Map', () => {
     expect(await src.refresh(MTL, NOW)).toBe(false);
     expect(calls).toBe(0);
     expect(src.health().status).toBe('disabled');
+  });
+});
+
+describe('fuelPinPrice', () => {
+  it('prefers the chosen fuelGrade and falls back to regular when absent', () => {
+    const station = {
+      kind: 'fuel' as const,
+      prices: { regular: { c10: 1599, at: NOW, source: 'regie' as const }, diesel: { c10: 1749, at: NOW, source: 'regie' as const } },
+    };
+    expect(fuelPinPrice(station, 'diesel')?.c10).toBe(1749);
+    expect(fuelPinPrice(station, 'premium')?.c10).toBe(1599);
+    expect(fuelPinPrice({ kind: 'charging' }, 'regular')).toBeUndefined();
   });
 });

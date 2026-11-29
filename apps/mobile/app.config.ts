@@ -94,7 +94,8 @@ const config: ExpoConfig = {
       {
         android: {
           minSdkVersion: 26,
-          buildArchs: ['arm64-v8a', 'x86_64'],
+          // Phone builds ship arm64-v8a only (saves ~76 MB of unused x86_64 emulator native libs); set INCLUDE_X86=1 for x86_64 emulators.
+          buildArchs: env.INCLUDE_X86 === '1' ? ['arm64-v8a', 'x86_64'] : ['arm64-v8a'],
           // R8: keep JNI-bound WebRTC classes; Dav1d decoder natives are optional in this WebRTC build.
           extraProguardRules: [
             '-keep class org.webrtc.** { *; }',
@@ -125,7 +126,6 @@ const config: ExpoConfig = {
     ['expo-audio', { microphonePermission: 'Record short audio emotes for your friends.' }],
     'expo-sqlite',
     'expo-secure-store',
-    'expo-localization',
     'expo-font',
     'expo-asset',
     '@rnmapbox/maps',

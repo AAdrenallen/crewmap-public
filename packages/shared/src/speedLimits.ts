@@ -45,12 +45,16 @@ export class LimitCache {
     return null;
   }
 
-  put(p: LatLng, heading: number | null, kph: number | null, now: number): void {
-    if (kph === null || !(kph > 0) || kph > 200) return;
+  put(p: LatLng, heading: number | null, kph: number | null, now: number): boolean {
+    if (kph === null || !(kph > 0) || kph > 200) return false;
     const k = limitKey(p, heading, this.cfg.cellM);
+    const prev = this.map.get(k);
+    // Avoid churning the LRU map & triggering 240 KB KV rewrites at 1 Hz when the cached limit is already fresh.
+    if (prev && prev.kph === kph && now - prev.at < 86_400_000) return false;
     this.map.delete(k);
     this.map.set(k, { k, kph, at: now });
     while (this.map.size > this.cfg.maxEntries) this.map.delete(this.map.keys().next().value as string);
+    return true;
   }
 
   get size(): number {

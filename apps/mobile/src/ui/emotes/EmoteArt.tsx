@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
 import { PRESET_FALLBACK, type EmotePreset } from '@crewmap/shared/emotes';
+import { useAppActive } from '../useActiveInterval';
 
 type Motion = 'bounce' | 'wiggle' | 'pulse' | 'shake' | 'drive' | 'spin';
 
@@ -114,11 +115,14 @@ function Art({ preset }: { preset: EmotePreset | 'custom' }) {
 }
 
 export function EmoteArt({ preset, size = 56 }: { preset: EmotePreset | 'custom'; size?: number }) {
+  const active = useAppActive();
   const v = useSharedValue(0);
   const motion = MOTION[preset];
   useEffect(() => {
+    if (!active) return;
     v.value = withRepeat(withSequence(withTiming(1, { duration: 320, easing: Easing.out(Easing.quad) }), withTiming(0, { duration: 320, easing: Easing.in(Easing.quad) })), -1);
-  }, [v]);
+    return () => cancelAnimation(v);
+  }, [v, active]);
   const style = useAnimatedStyle(() => {
     switch (motion) {
       case 'bounce':

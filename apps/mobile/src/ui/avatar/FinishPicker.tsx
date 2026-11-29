@@ -7,6 +7,7 @@ import { t, type I18nKey } from '@crewmap/shared/i18n';
 import { Bouncy } from '../kit';
 import { Icon } from '../kitIcons';
 import { radius, space, type, useTheme } from '../theme';
+import { useAppActive } from '../useActiveInterval';
 import { useReduceMotion } from '../useReduceMotion';
 
 const S = 52;
@@ -70,7 +71,7 @@ function Preview({ id, spin }: { id: FinishId; spin: SharedValue<number> }) {
 /** Special finishes for one item: a sideways row of tiles; all unlocked, the sparkle is just the "rare" look. */
 export function FinishPicker({ value, onChange, testPrefix }: { value: FinishId; onChange: (f: FinishId) => void; testPrefix: string }) {
   const th = useTheme();
-  const still = useReduceMotion();
+  const still = useReduceMotion() || !useAppActive();
   const spin = useSharedValue(0);
   useEffect(() => {
     if (still) return;

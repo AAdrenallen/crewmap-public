@@ -23,6 +23,7 @@ import { useApp } from '../../core/store';
 import { useFriendContext } from '../drive/DriveHud';
 import { Icon } from '../kitIcons';
 import { AvatarStill } from '../map/Sprites';
+import { useActiveInterval } from '../useActiveInterval';
 import { elevation, font, palette, radius, type, useTheme } from '../theme';
 
 const SIZE = 48;
@@ -40,11 +41,7 @@ export function MsgBlips({ top, left }: { top: number; left: number }) {
   const close = useBlips((s) => s.close);
   const expire = useBlips((s) => s.expire);
 
-  useEffect(() => {
-    if (!blips.length) return;
-    const h = setInterval(() => expire(Date.now()), 500);
-    return () => clearInterval(h);
-  }, [blips.length, expire]);
+  useActiveInterval(() => expire(Date.now()), 500, blips.length > 0);
 
   useEffect(() => {
     if (!active) return;
@@ -81,10 +78,11 @@ function Bubble({ b, isOpen }: { b: Blip; isOpen: boolean }) {
   const close = useBlips((s) => s.close);
   const dismiss = useBlips((s) => s.dismiss);
   const avatar = useApp((s) => s.allFriends[b.from]?.profile.avatar);
+  const hidePreviews = useApp((s) => s.settings.hideChatPreviews);
   const pop = useRef(new Animated.Value(0)).current;
   const dx = useRef(new Animated.Value(0)).current;
   const snippetAnim = useRef(new Animated.Value(0)).current;
-  const [showSnippet, setShowSnippet] = useState(!!b.preview);
+  const [showSnippet, setShowSnippet] = useState(!!b.preview && !hidePreviews);
 
   useEffect(() => {
     Animated.spring(pop, { toValue: 1, useNativeDriver: true, friction: 6 }).start();
@@ -92,7 +90,7 @@ function Bubble({ b, isOpen }: { b: Blip; isOpen: boolean }) {
 
   // Smoothly pop out the compact message preview box from the bubble each time a message arrives, then tuck it back in.
   useEffect(() => {
-    if (!b.preview || isOpen) {
+    if (!b.preview || isOpen || hidePreviews) {
       Animated.timing(snippetAnim, { toValue: 0, duration: 160, useNativeDriver: true }).start(() => setShowSnippet(false));
       return;
     }
@@ -103,7 +101,7 @@ function Bubble({ b, isOpen }: { b: Blip; isOpen: boolean }) {
       Animated.timing(snippetAnim, { toValue: 0, duration: 220, useNativeDriver: true }).start(() => setShowSnippet(false));
     }, BLIP.previewMs);
     return () => clearTimeout(timer);
-  }, [b.at, b.preview, isOpen, snippetAnim]);
+  }, [b.at, b.preview, isOpen, hidePreviews, snippetAnim]);
 
   const pan = useRef(
     PanResponder.create({
@@ -156,7 +154,7 @@ function Bubble({ b, isOpen }: { b: Blip; isOpen: boolean }) {
         </View>
       </Pressable>
 
-      {showSnippet && !!b.preview && !isOpen && (
+      {showSnippet && !!b.preview && !hidePreviews && !isOpen && (
         <Animated.View
           style={{
             opacity: snippetAnim,
@@ -233,7 +231,7 @@ function MiniChatPopover({ b, left, onClose }: { b: Blip; left: number; onClose:
   const speakLatest = () => {
     const last = [...msgs].reverse().find((m) => !m.mine);
     const text = last?.text ?? b.preview;
-    if (text) say(`${b.name}. ${text}`, 'test');
+    if (text) say(`${b.name}. ${text}`, 'test', [b.name]);
   };
 
   const openFull = () => {

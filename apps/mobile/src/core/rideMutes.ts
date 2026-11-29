@@ -18,18 +18,29 @@ export function setMuteAllForRide(on: boolean): void {
 
 /** Watches driving/navigation and clears the mutes when the ride ends. Returns the unsubscribe. */
 export function watchRideEnd(): () => void {
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const syncTimer = () => {
+    const m = useApp.getState().rideMutes;
+    const active = m.all || m.users.length > 0 || m.stoppedSince !== null;
+    if (active && !timer) timer = setInterval(() => tick(), 30_000);
+    else if (!active && timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
   const tick = (navEnded = false) => {
     const s = useApp.getState();
     const next = rideTick(s.rideMutes, { riding: s.driving || s.nav?.active === true, now: Date.now(), navEnded });
     if (next !== s.rideMutes) s.set({ rideMutes: next });
+    syncTimer();
   };
   const unsub = useApp.subscribe((s, prev) => {
     if (s.driving !== prev.driving || s.nav?.active !== prev.nav?.active || s.rideMutes !== prev.rideMutes)
       tick(prev.nav?.active === true && s.nav?.active !== true);
   });
-  const timer = setInterval(() => tick(), 30_000);
+  syncTimer();
   return () => {
     unsub();
-    clearInterval(timer);
+    if (timer) clearInterval(timer);
   };
 }

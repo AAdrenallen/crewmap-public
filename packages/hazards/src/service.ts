@@ -78,6 +78,11 @@ export class HazardService {
     return [];
   }
 
+  /** Epoch ms of the most recent live official-feed fetch (0 if never fetched). */
+  get officialFetchedAt(): number {
+    return this.quebecAt;
+  }
+
   /**
    * Official feeds (MTMD + Ville de Montréal) and OSM cameras: run by the elected chore peer, at most every 15 min. A failed fetch
    * keeps the previous records, which still expire on their own TTL (feedExpiry), so nothing stale outlives 2 h.

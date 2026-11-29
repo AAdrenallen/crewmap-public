@@ -18,6 +18,8 @@ export class CircleDoc {
   readonly config = this.doc.getMap<SignedHazardConfig>('config');
 
   setProfile(p: Profile): void {
+    const cur = this.profiles.get(p.deviceId);
+    if (cur && JSON.stringify(cur) === JSON.stringify(p)) return;
     this.profiles.set(p.deviceId, p);
   }
 
@@ -34,7 +36,10 @@ export class CircleDoc {
 
   /** Writes the wire form (no `sharedWith`). Per-crew sharing is decided by the caller (`applyPlaceSharing`). */
   putPlace(p: Place): void {
-    this.places.set(p.id, placeForWire(p));
+    const wire = placeForWire(p);
+    const cur = this.places.get(p.id);
+    if (cur && JSON.stringify(cur) === JSON.stringify(wire)) return;
+    this.places.set(p.id, wire);
   }
 
   removePlace(id: string): void {

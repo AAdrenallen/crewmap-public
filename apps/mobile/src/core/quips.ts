@@ -105,27 +105,36 @@ export async function pickImage(): Promise<PickedImage> {
   const res = await DocumentPicker.getDocumentAsync({ type: ['image/*'], copyToCacheDirectory: true });
   const a = res.canceled ? null : res.assets[0];
   if (!a) return { ok: false, reason: 'canceled' };
-  const mime = (a.mimeType ?? '').toLowerCase();
-  if (mime === 'image/gif') {
-    if ((a.size ?? 0) > QUIP_LIMITS.maxGifBytes) return { ok: false, reason: 'tooBig' };
-    const bytes = fromB64(await new File(a.uri).base64());
-    if (bytes.length > QUIP_LIMITS.maxGifBytes) return { ok: false, reason: 'tooBig' };
-    return { ok: true, bytes, mime };
-  }
-  if (!mime.startsWith('image/')) return { ok: false, reason: 'type' };
-  if ((IMAGE_MIMES as readonly string[]).includes(mime) && (a.size ?? Infinity) <= QUIP_LIMITS.maxImageBytes) {
-    const bytes = fromB64(await new File(a.uri).base64());
-    if (bytes.length <= QUIP_LIMITS.maxImageBytes) return { ok: true, bytes, mime };
-  }
-  // Re-encode oversized or HEIC/HEIF static images down to ≤ 80 KB JPEG using the native photo compressor.
+  const removeTmp = (uri?: string | null) => {
+    if (!uri) return;
+    try { new File(uri).delete(); } catch { /* ignore */ }
+  };
+  let compressedUri: string | null = null;
   try {
+    const mime = (a.mimeType ?? '').toLowerCase();
+    if (mime === 'image/gif') {
+      if ((a.size ?? 0) > QUIP_LIMITS.maxGifBytes) return { ok: false, reason: 'tooBig' };
+      const bytes = fromB64(await new File(a.uri).base64());
+      if (bytes.length > QUIP_LIMITS.maxGifBytes) return { ok: false, reason: 'tooBig' };
+      return { ok: true, bytes, mime };
+    }
+    if (!mime.startsWith('image/')) return { ok: false, reason: 'type' };
+    if ((IMAGE_MIMES as readonly string[]).includes(mime) && (a.size ?? Infinity) <= QUIP_LIMITS.maxImageBytes) {
+      const bytes = fromB64(await new File(a.uri).base64());
+      if (bytes.length <= QUIP_LIMITS.maxImageBytes) return { ok: true, bytes, mime };
+    }
+    // Re-encode oversized or HEIC/HEIF static images down to ≤ 80 KB JPEG using the native photo compressor.
     const out = await platform.photos.compress(a.uri, 1024, QUIP_LIMITS.maxImageBytes);
     if (!out) return { ok: false, reason: 'tooBig' };
+    compressedUri = out.uri;
     const bytes = fromB64(await new File(out.uri).base64());
     if (bytes.length > QUIP_LIMITS.maxImageBytes) return { ok: false, reason: 'tooBig' };
     return { ok: true, bytes, mime: 'image/jpeg' };
   } catch {
     return { ok: false, reason: 'tooBig' };
+  } finally {
+    removeTmp(compressedUri);
+    removeTmp(a.uri);
   }
 }
 

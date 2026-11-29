@@ -51,11 +51,22 @@ export class Asks {
     this.offs.push(r.on('where-ask', (m) => void this.onMessage(m)));
     void loadMuted().catch(() => undefined);
     void kvGet<AskEntry[]>(KEY, []).then((saved) => {
+      if (saved.length === 0 && useAsks.getState().entries.length === 0) return;
       // Entries received while loading win; saved ones are expired first, so no stale position comes back.
       const have = new Set(useAsks.getState().entries.map((e) => e.id));
       this.set([...expireAsks(saved, Date.now()).filter((e) => !have.has(e.id)), ...useAsks.getState().entries]);
     });
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.syncTimer();
+  }
+
+  private syncTimer(): void {
+    const hasEntries = useAsks.getState().entries.length > 0;
+    if (hasEntries && !this.timer) {
+      this.timer = setInterval(() => this.tick(), TICK_MS);
+    } else if (!hasEntries && this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 
   stop(): void {
@@ -75,6 +86,7 @@ export class Asks {
 
   private set(entries: AskEntry[], refresh = true): void {
     useAsks.setState({ entries });
+    this.syncTimer();
     void kvSet(KEY, entries).catch(() => undefined);
     if (refresh) this.crews.refreshFriends();
   }

@@ -40,6 +40,7 @@ import { rideMuted, watchRideEnd } from './rideMutes';
 import { useApp } from './store';
 import { addReceived, blobUri, blobsOf, quipStore, refreshQuips } from './quips';
 import { STINGS, VOICE_LINES, type Sting } from './emoteVoiceAssets';
+import { maskCustomLabel, visibleBlipPreview } from './chatSpeech';
 
 /** Non-verbal layer under each preset's announcer line (newer presets reuse their fallback's). */
 const LEGACY_STING: Record<string, Sting> = {
@@ -53,13 +54,40 @@ const LEGACY_STING: Record<string, Sting> = {
   missYou: 'pop',
 };
 const stingOf = (p: EmotePreset): Sting => LEGACY_STING[PRESET_FALLBACK[p]] ?? 'pop';
-/** Receiver keys of emotes already handled, kept across restarts so a relay replay never re-celebrates them. */
+/** High-energy emotes jump straight from calm on tap 1 to full hype on tap 2; other emotes cross-blend on tap 2 and hit full hype on tap 3+. */
+const HYPE_PRESETS = new Set<EmotePreset>(['hurryUp', 'honkHonk', 'onMyWay']);
+function hypeBlend(p: EmotePreset, streakCount: number): number {
+  if (streakCount <= 1) return 0;
+  if (streakCount === 2) return HYPE_PRESETS.has(p) ? 1 : 0.55;
+  return 1;
+}
 const SEEN_KEY = 'emoteSeen';
 
-async function assetUri(mod: number): Promise<string> {
-  const a = Asset.fromModule(mod);
-  if (!a.localUri) await a.downloadAsync();
-  return a.localUri ?? a.uri;
+const assetUriCache = new Map<number, Promise<string>>();
+function assetUri(mod: number): Promise<string> {
+  let p = assetUriCache.get(mod);
+  if (!p) {
+    p = (async () => {
+      const a = Asset.fromModule(mod);
+      if (!a.localUri) await a.downloadAsync();
+      return a.localUri ?? a.uri;
+    })();
+    assetUriCache.set(mod, p);
+  }
+  return p;
+}
+
+/** Smooth Life360-style gradual audio escalation from tap 1 (gentle) up to tap 8+ (full chorus). */
+function stackedLevels(count: number): { stingVol: number; stingRate: number; voiceVol: number; voiceRate: number; chorusMs: number } {
+  const step = Math.max(0, count - 1);
+  const t = Math.min(1, step / 7);
+  return {
+    stingVol: 0.34 + t * 0.58,
+    stingRate: Math.min(EDGE_AUDIO.maxRate, 1 + step * 0.055),
+    voiceVol: 0.58 + t * 0.42,
+    voiceRate: Math.min(1.18, 1 + step * 0.025),
+    chorusMs: (step % 4) * 30,
+  };
 }
 
 interface OutboxEntry {
@@ -206,6 +234,29 @@ export class Emotes {
     return last === undefined ? 0 : Math.max(0, EMOTE_LIMITS.drivingIntervalMs - (Date.now() - last));
   }
 
+  /**
+   * Instant local sound feedback when YOU send/spam an emote (Life360-style): starts gentle on tap 1 and
+   * gradually stacks volume, pitch, and chorus layers in SoundPool across rapid taps without ever cutting out.
+   */
+  playSendPreview(preset: EmotePreset, streakCount = 1): void {
+    const s = useApp.getState();
+    const driving = s.driving || s.nav?.active === true;
+    if (driving && (!s.settings.drivingEmoteSound || s.settings.voice !== 'on')) return;
+    const lv = stackedLevels(streakCount);
+    const scale = driving ? 0.55 : 1;
+    if (!driving) {
+      void assetUri(STINGS[stingOf(preset)]).then((stingUri) => {
+        if (stingUri) void platform.audio.playClip(stingUri, { duckUnderVoice: false, volume: lv.stingVol * scale, rate: lv.stingRate });
+      });
+    }
+    void this.playVoiceTiered(preset, streakCount, {
+      driving,
+      volume: lv.voiceVol * scale,
+      rate: lv.voiceRate,
+      chorusMs: driving ? 0 : lv.chorusMs,
+    });
+  }
+
   async send(to: string, msg: EmoteMessage): Promise<boolean> {
     if (validateEmote(msg) || this.cooldown(to) > 0) return false;
     this.sentAt.set(to, Date.now());
@@ -285,11 +336,12 @@ export class Emotes {
     const driving = s.driving || s.nav?.active === true;
     const name = this.net.doc.profile(q.from)?.name ?? '';
     const label = q.meta.cap ?? q.meta.emoji ?? t('emote.custom');
+    const safeLabel = maskCustomLabel(q.meta.cap ?? q.meta.emoji, t('emote.custom'), s.settings.hideChatPreviews);
     const fc = friendContextNow();
     if (AppState.currentState !== 'active') {
       const mode = notifyMode('emote', fc.ctx, fc.next);
       if (!isMuted(q.from) && !rideMuted(q.from) && mode !== 'skip')
-        void notifyEmoteCollapsed({ from: q.from, name, preset: 'custom', emoji: q.meta.emoji ?? EMOTE_EMOJI.custom, label, silent: mode === 'silent' });
+        void notifyEmoteCollapsed({ from: q.from, name, preset: 'custom', emoji: q.meta.emoji ?? EMOTE_EMOJI.custom, label: safeLabel, silent: mode === 'silent' });
       if (!isMuted(q.from) && !rideMuted(q.from)) {
         this.collected.push({ id: `${q.from}:quip:${q.k}`, from: q.from, preset: 'custom', label, sentAt: q.sentAt });
         this.scheduleCombo(EMOTE_COMBO.quietMs);
@@ -301,7 +353,8 @@ export class Emotes {
     const clipUri = q.meta.a ? await blobUri(q.meta.a, true) : null;
     const imageUri = q.meta.i ? await blobUri(q.meta.i, false) : null;
     const shown = emotePopup(fc.ctx, fc.next, s.settings.drivingEmotePopups);
-    if (!shown && (!driving || s.settings.drivingEmotePopups)) blipFor({ thread: q.from, from: q.from, name, kind: 'quip', viewing: false, muted: isMuted(q.from), overlayShown: false, preview: label });
+    const preview = visibleBlipPreview(label, s.settings.hideChatPreviews);
+    if (!shown && (!driving || s.settings.drivingEmotePopups)) blipFor({ thread: q.from, from: q.from, name, kind: 'quip', viewing: false, muted: isMuted(q.from), overlayShown: false, ...(preview !== undefined ? { preview } : {}) });
     if (shown) {
       useApp.getState().set({
         emotes: [
@@ -330,10 +383,16 @@ export class Emotes {
     )
       return null;
     const r = await platform.audio.record(EMOTE_LIMITS.maxClipMs, onStart);
-    // A tap that is too short to be a shout is dropped.
-    if (!r.uri || r.durationMs < 400 || r.bytes > EMOTE_LIMITS.maxClipBytes) return null;
-    const clip = await new File(r.uri).base64();
-    return { clip, clipMs: Math.min(r.durationMs, EMOTE_LIMITS.maxClipMs) };
+    try {
+      // A tap that is too short to be a shout is dropped.
+      if (!r.uri || r.durationMs < 400 || r.bytes > EMOTE_LIMITS.maxClipBytes) return null;
+      const clip = await new File(r.uri).base64();
+      return { clip, clipMs: Math.min(r.durationMs, EMOTE_LIMITS.maxClipMs) };
+    } finally {
+      if (r.uri) {
+        try { new File(r.uri).delete(); } catch { /* ignore */ }
+      }
+    }
   }
 
   stopRecording(): Promise<void> {
@@ -379,7 +438,8 @@ export class Emotes {
     const fc = friendContextNow();
     const mode = notifyMode('emote', fc.ctx, fc.next);
     if (isMuted(from) || rideMuted(from) || mode === 'skip') return;
-    const label = msg.preset === 'custom' ? (msg.label ?? t('emote.custom')) : t(`emote.${msg.preset}`);
+    const hide = useApp.getState().settings.hideChatPreviews;
+    const label = msg.preset === 'custom' ? maskCustomLabel(msg.label, t('emote.custom'), hide) : t(`emote.${msg.preset}`);
     void notifyEmoteCollapsed({ from, name: this.net.doc.profile(from)?.name ?? '', preset: msg.preset, emoji: EMOTE_EMOJI[msg.preset], label, silent: mode === 'silent' });
   }
 
@@ -475,9 +535,7 @@ export class Emotes {
     // Announcer line first, then escalating stings under the cascade (same planner as the overlay), cheer finale.
     const screen = { w: 400, h: 800 };
     const layers = audioLayers(planEdgeBurst({ screen, count: g.count, driving: false, occupied: [], seed: seedOf(item.id) }), g.count);
-    void this.voice(g.preset).then((u) => {
-      if (u) void platform.audio.playClip(u, { duckUnderVoice: false });
-    });
+    void this.playVoiceTiered(g.preset, g.count, { driving: false, volume: 0.9, rate: 1, chorusMs: 0 });
     const sting = await assetUri(STINGS[stingOf(g.preset)]);
     for (const l of layers) setTimeout(() => void platform.audio.playClip(sting, { duckUnderVoice: false, volume: l.volume, rate: l.rate }), l.delayMs + 250);
     if (g.count >= 3) {
@@ -511,16 +569,11 @@ export class Emotes {
     }
     platform.haptics.play('bounce');
     if (pop.sound) {
-      // Layer BOTH the announcer voice and escalating sting so overlapping emotes genuinely chorus & grow louder together!
-      const rate = Math.min(EDGE_AUDIO.maxRate, 1 + (st.count - 1) * EDGE_AUDIO.rateStep);
-      const voiceRate = Math.min(1.22, 1 + (st.count - 1) * 0.025);
-      const [voiceUri, stingUri] = await Promise.all([this.voice(msg.preset), assetUri(STINGS[stingOf(msg.preset)])]);
-      if (stingUri) void platform.audio.playClip(stingUri, { duckUnderVoice: false, volume: pop.volume, rate });
-      if (voiceUri) {
-        // Slight 35 ms chorus offset so simultaneous burst packets enrich & sum cleanly without comb-filtering.
-        const chorusMs = ((st.count - 1) % 4) * 35;
-        setTimeout(() => void platform.audio.playClip(voiceUri, { duckUnderVoice: false, volume: Math.min(1, 0.8 + st.count * 0.05), rate: voiceRate }), chorusMs);
-      }
+      // Gradually stack BOTH the announcer voice and escalating sting so overlapping emotes chorus & grow fuller together.
+      const lv = stackedLevels(st.count);
+      const stingUri = await assetUri(STINGS[stingOf(msg.preset)]);
+      if (stingUri) void platform.audio.playClip(stingUri, { duckUnderVoice: false, volume: Math.max(lv.stingVol, pop.volume * 0.85), rate: lv.stingRate });
+      void this.playVoiceTiered(msg.preset, st.count, { driving: false, volume: lv.voiceVol, rate: lv.voiceRate, chorusMs: lv.chorusMs });
     }
     return true;
   }
@@ -556,28 +609,51 @@ export class Emotes {
         });
     } else if (AppState.currentState === 'active' && (!driving || s.settings.drivingEmotePopups)) {
       const emLabel = msg.preset === 'custom' ? (msg.label ?? t('emote.custom')) : t(`emote.${msg.preset}`);
-      blipFor({ thread: from, from, name, kind: 'emote', viewing: false, muted: isMuted(from), overlayShown: false, preview: emLabel });
+      const preview = msg.preset === 'custom' ? visibleBlipPreview(emLabel, s.settings.hideChatPreviews) : emLabel;
+      blipFor({ thread: from, from, name, kind: 'emote', viewing: false, muted: isMuted(from), overlayShown: false, ...(preview !== undefined ? { preview } : {}) });
     }
     if (playSound) {
-      // While driving: the announcer line only, ducked under navigation voice, never interrupting it.
-      const uri = clipUri ?? (msg.preset !== 'custom' ? await this.voice(msg.preset) : null);
-      if (uri) void platform.audio.playClip(uri, { duckUnderVoice: driving });
+      // Start gently on tap 1 so rapid follow-ups build up smoothly; while driving, duck announcer line under nav voice.
+      const lv = stackedLevels(1);
+      if (clipUri) {
+        void platform.audio.playClip(clipUri, { duckUnderVoice: driving, volume: driving ? 0.45 : lv.voiceVol });
+      } else if (msg.preset !== 'custom') {
+        void this.playVoiceTiered(msg.preset, 1, { driving, volume: driving ? 0.45 : lv.voiceVol, rate: 1, chorusMs: 0 });
+      }
       if (!driving && !clipUri && msg.preset !== 'custom') {
         const sting = await assetUri(STINGS[stingOf(msg.preset)]);
-        void platform.audio.playClip(sting, { duckUnderVoice: false, volume: 0.45 });
+        void platform.audio.playClip(sting, { duckUnderVoice: false, volume: lv.stingVol });
       }
     }
   }
 
-  /** One of the preset's Crew Radio announcer lines in the app language, never the same one twice in a row. */
-  private lastVoice = new Map<EmotePreset, number>();
-  private async voice(p: EmotePreset): Promise<string | null> {
+  /**
+   * Transitions smoothly from calm (index 0) on tap 1 -> cross-layered calm+hype on tap 2 -> full hype (index 1) on tap 3+
+   * (or immediate hype on tap 2 for high-urgency presets like Hurry up / Honk honk / On my way).
+   */
+  private async playVoiceTiered(
+    p: EmotePreset,
+    streakCount: number,
+    opts: { driving: boolean; volume: number; rate: number; chorusMs: number },
+  ): Promise<void> {
     const list = VOICE_LINES[lang()][PRESET_FALLBACK[p]];
-    if (!list.length) return null;
-    const prev = this.lastVoice.get(p) ?? -1;
-    let i = Math.floor(Math.random() * list.length);
-    if (list.length > 1 && i === prev) i = (i + 1) % list.length;
-    this.lastVoice.set(p, i);
-    return assetUri(list[i]!);
+    if (!list.length) return;
+    const blend = list.length > 1 ? hypeBlend(p, streakCount) : 0;
+    const fire = (uri: string, vol: number, delayMs: number) => {
+      const run = () => void platform.audio.playClip(uri, { duckUnderVoice: opts.driving, volume: Math.min(1, vol), rate: opts.rate });
+      if (delayMs > 0) setTimeout(run, delayMs);
+      else run();
+    };
+    if (blend <= 0) {
+      const calmUri = await assetUri(list[0]!);
+      fire(calmUri, opts.volume, opts.chorusMs);
+    } else if (blend >= 1) {
+      const hypeUri = await assetUri(list[1]!);
+      fire(hypeUri, opts.volume, opts.chorusMs);
+    } else {
+      const [calmUri, hypeUri] = await Promise.all([assetUri(list[0]!), assetUri(list[1]!)]);
+      fire(calmUri, opts.volume * (1 - blend * 0.45), opts.chorusMs);
+      fire(hypeUri, opts.volume * (0.35 + blend * 0.65), opts.chorusMs + 22);
+    }
   }
 }

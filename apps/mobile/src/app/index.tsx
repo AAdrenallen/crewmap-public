@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, BackHandler, StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
+import { Alert, BackHandler, StyleSheet, Text, View, type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,7 +9,7 @@ import { engine } from '../core/engine';
 import { finite } from '../core/errorScrub';
 import { useApp, type FriendView } from '../core/store';
 import { CrewMapView, type CrewMapHandle } from '../ui/map/CrewMapView';
-import { FriendCard } from '../ui/home/FriendCard';
+import { LiveCard } from '../ui/home/FriendCard';
 import { CrewDeck } from '../ui/home/CrewDeck';
 import { FriendActions } from '../ui/home/FriendActions';
 import { LocatePill } from '../ui/home/LocatePill';
@@ -46,6 +46,8 @@ import { useLayoutMode } from '../ui/layout';
 import { SyncChip } from '../ui/shell/SyncChip';
 import { elevation, radius, type, useTheme } from '../ui/theme';
 
+const EMPTY_ROUTE_PTS: { x: number; y: number }[] = [];
+
 export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -58,25 +60,39 @@ export default function Home() {
     if (focusLat && focusLng && finite(Number(focusLat)) && finite(Number(focusLng)))
       setTimeout(() => map.current?.flyTo(Number(focusLat), Number(focusLng), 15), 400);
   }, [focusLat, focusLng]);
-  const friends = useApp((s) => s.friends);
+  const friendCount = useApp((s) => Object.keys(s.friends).length);
   const nav = useApp((s) => s.nav);
   const driving = useApp((s) => s.driving || s.nav?.active === true);
   const ghost = useApp((s) => s.settings.ghost);
+  useApp((s) => s.settings.lang);
   // Speed-aware HUD: moving hides secondary controls and enlarges the primary ones; a stop reveals more.
   const motion = useMotion();
   const plan = hudPlan(driving ? motion : 'stopped');
-  const speedKmh = useApp((s) => Math.round((s.fix?.speed ?? 0) * 3.6));
   const queue = useDriveQueue(driving ? motion : 'stopped');
   const notice = useMomentNotice(friendContext(driving, motion));
-  const crewUnread = useApp((s) =>
-    Object.entries(s.chatUnread).reduce((n, [k, v]) => (k.startsWith('crew:') ? n + v : n), 0),
+  const chatUnread = useApp((s) => s.chatUnread);
+  const crewUnread = useMemo(
+    () => Object.entries(chatUnread).reduce((n, [k, v]) => (k.startsWith('crew:') ? n + v : n), 0),
+    [chatUnread],
   );
   const [layout, setLayout] = useState<Record<string, LayoutRectangle>>({});
-  const track = (k: string) => (r: LayoutRectangle) => setLayout((l) => ({ ...l, [k]: r }));
-  const list = useMemo(
-    () => Object.values(friends).sort((a, b) => (b.presence?.t ?? 0) - (a.presence?.t ?? 0)),
-    [friends],
-  );
+  const onLayout = useMemo(() => {
+    const setRect = (k: string) => (e: LayoutChangeEvent) => {
+      const r = e.nativeEvent.layout;
+      setLayout((l) => {
+        const prev = l[k];
+        if (prev && prev.x === r.x && prev.y === r.y && prev.width === r.width && prev.height === r.height) return l;
+        return { ...l, [k]: r };
+      });
+    };
+    return {
+      top: setRect('top'),
+      speed: setRect('speed'),
+      report: setRect('report'),
+      footer: setRect('footer'),
+      carousel: setRect('carousel'),
+    };
+  }, []);
   const ordered = useOrderedRows();
   const deckIds = useMemo(() => ordered.rows.map((r) => r.id), [ordered.rows]);
   const [actionsFor, setActionsFor] = useState<FriendView | null>(null);
@@ -92,12 +108,10 @@ export default function Home() {
     },
     [router],
   );
+  const openFriendView = useCallback((f: FriendView) => openFriend(f.profile.deviceId), [openFriend]);
   const renderDeckCard = useCallback(
-    (id: string) => {
-      const f = friends[id];
-      return f ? <FriendCard f={f} fill onPress={() => openFriend(id)} onLongPress={() => setActionsFor(f)} /> : null;
-    },
-    [friends, openFriend],
+    (id: string) => <LiveCard id={id} fill onOpen={openFriendView} onActions={setActionsFor} />,
+    [openFriendView],
   );
   // Locate (friend screen / long-press): fly to their exact or last-known position; the pill offers the actions.
   const locating = useLocate((s) => s.id);
@@ -117,7 +131,7 @@ export default function Home() {
     const p = useApp.getState().friends[id]?.presence;
     if (p) map.current?.flyTo(p.lat, p.lng);
   }, []);
-  const showSheet = list.length > 0 && needsSheet(list.length, wide);
+  const showSheet = friendCount > 0 && needsSheet(friendCount, wide);
   // The sheet sits below the search / chips column (portrait: below the top stack; landscape: below the left column).
   const topReserved = layout.top ? layout.top.y + layout.top.height + 8 : insets.top + 150;
   // Mapbox wordmark + (i): tucked into the top-right corner (portrait: just under the top chrome; landscape: the
@@ -133,7 +147,7 @@ export default function Home() {
   const collapsedH = snapHeights(lay.height - topReserved - insets.bottom).collapsed + insets.bottom;
   const sheetH = useSharedValue(collapsedH);
   const recenterSheet = useAnimatedStyle(() => ({ bottom: sheetH.value + 12 }));
-  const aboveCarousel = showSheet ? collapsedH + 8 : insets.bottom + (list.length ? DECK_VIEW_H : 24);
+  const aboveCarousel = showSheet ? collapsedH + 8 : insets.bottom + (friendCount ? DECK_VIEW_H : 24);
   // Wide screens: banners, search and the ETA footer share one left column so the map stays visible on the right.
   const colW = lay.panelW + 28;
 
@@ -173,14 +187,15 @@ export default function Home() {
   const pill = notice.action === 'pill';
   const momentText = (() => {
     if (!moment) return '';
+    const curFriends = useApp.getState().friends;
     if (moment.kind === 'passPlace') {
       const place = useApp.getState().places.find((p) => p.id === moment.placeId);
       return t('notif.passPlace', {
-        name: friends[moment.owner]?.profile.name ?? '',
+        name: curFriends[moment.owner]?.profile.name ?? '',
         place: place?.name ?? '',
       });
     }
-    const name = (id: string) => friends[id]?.profile.name ?? useApp.getState().me?.name ?? '';
+    const name = (id: string) => curFriends[id]?.profile.name ?? useApp.getState().me?.name ?? '';
     return t('notif.friendsNear', { a: name(moment.a), b: name(moment.b), dist: `${moment.distanceM} m` });
   })();
 
@@ -216,7 +231,7 @@ export default function Home() {
             width: wide ? colW : undefined,
           },
         ]}
-        onLayout={(e) => track('top')(e.nativeEvent.layout)}
+        onLayout={onLayout.top}
       >
         {nav?.active && nav.progress ? (
           <NavBanners p={nav.progress} compact={wide} />
@@ -349,14 +364,14 @@ export default function Home() {
                 left: wide ? lay.gutterL + lay.panelW + 12 : lay.gutterL,
               },
             ]}
-            onLayout={(e) => track('speed')(e.nativeEvent.layout)}
+            onLayout={onLayout.speed}
           >
-            <MusicCard speedKmh={speedKmh} collapsed={!plan.secondary || undefined} />
+            <MusicCard collapsed={!plan.secondary || undefined} />
             <SpeedBadge />
           </View>
           <View
             style={[styles.report, { bottom: insets.bottom + (wide ? 12 : 20), right: lay.gutterR }]}
-            onLayout={(e) => track('report')(e.nativeEvent.layout)}
+            onLayout={onLayout.report}
           >
             <ReportBar size={plan.primaryDp} music={<MusicButton size={plan.primaryDp} />} />
           </View>
@@ -370,7 +385,7 @@ export default function Home() {
                 { backgroundColor: th.card },
                 elevation.high,
               ]}
-              onLayout={(e) => track('footer')(e.nativeEvent.layout)}
+              onLayout={onLayout.footer}
             >
               {nav.progress ? (
                 <EtaPill
@@ -418,9 +433,9 @@ export default function Home() {
             { bottom: insets.bottom + 8, left: insets.left, height: DECK_VIEW_H },
             wide ? { width: lay.panelW + 28, right: 'auto' } : { right: insets.right },
           ]}
-          onLayout={(e) => track('carousel')(e.nativeEvent.layout)}
+          onLayout={onLayout.carousel}
         >
-          {list.length === 0 ? null : (
+          {friendCount === 0 ? null : (
             <CrewDeck
               ids={deckIds}
               renderCard={renderDeckCard}
@@ -503,7 +518,7 @@ export default function Home() {
           }}
         />
       )}
-      <EmoteOverlay occupied={occupied} routePoints={[]} />
+      <EmoteOverlay occupied={occupied} routePoints={EMPTY_ROUTE_PTS} />
     </View>
   );
 }

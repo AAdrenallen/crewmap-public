@@ -233,7 +233,7 @@ export class Companions {
     // Unknown (never heard presence yet) is tried like asks.ts; only known older builds are blocked as 'old'.
     if (peerSupports(f?.presence, cap) === false) return 'old';
     if (!this.crews.companionAllowed(kind, friendId)) return 'policy';
-    if (kind === 'drive-along' && useApp.getState().settings.ghost) return 'policy';
+    if ((kind === 'drive-along' || kind === 'eta-share') && useApp.getState().settings.ghost) return 'policy';
     return 'ok';
   }
 
@@ -886,7 +886,13 @@ export class Companions {
     return true;
   }
 
+  /** Cancels active live ETA shares when ghost mode is turned on so no updates leak. */
+  async pauseForGhost(): Promise<void> {
+    await this.endEtaShares('cancelled');
+  }
+
   private async shareEtaTick(): Promise<void> {
+    if (useApp.getState().settings.ghost) return;
     const pr = useApp.getState().nav?.progress;
     if (!pr) return;
     const now = Date.now();

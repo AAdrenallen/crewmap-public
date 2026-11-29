@@ -239,7 +239,9 @@ export class Memories {
           void this.rebuild();
         }
       }),
-      useDriveAlong.subscribe((s) => this.noteSession(s.session)),
+      useDriveAlong.subscribe((s, prev) => {
+        if (s.session !== prev.session) this.noteSession(s.session);
+      }),
     );
     void refreshMemories();
     void this.maintenance();
@@ -313,7 +315,10 @@ export class Memories {
     }
     if (!rows.length) return;
     const d = await sql();
-    for (const [id, p] of rows) await d.runAsync('INSERT OR IGNORE INTO mem_tracks (who, t, lat, lng, spd) VALUES (?, ?, ?, ?, ?)', id, p.t, p.lat, p.lng, p.spd ?? null);
+    // Batch the per-friend track inserts in one transaction so each GPS tick only commits once.
+    await db.withTx(async () => {
+      for (const [id, p] of rows) await d.runAsync('INSERT OR IGNORE INTO mem_tracks (who, t, lat, lng, spd) VALUES (?, ?, ?, ?, ?)', id, p.t, p.lat, p.lng, p.spd ?? null);
+    });
   }
 
   private async tripsSince(since: number): Promise<TripLite[]> {
@@ -449,9 +454,18 @@ export class Memories {
 
   /** The local memory a crewmate's message is about; a remote-only one is created when none matches. */
   private async resolve(from: string, mid: string, window: [number, number]): Promise<StoredMemory> {
-    const all = await loadAll();
-    const id = matchMemory(all.map((m) => ({ id: m.id, start: m.outing.start, end: m.outing.end, aliases: m.aliases })), mid, window);
-    const hit = id ? all.find((m) => m.id === id) : undefined;
+    const exact = await loadMemory(mid);
+    if (exact) return exact;
+    const slack = MEMORY.windowSlackMs;
+    const rows = await (await sql()).getAllAsync<{ json: string }>(
+      'SELECT json FROM memories WHERE (end_t >= ? AND start <= ?) OR json LIKE ? ORDER BY start DESC',
+      window[0] - slack,
+      window[1] + slack,
+      `%${mid}%`,
+    );
+    const candidates = rows.map((r) => JSON.parse(r.json) as StoredMemory);
+    const id = matchMemory(candidates.map((m) => ({ id: m.id, start: m.outing.start, end: m.outing.end, aliases: m.aliases })), mid, window);
+    const hit = id ? candidates.find((m) => m.id === id) : undefined;
     if (hit) {
       if (!hit.aliases.includes(mid) && mid !== hit.id) hit.aliases.push(mid);
       return hit;
@@ -621,7 +635,12 @@ export class Memories {
   }
 
   private async photoUsedElsewhere(h: string, except: string): Promise<boolean> {
-    return (await loadAll()).some((m) => m.id !== except && m.photos.some((p) => p.h === h));
+    const rows = await (await sql()).getAllAsync<{ json: string }>(
+      'SELECT json FROM memories WHERE id != ? AND json LIKE ?',
+      except,
+      `%${h}%`,
+    );
+    return rows.some((r) => (JSON.parse(r.json) as StoredMemory).photos.some((p) => p.h === h));
   }
 
   async markSeen(id: string): Promise<void> {

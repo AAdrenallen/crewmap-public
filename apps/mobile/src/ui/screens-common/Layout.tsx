@@ -13,13 +13,13 @@ export function SectionLabel({ children }: { children: string }) {
 }
 
 /** Grouped settings card: rows separated by hairlines. */
-export function Group({ title, children, index = 0 }: { title?: string; children: ReactNode; index?: number }) {
+export function Group({ title, children }: { title?: string; children: ReactNode; index?: number }) {
   const th = useTheme();
   return (
-    <Animated.View entering={FadeInDown.delay(index * 40).duration(260)}>
+    <View>
       {title && <SectionLabel>{title}</SectionLabel>}
       <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }]}>{children}</View>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -74,13 +74,14 @@ export function ListRow({
   );
 }
 
-export function SwitchRow({ icon, tint, label, value, onChange, testID, last }: { icon?: IconName; tint?: string; label: string; value: boolean; onChange: (v: boolean) => void; testID?: string; last?: boolean }) {
+export function SwitchRow({ icon, tint, label, hint, value, onChange, testID, last }: { icon?: IconName; tint?: string; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string; last?: boolean }) {
   const th = useTheme();
   return (
     <ListRow
       icon={icon}
       tint={tint}
       label={label}
+      value={hint}
       last={last}
       onPress={() => onChange(!value)}
       testID={testID}

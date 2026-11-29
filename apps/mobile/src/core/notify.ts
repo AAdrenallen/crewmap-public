@@ -20,21 +20,37 @@ let pending: Promise<void> | null = null;
 
 async function applyLocale(): Promise<void> {
   const l = lang();
+  const CREW_GROUP = 'crewmap-alerts';
+  const BG_GROUP = 'crewmap-background';
+  if (Platform.OS === 'android') {
+    // Separate notification groups so the Android-required background location service never mixes with real CrewMap alerts.
+    await Notifications.setNotificationChannelGroupAsync(CREW_GROUP, { name: t('notif.groupCrew') }).catch(() => undefined);
+    await Notifications.setNotificationChannelGroupAsync(BG_GROUP, { name: t('notif.groupBg') }).catch(() => undefined);
+  }
   // Circle events (invites, messages, emotes, asks) pop up as heads-up banners. A channel's importance can't be raised after it
   // exists, so the old default-importance 'circle' channel is replaced by 'crew'.
   await Notifications.deleteNotificationChannelAsync('circle').catch(() => undefined);
-  await Notifications.setNotificationChannelAsync('crew', { name: t('notif.chanCircle'), importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 250, 150, 250], lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE });
-  // The always-on "sharing location" foreground-service notification: its channels (expo-location's ids) are created first at
-  // minimum importance, so it stays out of the status bar and never sits above the real alerts.
+  await Notifications.setNotificationChannelAsync('crew', { name: t('notif.chanCircle'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 250, 150, 250], lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE });
+  // Android requires a foreground-service notification for reliable background driving detection & live location sharing.
+  // Pre-create expo-location's channels in their own Background group at MIN importance (silent, no status-bar icon,
+  // hidden on lock screen, collapsed at the very bottom of the notification shade).
   if (Platform.OS === 'android') {
-    const quiet = { importance: Notifications.AndroidImportance.MIN, sound: null, vibrationPattern: [0], showBadge: false, enableVibrate: false };
+    const quiet = {
+      groupId: BG_GROUP,
+      importance: Notifications.AndroidImportance.MIN,
+      sound: null,
+      vibrationPattern: [0],
+      showBadge: false,
+      enableVibrate: false,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.SECRET,
+    };
     const pkg = Constants.expoConfig?.android?.package;
     await Notifications.setNotificationChannelAsync('expo.location.next.notification.channel', { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
     if (pkg) await Notifications.setNotificationChannelAsync(`${pkg}:crewmap-location`, { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
   }
   // Same circle messages without sound or vibration (chat while driving).
-  await Notifications.setNotificationChannelAsync('circleQuiet', { name: t('notif.chanQuiet'), importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0] });
-  await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
+  await Notifications.setNotificationChannelAsync('circleQuiet', { name: t('notif.chanQuiet'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0] });
+  await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   const bg = { opensAppToForeground: false };
   await Notifications.setNotificationCategoryAsync(CATEGORY.chat, [
     { identifier: ACTION.reply, buttonTitle: t('notif.reply'), textInput: { submitButtonTitle: t('chat.send'), placeholder: t('notif.replyHint') }, options: bg },

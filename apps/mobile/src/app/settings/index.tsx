@@ -10,6 +10,7 @@ import {
   ToastAndroid,
   View,
 } from 'react-native';
+import { afterTransition } from '../../ui/afterTransition';
 import Constants from 'expo-constants';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
@@ -19,8 +20,9 @@ import { FUEL_GRADES } from '@crewmap/hazards';
 import { platform } from '@crewmap/platform';
 import { t, type Lang } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
-import { speakTest } from '../../core/nav';
-import { useApp } from '../../core/store';
+import { refreshVoices, speakTest } from '../../core/nav';
+import { useApp, type MapCustomTone } from '../../core/store';
+import { MAP_CUSTOM_LEVELS } from '../../ui/map/mapAppearance';
 import { Field, KeyboardScroll, Segmented } from '../../ui/kit';
 import { palette, useTheme } from '../../ui/theme';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
@@ -45,25 +47,41 @@ export default function Settings() {
   const s = useApp((x) => x.settings);
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
   const parking = useParking((x) => x.prefs);
-  useEffect(() => {
-    void loadParking().catch(() => undefined);
-  }, []);
   const devVisible = useDeveloperVisible();
   const versionTap = useVersionTap();
   const version = Constants.expoConfig?.version ?? '';
   const [restoreKey, setRestoreKey] = useState('');
   const [busy, setBusy] = useState(false);
   const canOverlay = platform.os === 'android';
-  const [overlayOk, setOverlayOk] = useState(() => canOverlay && platform.navOverlay.canDraw());
-  const [navStatusOk, setNavStatusOk] = useState(() => canOverlay && platform.externalNavStatus.hasAccess());
-  const [musicApps] = useState(() => (canOverlay ? platform.media.installed() : []));
-  const [musicApp, setMusicApp] = useState(() => (canOverlay ? platform.media.preferred() : null));
+  const [overlayOk, setOverlayOk] = useState(false);
+  const [navStatusOk, setNavStatusOk] = useState(false);
+  const [musicApps, setMusicApps] = useState<{ pkg: string; label: string }[]>([]);
+  const [musicApp, setMusicApp] = useState<string | null>(null);
   const cycleMusic = () => {
     const order = [null, ...musicApps.map((a) => a.pkg)];
     const next = order[(order.indexOf(musicApp) + 1) % order.length] ?? null;
     platform.media.setPreferred(next);
     setMusicApp(next);
   };
+
+  // Defer synchronous Android PackageManager / SharedPreferences / SQLite reads until after the push transition starts.
+  useEffect(() => {
+    let live = true;
+    const cancel = afterTransition(() => {
+      if (!live) return;
+      void loadParking().catch(() => undefined);
+      if (canOverlay) {
+        setOverlayOk(platform.navOverlay.canDraw());
+        setNavStatusOk(platform.externalNavStatus.hasAccess());
+        setMusicApps(platform.media.installed());
+        setMusicApp(platform.media.preferred());
+      }
+    });
+    return () => {
+      live = false;
+      cancel();
+    };
+  }, [canOverlay]);
 
   useEffect(() => {
     if (!canOverlay) return;
@@ -80,12 +98,23 @@ export default function Settings() {
   const [voiceNames, setVoiceNames] = useState<Partial<Record<Lang, string | null>>>({});
   useEffect(() => {
     let live = true;
-    void platform.audio.voiceStatus(voiceLang).then((st) => live && setVoiceMissing(st === 'missing'));
-    void Promise.all(LANGS.map(async (l) => [l.key, await platform.audio.voiceName(l.key)] as const)).then(
-      (r) => live && setVoiceNames(Object.fromEntries(r)),
-    );
+    const checkVoices = () => {
+      void platform.audio.voiceStatus(voiceLang).then((st) => live && setVoiceMissing(st === 'missing'));
+      void Promise.all(LANGS.map(async (l) => [l.key, await platform.audio.voiceName(l.key)] as const)).then(
+        (r) => live && setVoiceNames(Object.fromEntries(r)),
+      );
+      void refreshVoices().catch(() => undefined);
+    };
+    const cancel = afterTransition(() => {
+      if (live) checkVoices();
+    });
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active' && live) checkVoices();
+    });
     return () => {
       live = false;
+      cancel();
+      sub.remove();
     };
   }, [voiceLang]);
   const setVoiceLang = async (v: Lang) => {
@@ -117,13 +146,15 @@ export default function Settings() {
   const restore = async () => {
     const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
     if (res.canceled || !res.assets[0]) return;
+    const picked = new File(res.assets[0].uri);
     setBusy(true);
     try {
-      await engine.importBackup(new File(res.assets[0].uri), restoreKey);
+      await engine.importBackup(picked, restoreKey);
       setRestoreKey('');
     } catch (e) {
       fail(t('set.restore'), e);
     } finally {
+      try { picked.delete(); } catch { /* ignore */ }
       setBusy(false);
     }
   };
@@ -192,8 +223,55 @@ export default function Settings() {
                 { key: 'adaptive', label: t('set.mapAdaptive') },
                 { key: 'light', label: t('set.mapLight') },
                 { key: 'dark', label: t('set.mapDark') },
+                { key: 'custom', label: t('set.mapCustom') },
               ]}
             />
+            {(s.mapTheme ?? 'adaptive') === 'custom' && (
+              <View style={styles.customBox}>
+                <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.mapCustomLevel')}</Text>
+                <View style={styles.levelRow}>
+                  {MAP_CUSTOM_LEVELS.map((lvl) => {
+                    const active = (s.mapCustomLevel ?? 'dusk') === lvl.key;
+                    return (
+                      <Pressable
+                        key={lvl.key}
+                        testID={`map-level-${lvl.key}`}
+                        onPress={() => set({ mapCustomLevel: lvl.key })}
+                        style={[
+                          styles.levelChip,
+                          {
+                            backgroundColor: active ? th.accentSoft : th.card,
+                            borderColor: active ? th.accent : th.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.swatch}>
+                          <View style={[styles.swatchHalf, { backgroundColor: lvl.swatch[0] }]} />
+                          <View style={[styles.swatchHalf, { backgroundColor: lvl.swatch[1] }]} />
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.levelLabel, { color: active ? th.accent : th.text }]}
+                        >
+                          {t(lvl.labelKey)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={[styles.inLabel, { color: th.textSoft, marginTop: 4 }]}>{t('set.mapCustomTone')}</Text>
+                <Segmented
+                  testIDPrefix="map-tone-"
+                  value={s.mapCustomTone ?? 'default'}
+                  onChange={(v) => set({ mapCustomTone: v as MapCustomTone })}
+                  options={[
+                    { key: 'default', label: t('set.mapToneDefault') },
+                    { key: 'faded', label: t('set.mapToneFaded') },
+                    { key: 'monochrome', label: t('set.mapToneMono') },
+                  ]}
+                />
+              </View>
+            )}
           </View>
           <View style={styles.inset}>
             <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.voice')}</Text>
@@ -236,6 +314,7 @@ export default function Settings() {
             icon="volume"
             tint={palette.pop}
             label={t('set.readChatAloud')}
+            hint={s.voice !== 'on' ? t('set.needsVoiceAll') : undefined}
             value={s.readChatAloud}
             onChange={(v) => set({ readChatAloud: v })}
           />
@@ -479,6 +558,28 @@ export default function Settings() {
 const styles = StyleSheet.create({
   inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
   inLabel: { fontSize: 13, fontWeight: '600' },
+  customBox: { gap: 8, paddingTop: 4 },
+  levelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  levelChip: {
+    flexGrow: 1,
+    minWidth: 60,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    gap: 5,
+  },
+  swatch: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    overflow: 'hidden',
+    flexDirection: 'column',
+  },
+  swatchHalf: { flex: 1 },
+  levelLabel: { fontSize: 11, fontWeight: '700' },
   verBox: { minHeight: 48, justifyContent: 'center' },
   ver: { textAlign: 'center', fontSize: 12, marginTop: 4 },
 });

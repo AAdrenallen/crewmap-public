@@ -11,6 +11,8 @@ import android.service.notification.StatusBarNotification
  * arrival; nothing is stored or forwarded when the JS context is down (D25: privacy).
  */
 class NavStatusListener : NotificationListenerService() {
+  private val lastPayload = HashMap<String, String>()
+
   override fun onListenerConnected() {
     runCatching { activeNotifications?.forEach { onNotificationPosted(it) } }
   }
@@ -20,12 +22,19 @@ class NavStatusListener : NotificationListenerService() {
     val n = sbn.notification ?: return
     if (!isNavigation(n)) return
     val x = n.extras ?: return
+    val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+    val text = x.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+    val subText = x.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+    val bigText = x.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+    val sig = "$title|$text|$subText|$bigText"
+    if (lastPayload[app] == sig) return
+    lastPayload[app] = sig
     CrewmapBus.emit("onExternalNavRaw", Bundle().apply {
       putString("app", app)
-      putString("title", x.getCharSequence(Notification.EXTRA_TITLE)?.toString())
-      putString("text", x.getCharSequence(Notification.EXTRA_TEXT)?.toString())
-      putString("subText", x.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString())
-      putString("bigText", x.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString())
+      putString("title", title)
+      putString("text", text)
+      putString("subText", subText)
+      putString("bigText", bigText)
       putDouble("t", System.currentTimeMillis().toDouble())
     })
   }
@@ -33,6 +42,7 @@ class NavStatusListener : NotificationListenerService() {
   override fun onNotificationRemoved(sbn: StatusBarNotification) {
     val app = appOf(sbn) ?: return
     val n = sbn.notification ?: return
+    lastPayload.remove(app)
     if (!isNavigation(n)) return
     // Ignore dismissal of a secondary service notification while another active nav notification for this app remains.
     val stillActive = runCatching {

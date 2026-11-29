@@ -50,7 +50,7 @@ class CrewmapPlatformModule : Module() {
     OnCreate {
       CrewmapBus.attach(this@CrewmapPlatformModule)
       registerScreenReceiver()
-      runCatching { tts() } // eager init: engine bind takes longer than the 300 ms speech budget
+      // Keep TextToSpeech lazy so headless background syncs never bind the Android TTS service unnecessarily.
     }
 
     OnDestroy {

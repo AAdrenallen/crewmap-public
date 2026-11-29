@@ -10,6 +10,7 @@ import {
   looksLikeJam,
   okCellKey,
   parseSurroundings,
+  pruneSurroundings,
   surroundingsQuery,
   type CheckInAction,
   type KnownPlace,
@@ -258,5 +259,13 @@ describe('surroundings lookup and tunables', () => {
   it('OK memory is keyed on a coarse cell', () => {
     expect(okCellKey(remote.at)).toBe(okCellKey(destination(remote.at, 45, 20)));
     expect(okCellKey(remote.at)).not.toBe(okCellKey(destination(remote.at, 45, 2000)));
+  });
+  it('prunes expired surroundings and caps retained entries by recency', () => {
+    const pruned = pruneSurroundings(
+      { old: { at: 50, n: 1 }, olderFresh: { at: 100, n: 2 }, newest: { at: 300, n: 3 }, mid: { at: 200, n: 4 } },
+      100,
+      2,
+    );
+    expect(Object.keys(pruned)).toEqual(['newest', 'mid']);
   });
 });

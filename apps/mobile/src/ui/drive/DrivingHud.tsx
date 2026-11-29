@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
 import Animated, { FadeIn, FadeOut, ZoomIn, ZoomOut, interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -32,7 +32,7 @@ function inQuebec(lat: number, lng: number): boolean {
 }
 
 /** Regulatory speed-limit sign: Québec "VITESSE / MAXIMUM" with red ring, else the North-American "SPEED LIMIT". */
-function LimitSign({ limit, quebec }: { limit: number; quebec: boolean }) {
+const LimitSign = memo(function LimitSign({ limit, quebec }: { limit: number; quebec: boolean }) {
   const w = 64;
   const h = 84;
   return (
@@ -67,12 +67,12 @@ function LimitSign({ limit, quebec }: { limit: number; quebec: boolean }) {
       )}
     </Svg>
   );
-}
+});
 
 const AMBER = '#FFC72C';
 
 /** Yellow advisory panel (curve warning diamond over a km/h plate), like the roadside signs. */
-function AdvisorySign({ a }: { a: CurveAdvisory }) {
+const AdvisorySign = memo(function AdvisorySign({ a }: { a: CurveAdvisory }) {
   const flip = a.side === 'left' ? -1 : 1;
   // Curve arrow drawn for a right bend, mirrored for left; the sharp variant bends to 90°.
   const path = a.sharp ? 'M-6 12 L-6 -2 Q-6 -8 0 -8 L4 -8' : 'M-5 12 Q-5 0 0 -4 Q4 -7 4 -10';
@@ -95,7 +95,7 @@ function AdvisorySign({ a }: { a: CurveAdvisory }) {
       </SvgText>
     </Svg>
   );
-}
+});
 
 function useCurveAdvisory(): CurveAdvisory | null {
   const route = useApp((s) => (s.nav?.active ? s.nav.route : null));
@@ -155,7 +155,7 @@ export function SpeedBadge({ onLayout }: { onLayout?: (r: LayoutRectangle) => vo
 const NEXT_VOICE: Record<VoiceMode, VoiceMode> = { on: 'alerts', alerts: 'off', off: 'on' };
 const VOICE_LABEL = { on: 'nav.voiceOn', alerts: 'nav.voiceAlerts', off: 'nav.voiceOff' } as const;
 
-function SpeakerIcon({ mode, color }: { mode: VoiceMode; color: string }) {
+const SpeakerIcon = memo(function SpeakerIcon({ mode, color }: { mode: VoiceMode; color: string }) {
   return (
     <Svg width={30} height={30} viewBox="0 0 24 24">
       <Path d="M3 9.5v5c0 .55.45 1 1 1h3.2l4.1 3.6c.65.57 1.7.1 1.7-.76V5.66c0-.86-1.05-1.33-1.7-.76L7.2 8.5H4c-.55 0-1 .45-1 1z" fill={color} />
@@ -175,7 +175,7 @@ function SpeakerIcon({ mode, color }: { mode: VoiceMode; color: string }) {
       {mode === 'off' && <Path d="M16 9l5 6M21 9l-5 6" stroke="#FF6B6E" strokeWidth={2.2} strokeLinecap="round" />}
     </Svg>
   );
-}
+});
 
 /** One tap cycles voice: all sound → hazard alerts only → muted (persisted). */
 export function VoiceToggle() {
@@ -256,7 +256,7 @@ function ReportIcon({ type, size = 34 }: { type: FriendReportType; size?: number
   );
 }
 
-function ReportTile({ type, onPress }: { type: FriendReportType; onPress: () => void }) {
+const ReportTile = memo(function ReportTile({ type, onPress }: { type: FriendReportType; onPress: () => void }) {
   const [a, b] = REPORT_COLOR[type];
   return (
     <Bouncy testID={`report-${type}`} accessibilityLabel={t(`hz.${type}`)} style={[styles.reportBtn, styles.shadow]} onPress={onPress}>
@@ -275,7 +275,7 @@ function ReportTile({ type, onPress }: { type: FriendReportType; onPress: () => 
       </Text>
     </Bouncy>
   );
-}
+});
 
 /** One-tap reports while driving: big buttons, no typing (F4.6). */
 export function ReportBar({ onLayout, size = DRIVE_UX.targetDp, music }: { onLayout?: (r: LayoutRectangle) => void; size?: number; /** Music slot (MusicButton): thumb column, above the voice toggle. */ music?: ReactNode }) {

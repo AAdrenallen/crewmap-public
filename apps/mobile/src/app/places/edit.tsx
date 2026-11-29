@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CircleLayer, MapView, ShapeSource, StyleImport } from '@rnmapbox/maps';
-import { useMapLightPreset } from '../../ui/map/CrewMapView';
+import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
 import { normalizePlace, PLACE_DEFAULT_RADIUS_M, PLACE_MAX_RADIUS_M, PLACE_MIN_RADIUS_M, PLACE_NAME_MAX, PLACE_TYPE_COLOR, PLACE_TYPES, validPlaceName, type PlaceType } from '@crewmap/shared/places';
 import { lang, t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
@@ -25,7 +25,7 @@ export default function EditPlace() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const th = useTheme();
-  const mapPreset = useMapLightPreset();
+  const mapLook = useMapAppearance();
   const me = useApp((s) => s.me);
   const fix = useApp((s) => s.fix);
   const existing = useApp((s) => s.places.find((p) => p.id === params.id));
@@ -34,7 +34,7 @@ export default function EditPlace() {
   const [color, setColor] = useState<string | null>(existing?.color ?? null);
   const shown = color ?? PLACE_TYPE_COLOR[type];
   const shownDisplay = placeDisplayColor(shown, th.dark);
-  const darkMap = mapPreset === 'night' || mapPreset === 'dusk';
+  const darkMap = mapLook.isDark;
   const mapColor = placeDisplayColor(shown, darkMap);
   const [radius, setRadius] = useState(existing?.radiusM ?? PLACE_DEFAULT_RADIUS_M);
   const [sharedWith, setSharedWith] = useState<string[]>(existing?.sharedWith ?? []);
@@ -116,7 +116,8 @@ export default function EditPlace() {
       {pos && (
         <View style={[styles.map, { borderColor: th.border }]}>
           <MapView style={{ flex: 1 }} styleURL="mapbox://styles/mapbox/standard" scaleBarEnabled={false} onMapLoadingError={onMapboxLoadingError} onPress={(f) => setPos({ lat: f.geometry.coordinates[1]!, lng: f.geometry.coordinates[0]! })}>
-            <StyleImport id="basemap" existing config={{ lightPreset: mapPreset }} />
+            <StyleImport id="basemap" existing config={{ lightPreset: mapLook.lightPreset, theme: mapLook.basemapTheme }} />
+            <MapMoodLayers appearance={mapLook} />
             <Camera centerCoordinate={[pos.lng, pos.lat]} zoomLevel={radius > 250 ? 14.5 : 15.5} animationDuration={300} />
             <ShapeSource id="place-pos" shape={{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [pos.lng, pos.lat] } }}>
               <CircleLayer

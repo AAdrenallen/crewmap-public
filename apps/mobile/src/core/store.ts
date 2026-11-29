@@ -60,7 +60,9 @@ export interface IncomingEmote {
   quip?: { id: string; meta: QuipMeta; imageUri?: string };
 }
 
-export type MapTheme = 'adaptive' | 'light' | 'dark';
+export type MapTheme = 'adaptive' | 'light' | 'dark' | 'custom';
+export type MapCustomLevel = 'dawn' | 'golden' | 'dusk' | 'twilight' | 'midnight';
+export type MapCustomTone = 'default' | 'faded' | 'monochrome';
 
 export interface Settings {
   ghost: boolean;
@@ -93,8 +95,12 @@ export interface Settings {
   fuelGrade: FuelGrade;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
-  /** Map lighting: follow local sun (adaptive), always light, or always dark. */
+  /** Map lighting: follow local sun (adaptive), always light, always dark, or custom evening mood. */
   mapTheme: MapTheme;
+  /** Evening/twilight level when `mapTheme === 'custom'`. */
+  mapCustomLevel: MapCustomLevel;
+  /** Mapbox Standard colour palette when `mapTheme === 'custom'`. */
+  mapCustomTone: MapCustomTone;
   /** Safety check-in (D66): minutes stopped somewhere remote before the phone asks. */
   checkInWaitMin: number;
 }
@@ -111,6 +117,8 @@ export interface NavSession {
   rerouting: boolean;
   /** "Faster route available, saves N min" (D43); the driving UI renders it, Navigator.acceptFaster/dismissFaster act. */
   faster?: FasterOffer | null;
+  /** Brief notice after `autoSwitchFaster` switched routes automatically. */
+  autoSwitched?: { savesS: number; at: number } | null;
 }
 
 export type AppFriendAggs = Record<string, { t: number; a: AggSet }>;
@@ -226,6 +234,8 @@ export const useApp = create<AppState>((set) => ({
     fuelGrade: 'regular',
     mapPois: true,
     mapTheme: 'adaptive',
+    mapCustomLevel: 'dusk',
+    mapCustomTone: 'default',
     checkInWaitMin: 5,
   },
   online: true,

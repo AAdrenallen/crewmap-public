@@ -1,10 +1,11 @@
-import { Component, memo, useEffect, useState, type ReactNode } from 'react';
+import { Component, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useActiveInterval } from '../useActiveInterval';
 import { Image, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { DEFAULT_CAR, headingFrame, SPRITE_HEADINGS, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
-import { AVATAR_FRAMES, AVATAR_HALF, avatarPortrait, avatarSheet, parkedSheet, POSE_HALF, POSE_SHEET_FRAMES, poseSheet, RIDE_HALF, rideSheet } from '../../avatar3d/baker';
+import { AVATAR_FRAMES, avatarPortrait, avatarSheet, idleSheet, parkedSheet, POSE_SHEET_FRAMES, poseSheet, rideSheet } from '../../avatar3d/baker';
 import { rideFallback } from '../../avatar3d/bakeGuard';
+import { AVATAR_HALF, cellPos, POSE_HALF, RIDE_HALF, SHEET_COLS } from '../../avatar3d/spriteFrame';
 import { recordError } from '../../core/errorLog';
 import { Icon } from '../kitIcons';
 import { useTheme } from '../theme';
@@ -87,24 +88,33 @@ function useSheet(key: string | null, make: () => Promise<string>, onFail?: (e: 
       live = false;
     };
   }, [key]);
-  return key === null ? { uri: null, failed: false } : state;
+  if (key === null) return { uri: null, failed: false };
+  const cached = cacheGet(key);
+  if (cached !== undefined && state.uri !== cached) return { uri: cached, failed: false };
+  return state;
+}
+
+export function useIdleSheet(cfg: AvatarConfig, enabled = true): string | null {
+  const key = useMemo(() => (enabled ? `i:${JSON.stringify(cfg)}` : null), [cfg, enabled]);
+  return useSheet(key, () => idleSheet(cfg)).uri;
 }
 
 export function useAvatarSheet(cfg: AvatarConfig, enabled = true): string | null {
-  const key = enabled ? `a:${JSON.stringify(cfg)}` : null;
+  const key = useMemo(() => (enabled ? `a:${JSON.stringify(cfg)}` : null), [cfg, enabled]);
   return useSheet(key, () => avatarSheet(cfg)).uri;
 }
 
-export function usePoseSheet(cfg: AvatarConfig): string | null {
-  const key = `g:${JSON.stringify(cfg)}`;
-  return useSheet(key, () => poseSheet(cfg)).uri;
+export function usePoseSheet(cfg: AvatarConfig, action: number | null = 0): string | null {
+  const act = action === null ? null : Math.min(POSE_SHEET_FRAMES - 1, Math.max(0, Math.floor(action)));
+  const key = useMemo(() => (act === null ? null : `g:${act}:${JSON.stringify(cfg)}`), [cfg, act]);
+  return useSheet(key, () => poseSheet(cfg, act ?? 0)).uri;
 }
 
 /** The avatar on their vehicle; only baked once `enabled` (i.e. the friend is actually driving). A ride whose bake failed rides the default model. */
 export function useRideSheet(avatar: AvatarConfig, car: CarConfig, enabled: boolean): string | null {
   const [, bump] = useState(0);
   const ride = rideFallback(car, failedRides);
-  const key = enabled ? `r:${JSON.stringify([avatar, ride])}` : null;
+  const key = useMemo(() => (enabled ? `r:${JSON.stringify([avatar, ride])}` : null), [avatar, ride, enabled]);
   return useSheet(
     key,
     () => rideSheet(avatar, ride),
@@ -117,7 +127,7 @@ export function useRideSheet(avatar: AvatarConfig, car: CarConfig, enabled: bool
 }
 
 function usePortrait(cfg: AvatarConfig): SheetState {
-  const key = `p:${JSON.stringify(cfg)}`;
+  const key = useMemo(() => `p:${JSON.stringify(cfg)}`, [cfg]);
   return useSheet(key, () => avatarPortrait(cfg));
 }
 
@@ -150,19 +160,20 @@ export class SpriteBoundary extends Component<{ size: number; children: ReactNod
 
 /** Ride cells are framed wider than avatar cells (baker RIDE_HALF), so they are drawn larger to keep world scale. */
 const RIDE_SCALE = RIDE_HALF / AVATAR_HALF;
-const POSE_SCALE = POSE_HALF / AVATAR_HALF;
+export const POSE_SCALE = POSE_HALF / AVATAR_HALF;
 /** Ms per sheet column while turning: a 180° turn sweeps 8 frames in ~0.3 s instead of snapping. */
 const TURN_STEP_MS = 38;
 
-/** One cell of a sprite sheet (cols = 16 headings). */
-function Cell({ uri, col, row, rows, size }: { uri: string; col: number; row: number; rows: number; size: number }) {
+/** One cell of an 8-column, 2-rows-per-band sprite sheet. */
+function Cell({ uri, heading, band = 0, bands = 1, size }: { uri: string; heading: number; band?: number; bands?: number; size: number }) {
+  const { col, row } = cellPos(heading, band);
   return (
     <View style={{ width: size, height: size, overflow: 'hidden' }}>
       <Image
         source={{ uri }}
-        // `scale` keeps the full-resolution sheet (Android's `resize` would downsample the whole strip first).
+        // `scale` keeps the full-resolution sheet (Android's `resize` would downsample the whole sheet first).
         resizeMethod="scale"
-        style={{ position: 'absolute', width: size * SPRITE_HEADINGS, height: size * rows, left: -col * size, top: -row * size }}
+        style={{ position: 'absolute', width: size * SHEET_COLS, height: size * bands * 2, left: -col * size, top: -row * size }}
         fadeDuration={0}
       />
     </View>
@@ -214,7 +225,8 @@ function MapSpriteInner({
   size?: number;
   bumpKey?: number;
 }) {
-  const aUri = useAvatarSheet(avatar, !driving);
+  const iUri = useIdleSheet(avatar, !walking && !driving);
+  const aUri = useAvatarSheet(avatar, walking && !driving);
   const rUri = useRideSheet(avatar, car, driving);
   const [step, setStep] = useState(0);
   const scale = useSharedValue(1);
@@ -238,13 +250,15 @@ function MapSpriteInner({
     transform: [{ translateY: -bob.value * size * 0.025 }, { scaleY: 1 + bob.value * 0.012 }, { scale: scale.value }],
   }));
   const col = useTurningColumn(headingFrame(heading, bearing));
-  const row = walking ? [1, 0, 2, 0][step]! : 0;
+  const band = walking ? [1, 0, 2, 0][step]! : 0;
   return (
     <Animated.View style={style} accessibilityIgnoresInvertColors>
       {driving && rUri ? (
-        <Cell uri={rUri} col={col} row={0} rows={1} size={size * RIDE_SCALE} />
-      ) : aUri ? (
-        <Cell uri={aUri} col={col} row={row} rows={AVATAR_FRAMES} size={size} />
+        <Cell uri={rUri} heading={col} band={0} bands={1} size={size * RIDE_SCALE} />
+      ) : walking && aUri ? (
+        <Cell uri={aUri} heading={col} band={band} bands={AVATAR_FRAMES} size={size} />
+      ) : !walking && !driving && iUri ? (
+        <Cell uri={iUri} heading={col} band={0} bands={1} size={size} />
       ) : (
         <View style={{ width: size, height: size }} />
       )}
@@ -270,7 +284,7 @@ function ParkedSpriteInner({ car, heading, bearing, size }: { car: CarConfig; he
         <Icon name="car" size={Math.round(size * 0.4)} color="#FFFFFF" />
       </View>
     );
-  return uri ? <Cell uri={uri} col={headingFrame(heading, bearing)} row={0} rows={1} size={size * RIDE_SCALE} /> : <View style={{ width: size, height: size }} />;
+  return uri ? <Cell uri={uri} heading={headingFrame(heading, bearing)} band={0} bands={1} size={size * RIDE_SCALE} /> : <View style={{ width: size, height: size }} />;
 }
 
 /** Expressive 3D action pose cell for crew freeze-frame scenes (falls back to walk sheet while pose sheet bakes). */
@@ -307,21 +321,13 @@ function PosedSpriteInner({
   heading: number;
   size: number;
 }) {
-  const poseUri = usePoseSheet(avatar);
+  const poseUri = usePoseSheet(avatar, action ?? null);
   const walkUri = useAvatarSheet(avatar, !poseUri);
   if (poseUri && action !== undefined) {
-    return (
-      <Cell
-        uri={poseUri}
-        col={heading % SPRITE_HEADINGS}
-        row={Math.min(POSE_SHEET_FRAMES - 1, Math.max(0, action))}
-        rows={POSE_SHEET_FRAMES}
-        size={Math.round(size * POSE_SCALE)}
-      />
-    );
+    return <Cell uri={poseUri} heading={heading} band={0} bands={1} size={Math.round(size * POSE_SCALE)} />;
   }
   return walkUri ? (
-    <Cell uri={walkUri} col={heading % SPRITE_HEADINGS} row={Math.min(AVATAR_FRAMES - 1, frame)} rows={AVATAR_FRAMES} size={size} />
+    <Cell uri={walkUri} heading={heading} band={Math.min(AVATAR_FRAMES - 1, frame)} bands={AVATAR_FRAMES} size={size} />
   ) : (
     <View style={{ width: size, height: size }} />
   );

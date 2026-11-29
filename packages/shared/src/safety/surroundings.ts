@@ -30,3 +30,17 @@ export function parseSurroundings(json: unknown): Surroundings | null {
   if (totals.length !== 3 || totals.some((n) => !Number.isFinite(n) || n < 0)) return null;
   return { buildings: totals[0]!, residential: totals[1]! > 0, restStop: totals[2]! > 0 };
 }
+
+/** Drops expired surroundings cache entries and keeps at most `cap` most recently recorded cells. */
+export function pruneSurroundings<T extends { at: number }>(
+  cache: Record<string, T>,
+  cutoffMs: number,
+  cap: number,
+): Record<string, T> {
+  const entries = Object.entries(cache).filter(([, v]) => v.at >= cutoffMs);
+  if (entries.length > cap) {
+    entries.sort((a, b) => b[1].at - a[1].at);
+    entries.length = cap;
+  }
+  return Object.fromEntries(entries);
+}

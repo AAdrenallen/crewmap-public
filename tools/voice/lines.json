@@ -1,33 +1,33 @@
 {
-  "_persona": "Original 'Crew Radio' announcer: cheery, upbeat, bright and quick, friendly hype man. Original lines only; PG-13, friendly cheeky. Each line <= 2 s.",
+  "_persona": "Original Life360-inspired emote lines. Each preset has 2 intensity tiers: index 0 = calm/normal tone (regular taps), index 1 = hype/intense tone (hype emotes & rapid spam escalation).",
   "en": {
-    "getMeFood": ["Feed the beast!", "Chow time, road dog!"],
-    "areWeThereYet": ["Are we there yet?!", "Still rolling, champ!"],
-    "whereAreYou": ["Where ya at, rider?", "Sound off, legend!"],
-    "hurryUp": ["Floor it!", "Pedal down, champ!"],
-    "callMe": ["Pick up the phone!", "Ring ring, legend!"],
-    "honkHonk": ["Honk honk, baby!", "Lay on that horn!"],
-    "onMyWay": ["Rolling in hot!", "Incoming, crew!"],
-    "missYou": ["Miss ya, menace!", "The road's lonely, pal!"]
+    "getMeFood": ["Get me food.", "Get me food!"],
+    "areWeThereYet": ["Are we there yet?", "Are we there yet?!"],
+    "whereAreYou": ["Where are you?", "Where are you?!"],
+    "hurryUp": ["Hurry up.", "Hurry up!"],
+    "callMe": ["Call me.", "Call me!"],
+    "honkHonk": ["Honk honk.", "Honk honk!"],
+    "onMyWay": ["On my way.", "On my way!"],
+    "missYou": ["Miss you.", "Miss you!"]
   },
   "fr": {
-    "getMeFood": ["Nourris la bête !", "À la soupe, motard !"],
-    "areWeThereYet": ["On arrive quand ?!", "Ça roule, champion !"],
-    "whereAreYou": ["T'es où, l'ami ?", "Donne signe de vie !"],
-    "hurryUp": ["Plein gaz !", "Mets la gomme !"],
-    "callMe": ["Décroche, légende !", "Appelle-moi !"],
-    "honkHonk": ["Pouet pouet, bébé !", "Klaxonne-moi ça !"],
-    "onMyWay": ["J'arrive à fond !", "Ça débarque !"],
-    "missYou": ["Tu me manques, canaille !", "La route est triste !"]
+    "getMeFood": ["Apporte-moi à manger.", "Apporte-moi à manger !"],
+    "areWeThereYet": ["On arrive quand ?", "On arrive quand ?!"],
+    "whereAreYou": ["T'es où ?", "T'es où ?!"],
+    "hurryUp": ["Dépêche-toi.", "Dépêche-toi !"],
+    "callMe": ["Appelle-moi.", "Appelle-moi !"],
+    "honkHonk": ["Pouet pouet.", "Pouet pouet !"],
+    "onMyWay": ["J'arrive.", "J'arrive !"],
+    "missYou": ["Tu me manques.", "Tu me manques !"]
   },
   "ru": {
-    "getMeFood": ["Накорми зверя!", "Жрать пора, бродяга!"],
-    "areWeThereYet": ["Мы уже приехали?!", "Катим дальше, чемпион!"],
-    "whereAreYou": ["Ты где, гонщик?", "Отзовись, легенда!"],
-    "hurryUp": ["Газу!", "Жми на газ!"],
-    "callMe": ["Возьми трубку!", "Позвони, легенда!"],
-    "honkHonk": ["Би-бип, детка!", "Дави на гудок!"],
-    "onMyWay": ["Лечу на всех парах!", "Банда на подходе!"],
-    "missYou": ["Скучаю, хулиган!", "Без тебя тоскливо!"]
+    "getMeFood": ["Принеси поесть.", "Принеси поесть!"],
+    "areWeThereYet": ["Мы уже приехали?", "Мы уже приехали?!"],
+    "whereAreYou": ["Ты где?", "Ты где?!"],
+    "hurryUp": ["Поторопись.", "Поторопись!"],
+    "callMe": ["Позвони мне.", "Позвони мне!"],
+    "honkHonk": ["Би-бип.", "Би-бип!"],
+    "onMyWay": ["Уже еду.", "Уже еду!"],
+    "missYou": ["Скучаю.", "Скучаю!"]
   }
 }

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { memo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
 import Animated, { FadeInDown, FadeOutUp, withTiming, type EntryExitAnimationFunction } from 'react-native-reanimated';
 import Svg, { Circle, G, Defs, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
@@ -41,7 +41,7 @@ function uturnArrow(color: string, sw: number, key?: string): ReactNode[] {
 }
 
 /** Vector maneuver arrows: curved stem + head, U-turn, roundabout (with exit number), ramps/forks (ghost through-road, side kept) and arrival pin. */
-export function ManeuverIcon({ type, modifier, exit, size = 56, color = '#fff' }: { type: ManeuverType; modifier?: ManeuverModifier | undefined; exit?: number | undefined; size?: number; color?: string }) {
+export const ManeuverIcon = memo(function ManeuverIcon({ type, modifier, exit, size = 56, color = '#fff' }: { type: ManeuverType; modifier?: ManeuverModifier | undefined; exit?: number | undefined; size?: number; color?: string }) {
   const m = modifier ?? 'straight';
   const sw = 5.5;
   let body: ReactNode;
@@ -101,14 +101,14 @@ export function ManeuverIcon({ type, modifier, exit, size = 56, color = '#fff' }
       <G transform={`translate(${dx.toFixed(2)} ${dy.toFixed(2)})`}>{body}</G>
     </Svg>
   );
-}
+});
 
 const ON = '#fff';
 const DIM = 'rgba(255,255,255,0.34)';
 const OFF = 'rgba(255,255,255,0.2)';
 
 /** Lane strip drawn as one mini road: solid road edges, dashed lane separators, allowed movements per lane (route movement bright, others dimmed). */
-function Lanes({ lanes, modifier, compact, h }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact?: boolean; h: number }) {
+const Lanes = memo(function Lanes({ lanes, modifier, compact, h }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact?: boolean; h: number }) {
   const [w, setW] = useState(0);
   const lay = laneStripLayout(lanes.length, w || 120, h, compact);
   const { dashed, edges } = laneDividers(lanes.length);
@@ -151,17 +151,17 @@ function Lanes({ lanes, modifier, compact, h }: { lanes: Lane[]; modifier: Maneu
       </Svg>
     </View>
   );
-}
+});
 
 /** Right-hand column: the lane strip, as tall as the banner row allows. */
-function InfoColumn({ lanes, modifier, compact }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact: boolean }) {
+const InfoColumn = memo(function InfoColumn({ lanes, modifier, compact }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact: boolean }) {
   const rowH = compact ? 60 : 84;
   return (
     <View style={[styles.info, { height: rowH }]} testID="nav-info">
       <Lanes lanes={lanes} modifier={modifier} compact={compact} h={rowH} />
     </View>
   );
-}
+});
 
 /** Fixed time-to-turn line along the banner's bottom edge: track + fill = approach, label at the right end. Space is always reserved. */
 function TimeLine({ distanceM, compact }: { distanceM: number; compact: boolean }) {
@@ -183,7 +183,7 @@ function TimeLine({ distanceM, compact }: { distanceM: number; compact: boolean 
   );
 }
 
-function BannerBg({ id, from, to }: { id: string; from: string; to: string }) {
+const BannerBg = memo(function BannerBg({ id, from, to }: { id: string; from: string; to: string }) {
   return (
     <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 100 100">
       <Defs>
@@ -195,7 +195,7 @@ function BannerBg({ id, from, to }: { id: string; from: string; to: string }) {
       <Rect width={100} height={100} fill={`url(#${id})`} />
     </Svg>
   );
-}
+});
 
 const PROMOTE_MS = 350;
 
