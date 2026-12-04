@@ -11,7 +11,7 @@ OUT="$ROOT/.cache/test-errors.txt"
 ALLOW="$ROOT/tools/device/error-allowlist.txt"
 mkdir -p "$ROOT/.cache"
 
-deeplink() { "$ADB" shell am start -W -a android.intent.action.VIEW -d "crewmap://dev/errors?action=$1" "$APP_ID" >/dev/null 2>&1; }
+deeplink() { "$ADB" shell am start -W -a android.intent.action.VIEW -d "crewmapdev://dev/errors?action=$1" "$APP_ID" >/dev/null 2>&1; }
 
 PATTERN='ReactNativeJS.*(Error|Exception|Warning: )|Render Error|Invariant Violation|Mapbox.*\[(error|warning)\]|^[EW]/[^(]*(Mapbox|RNMBX)|FATAL EXCEPTION|AndroidRuntime|ClassCastException|ANR in|CMERRLOG \{'
 

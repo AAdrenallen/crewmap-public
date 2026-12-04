@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { BBox } from '@crewmap/shared/geo';
+import { haversineM, type BBox } from '@crewmap/shared/geo';
 import { HealthTracker } from '../health';
-import { easternClock } from '../time';
+import { easternClock, easternOffsetH } from '../time';
 import { feedExpiry, type FetchContext, type Hazard, type HazardSource, type HazardType, type HttpGet } from '../types';
 
 /**
@@ -210,5 +210,177 @@ export class MontrealSource implements HazardSource {
       if (h) out.push(h);
     }
     return out;
+  }
+}
+
+/**
+ * Parked-car guard (D101): the on-street parking signs within MTL_SIGN_RADIUS_M of the spot, read from the keyless
+ * "Signalisation (stationnement sur rue)" CKAN datastore (all-text columns; only `q` with a latitude prefix narrows).
+ * No keyless real-time snow-clearing feed exists (Planif-Neige needs a registered token), so 'clearing' and 'towing'
+ * are part of the type for a future source but never produced here.
+ */
+export const MTL_SIGNS_RESOURCE = '7f1d4ae9-1a12-46d7-953e-6b9c18c78680';
+export const MTL_SIGN_RADIUS_M = 25;
+export const MTL_GUARD_TIMEOUT_MS = 8000;
+export const MTL_GUARD_CACHE_MS = 30 * 60_000;
+/** A restriction that starts within this is reported as 'scheduled'. */
+export const MTL_GUARD_LOOKAHEAD_MS = 12 * 3600_000;
+export type ParkGuardStatus = 'scheduled' | 'clearing' | 'towing' | 'restricted' | 'clear';
+export interface ParkGuard {
+  status: ParkGuardStatus;
+  /** The sign's schedule ("08H-12H LUN AU VEN"), null when it applies at all times or the status is 'clear'. */
+  window: string | null;
+  /** Sign text as printed (RPA description), null when 'clear'. */
+  sign: string | null;
+}
+export interface GuardCache {
+  get(key: string): Promise<{ at: number; value: ParkGuard } | null | undefined>;
+  set(key: string, v: { at: number; value: ParkGuard }): Promise<void>;
+}
+
+export function isMontrealIsland(lat: number, lng: number): boolean {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= MTL_BBOX.south && lat <= MTL_BBOX.north && lng >= MTL_BBOX.west && lng <= MTL_BBOX.east;
+}
+
+const MONTHS = ['JAN', 'FEV', 'MARS', 'AVR', 'MAI', 'JUIN', 'JUIL', 'AOUT', 'SEPT', 'OCT', 'NOV', 'DEC'];
+const WD = ['DIM', 'LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM'];
+const MONTH_RE = MONTHS.join('|');
+const WD_RE = WD.join('|');
+
+export interface SignRule {
+  window: string | null;
+  /** [start, end] minutes since midnight. */
+  hours: [number, number] | null;
+  days: number[] | null;
+  /** [month0, day] from/to, inclusive; may wrap the year. */
+  dates: [[number, number], [number, number]] | null;
+}
+
+/** A "\P ..." (no parking) sign's schedule; null for any other sign or one with exceptions we can't evaluate. */
+export function parseNoParkingSign(desc: string): SignRule | null {
+  const raw = desc.trim();
+  if (!raw.startsWith('\\P')) return null;
+  const s = raw.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+  if (/EXCEPT|SAUF|PERMIS|RESERV|VIGNETTE|\bP\s*\d/.test(s.slice(2))) return null;
+  const window = raw.slice(2).trim().replace(/^EN TOUT TEMPS$/i, '') || null;
+  let rest = s.slice(2);
+  let dates: SignRule['dates'] = null;
+  const dm = new RegExp(`(\\d{1,2})\\s*(${MONTH_RE})[A-Z]*\\.?\\s*(?:AU|-|A)\\s*(\\d{1,2})\\s*(${MONTH_RE})`).exec(rest);
+  if (dm) {
+    dates = [[MONTHS.indexOf(dm[2]!), Number(dm[1])], [MONTHS.indexOf(dm[4]!), Number(dm[3])]];
+    rest = rest.replace(dm[0], ' ');
+  }
+  let hours: SignRule['hours'] = null;
+  const hm2 = /(\d{1,2})\s*H\s*(\d{2})?\s*(?:-|A)\s*(\d{1,2})\s*H\s*(\d{2})?/.exec(rest);
+  if (hm2) {
+    hours = [Number(hm2[1]) * 60 + Number(hm2[2] ?? 0), Number(hm2[3]) * 60 + Number(hm2[4] ?? 0)];
+    rest = rest.replace(hm2[0], ' ');
+  }
+  let days: number[] | null = null;
+  const range = new RegExp(`\\b(${WD_RE})\\.?\\s*(?:AU|-)\\s*(${WD_RE})\\b`).exec(rest);
+  if (range) {
+    days = [];
+    for (let d = WD.indexOf(range[1]!); ; d = (d + 1) % 7) {
+      days.push(d);
+      if (d === WD.indexOf(range[2]!)) break;
+    }
+  } else {
+    const found = [...rest.matchAll(new RegExp(`\\b(${WD_RE})\\b`, 'g'))].map((m) => WD.indexOf(m[1]!));
+    if (found.length) days = found;
+  }
+  return { window, hours, days, dates };
+}
+
+function localParts(now: number): { weekday: number; minutes: number; month0: number; day: number } {
+  const { weekday, minutes } = easternClock(now);
+  const local = new Date(now - easternOffsetH(now) * 3600_000);
+  return { weekday, minutes, month0: local.getUTCMonth(), day: local.getUTCDate() };
+}
+
+export function signActiveAt(r: SignRule, now: number): boolean {
+  const { weekday, minutes, month0, day } = localParts(now);
+  if (r.dates) {
+    const v = month0 * 100 + day;
+    const a = r.dates[0][0] * 100 + r.dates[0][1];
+    const b = r.dates[1][0] * 100 + r.dates[1][1];
+    if (a <= b ? v < a || v > b : v < a && v > b) return false;
+  }
+  if (r.days && !r.days.includes(weekday)) {
+    // An overnight window spilling past midnight still belongs to yesterday's day.
+    const y = (weekday + 6) % 7;
+    return !!r.hours && r.hours[0] > r.hours[1] && minutes < r.hours[1] && r.days.includes(y);
+  }
+  if (!r.hours) return true;
+  const [s, e] = r.hours;
+  return s <= e ? minutes >= s && minutes < e : minutes >= s || minutes < e;
+}
+
+const RANK: Record<ParkGuardStatus, number> = { clear: 0, scheduled: 1, clearing: 2, towing: 3, restricted: 4 };
+
+/** Worst status among the given sign descriptions at `now`. */
+export function guardFromSigns(descs: readonly string[], now: number): ParkGuard {
+  let best: ParkGuard = { status: 'clear', window: null, sign: null };
+  for (const d of descs) {
+    const r = parseNoParkingSign(d);
+    if (!r) continue;
+    let status: ParkGuardStatus = 'clear';
+    if (signActiveAt(r, now)) status = 'restricted';
+    else for (let t = 30 * 60_000; t <= MTL_GUARD_LOOKAHEAD_MS; t += 30 * 60_000) if (signActiveAt(r, now + t)) { status = 'scheduled'; break; }
+    if (RANK[status] > RANK[best.status]) best = { status, window: r.window, sign: d.trim() };
+  }
+  return best;
+}
+
+export const guardCellKey = (lat: number, lng: number): string => `${(Math.round(lat / 0.0007) * 0.0007).toFixed(4)},${(Math.round(lng / 0.001) * 0.001).toFixed(4)}`;
+
+export function mtlSignsUrl(latPrefix: number): string {
+  const q = JSON.stringify({ Latitude: `${latPrefix.toFixed(4)}:*` });
+  return `${MTL_DATASTORE}?resource_id=${MTL_SIGNS_RESOURCE}&limit=500&include_total=false&fields=DESCRIPTION_RPA,Latitude,Longitude&q=${encodeURIComponent(q)}`;
+}
+
+/**
+ * Parking signs at a parked spot, once per park (D101). null = outside Montréal (no call made), offline, timeout or an
+ * unexpected answer. Cached per ~80 m cell for 30 min when `cache` is given.
+ */
+export async function fetchMontrealParkGuard(
+  lat: number,
+  lng: number,
+  http: HttpGet,
+  opts: { cache?: GuardCache; now?: number; timeoutMs?: number; onRequest?: () => void } = {},
+): Promise<ParkGuard | null> {
+  if (!isMontrealIsland(lat, lng)) return null;
+  const now = opts.now ?? Date.now();
+  const key = guardCellKey(lat, lng);
+  const hit = await opts.cache?.get(key).catch(() => null);
+  if (hit && now - hit.at < MTL_GUARD_CACHE_MS) return hit.value;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), opts.timeoutMs ?? MTL_GUARD_TIMEOUT_MS);
+  try {
+    const base = Math.floor(lat * 1e4) / 1e4;
+    const settled = await Promise.allSettled(
+      [base - 0.0001, base, base + 0.0001].map(async (b) => {
+        opts.onRequest?.();
+        const res = await http(mtlSignsUrl(b), undefined, { signal: ctl.signal });
+        if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const r = Resp.safeParse(await res.json());
+        if (!r.success) throw new Error('shape');
+        return r.data.result.records;
+      }),
+    );
+    const ok = settled.filter((s): s is PromiseFulfilledResult<z.infer<typeof Resp>['result']['records']> => s.status === 'fulfilled');
+    if (ok.length === 0) return null;
+    const rows = ok.map((s) => s.value);
+    const near = rows
+      .flat()
+      .filter((r) => haversineM({ lat, lng }, { lat: Number(r.Latitude), lng: Number(r.Longitude) }) <= MTL_SIGN_RADIUS_M)
+      .map((r) => str(r.DESCRIPTION_RPA))
+      .filter((d): d is string => d !== null);
+    const value = guardFromSigns(near, now);
+    await opts.cache?.set(key, { at: now, value }).catch(() => undefined);
+    return value;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

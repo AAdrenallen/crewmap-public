@@ -16,6 +16,7 @@ import {
   type RouteQuery,
   type Snapped,
 } from '@crewmap/shared/navigation';
+import { meetCategoryUrl, meetMatrixUrl, parseMeetCategory, parseMeetMatrix, type MbMatrixResponse, type MeetPoi } from '@crewmap/shared/meetup';
 import { countRequest, countSaved } from './apiBudget';
 
 export const MAPBOX_TOKEN: string = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
@@ -150,4 +151,17 @@ export async function matchLimits(fixes: { lat: number; lng: number; t: number; 
   const res = await getJson<MatchResponse>(url);
   const per = parseMatchLimits(res, pts.length);
   return { last: per[per.length - 1] ?? null, points: pts.map((p, i) => ({ lat: p.lat, lng: p.lng, heading: p.heading ?? null, kph: per[i] ?? null })) };
+}
+
+/**
+ * Fair meeting point (D86): one Matrix `driving` call, people as sources and candidates as destinations, so the
+ * billed elements are people × candidates. Null when the response is unusable (the caller falls back to estimates).
+ */
+export async function meetMatrix(people: LatLng[], candidates: LatLng[]): Promise<ReturnType<typeof parseMeetMatrix>> {
+  return parseMeetMatrix(await getJson<MbMatrixResponse>(meetMatrixUrl(people, candidates, MAPBOX_TOKEN)), people.length, candidates.length);
+}
+
+/** Named places (cafés, restaurants) around the fair centre: one Search Box category request. */
+export async function meetPlaces(centre: LatLng, radiusM: number, lang: 'en' | 'fr' | 'ru'): Promise<MeetPoi[]> {
+  return parseMeetCategory(await getJson<unknown>(meetCategoryUrl(centre, radiusM, MAPBOX_TOKEN, lang)));
 }

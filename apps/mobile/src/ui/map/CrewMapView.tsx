@@ -18,6 +18,7 @@ import Mapbox, {
   CameraGestureObserver,
   CircleLayer,
   CustomLocationProvider,
+  FillExtrusionLayer,
   FillLayer,
   HeatmapLayer,
   Images,
@@ -36,7 +37,8 @@ import Mapbox, {
   type LineLayerStyle,
   type SymbolLayerStyle,
 } from '@rnmapbox/maps';
-import { resolveMapAppearance, WORLD_TINT_GEOJSON, type ResolvedMapAppearance } from './mapAppearance';
+import { RURAL_BUILDING_FILTER, RURAL_MIN_ZOOM, ruralBuildingStyle } from './ruralBuildings';
+import { resolveMapAppearance,WORLD_TINT_GEOJSON, type ResolvedMapAppearance } from './mapAppearance';
 import { policeDensity, type MergedHazard } from '@crewmap/hazards';
 import { formatMinutes } from '@crewmap/shared/units';
 import { minutesLeft } from '@crewmap/shared/companions';
@@ -52,13 +54,16 @@ import { useActiveInterval } from '../useActiveInterval';
 import { palette } from '../theme';
 import { MapSprite } from './Sprites';
 import { HAZARD_ICON } from './hazardIcons';
+import { ExploreLayers } from './ExploreLayers';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
 import { setMapBearing, setMapZoom, useMapBearing } from './mapBearing';
 import { CompanionRoutes } from './CompanionRoutes';
+import { FollowedDrive } from './FollowedDrive';
 import { useDriveAlong } from '../../core/companions';
 import { ParkedCar } from './ParkedCar';
-import { ROUTE_COLORS, alternativeFeatures, colorOfRoute, progressCum, routeGradient, routeLine, trimFraction } from './routeColors';
+import { GhostCar } from './GhostCar';
+import { ROUTE_COLORS, alternativeFeatures, colorOfRoute, progressCum, routeGradient, routeLine, solidGradient, trimFraction } from './routeColors';
 import { fitBounds } from '@crewmap/shared/cameraFit';
 import { setProjector } from './projector';
 import { useFriendPose, useSelfMotion, useSelfPose } from './motion';
@@ -300,10 +305,13 @@ const TrafficControlsLayer = memo(function TrafficControlsLayer({ route, navigat
  * old route's progress until the next fix: never trim the new route by it, or its start would vanish for a moment.
  */
 function useTrimFromM(route: NavRoute | null, navigating: boolean): number {
-  const progress = useApp((s) => s.nav?.progress ?? null);
-  const seen = useRef<{ route: NavRoute | null; progress: typeof progress }>({ route, progress });
-  if (seen.current.route !== route) seen.current = { route, progress };
-  return navigating && progress && progress !== seen.current.progress ? progress.alongM : 0;
+  // Quantize to 25 m steps so RouteLayer / TrafficControlsLayer don't rebuild styles & bridge expressions every 1 s.
+  const alongQ = useApp((s) =>
+    navigating && s.nav?.active && s.nav.route.id === route?.id && s.nav.progress
+      ? Math.floor(s.nav.progress.alongM / 25) * 25
+      : 0,
+  );
+  return alongQ;
 }
 
 // Always mounted (empty when there is no route): unmounting the source while its layers update raced into
@@ -325,9 +333,9 @@ const RouteLayer = memo(function RouteLayer({ route, navigating, color }: { rout
     const lineStyle = navigating ? S.routeLineNav : S.routeLine;
     return {
       casing: { ...casing, lineTrimOffset },
-      line: { ...lineStyle, lineGradient: (built?.gradient ?? ROUTE_COLORS[0]) as LineLayerStyle['lineGradient'], lineTrimOffset },
+      line: { ...lineStyle, lineGradient: (built?.gradient ?? solidGradient(color)) as unknown as LineLayerStyle['lineGradient'], lineTrimOffset },
     };
-  }, [built, trim, navigating]);
+  }, [built, trim, navigating, color]);
   return (
     <ShapeSource id="route" shape={built?.shape ?? EMPTY_ROUTE} lineMetrics>
       <LineLayer id="route-casing" slot="middle" style={styles.casing} />
@@ -529,6 +537,11 @@ const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean 
   const driving = useApp((s) => s.driving);
   const walking = useApp((s) => s.activity === 'walking');
   const navigating = useApp((s) => s.nav?.active === true);
+  // GPS lost in a tunnel (D94): the estimated puck fades with confidence (tenths, so it re-renders rarely).
+  const estimated = useApp((s) => {
+    const c = s.nav?.active ? s.nav.progress?.estimate?.confidence : undefined;
+    return c === undefined ? null : Math.round(c * 10) / 10;
+  });
   const bearing = useMapBearing((s) => s.bearing);
   if (!pose || !me || clustered) return null;
   // Heading-up follow: the native camera bearing is the provider bearing (course moving, compass stopped), so draw
@@ -538,7 +551,7 @@ const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean 
   const shownBearing = headingUp ? camBearing! : bearing;
   return (
     <MarkerView coordinate={[pose.lng, pose.lat]} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
-      <View style={styles.marker}>
+      <View style={estimated === null ? styles.marker : [styles.marker, { opacity: 0.4 + 0.35 * estimated }]} testID={estimated === null ? undefined : 'self-estimated'}>
         {/* No per-fix bounce while driving: at 1 Hz it reads as a pulse, not as motion. */}
         <MapSprite
           avatar={me.avatar}
@@ -711,6 +724,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     [appearance.lightPreset, appearance.basemapTheme, navigating, driving],
   );
   const night = appearance.lightPreset === 'night';
+  const ruralStyle = useMemo(() => ruralBuildingStyle(night), [night]);
   const casingStyle = useMemo(
     () =>
       line({ lineColor: night ? '#C8D0E6' : '#FFFFFF', lineWidth: lineW(12, 2, 17, 12), lineOpacity: 0.85 }),
@@ -751,6 +765,21 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   // Crew clusters (D55): recomputed when the camera settles or presence changes, throttled; never per frame.
   const [clusters, setClusters] = useState<CrewCluster[]>([]);
   const [clusterList, setClusterList] = useState<string[] | null>(null);
+  const exploreOn = useApp((st) => st.settings.exploreMap);
+  const exploreRef = useRef(exploreOn);
+  exploreRef.current = exploreOn;
+  const [exploreView, setExploreView] = useState<{ north: number; south: number; east: number; west: number } | null>(null);
+  const [exploreZoom, setExploreZoom] = useState(0);
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!exploreOn || !m) return;
+    void Promise.all([m.getVisibleBounds(), m.getZoom()])
+      .then(([b, zoom]) => {
+        setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
+        setExploreZoom(zoom);
+      })
+      .catch(() => undefined);
+  }, [exploreOn]);
   const reclusterAt = useRef(0);
   const reclusterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recluster = useCallback(() => {
@@ -881,6 +910,10 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       .then(([b, lo, hi, zoom]) => {
         setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
         setMapZoom(zoom);
+        if (exploreRef.current) {
+          setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
+          setExploreZoom(zoom);
+        }
         const [ne, sw] = b;
         cb.current.onViewport?.({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
       })
@@ -984,8 +1017,18 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
             filter={CHEVRON_FILTER}
             style={S.rampChevrons}
           />
+          {/* D72: type-based height for rural footprints with no OSM height (same tiles, GPU-only). */}
+          <FillExtrusionLayer
+            id="rural-buildings"
+            sourceLayerID="building"
+            minZoomLevel={RURAL_MIN_ZOOM}
+            maxZoomLevel={24}
+            filter={RURAL_BUILDING_FILTER}
+            style={ruralStyle}
+          />
         </VectorSource>
 
+        {exploreOn && <ExploreLayers viewport={exploreView} zoom={exploreZoom} />}
         <PoisLayer />
         <PlacesLayer onPress={onPlacePress} darkMap={appearance.isDark} />
 
@@ -1002,7 +1045,9 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         <HazardLayers driving={driving} onPress={onHazardPress} />
 
         <CompanionRoutes />
+        <FollowedDrive />
         <ParkedCar />
+        <GhostCar />
         <FriendMarkers onPress={onFriendPress} hidden={hidden} />
         {clusters.map((c) => (
           <ClusterMarker key={c.ids.join('|')} c={c} driving={driving || navigating} onPress={onClusterPress} />

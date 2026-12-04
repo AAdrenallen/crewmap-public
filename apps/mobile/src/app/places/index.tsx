@@ -73,6 +73,7 @@ export default function Places() {
       />
       <View style={{ padding: 16, paddingBottom: insets.bottom + 16 }}>
         <Button testID="place-add" label={t('places.add')} onPress={() => router.push('/places/edit')} />
+        <Button testID="place-lists" kind="secondary" label={t('places.lists')} onPress={() => router.push('/places/lists')} />
       </View>
     </View>
   );

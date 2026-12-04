@@ -24,6 +24,8 @@ import { engine } from '../core/engine';
 import { CatchUpFanfare } from '../ui/emotes/CatchUpFanfare';
 import { RecapCard } from '../ui/memories/RecapCard';
 import { CheckInCard } from '../ui/safety/CheckInCard';
+import { SosBanner } from '../ui/safety/SosBanner';
+import { CrashCountdown } from '../ui/safety/CrashCountdown';
 import { answerCheckIn } from '../core/checkIn';
 import { commandFor, navigatePath, readData, type NotifCommand } from '../core/notifRoutes';
 import { syncNotificationLocale } from '../core/notify';
@@ -207,6 +209,8 @@ export default function RootLayout() {
         {onboarded && <RecapCard />}
         {onboarded && <CatchUpFanfare />}
         {onboarded && <CheckInCard />}
+        {onboarded && <SosBanner />}
+        {onboarded && <CrashCountdown />}
         {engineFailed && <EngineBanner onRetry={retry} busy={retrying} />}
       </SafeAreaProvider>
     </GestureHandlerRootView>

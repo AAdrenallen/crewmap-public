@@ -3,7 +3,7 @@
  * Pure (no React Native imports) so it is unit-tested.
  */
 
-export type ErrorKind = 'render' | 'fatal' | 'js' | 'promise' | 'console.error' | 'console.warn' | 'mapbox';
+export type ErrorKind = 'render' | 'fatal' | 'js' | 'promise' | 'console.error' | 'console.warn' | 'mapbox' | 'info';
 
 export interface ErrorEntry {
   t: number;

@@ -13,7 +13,7 @@ import type { Presence } from './presence';
  */
 
 /** Kinds whose payload must be sealed to one recipient. */
-export const COMPANION_KINDS = ['drive-along', 'presence-live', 'route-share', 'loc-request', 'eta-share', 'where-ask'] as const satisfies readonly Kind[];
+export const COMPANION_KINDS = ['drive-along', 'presence-live', 'route-share', 'loc-request', 'eta-share', 'where-ask', 'meetup', 'regroup', 'music'] as const satisfies readonly Kind[];
 export type CompanionKind = (typeof COMPANION_KINDS)[number];
 
 export const isCompanionKind = (k: Kind): k is CompanionKind => (COMPANION_KINDS as readonly string[]).includes(k);
@@ -30,6 +30,11 @@ export function companionKindAllowed(kind: CompanionKind, pol: SharingPolicy): b
       return driveAlongAllowed(pol);
     case 'loc-request':
       return pol.location !== 'hidden';
+    // Meet-up (D86): an invite carries no location; a join is coarsened to this policy by `meetupJoin` (hidden: none sent).
+    // Music queue (D92): song requests and the queue, no location.
+    case 'meetup':
+    case 'regroup':
+    case 'music':
     case 'where-ask':
       // Asking carries no location. A one-time share answers an explicit request and bypasses the standing policy by design (D47).
       return true;

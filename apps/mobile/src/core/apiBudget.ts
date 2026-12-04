@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { ApiBudget, type ApiDay, type ApiKind, type BudgetLevel } from '@crewmap/shared/apiBudget';
+import { API_BUDGET, ApiBudget, type ApiDay, type ApiKind, type BudgetLevel } from '@crewmap/shared/apiBudget';
 import * as db from './db';
+import { isCopilotPassenger } from './copilotGate';
 
 /**
  * The app's one daily counter of billable map requests (D60): `mapbox.ts` counts every request, features ask
@@ -50,5 +51,12 @@ export function countSaved(kind: ApiKind, units = 1): void {
 }
 
 export function budgetLevel(kind: ApiKind): BudgetLevel {
+  // Co-pilot passenger (D107): the driver's phone does the billable calls; only explicit requests run here.
+  if (isCopilotPassenger() && Number.isFinite(API_BUDGET.hardCap[kind])) return 'off';
   return budget.level(kind, Date.now());
+}
+
+/** Units left today before the hard cap (Infinity for uncapped kinds). */
+export function budgetLeft(kind: ApiKind): number {
+  return Math.max(0, API_BUDGET.hardCap[kind] - budget.used(kind, Date.now()));
 }

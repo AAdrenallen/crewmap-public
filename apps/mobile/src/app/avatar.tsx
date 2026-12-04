@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DEFAULT_AVATAR, DEFAULT_CAR, randomAvatar, type AvatarConfig, type AvatarPartKey, type CarConfig } from '@crewmap/shared/avatar';
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../core/engine';
+import { goBack } from '../ui/goBack';
 import { useApp } from '../core/store';
 import { PART_TABS, PartOptions, PartTabs, RidePicker } from '../ui/avatar/AvatarPickers';
 import { AvatarStage } from '../ui/avatar/AvatarStage';
@@ -37,7 +38,7 @@ export default function AvatarEditor() {
   return (
     <View style={{ flex: 1, backgroundColor: th.bg, flexDirection: wide ? 'row' : 'column' }}>
       <AvatarStage testID="avatar-preview" avatar={cfg} car={car} ride={showCar} focus={tab} width={previewW} height={previewH} insetTop={insets.top}>
-        <Pressable accessibilityRole="button" accessibilityLabel={t('common.back')} onPress={() => router.back()} style={({ pressed }) => [styles.fab, { top: insets.top + 8, left: Math.max(16, insets.left + 8), backgroundColor: th.card, opacity: pressed ? 0.7 : 1 }]}>
+        <Pressable accessibilityRole="button" accessibilityLabel={t('common.back')} onPress={() => goBack(router)} style={({ pressed }) => [styles.fab, { top: insets.top + 8, left: Math.max(16, insets.left + 8), backgroundColor: th.card, opacity: pressed ? 0.7 : 1 }]}>
           <Icon name="chevronLeft" color={th.text} size={24} />
         </Pressable>
         {!showCar && (
@@ -67,7 +68,7 @@ export default function AvatarEditor() {
             label={t('common.save')}
             onPress={() => {
               if (me) void engine.saveProfile({ ...me, avatar: cfg, car });
-              router.back();
+              goBack(router);
             }}
           />
         </View>

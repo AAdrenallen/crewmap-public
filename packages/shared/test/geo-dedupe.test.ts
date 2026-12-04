@@ -4,9 +4,9 @@ import { dedupeNearby } from '../src/geo';
 describe('dedupeNearby', () => {
   it('drops same-name hits at the same spot, keeps distinct ones', () => {
     const r = dedupeNearby([
-      { name: 'Megastore', lat: 45.6519, lng: -74.3369 },
-      { name: 'MEGASTORE ', lat: 45.6520, lng: -74.3370 },
-      { name: 'Megastore Sans fil', lat: 45.6519, lng: -74.3369 },
+      { name: 'Megastore', lat: 45.5017, lng: -73.5693 },
+      { name: 'MEGASTORE ', lat: 45.5018, lng: -73.5694 },
+      { name: 'Megastore Sans fil', lat: 45.5017, lng: -73.5693 },
       { name: 'Megastore', lat: 45.78, lng: -74.0 },
       { name: 'Érable', lat: 1, lng: 1 },
       { name: 'erable', lat: 1, lng: 1 },

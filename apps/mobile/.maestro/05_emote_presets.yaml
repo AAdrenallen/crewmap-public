@@ -1,7 +1,8 @@
 appId: app.crewmap
 name: F3b — all named emote presets + custom audio record button
 ---
-- openLink: crewmap://dev/demo?action=start
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/demo?action=start
 - extendedWaitUntil:
     visible:
       id: "friend-card-Demo Alex"
@@ -26,5 +27,14 @@ name: F3b — all named emote presets + custom audio record button
 - assertVisible: { id: emote-honkHonk }
 - assertVisible: { id: emote-onMyWay }
 - assertVisible: { id: emote-missYou }
-- assertVisible: { id: emote-record }
+# The record button sits below the recent emotes and quips. The first swipe only expands the sheet, and each swipe
+# waits for the busy map to settle: allow several.
+- scrollUntilVisible:
+    element:
+      id: emote-record
+    timeout: 60000
 - takeScreenshot: F3b-emote-presets
+- runFlow: subflows/close_sheets.yaml
+# Remove the demo crew: its peers otherwise keep publishing presence every second (relay sockets, sync, map
+# markers) long after the run. The next demo start creates a fresh one.
+- openLink: crewmapdev://dev/demo?action=remove

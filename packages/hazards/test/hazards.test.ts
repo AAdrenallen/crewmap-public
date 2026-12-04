@@ -14,6 +14,7 @@ import {
   WazeLiveMapSource,
   WazePaidSource,
   ageMinutes,
+  alertCoverage,
   type FriendReport,
   type Hazard,
   type HttpGet,
@@ -177,5 +178,63 @@ describe('F4e Québec feeds + Mapbox incidents + friend reports merged and de-du
     expect(hazardsFromReports([r], NOW + 61 * 60_000)).toHaveLength(0);
     expect(hazardsFromReports([{ ...r, votes: { b: -1, c: -1 } }], NOW)).toHaveLength(0);
     expect(hazardsFromReports([{ ...r, votes: { b: 1 } }], NOW + 80 * 60_000)).toHaveLength(1);
+  });
+});
+
+describe('Police-alert fallback when Waze is down', () => {
+  const QC_EMPTY = { chantiers_mtmdet: { status: 200, body: EMPTY_FC }, evenements: { status: 200, body: EMPTY_FC }, conditions_routieres: { status: 200, body: EMPTY_FC }, radars_photos: { status: 200, body: EMPTY_FC } };
+  function setup(waze: () => { status: number; body: unknown }) {
+    const h = http({ 'waze.com': waze, ...QC_EMPTY });
+    const svc = new HazardService({ waze: new WazeLiveMapSource(h), paid: new WazePaidSource(h, '', 0, new MemoryLedger()), quebec: new QuebecSource(h) });
+    return { h, svc };
+  }
+
+  it('shape change → source down, leans on crew + Québec + Mapbox, recovers on the next good fetch', async () => {
+    let body: unknown = fx('waze-shape-changed.json');
+    const { svc } = setup(() => ({ status: 200, body }));
+    expect(svc.coverage().wazeDown).toBe(false);
+    expect(await svc.fetchWaze({ bbox: BBOX, now: NOW, reason: 'driving' })).toEqual([]);
+    const c = svc.coverage();
+    expect(c).toMatchObject({ wazeDown: true, reason: 'shapeChanged' });
+    expect(c.fallback).toEqual(['friends', 'quebec', 'mapbox']);
+    body = fx('waze-a15-city.json');
+    const later = NOW + 31 * 60_000;
+    expect((await svc.fetchWaze({ bbox: BBOX, now: later, reason: 'driving' })).length).toBeGreaterThan(0);
+    expect(svc.coverage()).toMatchObject({ wazeDown: false, reason: null });
+  });
+
+  it('blocked (403) and kill switch both count as down; one blip does not', async () => {
+    let status = 503;
+    const { svc } = setup(() => ({ status, body: {} }));
+    await svc.fetchWaze({ bbox: BBOX, now: NOW, reason: 'driving' });
+    expect(svc.coverage().wazeDown).toBe(false);
+    await svc.fetchWaze({ bbox: BBOX, now: NOW + 3 * 60_000, reason: 'driving' });
+    expect(svc.coverage()).toMatchObject({ wazeDown: true, reason: 'degraded' });
+    status = 403;
+    await svc.fetchWaze({ bbox: BBOX, now: NOW + 6 * 60_000, reason: 'driving' });
+    expect(svc.coverage().reason).toBe('blocked');
+    svc.setConfig({ wazeEnabled: false, paidEnabled: false, version: 1 }, NOW);
+    await svc.fetchWaze({ bbox: BBOX, now: NOW + 9 * 60_000, reason: 'driving' });
+    expect(svc.coverage().reason).toBe('disabled');
+  });
+
+  it('while Waze is down, official feeds refresh at the driving cadence', async () => {
+    const { h, svc } = setup(() => ({ status: 403, body: {} }));
+    await svc.fetchOfficial(BBOX, NOW);
+    const n = h.calls.length;
+    await svc.fetchOfficial(BBOX, NOW + 6 * 60_000);
+    expect(h.calls.length).toBe(n); // Waze healthy: 15 min chore cadence
+    await svc.fetchWaze({ bbox: BBOX, now: NOW + 6 * 60_000, reason: 'mapOpen' });
+    await svc.fetchOfficial(BBOX, NOW + 6 * 60_000);
+    expect(h.calls.length).toBeGreaterThan(n + 1);
+  });
+
+  it('a failed Québec feed drops out of the fallback list', () => {
+    const base = { lastOkAt: null, lastAttemptAt: null, lastError: null, lastHttpStatus: null };
+    const c = alertCoverage([
+      { ...base, source: 'waze', status: 'blocked', consecutiveFailures: 1 },
+      { ...base, source: 'quebec', status: 'blocked', consecutiveFailures: 1 },
+    ]);
+    expect(c.fallback).toEqual(['friends', 'mapbox']);
   });
 });

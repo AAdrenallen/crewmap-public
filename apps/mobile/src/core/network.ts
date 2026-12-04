@@ -22,6 +22,7 @@ import type { CircleManager } from './circle';
 import { CircleDoc } from './doc';
 import { kvGet, kvSet, ydocStore } from './db';
 import { useApp, type FriendView, type Profile } from './store';
+import { onTripNow } from './tripGate';
 
 /** UnifiedPush endpoints are plain HTTPS URLs (ntfy topic); a ping is an empty POST. */
 const ntfyWake: WakeService = {
@@ -202,6 +203,7 @@ export class Network {
     const members = this.circle.state?.members;
     await this.presencePub.publish(p, {
       ghost: s.ghost,
+      onTrip: onTripNow(),
       policy: this.policy(),
       overrides: this.overrides(),
       boxPkOf: (id) => {
@@ -225,6 +227,7 @@ export class Network {
         profile: { ...profile, name: profile.name || m.name },
         presence: this.presenceBook?.get(id) ?? null,
         paused: this.presenceBook?.isPaused(id) ?? false,
+        offTrip: this.presenceBook?.isOffTrip(id) ?? false,
         etaS: null,
         routeM: null,
         isOwner: st.ownerId === id,

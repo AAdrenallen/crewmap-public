@@ -55,7 +55,7 @@ export const FriendCard = memo(function FriendCard({
           {f.profile.name}
         </Text>
         {f.paused ? (
-          <Text style={[type.small, { color: th.textSoft }]}>{t('map.paused')}</Text>
+          <Text style={[type.small, { color: th.textSoft }]}>{t(f.offTrip ? 'map.offTrip' : 'map.paused')}</Text>
         ) : p ? (
           <>
             <Text

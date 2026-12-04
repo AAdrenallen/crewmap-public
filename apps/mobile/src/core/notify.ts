@@ -50,6 +50,20 @@ async function applyLocale(): Promise<void> {
   }
   // Same circle messages without sound or vibration (chat while driving).
   await Notifications.setNotificationChannelAsync('circleQuiet', { name: t('notif.chanQuiet'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0] });
+  // Crewmates' SOS (D77): max importance, alarm audio (rings through silent mode), DND bypass when access is granted,
+  // shown in full on the lock screen. A channel's settings are fixed once created, so this is a new id.
+  await Notifications.setNotificationChannelAsync('sosAlarm', {
+    name: t('notif.chanSos'),
+    groupId: CREW_GROUP,
+    importance: Notifications.AndroidImportance.MAX,
+    bypassDnd: true,
+    // No `sound` key: the channel gets the system default sound with these attributes. 'default' is looked up as a
+    // res/raw file, which does not exist (expo-notifications logs a console.error on every locale sync).
+    audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION },
+    vibrationPattern: [0, 800, 300, 800, 300, 800, 300, 800],
+    enableVibrate: true,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  }).catch(() => undefined);
   await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   const bg = { opensAppToForeground: false };
   await Notifications.setNotificationCategoryAsync(CATEGORY.chat, [
@@ -87,15 +101,15 @@ export async function requestNotifications(): Promise<'granted' | 'denied' | 'un
   return r;
 }
 
-export async function notify(title: string, body: string, opts: { channel?: 'circle' | 'alerts'; data?: NotifData; silent?: boolean; identifier?: string } = {}): Promise<void> {
+export async function notify(title: string, body: string, opts: { channel?: 'circle' | 'alerts' | 'sos'; data?: NotifData; silent?: boolean; identifier?: string } = {}): Promise<void> {
   await syncNotificationLocale();
-  const channel = opts.silent && (opts.channel ?? 'circle') === 'circle' ? 'circleQuiet' : (opts.channel ?? 'circle') === 'circle' ? 'crew' : 'alerts';
+  const channel = opts.silent && (opts.channel ?? 'circle') === 'circle' ? 'circleQuiet' : (opts.channel ?? 'circle') === 'circle' ? 'crew' : opts.channel === 'sos' ? 'sosAlarm' : 'alerts';
   const data = opts.data ?? {};
   const categoryIdentifier = categoryFor(data);
   // Same identifier = the earlier notification is replaced (one per conversation / repeated emote).
   await Notifications.scheduleNotificationAsync({
     ...(opts.identifier ? { identifier: opts.identifier } : {}),
-    content: { title, body, data: { ...data }, ...(categoryIdentifier ? { categoryIdentifier } : {}), ...(opts.silent ? { sound: false } : {}) },
+    content: { title, body, data: { ...data }, ...(opts.channel === 'sos' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}), ...(categoryIdentifier ? { categoryIdentifier } : {}), ...(opts.silent ? { sound: false } : {}) },
     trigger: { channelId: channel } as Notifications.NotificationTriggerInput,
   });
 }

@@ -1,0 +1,8 @@
+# The Expo dev client opens its tools sheet after a Metro relaunch and covers the app.
+appId: app.crewmap
+---
+- runFlow:
+    when:
+      visible: "Fast Refresh"
+    commands:
+      - pressKey: back

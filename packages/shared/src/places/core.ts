@@ -26,6 +26,8 @@ export interface Place {
   /** Derived: own places 'shared' iff sharedWith is non-empty; friends' places (from a doc) are always 'shared'. */
   visibility: Visibility;
   createdAt: number;
+  /** Free-text note, edited by anyone the place is shared with (D89). */
+  notes?: string;
 }
 
 export const PLACE_NAME_MAX = 40;
@@ -43,7 +45,7 @@ export const PLACE_TYPE_COLOR: Record<PlaceType, string> = {
   other: '#607089',
 };
 
-const TYPE_ICON: Record<PlaceType, PlaceIcon> = {
+export const TYPE_ICON: Record<PlaceType, PlaceIcon> = {
   home: 'home',
   work: 'work',
   home2: 'tree',
@@ -94,6 +96,7 @@ export function normalizePlace(raw: RawPlace, legacyShared: readonly string[] = 
     icon: TYPE_ICON[type],
     visibility: sharedWith.length > 0 ? 'shared' : 'private',
     createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : 0,
+    ...(typeof raw.notes === 'string' && raw.notes ? { notes: raw.notes } : {}),
   };
 }
 

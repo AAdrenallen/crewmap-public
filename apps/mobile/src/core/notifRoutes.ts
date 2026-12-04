@@ -1,6 +1,6 @@
 /** Pure notification routing: what a notification (or one of its action buttons) opens or does. No platform imports. */
 
-export type NotifType = 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked';
+export type NotifType = 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music';
 
 /** Safety check-in (D66): my own "are you OK?" ask, and a crewmate's unanswered one. */
 export type CheckInNotifType = 'checkIn' | 'checkInAlert';
@@ -24,7 +24,7 @@ export const ACTION = { reply: 'reply', markRead: 'markRead', navigate: 'navigat
 export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay' };
 export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn' } as const;
 
-const TYPES: readonly string[] = ['emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked'];
+const TYPES: readonly string[] = ['emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music'];
 const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName'] as const;
 
 /** Narrows an untyped notification payload to NotifData (string fields only). */
@@ -58,10 +58,13 @@ export function routeFor(d: NotifData): string | null {
       return '/drive-along';
     case 'parked':
       return '/parked';
+    case 'music':
+      return '/music';
     case 'emote':
     case 'moment':
     case 'friendAlert':
     case 'checkInAlert':
+    case 'sos':
       return d.friendId ? `/friend/${seg(d.friendId)}` : null;
     default:
       return null;

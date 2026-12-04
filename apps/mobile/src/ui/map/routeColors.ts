@@ -54,6 +54,14 @@ export function routeLine(route: Pick<NavRoute, 'geometry'>): GeoJSON.Feature<Ge
 }
 
 /**
+ * A one-colour `line-gradient`. Mapbox only takes a line-progress expression there: a bare colour fails with
+ * "color ramp must be an expression", and a `step` needs at least one stop.
+ */
+export function solidGradient(color: string): unknown[] {
+  return ['interpolate', ['linear'], ['line-progress'], 0, color, 1, color];
+}
+
+/**
  * `line-gradient` for the selected route: `base` where traffic is free / unknown, congestion colours elsewhere,
  * as hard `step` stops at each colour run's start (by `line-progress`, see progressCum).
  */
@@ -61,10 +69,10 @@ export function routeGradient(
   route: Pick<NavRoute, 'geometry' | 'congestion'>,
   base: string = ROUTE_COLORS[0],
   prog: readonly number[] = progressCum(route.geometry),
-): string | unknown[] {
+): unknown[] {
   const colorAt = (i: number) => (i < route.congestion.length ? CONGESTION_COLOR[route.congestion[i]!] : null) ?? base;
   const segs = route.geometry.length - 1;
-  if (segs < 1) return ['step', ['line-progress'], base];
+  if (segs < 1) return solidGradient(base);
   const expr: unknown[] = ['step', ['line-progress'], colorAt(0)];
   let cur = colorAt(0);
   let last = 0;
@@ -79,7 +87,7 @@ export function routeGradient(
     cur = c;
     last = Math.max(last, at);
   }
-  return expr;
+  return expr.length > 3 ? expr : solidGradient(expr[2] as string);
 }
 
 /**

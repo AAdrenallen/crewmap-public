@@ -11,3 +11,6 @@
   - `openSplit(pkg?)` → opens the app with its URL scheme and resolves `'app'` (iPadOS Split View can't be triggered
     programmatically); CrewMap info then shows in the Live Activity (see navOverlay/ios/CONTRACT.md).
 - **Privacy:** same rule as Android: track info is never logged, stored or sent off-device.
+- **Crew music queue (D92):** `playSearch()` → `'none'` (no API plays a search in another app; Apple Music's
+  `MPMusicPlayerController` could play a catalog search if adopted). `durationMs` → null. An iPhone can still be a guest
+  of a queue (it only sends song text); it cannot host one.

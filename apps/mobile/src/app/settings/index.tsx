@@ -29,9 +29,12 @@ import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
 import { ScreenHeader } from '../../ui/kit';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
 import { CHECK_IN } from '@crewmap/shared/safety';
+import { ROAD_WARN_KINDS } from '@crewmap/shared/navigation';
 import { useDeveloperVisible, useVersionTap } from '../../ui/shell/devGate';
 import { PARKING } from '@crewmap/shared/parking';
 import { loadParking, setParkingPrefs, useParking } from '../../core/parking';
+import { ghostStop } from '../../core/ghost';
+import { clearPulseWidget, pulseWidgetAvailable, syncPulseWidget } from '../../core/pulseWidget';
 
 const LANGS: { key: Lang; label: string }[] = [
   { key: 'en', label: 'English' },
@@ -87,7 +90,10 @@ export default function Settings() {
     if (!canOverlay) return;
     const sub = AppState.addEventListener('change', (st) => {
       if (st !== 'active') return;
-      setOverlayOk(platform.navOverlay.canDraw());
+      const draw = platform.navOverlay.canDraw();
+      setOverlayOk(draw);
+      // Alert bubble (D85): back from the permission screen without the grant, the switch goes back off.
+      if (!draw && useApp.getState().settings.alertBubble) void engine.saveSettings({ alertBubble: false });
       setNavStatusOk(platform.externalNavStatus.hasAccess());
     });
     return () => sub.remove();
@@ -202,6 +208,14 @@ export default function Settings() {
             value={s.ghost}
             onChange={(v) => set({ ghost: v })}
           />
+          <SwitchRow
+            testID="set-battery-heartbeat"
+            icon="battery"
+            tint="#E5484D"
+            label={t('set.batteryHeartbeat')}
+            value={s.batteryHeartbeat}
+            onChange={(v) => set({ batteryHeartbeat: v })}
+          />
           <View style={styles.inset}>
             <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.retention')}</Text>
             <Segmented
@@ -236,6 +250,8 @@ export default function Settings() {
                       <Pressable
                         key={lvl.key}
                         testID={`map-level-${lvl.key}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                         onPress={() => set({ mapCustomLevel: lvl.key })}
                         style={[
                           styles.levelChip,
@@ -295,6 +311,8 @@ export default function Settings() {
               options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
             />
           </View>
+          <ListRow testID="set-sos" icon="shield" tint={palette.warn} label={t('sosSet.title')} onPress={() => router.push('/settings/sos' as never)} />
+          <ListRow testID="set-offline" icon="download" tint={palette.brand} label={t('offline.title')} onPress={() => router.push('/settings/offline' as never)} />
           <SwitchRow
             icon="volume"
             tint={palette.pop}
@@ -310,6 +328,24 @@ export default function Settings() {
             onChange={(v) => set({ drivingEmotePopups: v })}
           />
           <SwitchRow
+            testID="set-walkie"
+            icon="wave"
+            tint={palette.pop}
+            label={t('wk.setEnabled')}
+            value={s.walkieEnabled}
+            onChange={(v) => set({ walkieEnabled: v })}
+          />
+          {s.walkieEnabled && (
+            <SwitchRow
+              testID="set-walkie-autoplay"
+              icon="volume"
+              tint={palette.pop}
+              label={t('wk.setAutoPlay')}
+              value={s.walkieAutoPlay}
+              onChange={(v) => set({ walkieAutoPlay: v })}
+            />
+          )}
+          <SwitchRow
             testID="set-read-chat"
             icon="volume"
             tint={palette.pop}
@@ -322,6 +358,7 @@ export default function Settings() {
           <SwitchRow testID="set-anon-publish" icon="warning" tint={palette.warn} label={t('set.anonPublish')} value={s.anonPublish} onChange={(v) => set({ anonPublish: v })} />
           <SwitchRow testID="set-anon-receive" icon="warning" tint={palette.warn} label={t('set.anonReceive')} value={s.anonReceive} onChange={(v) => set({ anonReceive: v })} />
           <SwitchRow testID="set-map-pois" icon="flame" tint={palette.pop} label={t('set.mapPois')} value={s.mapPois} onChange={(v) => set({ mapPois: v })} />
+          <SwitchRow testID="set-explore-map" icon="pin" tint={palette.pop} label={t('set.exploreMap')} value={s.exploreMap} onChange={(v) => set({ exploreMap: v })} />
           {s.mapPois && (
             <View style={styles.inset}>
               <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('poi.fuel')}</Text>
@@ -346,13 +383,60 @@ export default function Settings() {
             </View>
           )}
           <SwitchRow
+            testID="set-routines"
+            icon="pin"
+            tint={palette.brand}
+            label={t('set.routines')}
+            value={s.routines}
+            onChange={(v) => set({ routines: v })}
+          />
+          <SwitchRow
             icon="warning"
             tint={palette.warn}
             label={t('set.hazards')}
             value={s.hazardAlerts}
             onChange={(v) => set({ hazardAlerts: v })}
-            last={!canOverlay}
+            last={!canOverlay && !s.hazardAlerts}
           />
+          <SwitchRow icon="cloud" tint={palette.brand} label={t('set.weatherRoute')} value={s.weatherRoute} onChange={(v) => set({ weatherRoute: v })} testID="set-weather-route" />
+          <SwitchRow
+            icon="ghost"
+            tint={palette.brand}
+            label={t('set.ghostRider')}
+            value={s.ghostRider}
+            onChange={(v) => {
+              set({ ghostRider: v });
+              if (!v) ghostStop();
+            }}
+            testID="setting-ghost-rider"
+          />
+          {pulseWidgetAvailable() && (
+            <SwitchRow
+              icon="users"
+              tint={palette.brand}
+              label={t('pulse.setting')}
+              value={s.crewPulseWidget}
+              onChange={(v) => {
+                set({ crewPulseWidget: v });
+                if (v) syncPulseWidget();
+                else clearPulseWidget();
+              }}
+              testID="setting-crew-pulse"
+            />
+          )}
+          {s.hazardAlerts &&
+            ROAD_WARN_KINDS.map((k, i) => (
+              <SwitchRow
+                key={k}
+                testID={`set-roadwarn-${k}`}
+                icon="warning"
+                tint={palette.warn}
+                label={t(`set.roadWarn.${k}`)}
+                value={s.roadWarn?.[k] !== false}
+                onChange={(v) => set({ roadWarn: { ...s.roadWarn, [k]: v } })}
+                last={!canOverlay && i === ROAD_WARN_KINDS.length - 1}
+              />
+            ))}
           {canOverlay && (
             <ListRow
               testID="set-overlay"
@@ -361,6 +445,19 @@ export default function Settings() {
               label={t('set.overlay')}
               value={overlayOk ? t('set.overlayOn') : t('set.overlayOff')}
               onPress={() => void platform.navOverlay.requestPermission()}
+            />
+          )}
+          {canOverlay && platform.alertBubble.available() && (
+            <SwitchRow
+              testID="set-alert-bubble"
+              icon="warning"
+              tint={palette.brand}
+              label={t('set.alertBubble')}
+              value={s.alertBubble && overlayOk}
+              onChange={(v) => {
+                set({ alertBubble: v });
+                if (v && !platform.alertBubble.canDraw()) platform.alertBubble.requestPermission();
+              }}
             />
           )}
           {canOverlay && (

@@ -29,11 +29,15 @@ export const GroupDriveCards = memo(function GroupDriveCards({ top }: { top: num
   const lay = useLayoutMode();
   const router = useRouter();
   const ctx = useFriendContext();
-  const nextM = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
+  const nextM = useApp((s) => {
+    const d = s.nav?.progress?.next?.distanceM;
+    return d != null && d < 250 ? 0 : null;
+  });
   const invite = useDriveAlong((s) => s.invites[0] ?? null);
   const pending = useDriveAlong((s) => s.session?.pendingDest ?? null);
   const hostName = useDriveAlong((s) => (s.session ? (s.session.members[s.session.owner]?.name ?? '') : ''));
   const summary = useDriveAlong((s) => s.summary);
+  const summaryFrom = useDriveAlong((s) => s.summaryFrom);
   // Convoy (D65): the leader shared a route I have not adopted or dismissed yet.
   const followName = useDriveAlong((s) => {
     const leader = s.session ? convoyLeader(s.session) : null;
@@ -167,6 +171,18 @@ export const GroupDriveCards = memo(function GroupDriveCards({ top }: { top: num
             <Text style={[type.small, { color: th.textSoft }]}>{t('gd.missing', { names: summary.missing.map((m) => m.name).join(', ') })}</Text>
           )}
           <View style={styles.actions}>
+            {summaryFrom != null && (
+              <Button
+                testID="trip-postcard-btn"
+                compact
+                kind="secondary"
+                label={t('postcard.open')}
+                onPress={() => {
+                  const ids = [...summary.arrivals, ...summary.missing].map((m) => m.id).join(',');
+                  router.push({ pathname: '/postcard', params: { from: String(summaryFrom), with: ids } });
+                }}
+              />
+            )}
             <Button testID="gd-summary-close" compact kind="secondary" label={t('common.close')} onPress={() => engine.companions.dismissSummary()} />
           </View>
         </View>

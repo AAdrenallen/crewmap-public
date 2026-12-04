@@ -335,7 +335,7 @@ export function AvatarStage({
   const fallback = <StageFallback avatar={a} car={c} ride={ride} size={size} />;
 
   return (
-    <View testID={testID} style={{ width, height, overflow: 'hidden', borderRadius: rounded ? radii.xl : 0 }}>
+    <View testID={testID} collapsable={false} style={{ width, height, overflow: 'hidden', borderRadius: rounded ? radii.xl : 0 }}>
       <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
         <Defs>
           <RadialGradient id="stage" cx="50%" cy="45%" r="70%">

@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, useAnimatedProps, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
+import { t } from '@crewmap/shared/i18n';
 import { useTheme } from './theme';
 import type { SpeedSample } from '@crewmap/shared/driving';
 
@@ -55,7 +56,7 @@ export function ScoreRing({ score, size = 132, label }: { score: number | null; 
   const id = `ring${Math.round(size)}`;
   const mid = size / 2;
   return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel={`score ${score ?? ''}`}>
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }} accessibilityLabel={`${t('trip.score')} ${score ?? ''}`}>
       <Svg width={size} height={size} style={{ position: 'absolute' }}>
         <Defs>
           <LinearGradient id={id} x1="0" y1="1" x2="1" y2="0">
@@ -105,7 +106,7 @@ export function TrendChart({ points, width, height = 160 }: { points: { score: n
   const lastScore = lastI >= 0 ? points[lastI]!.score : null;
   const bw = Math.max(4, Math.min(14, ((width - left - right) / Math.max(1, points.length)) * 0.55));
   return (
-    <Svg width={width} height={height} accessibilityLabel="score trend">
+    <Svg width={width} height={height} accessibilityLabel={t('stats.trend')}>
       <Defs>
         <LinearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
           <Stop offset="0" stopColor={th.accent} stopOpacity={0.32} />

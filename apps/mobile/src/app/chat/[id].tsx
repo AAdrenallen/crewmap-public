@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Keyboard, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, FlatList, Keyboard, KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CHAT_MAX_CHARS, crewOfThread, peerSupports, type StoredChat } from '@crewmap/p2p';
 import { EMOTE_EMOJI, EMOTE_PRESETS } from '@crewmap/shared/emotes';
 import { t } from '@crewmap/shared/i18n';
+import { decodeRideCard } from '@crewmap/shared/driving';
+import { RideCardBubble } from '../../ui/chat/RideCardBubble';
+import { ChatAttachmentCard } from '../../ui/chat/ChatAttachmentCard';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
 import { Bouncy, Chip, Icon, ScreenHeader } from '../../ui/kit';
@@ -24,6 +27,7 @@ export default function ChatScreen() {
   const crewId = crewOfThread(id);
   const title = useApp((s) => (crewId ? (s.crews.find((c) => c.id === crewId)?.name ?? t('chat.crew')) : (s.allFriends[id]?.profile.name ?? t('chat.title'))));
   const friendName = useApp((s) => s.allFriends[id]?.profile.name ?? '');
+  const navigating = useApp((s) => s.nav?.active === true);
   // 1:1: false = peer build has no chat; null = unknown (allow). Crew: members known not to support it.
   const blocked = useApp((s) => (!crewId && peerSupports(s.allFriends[id]?.presence, 'chat') === false));
   const cantReceive = useApp((s) => (crewId ? Object.values(s.allFriends).filter((f) => f.crews.includes(crewId) && peerSupports(f.presence, 'chat') === false).length : 0));
@@ -53,11 +57,14 @@ export default function ChatScreen() {
 
   useEffect(() => {
     let live = true;
-    void engine.chat.thread(id).then((m) => {
-      if (!live) return;
-      setMsgs(m);
-      if (m.some((x) => !x.mine && !x.read)) void engine.chat.markRead(id);
-    });
+    void engine.chat.thread(id).then(
+      (m) => {
+        if (!live) return;
+        setMsgs(m);
+        if (m.some((x) => !x.mine && !x.read)) void engine.chat.markRead(id).catch(() => undefined);
+      },
+      () => undefined,
+    );
     return () => {
       live = false;
     };
@@ -66,7 +73,8 @@ export default function ChatScreen() {
   const send = (s: string) => {
     if (!s.trim() || blocked) return;
     setText('');
-    void engine.chat.send(id, s);
+    // Not sent at all (storage / network layer threw): give the text back rather than losing it.
+    void engine.chat.send(id, s).catch(() => setText((cur) => cur || s));
   };
 
   const status = (m: StoredChat) => (m.status === 'delivered' ? '✓✓' : m.status === 'sent' ? '✓' : '!');
@@ -94,7 +102,7 @@ export default function ChatScreen() {
             {crewId && !item.mine && (
               <Text style={[type.caption, font('bold'), { color: th.accent }]}>{useApp.getState().allFriends[item.from]?.profile.name ?? ''}</Text>
             )}
-            <Text style={[type.body, { color: item.mine ? th.onAccent : th.text }]}>{item.text}</Text>
+            {item.att ? <ChatAttachmentCard att={item.att} from={item.from} mine={item.mine} color={item.mine ? th.onAccent : th.text} soft={item.mine ? th.onAccent : th.textSoft} /> : decodeRideCard(item.text) ? <RideCardBubble text={item.text} color={item.mine ? th.onAccent : th.text} soft={item.mine ? th.onAccent : th.textSoft} /> : <Text style={[type.body, { color: item.mine ? th.onAccent : th.text }]}>{item.text}</Text>}
             <Text accessibilityLabel={item.mine ? statusLabel(item) : undefined} style={[type.caption, { color: item.mine ? th.onAccent : th.textSoft, alignSelf: 'flex-end', opacity: 0.8 }]}>
               {clock(item.t)}
               {item.mine ? ` ${status(item)}` : ''}
@@ -110,7 +118,7 @@ export default function ChatScreen() {
             label={`${EMOTE_EMOJI[p]} ${t(`emote.${p}`)}`}
             onPress={() => {
               if (crewId) send(`${EMOTE_EMOJI[p]} ${t(`emote.${p}`)}`);
-              else void engine.emotes.send(id, { preset: p });
+              else void engine.emotes.send(id, { preset: p }).catch(() => undefined);
             }}
           />
         ))}
@@ -121,6 +129,15 @@ export default function ChatScreen() {
       <>
       {cantReceive > 0 && <Text testID="chat-partial" style={[type.caption, { color: th.textSoft, paddingHorizontal: 16 }]}>{t('chat.someCantReceive', { n: cantReceive })}</Text>}
       <View style={[styles.inputRow, { paddingBottom: (kb ? 0 : insets.bottom) + 8, borderTopColor: th.separator }]}>
+        <Bouncy
+          testID="chat-share-route"
+          accessibilityRole="button"
+          accessibilityLabel={t(navigating ? 'card.shareRoute' : 'card.sharePin')}
+          onPress={() => void engine.companions.shareRouteInChat(id, engine.chat).then((ok) => ok || Alert.alert(t('card.notAllowed'))).catch(() => undefined)}
+          style={[styles.send, { backgroundColor: th.cardAlt }]}
+        >
+          <Icon name={navigating ? 'route' : 'pin'} size={22} color={th.text} />
+        </Bouncy>
         <TextInput
           testID="chat-input"
           value={text}

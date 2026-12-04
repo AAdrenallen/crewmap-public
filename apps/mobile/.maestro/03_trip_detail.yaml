@@ -1,23 +1,37 @@
 appId: app.crewmap
 name: F1d — trip detail with coloured route, events and score (replay hard brake)
 ---
-- openLink: crewmap://dev/replay?name=hardBrake&speedup=60
-- waitForAnimationToEnd:
-    timeout: 20000
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/replay?name=hardBrake&speedup=15
+# Wait for the replayed trip to start, then to end (replaces a fixed animation wait).
+- extendedWaitUntil:
+    visible:
+      id: speed-badge
+    timeout: 30000
 - extendedWaitUntil:
     notVisible:
       id: speed-badge
-    timeout: 120000
+    timeout: 240000
+# The dev tools sheet can pop up mid-run (shake gesture, e.g. a notification vibration): dismiss it again.
+- runFlow: subflows/dismiss_devmenu.yaml
 # Deep link rather than the side button: OEM edge overlays (e.g. OnePlus Quick Ball) can sit over that corner.
-- openLink: crewmap://trips
+- openLink: crewmapdev://trips
+- extendedWaitUntil:
+    visible:
+      id: trip-row-0
+    timeout: 15000
 - tapOn:
     id: trip-row-0
-- assertVisible:
-    id: trip-map
+- extendedWaitUntil:
+    visible:
+      id: trip-map
+    timeout: 15000
 - assertVisible:
     id: score-value
+# Two Mapbox maps (trip + home underneath) make each swipe + hierarchy dump take ~30 s on a dev build; Maestro stops at
+# the timeout without re-checking after the last swipe, so 20 s allowed one blind swipe and always failed.
 - scrollUntilVisible:
     element:
       id: "trip-event-.*hardBrake.*"
-    timeout: 20000
+    timeout: 90000
 - takeScreenshot: F1d-trip-detail

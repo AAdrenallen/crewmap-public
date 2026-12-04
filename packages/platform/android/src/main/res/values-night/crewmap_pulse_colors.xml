@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crew pulse widget (D113): dark theme tokens from apps/mobile/src/ui/theme.ts. -->
+<resources>
+  <color name="crewmap_pulse_bg">#151B2B</color>
+  <color name="crewmap_pulse_text">#F4F6FC</color>
+  <color name="crewmap_pulse_text_soft">#A8B0C4</color>
+  <color name="crewmap_pulse_accent">#7480FF</color>
+</resources>

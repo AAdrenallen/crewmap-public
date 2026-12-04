@@ -15,6 +15,7 @@ import { ListRow } from '../ui/screens-common/Layout';
 import { ConfirmSheet } from '../ui/ConfirmSheet';
 import { JoinCodeCard, JoinCodeField } from '../ui/JoinCode';
 import { CheckInOptIn, useCheckInChoice } from '../ui/safety/CheckInOptIn';
+import { SosButton } from '../ui/safety/SosButton';
 import { inviteErrorMessage } from '../core/inviteErrors';
 import { AvatarStill } from '../ui/map/Sprites';
 import { useNow } from '../ui/friend/useNow';
@@ -119,7 +120,7 @@ export default function Crew() {
   return (
     <View style={{ flex: 1, backgroundColor: th.bg }}>
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 12, paddingBottom: insets.bottom + 30 }}>
-      <ScreenHeader title={circle?.name ?? t('circle.title')} />
+      <ScreenHeader title={circle?.name ?? t('circle.title')} right={<SosButton />} />
       <View style={styles.chips}>
         {crews.map((c) => (
           <Chip key={c.id} testID={'crew-' + c.name} label={`${c.name} · ${c.memberIds.length}`} active={c.id === circle?.id} onPress={() => setSel(c.id)} />
@@ -163,7 +164,7 @@ export default function Crew() {
               leading={<Avatar avatar={f.profile.avatar} state={presenceState(f)} />}
               subtitle={
                 f.paused ? (
-                  t('map.paused')
+                  t(f.offTrip ? 'map.offTrip' : 'map.paused')
                 ) : p ? (
                   <Text>
                     {t(`act.${p.act}`)} · {t('crew.seen', { age: formatAge(p.t, now) })}
@@ -260,6 +261,9 @@ export default function Crew() {
         <Card style={{ paddingVertical: 0, overflow: 'hidden' }}>
           <ListRow testID="open-chat" icon="users" label={t('chat.crew')} value={chatUnread[`crew:${circle.id}`] ? String(chatUnread[`crew:${circle.id}`]) : undefined} onPress={() => router.push({ pathname: '/chat/[id]', params: { id: `crew:${circle.id}` } })} />
           <ListRow testID="crew-drive-along" icon="car" label={t('da.title')} onPress={() => router.push({ pathname: '/drive-along', params: { crew: circle.id } })} />
+          {members.length > 0 && <ListRow testID="crew-meetup" icon="pin" label={t('meet.up')} onPress={() => router.push({ pathname: '/meetup', params: { crew: circle.id } })} />}
+          {members.length > 0 && <ListRow testID="crew-regroup" icon="pin" label={t('rg.start')} onPress={() => void engine.regroups.begin(null, circle.id)} />}
+          {members.length > 0 && <ListRow testID="crew-music" icon="volume" label={t('mq.title')} onPress={() => router.push({ pathname: '/music', params: { crew: circle.id } })} />}
           <ListRow testID="crew-sees" icon="eye" label={t('crew.sees')} onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: circle.id } })} />
           {isAdmin && <ListRow testID="crew-rename" icon="feather" label={t('crew.rename')} onPress={() => { setName(circle.name); setEdit('rename'); }} />}
           <ListRow

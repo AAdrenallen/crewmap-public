@@ -7,7 +7,7 @@ import { palette } from '../theme';
 import { Group, SwitchRow } from '../screens-common/Layout';
 import type { IconName } from '../screens-common/Icon';
 
-export type ShareFlag = 'speed' | 'battery' | 'driveAlong' | 'stats' | 'trips' | 'places' | 'emotes' | 'chat' | 'checkIn';
+export type ShareFlag = 'speed' | 'battery' | 'driveAlong' | 'stats' | 'trips' | 'places' | 'emotes' | 'chat' | 'checkIn' | 'rideCard';
 
 export const LOCATIONS: LocationShare[] = ['exact', 'approx', 'city', 'hidden'];
 export const LOCATION_ICON: Record<LocationShare, IconName> = { exact: 'locate', approx: 'pin', city: 'city', hidden: 'ghost' };
@@ -22,6 +22,7 @@ const FLAG: Record<ShareFlag, { icon: IconName; label: () => string }> = {
   emotes: { icon: 'heart', label: () => t('share.emotes') },
   chat: { icon: 'popup', label: () => t('share.chat') },
   checkIn: { icon: 'shield', label: () => t('checkIn.title') },
+  rideCard: { icon: 'road', label: () => t('share.rideCard') },
 };
 
 /** Stats fields (D52/D56). `trips` is the Trips switch, so it has no row of its own. */
@@ -36,7 +37,7 @@ const VIS: { key: Exclude<keyof StatsVisibility, 'trips'>; icon: IconName; label
   { key: 'home', icon: 'home', label: () => t('lb.cat.homeRuns') },
 ];
 
-type Value = Pick<SharingPolicy, 'location' | 'statsVis'> & Partial<Record<ShareFlag, boolean>>;
+type Value = Pick<SharingPolicy, 'location' | 'statsVis' | 'tripOnly'> & Partial<Record<ShareFlag, boolean>>;
 
 /**
  * The location level + data switches + stats fields, shared by the crew screen and a friend's Custom mode (D56) so
@@ -49,6 +50,14 @@ export function ShareFields({ value, flags, onChange, title, idPrefix = 'share-'
         <View style={{ padding: 12 }}>
           <Segmented testIDPrefix={locPrefix} value={value.location} onChange={(v) => onChange({ location: v })} options={LOCATIONS.map((k) => ({ key: k, label: t(`share.${k}`) }))} />
         </View>
+        <SwitchRow
+          testID={`${idPrefix}tripOnly`}
+          icon="car"
+          label={t('share.tripOnly')}
+          value={value.tripOnly === true}
+          onChange={(v) => onChange(v && value.location === 'hidden' ? { tripOnly: true, location: 'exact' } : { tripOnly: v })}
+          last
+        />
       </Group>
       <Group title={title ?? t('crew.sees')} index={1}>
         {flags.map((k, i) => (

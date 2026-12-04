@@ -1,18 +1,18 @@
 appId: app.crewmap
 name: F1e — stats page with trend + per-crew visibility control
 ---
-- launchApp
-- tapOn:
-    id: open-stats
-- assertVisible:
-    id: stat-driven
+- runFlow: subflows/dismiss_devmenu.yaml
+# Dev deep links instead of launchApp + taps: no relaunch (it can reopen the dev tools sheet), fewer idle waits.
+- openLink: crewmapdev://dev/goto?path=/stats
+- extendedWaitUntil:
+    visible:
+      id: stat-driven
+    timeout: 30000
 - tapOn:
     id: seg-month
 - takeScreenshot: F1e-stats
-- back
 # Stats visibility is per crew (D52): crew screen → What this crew sees.
-- tapOn:
-    id: open-crew
+- openLink: crewmapdev://dev/goto?path=/crew
 - scrollUntilVisible:
     element:
       id: crew-sees

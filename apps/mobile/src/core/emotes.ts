@@ -36,6 +36,7 @@ import { friendContextNow } from './friendContext';
 import { notify } from './notify';
 import { useCatchUp } from './catchUp';
 import { blipFor, notifyEmoteCollapsed } from './msgNotify';
+import { bubbleAlert } from './alertBubble';
 import { rideMuted, watchRideEnd } from './rideMutes';
 import { useApp } from './store';
 import { addReceived, blobUri, blobsOf, quipStore, refreshQuips } from './quips';
@@ -342,6 +343,7 @@ export class Emotes {
       const mode = notifyMode('emote', fc.ctx, fc.next);
       if (!isMuted(q.from) && !rideMuted(q.from) && mode !== 'skip')
         void notifyEmoteCollapsed({ from: q.from, name, preset: 'custom', emoji: q.meta.emoji ?? EMOTE_EMOJI.custom, label: safeLabel, silent: mode === 'silent' });
+      if (!isMuted(q.from) && !rideMuted(q.from) && mode !== 'skip') this.bubble(q.from, q.meta.cap ? `${q.meta.emoji ?? EMOTE_EMOJI.custom} ${safeLabel}` : safeLabel);
       if (!isMuted(q.from) && !rideMuted(q.from)) {
         this.collected.push({ id: `${q.from}:quip:${q.k}`, from: q.from, preset: 'custom', label, sentAt: q.sentAt });
         this.scheduleCombo(EMOTE_COMBO.quietMs);
@@ -441,6 +443,15 @@ export class Emotes {
     const hide = useApp.getState().settings.hideChatPreviews;
     const label = msg.preset === 'custom' ? maskCustomLabel(msg.label, t('emote.custom'), hide) : t(`emote.${msg.preset}`);
     void notifyEmoteCollapsed({ from, name: this.net.doc.profile(from)?.name ?? '', preset: msg.preset, emoji: EMOTE_EMOJI[msg.preset], label, silent: mode === 'silent' });
+    this.bubble(from, `${EMOTE_EMOJI[msg.preset]} ${label}`);
+  }
+
+  /** Alert bubble over other apps (D85) for an emote received while away, under the driving-popup setting. */
+  private bubble(from: string, line: string): void {
+    const s = useApp.getState();
+    if (!s.settings.drivingEmotePopups) return;
+    const f = this.net.doc.profile(from);
+    bubbleAlert({ kind: 'emote', id: from, title: f?.name ?? '', body: line, ...(f ? { color: f.car.color } : {}), path: `/friend/${encodeURIComponent(from)}` });
   }
 
   private loadSeen(): Promise<void> {

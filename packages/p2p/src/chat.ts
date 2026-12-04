@@ -16,6 +16,39 @@ export interface ChatMessage {
   to: string | null;
   text: string;
   t: number;
+  /**
+   * Route / location card (D93, cap `routeCards`). `text` always carries a readable fallback: older builds rebuild
+   * the message field by field, so they drop `att` and show the text.
+   */
+  att?: ChatAttachment;
+}
+
+/** Route: destination, compact encoded line (precision 5), ETA, and the live share id to follow. Loc: a pin. */
+export type ChatAttachment =
+  | { k: 'route'; dest: string; lat: number; lng: number; poly: string; eta: number | null; sid?: string }
+  | { k: 'loc'; name: string; lat: number; lng: number };
+
+const coordOk = (lat: unknown, lng: unknown) =>
+  typeof lat === 'number' && typeof lng === 'number' && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+
+/** Validated copy of an attachment, or undefined. */
+export function parseAttachment(raw: unknown): ChatAttachment | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  if (!coordOk(o.lat, o.lng)) return undefined;
+  const lat = o.lat as number;
+  const lng = o.lng as number;
+  if (o.k === 'loc') return { k: 'loc', name: typeof o.name === 'string' ? o.name.slice(0, 60) : '', lat, lng };
+  if (o.k !== 'route' || typeof o.poly !== 'string' || o.poly.length > 2400) return undefined;
+  return {
+    k: 'route',
+    dest: typeof o.dest === 'string' ? o.dest.slice(0, 60) : '',
+    lat,
+    lng,
+    poly: o.poly,
+    eta: typeof o.eta === 'number' && Number.isFinite(o.eta) ? o.eta : null,
+    ...(typeof o.sid === 'string' && o.sid.length <= 64 ? { sid: o.sid } : {}),
+  };
 }
 
 interface Wire {
@@ -42,7 +75,7 @@ export function validateChat(m: ChatMessage): boolean {
 
 /** Payload bytes for router kind `chat`. `recipientBoxPk` is required for 1:1 messages. */
 export function encodeChat(m: ChatMessage, recipientBoxPk?: Uint8Array): Uint8Array {
-  if (!validateChat(m)) throw new Error('invalid chat message');
+  if (!validateChat(m) || (m.att !== undefined && !parseAttachment(m.att))) throw new Error('invalid chat message');
   if (m.to === null) return utf8(JSON.stringify({ v: 1, m } satisfies Wire));
   if (!recipientBoxPk) throw new Error('1:1 chat needs the recipient key');
   return utf8(JSON.stringify({ v: 1, s: b64(sealTo(recipientBoxPk, utf8(JSON.stringify(m)))) } satisfies Wire));
@@ -65,7 +98,8 @@ export function decodeChat(payload: Uint8Array, sender: string, me: DeviceIdenti
       if (m.to !== me.deviceId) return null;
     } else return null;
     if (m.from !== sender || !validateChat(m)) return null;
-    return { id: m.id, from: m.from, to: m.to, text: m.text, t: m.t };
+    const att = parseAttachment(m.att);
+    return { id: m.id, from: m.from, to: m.to, text: m.text, t: m.t, ...(att ? { att } : {}) };
   } catch {
     return null;
   }

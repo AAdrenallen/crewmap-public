@@ -113,6 +113,7 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
           exiting={FadeOut.duration(200)}
           style={[styles.chip, { left: chip.x, top: chip.y, maxWidth: CHIP.w }]}
           testID="emote-popup"
+          collapsable={false}
           accessibilityLiveRegion="polite"
           accessibilityLabel={`${name}: ${label}`}
         >

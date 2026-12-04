@@ -12,7 +12,7 @@ import { PROTOCOL_VERSION, peerSupports, protocolOf } from '../src/protocol';
 import type { RelayPool } from '../src/transport/types';
 import { TestNet, tick } from './net';
 
-const here: Presence = { lat: 45.65191, lng: -74.33693, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: Date.now(), prec: 'p' };
+const here: Presence = { lat: 45.50171, lng: -73.56931, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: Date.now(), prec: 'p' };
 
 function crew(n: number) {
   const ids = Array.from({ length: n }, () => generateIdentity());

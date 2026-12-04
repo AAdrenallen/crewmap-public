@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 # Blocks commits that contain the owner's private terms or coordinates (lists in git-ignored .secrets/).
+# Then runs the doc gate (warning only; CHECK_DOCS_STRICT=1 makes it blocking) when docs/apps/packages are staged.
 ROOT="$(git rev-parse --show-toplevel)"
 source "$ROOT/tools/env.sh" >/dev/null 2>&1
 node "$ROOT/tools/privacy/check.mjs" --staged || { echo "Commit blocked by the privacy check (see above)."; exit 1; }
+if git diff --cached --name-only | grep -Eq '^(docs/|apps/|packages/)'; then
+  if ! node "$ROOT/tools/check-docs.mjs"; then
+    if [ "${CHECK_DOCS_STRICT:-0}" = "1" ]; then echo "Commit blocked by check-docs (CHECK_DOCS_STRICT=1)."; exit 1; fi
+    echo "check-docs: warning only (set CHECK_DOCS_STRICT=1 to block)."
+  fi
+fi
+exit 0

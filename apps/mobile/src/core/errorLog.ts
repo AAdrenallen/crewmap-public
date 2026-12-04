@@ -1,4 +1,5 @@
 import { File, Paths } from 'expo-file-system';
+import { requireOptionalNativeModule } from 'expo';
 import { Logger } from '@rnmapbox/maps';
 import { create } from 'zustand';
 import { makeEntry, pushEntry, type ErrorEntry, type ErrorKind } from './errorScrub';
@@ -7,7 +8,7 @@ import { useApp } from './store';
 /**
  * Rotating on-device error log (last MAX_ENTRIES), privacy-scrubbed: render errors, global JS errors, unhandled
  * promise rejections, Mapbox native logs, and console.error/warn in __DEV__. Shown in Settings → Help → Diagnostics;
- * `crewmap://dev/errors?action=dump` prints it to logcat (tag ReactNativeJS, prefix DUMP_TAG) for tools/device.
+ * `crewmapdev://dev/errors?action=dump` prints it to logcat (tag ReactNativeJS, prefix DUMP_TAG) for tools/device.
  */
 export const DUMP_TAG = 'CMERRLOG';
 const FILE_NAME = 'crewmap-errors.json';
@@ -21,6 +22,11 @@ let recording = false;
 
 export function setErrorRoute(r: string): void {
   route = r;
+}
+
+/** Last route the root layout reported (read by the dev/state deep link). */
+export function getErrorRoute(): string {
+  return route;
 }
 
 function file(): File {
@@ -154,12 +160,23 @@ export function installErrorCapture(): void {
       recordError('console.warn', args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}` : String(a))).join(' '));
       origWarn(...args);
     };
+    // Native Expo module errors/warnings reach LogBox through listeners that captured console.error/warn before the hooks
+    // above were installed (expo-modules-core setUpJsLogger), so they bypass them: subscribe to the same events.
+    try {
+      const jsLogger = requireOptionalNativeModule<{ addListener(e: string, cb: (p: { message: string }) => void): unknown }>('ExpoModulesCoreJSLogger');
+      jsLogger?.addListener('ExpoModulesCoreJSLogger.onNewError', ({ message }) => recordError('console.error', message));
+      jsLogger?.addListener('ExpoModulesCoreJSLogger.onNewWarning', ({ message }) => recordError('console.warn', message));
+    } catch {
+      // Logger module unavailable: nothing to hook.
+    }
   }
 
   try {
     Logger.setLogCallback((log) => {
       if (log.level === 'error' || log.level === 'warning') recordError('mapbox', `${log.level} ${log.tag}: ${log.message}`);
-      return false;
+      // Network/tile failures (bad signal) stay in our log but skip rnmapbox's console.error: in dev that raises a
+      // LogBox overlay that covers the app (and hangs Maestro) for a purely environmental error.
+      return /timed out|network|failed to load tile|connection/i.test(log.message);
     });
   } catch {
     // Native logger unavailable (tests): nothing to hook.

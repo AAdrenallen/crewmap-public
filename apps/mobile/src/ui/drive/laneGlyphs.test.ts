@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CELL, turnShape, MIN_STROKE_PX, isTurnOnly, laneDividers, laneShape, laneStripLayout, strokeUnits } from './laneGlyphs';
+import { CELL, dividerStrokes, turnShape, MIN_STROKE_PX, isTurnOnly, laneDividers, laneShape, laneStripLayout, strokeUnits } from './laneGlyphs';
 
 const INDS = ['uturn', 'sharp left', 'left', 'slight left', 'straight', 'slight right', 'right', 'sharp right', 'merge-left', 'merge-right'];
 const combos: string[][] = [];
@@ -47,12 +47,24 @@ describe('lane glyph geometry', () => {
   });
   it('dividers: dashed between lanes, solid at edges', () => {
     const d = laneDividers(4);
-    expect(d.dashed).toEqual([CELL.w, CELL.w * 2, CELL.w * 3]);
+    expect(d.lines).toEqual([CELL.w, CELL.w * 2, CELL.w * 3].map((x) => ({ x, kind: 'dashed' })));
+    expect(d.marked).toBe(false);
     expect(d.edges).toEqual([0, CELL.w * 4]);
-    expect(laneDividers(1).dashed).toEqual([]);
+    expect(laneDividers(1).lines).toEqual([]);
   });
-  it('layout fits the box for 1-6 lanes, compact and wide', () => {
-    for (let n = 1; n <= 6; n++) {
+  it('dividers: OSM markings when there is one per gap, plain dashed otherwise', () => {
+    const d = laneDividers(3, [{ kind: 'solid' }, { kind: 'dashed-solid' }]);
+    expect(d.marked).toBe(true);
+    expect(d.lines.map((l) => l.kind)).toEqual(['solid', 'dashed-solid']);
+    expect(laneDividers(3, [{ kind: 'solid' }]).lines.map((l) => l.kind)).toEqual(['dashed', 'dashed']);
+    expect(dividerStrokes({ x: 36, kind: 'solid' }, 1)).toEqual([{ x: 36, dashed: false }]);
+    const dbl = dividerStrokes({ x: 36, kind: 'dashed-solid' }, 1);
+    expect(dbl.map((s) => s.dashed)).toEqual([true, false]);
+    expect(dbl[0]!.x).toBeLessThan(36);
+    expect(dbl[1]!.x).toBeGreaterThan(36);
+  });
+  it('layout fits the box for 1-10 lanes, compact and wide', () => {
+    for (let n = 1; n <= 10; n++) {
       for (const compact of [false, true]) {
         const l = laneStripLayout(n, 120, 46, compact);
         expect(l.width).toBeLessThanOrEqual(120 + 0.01);
@@ -60,6 +72,9 @@ describe('lane glyph geometry', () => {
         expect(l.scale).toBeGreaterThan(0);
       }
     }
+  });
+  it('10 lanes in the banner column (~170 px) keep cells at least 15 px wide', () => {
+    expect(laneStripLayout(10, 170, 84).scale * CELL.w).toBeGreaterThanOrEqual(15);
   });
   it('rendered strokes never fall under the px minimum', () => {
     for (const scale of [0.3, 0.55, 0.9, 1]) {

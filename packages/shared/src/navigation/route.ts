@@ -141,6 +141,8 @@ export interface NavRoute {
   signalsAlongM?: number[];
   /** Traffic signals, stop and yield signs at route intersections, for the map overlay. Absent when none. */
   trafficControls?: TrafficControl[];
+  /** Along-route ranges (m) driven in a tunnel, from intersection spans (D94). Absent when none or unknown. */
+  tunnelsAlongM?: [number, number][];
 }
 
 export interface TrafficControl {
@@ -265,6 +267,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
   const incidents: RouteIncident[] = [];
   const signalsAlongM: number[] = [];
   const trafficControls: TrafficControl[] = [];
+  const tunnels: [number, number][] = [];
   let along = 0;
   let geomOffset = 0;
   const controls: RouteControls = { signals: 0, stops: 0, yields: 0, turns: 0, fastRoadM: 0, leftTurns: 0, noRedRightTurns: 0, minorRoadM: 0, tertiaryRoadM: 0, tollM: 0 };
@@ -277,7 +280,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
   for (const leg of r.legs) {
     const legFirstStep = steps.length;
     // Per intersection: the class of the road leaving it, driven until the next intersection (route-level indices).
-    const spans: { gi: number; cls: string; step: number; toll: boolean }[] = [];
+    const spans: { gi: number; cls: string; step: number; toll: boolean; tunnel: boolean }[] = [];
     let spansOk = true;
     let legSegs = 0;
     for (const ms of leg.annotation?.maxspeed ?? []) {
@@ -339,7 +342,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
         controls.noRedRightTurns!++;
       for (const x of st.intersections ?? []) {
         if (typeof x.geometry_index !== 'number') spansOk = false;
-        else spans.push({ gi: x.geometry_index, cls: x.mapbox_streets_v8?.class ?? (x.classes?.includes('motorway') ? 'motorway' : ''), step: steps.length, toll: x.classes?.includes('toll') === true });
+        else spans.push({ gi: x.geometry_index, cls: x.mapbox_streets_v8?.class ?? (x.classes?.includes('motorway') ? 'motorway' : ''), step: steps.length, toll: x.classes?.includes('toll') === true, tunnel: x.classes?.includes('tunnel') === true });
       }
       const junctions: Junction[] = [];
       for (const x of st.intersections ?? []) {
@@ -403,6 +406,11 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
         const m = Math.max(0, b - a);
         addClassLen(sp.cls, m);
         if (sp.toll) controls.tollM! += m;
+        if (sp.tunnel && m > 0) {
+          const last = tunnels[tunnels.length - 1];
+          if (last && a <= last[1] + 1) last[1] = Math.max(last[1], b);
+          else tunnels.push([a, b]);
+        }
         const per = perStep.get(sp.step) ?? new Map<string, number>();
         per.set(sp.cls, (per.get(sp.cls) ?? 0) + m);
         perStep.set(sp.step, per);
@@ -450,6 +458,7 @@ export function parseMapboxRoute(r: MbRoute, id: string): NavRoute {
   if (segSpeedKph.length) route.segSpeedKph = segSpeedKph;
   if (signalsAlongM.length) route.signalsAlongM = signalsAlongM.sort((a, b) => a - b);
   if (trafficControls.length) route.trafficControls = trafficControls;
+  if (tunnels.length) route.tunnelsAlongM = tunnels;
   // Via-waypoint routes come back with `duration_typical: null`.
   if (typeof r.duration_typical === 'number') route.typicalDurationS = r.duration_typical;
   return route;

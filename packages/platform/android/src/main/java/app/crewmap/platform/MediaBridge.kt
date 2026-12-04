@@ -117,6 +117,7 @@ internal class MediaBridge(private val ctx: Context) {
       "canPrev" to (acts and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L),
       "canNext" to (acts and PlaybackState.ACTION_SKIP_TO_NEXT != 0L),
       "canNextPlaylist" to (playlistAction(st) != null),
+      "duration" to md?.getLong(MediaMetadata.METADATA_KEY_DURATION)?.takeIf { it > 0 },
     )
   }
 
@@ -389,6 +390,32 @@ internal class MediaBridge(private val ctx: Context) {
       }
     }
     return false
+  }
+
+  /**
+   * Crew music queue (D92): plays a song by search in the player's own app, no account or paid API. A running session
+   * that supports ACTION_PLAY_FROM_SEARCH gets transportControls.playFromSearch (no activity start: works while
+   * CrewMap is in the background); otherwise MEDIA_PLAY_FROM_SEARCH with the audio focus + title/artist extras starts
+   * the app. Returns "session", "intent" or "none".
+   */
+  fun playSearch(activity: Activity?, pkg: String?, query: String, title: String?, artist: String?): String {
+    val extras = Bundle().apply {
+      putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
+      if (!title.isNullOrBlank()) putString(android.provider.MediaStore.EXTRA_MEDIA_TITLE, title)
+      if (!artist.isNullOrBlank()) putString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST, artist)
+      putString(android.app.SearchManager.QUERY, query)
+    }
+    val p = target(pkg)
+    val ctrl = sessions().firstOrNull { it.packageName == p }
+    if (ctrl != null && ((ctrl.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L) {
+      if (runCatching { ctrl.transportControls.playFromSearch(query, extras) }.isSuccess) return "session"
+    }
+    val intent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+      .putExtras(extras)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (p != null) intent.setPackage(p)
+    if (intent.resolveActivity(ctx.packageManager) == null) return "none"
+    return if (runCatching { (activity ?: ctx).startActivity(intent) }.isSuccess) "intent" else "none"
   }
 
   // --- Split screen -------------------------------------------------------------------------------------------------

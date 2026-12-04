@@ -120,7 +120,10 @@ export const AskCard = memo(function AskCard({ entry, pill }: { entry: AskEntry;
 export const AskCards = memo(function AskCards({ top }: { top: number }) {
   const lay = useLayoutMode();
   const ctx = useFriendContext();
-  const nextM = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
+  const nextM = useApp((s) => {
+    const d = s.nav?.progress?.next?.distanceM;
+    return d != null && d < 250 ? 0 : null;
+  });
   const entries = useAsks((s) => s.entries);
   const groupBusy = useDriveAlong((s) => s.invites.length > 0 || !!s.session?.pendingDest || !!s.summary);
   const action = noticePolicy('ask', ctx, nextM);

@@ -66,7 +66,7 @@ export const androidAudio: AudioService = {
     const vol = Math.min(1, Math.max(0.05, opts.volume ?? (opts.duckUnderVoice ? 0.35 : 1)));
     const rate = opts.rate ? Math.min(2, Math.max(0.5, opts.rate)) : 1;
     // Prefer native SoundPool (24-voice polyphonic PCM mixer: overlapping emotes stack additively and never cut each other out).
-    if (typeof native.soundPlay === 'function') {
+    if (!opts.once && typeof native.soundPlay === 'function') {
       try {
         if (await native.soundPlay(uri, vol, rate, opts.duckUnderVoice)) return;
       } catch {
@@ -117,7 +117,8 @@ export const androidAudio: AudioService = {
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
       const preset = RecordingPresets.LOW_QUALITY;
-      const r = new AudioModule.AudioRecorder({ ...preset, ...preset.android, numberOfChannels: 1 }) as AudioRecorder;
+      // 24 kHz / 32 kbps AAC mono: crisp voice over car BT at ~18 KB per 4 s clip.
+      const r = new AudioModule.AudioRecorder({ ...preset, ...preset.android, sampleRate: 24_000, bitRate: 32_000, numberOfChannels: 1 }) as AudioRecorder;
       await r.prepareToRecordAsync();
       // Released before the microphone was ready: nothing to record (the old code kept recording the full limit).
       if (stopWanted) {

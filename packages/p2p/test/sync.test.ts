@@ -25,7 +25,7 @@ function phone(net: TestNet, id: DeviceIdentity, log: CircleOp[]) {
   return { id, st, pool, router };
 }
 
-const here: Presence = { lat: 45.65191, lng: -74.33693, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: Date.now(), prec: 'p' };
+const here: Presence = { lat: 45.50171, lng: -73.56931, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: Date.now(), prec: 'p' };
 
 describe('X5 CRDT sync incl. offline catch-up', () => {
   it('edits made while a peer is offline reach it on reconnect (durable relay events + state vectors)', async () => {
@@ -65,7 +65,7 @@ describe('X5 CRDT sync incl. offline catch-up', () => {
     await sync.start();
     // The app keeps private places only in local SQLite; only shared ones are written to the doc.
     const privatePlace = { id: 'secret-clinic', name: 'Clinic', lat: 45.123456, lng: -74.654321, visibility: 'private' };
-    const sharedPlace = { id: 'home', name: 'Home', lat: 45.6519, lng: -74.3369, visibility: 'shared' };
+    const sharedPlace = { id: 'home', name: 'Home', lat: 45.5017, lng: -73.5693, visibility: 'shared' };
     for (const p of [privatePlace, sharedPlace]) if (p.visibility === 'shared') doc.getMap('places').set(p.id, p);
     await tick();
     // Decrypt every event that left the phone and search the plaintext.

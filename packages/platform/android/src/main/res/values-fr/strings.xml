@@ -3,4 +3,7 @@
   <string name="crewmap_overlay_min">%d min</string>
   <string name="crewmap_overlay_kmh">km/h</string>
   <string name="crewmap_overlay_score">Score</string>
+  <string name="crewmap_pulse_label">Pouls de la bande</string>
+  <string name="crewmap_pulse_desc">Ta bande d’un coup d’œil</string>
+  <string name="crewmap_pulse_open">Ouvrir CrewMap</string>
 </resources>

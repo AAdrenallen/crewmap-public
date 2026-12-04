@@ -23,6 +23,8 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/.tools/**',
+      // Agent worktrees (Agent isolation: "worktree") are linted in their own checkout, never from main.
+      '.claude/**',
       '**/.cache/**',
       '**/android/**',
       '**/.expo/**',

@@ -3,12 +3,13 @@ import type { FuelGrade, MergedHazard, Poi, SourceHealth } from '@crewmap/hazard
 import type { FriendPresence, QuipMeta, SharingPolicy, TransportConfig, UserOverride } from '@crewmap/p2p';
 import type { AvatarConfig, CarConfig } from '@crewmap/shared/avatar';
 import type { Activity, RiskyEvent } from '@crewmap/shared/driving';
-import type { FasterOffer, NavRoute, NavSummary, ProgressState, RouteCandidate } from '@crewmap/shared/navigation';
+import type { FasterOffer, NavRoute, NavSummary, ProgressState, RoadWarnPrefs, RouteCandidate } from '@crewmap/shared/navigation';
 import type { Place, ProximityMoment } from '@crewmap/shared/places';
 import type { AggSet, Period, SharedStats } from '@crewmap/shared/stats';
 import type { EmoteMessage } from '@crewmap/shared/emotes';
 import { NO_RIDE_MUTES, type RideMutes } from '@crewmap/shared/rideMutes';
 import type { Fix } from '@crewmap/platform';
+import type { SosMutes, SosRecipientPrefs } from '@crewmap/shared/safety';
 
 export interface Profile {
   deviceId: string;
@@ -26,6 +27,8 @@ export interface FriendView {
   profile: Profile;
   presence: FriendPresence | null;
   paused: boolean;
+  /** Paused only because they share their location during trips or convoys only and aren't on one. */
+  offTrip?: boolean;
   /** Routed ETA (s) and distance (m) from me, from Mapbox Matrix. */
   etaS: number | null;
   routeM: number | null;
@@ -66,15 +69,33 @@ export type MapCustomTone = 'default' | 'faded' | 'monochrome';
 
 export interface Settings {
   ghost: boolean;
+  /** D105: on low battery / power-save, replace continuous location with a coarse ping every 12 min. */
+  batteryHeartbeat: boolean;
   retentionDays: number;
   drivingEmoteSound: boolean;
   drivingEmotePopups: boolean;
+  /** D110: walkie-horn pill (hold to talk to the convoy / nearby crew). */
+  walkieEnabled: boolean;
+  /** D110: play received walkie clips aloud when I am a car's speaker. */
+  walkieAutoPlay: boolean;
   moments: boolean;
   friendsNearM: number;
   lang: 'en' | 'fr' | 'ru';
   pcRelayUrl: string;
   transport: TransportConfig;
   hazardAlerts: boolean;
+  /** Open-Meteo weather along the navigated route (D95). */
+  weatherRoute: boolean;
+  /** Ghost rider (D111): replay your personal best on a repeated route. */
+  ghostRider: boolean;
+  /** Crew pulse home-screen widget (D113, Android). Opt-in. */
+  crewPulseWidget: boolean;
+  /** Transient alert bubble over other apps while driving (D85, Android, needs "Display over other apps"). Opt-in. */
+  alertBubble: boolean;
+  /** Per road-warning type (bumps, tolls, level crossings, curves, limit drops): false turns it off; missing = on. */
+  roadWarn: RoadWarnPrefs;
+  /** Learned routines: suggest the usual destination and nudge "leave now" (D82). On-device only. */
+  routines: boolean;
   /** Spoken output while driving: everything, hazard alerts only, or silent. */
   voice: VoiceMode;
   /** Navigation voice + Mapbox instruction language; null follows the app language. */
@@ -95,6 +116,8 @@ export interface Settings {
   fuelGrade: FuelGrade;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
+  /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
+  exploreMap: boolean;
   /** Map lighting: follow local sun (adaptive), always light, always dark, or custom evening mood. */
   mapTheme: MapTheme;
   /** Evening/twilight level when `mapTheme === 'custom'`. */
@@ -103,6 +126,19 @@ export interface Settings {
   mapCustomTone: MapCustomTone;
   /** Safety check-in (D66): minutes stopped somewhere remote before the phone asks. */
   checkInWaitMin: number;
+  /** Crash crew alert (D77): opt-in countdown that sends my SOS. Off by default. */
+  crashCrewAlert: boolean;
+  /** Silent SOS (D109): no sound, vibration or red banner on the sender's phone while active. */
+  silentSos?: boolean;
+  /** Who gets my SOS (D77); empty = every crewmate. */
+  sosRecipients: SosRecipientPrefs;
+  /** Crewmates whose SOS arrives silently (D80), by deviceId. */
+  sosMutes: SosMutes;
+  /** The one-time "let crew SOS ring through silent mode" prompt was shown (D80). */
+  sosDndAsked: boolean;
+  /** Dead-zone SMS fallback (D106): opt-in; local only, never shared. */
+  smsFallback: boolean;
+  emergencyPhone: string;
 }
 
 export type VoiceMode = 'on' | 'alerts' | 'off';
@@ -161,6 +197,10 @@ export interface AppState {
   navSummary: NavSummary | null;
   hazards: MergedHazard[];
   hazardHealth: SourceHealth[];
+  /** Brief Waze down / back-up toast (D76), cleared by core/wazeNotice after a few seconds. */
+  wazeNotice: { kind: 'down' | 'up'; at: number } | null;
+  /** Transient parked-car restriction toast (D101), cleared by core/parking after a few seconds. */
+  parkWarn: { kind: 'snow' | 'sign'; text: string; at: number } | null;
   /** Fuel stations, chargers, traffic cameras around the view / route (D64), merged across sources. */
   pois: Poi[];
   emotes: IncomingEmote[];
@@ -206,6 +246,8 @@ export const useApp = create<AppState>((set) => ({
   navSummary: null,
   hazards: [],
   hazardHealth: [],
+  wazeNotice: null,
+  parkWarn: null,
   pois: [],
   emotes: [],
   emoteDigest: {},
@@ -217,15 +259,24 @@ export const useApp = create<AppState>((set) => ({
   places: [],
   settings: {
     ghost: false,
+    batteryHeartbeat: true,
     retentionDays: 30,
     drivingEmoteSound: true,
     drivingEmotePopups: true,
+    walkieEnabled: true,
+    walkieAutoPlay: true,
     moments: true,
     friendsNearM: 500,
     lang: 'en',
     pcRelayUrl: '',
     transport: { presence: 'p2p', emotes: 'p2p', arrivals: 'p2p', sync: 'p2p', chores: 'p2p', wake: 'p2p' },
     hazardAlerts: true,
+    weatherRoute: true,
+    ghostRider: true,
+    crewPulseWidget: false,
+    alertBubble: false,
+    roadWarn: {},
+    routines: true,
     voice: 'on',
     voiceLang: null,
     namesOwnVoice: false,
@@ -236,10 +287,18 @@ export const useApp = create<AppState>((set) => ({
     autoSwitchFaster: false,
     fuelGrade: 'regular',
     mapPois: true,
+    exploreMap: false,
     mapTheme: 'adaptive',
     mapCustomLevel: 'dusk',
     mapCustomTone: 'default',
     checkInWaitMin: 5,
+    crashCrewAlert: false,
+    silentSos: false,
+    sosRecipients: {},
+    sosMutes: {},
+    sosDndAsked: false,
+    smsFallback: false,
+    emergencyPhone: '',
   },
   online: true,
   set: (p) => set(p),

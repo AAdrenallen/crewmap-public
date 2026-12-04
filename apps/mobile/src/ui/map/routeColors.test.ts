@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONGESTION_COLOR, ROUTE_COLORS, alternativeFeatures, colorOfRoute, progressCum, routeColor, routeGradient, routeLine, trimFraction } from './routeColors';
+import { CONGESTION_COLOR, ROUTE_COLORS, alternativeFeatures, colorOfRoute, progressCum, routeColor, routeGradient, routeLine, solidGradient, trimFraction } from './routeColors';
 
 const g = (n: number) => Array.from({ length: n }, (_, i) => ({ lat: 45.5 + i * 0.001, lng: -73.6 }));
 const TRAFFIC = ['#22A06B', '#F5A524', '#E5484D', '#9B1C31', ...Object.values(CONGESTION_COLOR).filter((c): c is string => c !== null)];
@@ -32,8 +32,19 @@ describe('route preview colours', () => {
     expect(prog[2]).toBeCloseTo(0.5, 3);
     const grad = routeGradient({ geometry, congestion: ['low', 'low', 'heavy', 'unknown'] }, ROUTE_COLORS[3], prog);
     expect(grad).toEqual(['step', ['line-progress'], ROUTE_COLORS[3], prog[2], CONGESTION_COLOR.heavy, prog[3], ROUTE_COLORS[3]]);
-    expect(routeGradient({ geometry: g(4), congestion: [] }, ROUTE_COLORS[1])).toEqual(['step', ['line-progress'], ROUTE_COLORS[1]]);
+    expect(routeGradient({ geometry: g(4), congestion: [] }, ROUTE_COLORS[1])).toEqual(solidGradient(ROUTE_COLORS[1]));
     expect(routeGradient({ geometry, congestion: ['heavy'] }, ROUTE_COLORS[0])).toEqual(['step', ['line-progress'], CONGESTION_COLOR.heavy, prog[1], ROUTE_COLORS[0]]);
+  });
+
+  it('always gives a line-progress expression with stops, never a bare colour (Mapbox rejects one as line-gradient)', () => {
+    expect(solidGradient('#5B6CFF')).toEqual(['interpolate', ['linear'], ['line-progress'], 0, '#5B6CFF', 1, '#5B6CFF']);
+    expect(routeGradient({ geometry: g(1), congestion: [] }, ROUTE_COLORS[2])).toEqual(solidGradient(ROUTE_COLORS[2]));
+    expect(routeGradient({ geometry: g(4), congestion: ['heavy', 'heavy', 'heavy'] })).toEqual(solidGradient(CONGESTION_COLOR.heavy!));
+    for (const congestion of [[], ['low', 'heavy'], ['severe']] as const) {
+      const grad = routeGradient({ geometry: g(4), congestion: [...congestion] });
+      expect(grad).toContainEqual(['line-progress']);
+      expect(grad.length).toBeGreaterThanOrEqual(5);
+    }
   });
 
   it('keeps gradient stops strictly ascending across zero-length segments', () => {

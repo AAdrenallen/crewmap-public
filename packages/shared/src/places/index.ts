@@ -2,3 +2,4 @@
 export * from './core';
 export * from './sharing';
 export * from './search';
+export * from './collab';

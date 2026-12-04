@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { destinationCards, incomingPrompts, minutesLeft } from '@crewmap/shared/companions';
 import { agoParts } from '@crewmap/shared/friend';
 import { t } from '@crewmap/shared/i18n';
 import type { ArrivalSubscription } from '@crewmap/shared/places';
+import { sosMuted } from '@crewmap/shared/safety';
 import { formatClock, formatMinutes } from '@crewmap/shared/units';
 import { peerSupports } from '@crewmap/p2p';
 import { engine } from '../../core/engine';
+import { goBack } from '../../ui/goBack';
 import { useDriveAlong } from '../../core/companions';
 import { locateFriend } from '../../core/locate';
 import { useAsks } from '../../core/asksStore';
@@ -17,6 +19,7 @@ import {
   BatteryIcon,
   Bouncy,
   Card,
+  Button,
   CountBadge,
   EmptyState,
   H,
@@ -33,10 +36,14 @@ import { useNow } from '../../ui/friend/useNow';
 import { AvatarStill } from '../../ui/map/Sprites';
 import { driveLabel } from '../../ui/friend/friendMetrics';
 import { AskCard } from '../../ui/drive/AskCards';
+import { MeetupCard } from '../../ui/drive/MeetupCards';
+import { useMeetup } from '../../core/meetup';
+import { MEETUP } from '@crewmap/shared/meetup';
 import { ShareUserRow } from '../../ui/share/ShareUserRow';
 import { useFriendContext } from '../../ui/drive/DriveHud';
 import { DRIVE_UX } from '../../ui/drive/driveUx';
 import { CheckInAlertBanner } from '../../ui/safety/CheckInAlertBanner';
+import { promptSosMute, unmuteSos } from '../../ui/safety/sosMute';
 import { font, palette, radius, type, useTheme } from '../../ui/theme';
 
 function Action({
@@ -79,17 +86,23 @@ function Action({
 }
 
 export default function FriendSheet() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, sosMute } = useLocalSearchParams<{ id: string; sosMute?: string }>();
   const router = useRouter();
   const th = useTheme();
   const now = useNow();
   const f = useApp((s) => s.allFriends[id]);
   const me = useApp((s) => s.me);
   const places = useApp((s) => s.places);
-  const nav = useApp((s) => s.nav);
+  const navigating = useApp((s) => !!s.nav?.active && !!s.nav.progress);
   const digest = useApp((s) => s.emoteDigest[id]);
   const unread = useApp((s) => s.chatUnread[id] ?? 0);
   const muted = useFriendPrefs((s) => !!s.muted[id]);
+  const sosMutes = useApp((s) => s.settings.sosMutes);
+  const sosOff = sosMuted(sosMutes, id, now);
+  // "Mute" on the full-screen SOS alert (D80) opens this screen with ?sosMute=1: offer the durations at once.
+  useEffect(() => {
+    if (sosMute === '1' && f) promptSosMute(id, f.profile.name);
+  }, [sosMute, id, f?.profile.name]);
   const inDriveAlong = useDriveAlong(
     (s) => s.session?.members[id]?.state === 'joined' || s.session?.members[id]?.state === 'invited',
   );
@@ -98,6 +111,7 @@ export default function FriendSheet() {
   const prefsLoaded = useFriendPrefs((s) => s.loaded);
   const askMuted = useFriendPrefs((s) => !!s.askMuted[id]);
   const asks = useAsks((s) => s.entries);
+  const meetInvites = useMeetup((s) => s.invites);
   const [rev, setRev] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'neutral' | 'danger' } | null>(null);
   const fix = useApp((s) => s.fix);
@@ -114,18 +128,21 @@ export default function FriendSheet() {
       if (engine.net.etaFocus === id) engine.net.etaFocus = null;
     };
   }, [id]);
-  useEffect(() => {
-    if (!compact) return;
-    const timer = setTimeout(() => router.back(), DRIVE_UX.detailsAutoCloseMs);
-    return () => clearTimeout(timer);
-  }, [compact, touch, router]);
+  // Only while this card is on top: a chat / emote screen pushed over it must not be the one that gets popped.
+  useFocusEffect(
+    useCallback(() => {
+      if (!compact) return;
+      const timer = setTimeout(() => goBack(router), DRIVE_UX.detailsAutoCloseMs);
+      return () => clearTimeout(timer);
+    }, [compact, touch, router]),
+  );
 
   useEffect(() => {
     if (!prefsLoaded) void loadMuted().catch(() => undefined);
   }, [prefsLoaded]);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.back();
+      goBack(router);
       return true;
     });
     return () => sub.remove();
@@ -148,6 +165,7 @@ export default function FriendSheet() {
   );
 
   const shareEta = useCallback(async () => {
+    const nav = useApp.getState().nav;
     const pr = nav?.active ? nav.progress : null;
     if (!pr) return;
     const ok = await engine.chat.send(
@@ -155,7 +173,7 @@ export default function FriendSheet() {
       t('friend.etaMsg', { time: formatClock(pr.eta), min: formatMinutes(pr.remainingS) }),
     );
     setToast({ message: t(ok ? 'friend.etaSent' : 'friend.etaFailed'), tone: ok ? 'neutral' : 'danger' });
-  }, [nav, id]);
+  }, [id]);
 
   if (!f || !me) {
     return (
@@ -164,7 +182,7 @@ export default function FriendSheet() {
           testID="friend-gone"
           icon="person"
           title={t('friend.gone')}
-          action={{ label: t('common.close'), onPress: () => router.back() }}
+          action={{ label: t('common.close'), onPress: () => goBack(router) }}
         />
       </View>
     );
@@ -186,7 +204,6 @@ export default function FriendSheet() {
     setRev((r) => r + 1);
   };
   const homeSub = subs.find((s) => s.drivingHome);
-  const navigating = !!nav?.active && !!nav.progress;
   // Ask location = "where do you want me?"; a crewmate whose policy shows me nothing still offers "ask to share once" (D47).
   const askWhere = engine.asks.availability(id, 'where');
   const askOnce = engine.asks.availability(id, 'once');
@@ -195,7 +212,9 @@ export default function FriendSheet() {
   const askToast = (a: typeof askWhere) =>
     setToast({ message: a === 'ok' ? t('fa.asked') : a === 'old' ? t('ask.needsUpdate') : a === 'offline' ? t('friend.etaFailed') : t('ask.tooSoon'), tone: a === 'ok' ? 'neutral' : 'danger' });
   const myAsks = [...incomingPrompts(asks), ...destinationCards(asks)].filter((e) => e.peer === id);
+  const myMeets = meetInvites.filter((e) => e.from === id && (e.state === 'pending' || e.state === 'placed' || (e.state === 'joined' && now <= e.until + MEETUP.skewMs)));
   const canLiveEta = navigating && engine.companions.availability(id, 'etaShare', 'eta-share') === 'ok';
+  const followable = useDriveAlong((s) => !!s.followLines[id] && !s.followLines[id]?.end && s.etaIn[id]?.sid === s.followLines[id]?.sid && s.following !== id);
   const canChat = peerSupports(p, 'chat') !== false;
   const hasStats = !!f.profile.stats;
   const ago = p ? agoParts(p.t, now) : null;
@@ -226,7 +245,7 @@ export default function FriendSheet() {
           <View style={{ flex: 1, gap: 4 }}>
             <H>{f.profile.name}</H>
             {f.paused ? (
-              <Text style={[type.body, { color: th.textSoft }]}>{t('map.paused')}</Text>
+              <Text style={[type.body, { color: th.textSoft }]}>{t(f.offTrip ? 'map.offTrip' : 'map.paused')}</Text>
             ) : p ? (
               <>
                 {!!driveLabel(f, fix) && (
@@ -277,6 +296,9 @@ export default function FriendSheet() {
         {myAsks.map((e) => (
           <AskCard key={e.id} entry={e} pill={false} />
         ))}
+        {myMeets.map((e) => (
+          <MeetupCard key={e.id} inv={e} pill={false} />
+        ))}
 
         <View style={styles.actions}>
           {/* Locate: back to the map, fly there, then the action pill (directions, drive together, ask...). */}
@@ -317,6 +339,16 @@ export default function FriendSheet() {
               router.push(inDriveAlong ? '/drive-along' : { pathname: '/search', params: { with: id } });
             }}
           />
+          {!compact && (
+            <Action
+              testID="friend-meet-halfway"
+              icon="pin"
+              label={engine.meetups.availability(id) === 'old' ? t('ask.needsUpdate') : t('meet.halfway')}
+              color={palette.pop}
+              disabled={engine.meetups.availability(id) !== 'ok'}
+              onPress={() => router.push({ pathname: '/meetup', params: { friend: id } })}
+            />
+          )}
           {!compact && !canLocate && (
             <Action
               testID="friend-ask-location"
@@ -375,6 +407,21 @@ export default function FriendSheet() {
             />
           </Card>
         )}
+        {canLiveEta && (
+          <Button testID="friend-send-route" kind="secondary" icon="route" label={t('card.shareRoute')} onPress={() => void engine.companions.shareRouteInChat(id, engine.chat).catch(() => undefined)} />
+        )}
+        {followable && (
+          <Button
+            testID="friend-follow"
+            kind="secondary"
+            icon="eye"
+            label={t('card.follow')}
+            onPress={() => {
+              engine.companions.follow(id);
+              router.replace('/');
+            }}
+          />
+        )}
 
         {!compact && (
           <>
@@ -409,6 +456,12 @@ export default function FriendSheet() {
                 label={t('friend.mute')}
                 value={muted}
                 onChange={(v) => void setMuted(id, v).catch(() => undefined)}
+              />
+              <Toggle
+                testID="friend-sos-mute"
+                label={t('sos.muteRow')}
+                value={sosOff}
+                onChange={(v) => (v ? promptSosMute(id, f.profile.name) : unmuteSos(id))}
               />
               {theirPlaces.map((pl) => (
                 <View key={pl.id}>

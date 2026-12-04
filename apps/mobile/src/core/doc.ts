@@ -2,7 +2,8 @@ import * as Y from 'yjs';
 import { normalizeAvatar, normalizeCar } from '@crewmap/shared/avatar';
 import type { FriendReport } from '@crewmap/hazards';
 import type { SignedHazardConfig } from '@crewmap/hazards';
-import { placeForWire, placeFromWire, type ArrivalSubscription, type Place, type WirePlace } from '@crewmap/shared/places';
+import { collabAsPlace, placeForWire, placeFromWire, visiblePlaces, type ArrivalSubscription, type Place, type WirePlace } from '@crewmap/shared/places';
+import { prunedKeys, type RoadEntries } from '@crewmap/shared/insight';
 import type { Profile } from './store';
 
 /**
@@ -16,6 +17,10 @@ export class CircleDoc {
   readonly reports = this.doc.getMap<FriendReport>('reports');
   readonly subscriptions = this.doc.getMap<ArrivalSubscription>('subscriptions');
   readonly config = this.doc.getMap<SignedHazardConfig>('config');
+  /** Crew road knowledge (D81): key -> [count x100, day]; each device writes only its own keys. */
+  readonly road = this.doc.getMap<[number, number]>('road');
+  /** Shared editable places and place lists (D89): flat stamped keys, see shared/places/collab. */
+  readonly collab = this.doc.getMap<unknown>('collab');
 
   setProfile(p: Profile): void {
     const cur = this.profiles.get(p.deviceId);
@@ -30,8 +35,12 @@ export class CircleDoc {
   }
 
   /** Places in this crew doc (normalized: friends may run older versions). */
-  sharedPlaces(): Place[] {
-    return [...this.places.values()].filter((p) => p.visibility !== 'private').map(placeFromWire);
+  sharedPlaces(me = ''): Place[] {
+    const out = new Map<string, Place>();
+    for (const w of this.places.values()) if (w.visibility !== 'private') out.set(w.id, placeFromWire(w));
+    // Shared editable records (D89) override the owner's read-only copy and honour their audience.
+    if (me) for (const sp of visiblePlaces(this.collab as never, me)) out.set(sp.id, collabAsPlace(sp, out.get(sp.id)));
+    return [...out.values()];
   }
 
   /** Writes the wire form (no `sharedWith`). Per-crew sharing is decided by the caller (`applyPlaceSharing`). */
@@ -54,6 +63,17 @@ export class CircleDoc {
   pruneReports(isAlive: (r: FriendReport) => boolean): void {
     this.doc.transact(() => {
       for (const [id, r] of this.reports) if (!isAlive(r)) this.reports.delete(id);
+    });
+  }
+
+  /** Writes this device's road-knowledge entries and drops decayed/over-cap keys (they leave the doc state). */
+  putRoad(own: RoadEntries, nowMs: number): void {
+    this.doc.transact(() => {
+      for (const [k, v] of Object.entries(own)) {
+        const cur = this.road.get(k);
+        if (!cur || cur[0] !== v[0] || cur[1] !== v[1]) this.road.set(k, v);
+      }
+      for (const k of prunedKeys(Object.fromEntries(this.road), nowMs)) this.road.delete(k);
     });
   }
 

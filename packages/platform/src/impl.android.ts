@@ -13,9 +13,15 @@ import { androidNotifications } from './notifications/android';
 import { androidExternalNav } from './externalNav/android';
 import { androidNavOverlay } from './navOverlay/android';
 import { androidExternalNavStatus } from './externalNavStatus/android';
+import { androidSosAlert } from './sosAlert/android';
+import { androidAlertBubble } from './alertBubble/android';
+import { androidPulseWidget } from './pulseWidget/android';
 import { androidMedia } from './media/android';
 import { androidPhotos } from './photos/android';
 import { WebRtcLinks } from './rtc/android';
+import { androidWifi } from './wifi/android';
+import { native } from './native';
+import { nativeCaps } from './nativeCaps';
 
 export const platform: Platform = {
   os: 'android',
@@ -27,13 +33,18 @@ export const platform: Platform = {
   audio: androidAudio,
   haptics: androidHaptics,
   power: androidPower,
+  wifi: androidWifi,
   screen: androidScreen,
   notifications: androidNotifications,
   externalNav: androidExternalNav,
   navOverlay: androidNavOverlay,
+  sosAlert: androidSosAlert,
+  alertBubble: androidAlertBubble,
+  pulseWidget: androidPulseWidget,
   externalNavStatus: androidExternalNavStatus,
   media: androidMedia,
   photos: androidPhotos,
+  caps: () => nativeCaps(native),
   sodium: nativeSodium,
   createDirectLinks: (id) => new WebRtcLinks(id),
 };

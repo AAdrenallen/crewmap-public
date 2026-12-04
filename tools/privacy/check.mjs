@@ -16,7 +16,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
-const SECRETS = path.join(ROOT, '.secrets');
+// A linked git worktree (worktree agents) has no .secrets/: read the main checkout's lists instead of skipping.
+function secretsDir() {
+  const own = path.join(ROOT, '.secrets');
+  if (fs.existsSync(own)) return own;
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const main = path.join(path.dirname(common), '.secrets');
+    if (fs.existsSync(main)) return main;
+  } catch {
+    // not a git checkout (e.g. --tree on an export): no fallback
+  }
+  return own;
+}
+const SECRETS = secretsDir();
 const BINARY = /\.(png|jpe?g|gif|webp|glb|gltf|wav|mp3|ogg|ttf|otf|woff2?|ico|apk|aab|jar|keystore|jks|zip|gz|pdf)$/i;
 
 const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’‘`]/g, "'").toLowerCase();

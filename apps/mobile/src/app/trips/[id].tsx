@@ -296,6 +296,7 @@ export default function TripDetail() {
                 <Text style={[styles.date, { color: th.text }]}>
                   {formatClock(trip.startedAt)} – {formatClock(trip.endedAt)}
                 </Text>
+                <Button testID="trip-postcard-btn" compact kind="secondary" label={t('postcard.open')} onPress={() => router.push({ pathname: '/postcard', params: { trip: trip.id } })} />
               </View>
             </Card>
           </Animated.View>

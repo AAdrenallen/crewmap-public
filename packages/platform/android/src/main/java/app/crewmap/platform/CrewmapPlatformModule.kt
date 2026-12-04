@@ -40,12 +40,16 @@ class CrewmapPlatformModule : Module() {
   private fun sounds(): EmoteSoundPool = soundPool ?: EmoteSoundPool(ctx).also { soundPool = it }
   private var mediaBridge: MediaBridge? = null
   private fun media(): MediaBridge = mediaBridge ?: MediaBridge(ctx).also { mediaBridge = it }
+  private var imuStream: ImuStream? = null
+  private fun imu(): ImuStream = imuStream ?: ImuStream(ctx) { sendEvent("onImu", it) }.also { imuStream = it }
+  private var netWatch: NetWatch? = null
+  private fun net(): NetWatch = netWatch ?: NetWatch(ctx) { sendEvent("onNetwork", it) }.also { netWatch = it }
 
   fun emit(event: String, body: Bundle) = sendEvent(event, body)
 
   override fun definition() = ModuleDefinition {
     Name("CrewmapPlatform")
-    Events("onActivity", "onScreen", "onPushEndpoint", "onPushMessage", "onExternalNavRaw", "onExternalNavEnded", "onMedia")
+    Events("onActivity", "onScreen", "onPushEndpoint", "onPushMessage", "onExternalNavRaw", "onExternalNavEnded", "onMedia", "onAlertBubble", "onImu", "onNetwork")
 
     OnCreate {
       CrewmapBus.attach(this@CrewmapPlatformModule)
@@ -63,6 +67,12 @@ class CrewmapPlatformModule : Module() {
       soundPool = null
       mediaBridge?.stopNow()
       mediaBridge = null
+      imuStream?.stop()
+      imuStream = null
+      netWatch?.stop()
+      netWatch = null
+      // JS reload / teardown: no bubble outlives the JS that queued it.
+      AlertBubble.hide()
     }
 
     // --- Navigation voice (system TextToSpeech) ---------------------------------------------------------------
@@ -256,6 +266,9 @@ class CrewmapPlatformModule : Module() {
     Function("mediaPlayItem") { pkg: String?, kind: String, id: String ->
       media().playItem(appContext.currentActivity, pkg, kind, id)
     }
+    Function("mediaPlaySearch") { pkg: String?, query: String, title: String?, artist: String? ->
+      media().playSearch(appContext.currentActivity, pkg, query, title, artist)
+    }
     AsyncFunction("mediaOpenSplit") { pkg: String?, promise: Promise ->
       media().openSplit(appContext.currentActivity, pkg) { promise.resolve(it) }
     }
@@ -268,6 +281,35 @@ class CrewmapPlatformModule : Module() {
     AsyncFunction("photoShare") { uri: String, mime: String, title: String, promise: Promise ->
       Thread { promise.resolve(runCatching { PhotoTools.share(ctx, appContext.currentActivity, uri, mime, title) }.getOrDefault(false)) }.start()
     }
+
+    // --- Crewmate SOS full-screen alert (D80) -------------------------------------------------------------------
+
+    Function("sosCanFullScreen") { SosAlert.canFullScreen(ctx) }
+    Function("sosRequestFullScreen") { SosAlert.requestFullScreen(ctx) }
+    Function("sosHasDndAccess") { SosAlert.hasDndAccess(ctx) }
+    Function("sosRequestDndAccess") { SosAlert.requestDndAccess(ctx) }
+    Function("sosShow") { json: String -> SosAlert.show(ctx, json) }
+    Function("sosCancel") { key: String -> SosAlert.cancel(ctx, key) }
+
+    // --- Transient alert bubble over other apps (D85) ---------------------------------------------------------------
+
+    Function("bubbleShow") { json: String -> AlertBubble.show(ctx, json) }
+    Function("bubbleHide") { AlertBubble.hide() }
+
+    // --- Crew pulse home-screen widget (D113) -------------------------------------------------------------------
+
+    Function("pulseWidgetSet") { json: String -> CrewPulseWidget.set(ctx, json) }
+    Function("pulseWidgetClear") { label: String -> CrewPulseWidget.clear(ctx, label) }
+
+    // --- Linear acceleration, Wi-Fi name, connectivity callback (D108) ----------------------------------------
+
+    Function("imuSource") { imu().source() }
+    Function("imuStart") { hz: Double -> imu().start(hz) }
+    Function("imuStop") { imuStream?.stop() }
+    AsyncFunction("wifiSsid") { promise: Promise -> WifiName.read(ctx) { promise.resolve(it) } }
+    Function("netStart") { net().start() }
+    Function("netStop") { netWatch?.stop() }
+    Function("netCurrent") { net().current() }
 
     Function("setSharingEnabled") { on: Boolean -> CrewmapBus.prefs(ctx).edit().putBoolean("sharingEnabled", on).apply() }
   }

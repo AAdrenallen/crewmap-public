@@ -1,12 +1,13 @@
 appId: app.crewmap
 name: F8b — avatar editor with live 3D preview
 ---
-- launchApp
-- tapOn:
-    id: open-settings
-- tapOn: Your look
-- assertVisible:
-    id: avatar-preview
+# Deep link, not launchApp + Settings taps: a relaunch reopens the dev client's tools sheet a few seconds later.
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/goto?path=/avatar
+- extendedWaitUntil:
+    visible:
+      id: avatar-preview
+    timeout: 30000
 - tapOn:
     id: avatar-tab-hair
 - tapOn:

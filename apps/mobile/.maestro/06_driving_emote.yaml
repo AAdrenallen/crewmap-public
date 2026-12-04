@@ -1,8 +1,9 @@
 appId: app.crewmap
 name: F3c — driving recipient — popup in a safe spot, no tap, auto-dismiss (replay)
 ---
+- runFlow: subflows/dismiss_devmenu.yaml
 - runFlow: subflows/close_sheets.yaml
-- openLink: crewmap://dev/replay?name=drivingEmote&speedup=4
+- openLink: crewmapdev://dev/replay?name=drivingEmote&speedup=4
 - extendedWaitUntil:
     visible:
       id: emote-popup

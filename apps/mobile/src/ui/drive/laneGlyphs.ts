@@ -109,10 +109,29 @@ export function laneShape(lane: { directions: readonly string[]; valid: boolean;
   };
 }
 
-/** Dashed separator x positions (between lanes) and the solid road edges, in strip units. */
-export function laneDividers(count: number): { dashed: number[]; edges: [number, number] } {
+/** Marking between two lanes; the left side is named first (`dashed-solid` may be crossed from the left lane only). */
+export type DividerStyle = 'dashed' | 'solid' | 'dashed-solid' | 'solid-dashed';
+export type DividerLine = { x: number; kind: DividerStyle };
+
+/**
+ * Separator x positions (between lanes) with their marking, and the solid road edges, in strip units. Without OSM
+ * `change:lanes` data (`kinds` missing or of the wrong length) every separator is the plain dashed line.
+ */
+export function laneDividers(count: number, kinds?: readonly { kind: DividerStyle }[] | null): { lines: DividerLine[]; edges: [number, number]; marked: boolean } {
   const n = Math.max(1, Math.floor(count));
-  return { dashed: Array.from({ length: n - 1 }, (_, i) => (i + 1) * CELL.w), edges: [0, n * CELL.w] };
+  const marked = !!kinds && kinds.length === n - 1 && n > 1;
+  const lines = Array.from({ length: n - 1 }, (_, i) => ({ x: (i + 1) * CELL.w, kind: marked ? kinds[i]!.kind : ('dashed' as const) }));
+  return { lines, edges: [0, n * CELL.w], marked };
+}
+
+/** Strokes for one separator: a single line, or two side by side (solid + dashed) when crossing is allowed one way. */
+export function dividerStrokes(line: DividerLine, strokeW: number): { x: number; dashed: boolean }[] {
+  if (line.kind === 'dashed' || line.kind === 'solid') return [{ x: line.x, dashed: line.kind === 'dashed' }];
+  const off = Math.max(1.3, strokeW * 0.9);
+  return [
+    { x: line.x - off, dashed: line.kind === 'dashed-solid' },
+    { x: line.x + off, dashed: line.kind === 'solid-dashed' },
+  ];
 }
 
 export type StripLayout = { scale: number; width: number; height: number; units: { w: number; h: number } };

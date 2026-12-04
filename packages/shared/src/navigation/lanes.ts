@@ -4,10 +4,30 @@ import type { Lane, ManeuverModifier } from './route';
 export const LANE_LIMITS = {
   /** Strips wider than this are treated as bad data and hidden. */
   maxLanes: 10,
-  /** A single lane carries no choice — nothing to show. */
-  minLanes: 2,
+  /** Every lane of the approach is shown; a single lane only when it carries an arrow (a turn-only lane). */
+  minLanes: 1,
   /** Lane strip appears this far (m) before the maneuver and stays until the step ends at the turn. */
   showWithinM: 800,
+} as const;
+
+/** Best-effort "you are in this lane" estimate (always presented as approximate). */
+export const LANE_POSITION = {
+  /** Assumed lane width (m) when OSM gives none. */
+  laneWidthM: 3.4,
+  /** Error of the mapped road centreline itself (m, 1 sigma), added to the GPS error. */
+  centrelineSigmaM: 1.5,
+  /** Fixes with a reported accuracy worse than this (m) give no estimate. */
+  maxAccuracyM: 10,
+  /** Only this close (m) to the maneuver: further back, turn bays have not opened and the lane count differs. */
+  nearManeuverM: 250,
+  /** Farther than this (m) from the route line, the snap is not the road we are on. */
+  maxOffsetM: 15,
+  /** Time constant (s) of the lateral-offset smoothing. */
+  smoothingS: 3,
+  /** Smoothing restarts after a gap this long (s) between fixes. */
+  resetGapS: 10,
+  /** The best lane must hold at least this probability to be shown. */
+  minProbability: 0.45,
 } as const;
 
 /** Canonical lane indication (Mapbox `directions` / `indications`, OSM `turn:lanes` spellings). */
@@ -86,8 +106,10 @@ export function matchingIndication(lane: Lane, modifier: ManeuverModifier | unde
 }
 
 /**
- * Lanes to show for a maneuver (every approach with 2+ lanes), or null when there are too few/many lanes or no lane
- * can be flagged for the maneuver. Lanes are shown even when all are valid (e.g. already in the right-most lane).
+ * Every lane of the approach, one entry per physical lane, each with all the movements it allows. Lanes that serve
+ * the route are `valid`; when the data flags none, the lanes whose arrows point to the maneuver side are inferred.
+ * When nothing can be inferred the strip is still shown, with no lane highlighted. Null only without lane data, for a
+ * lone unmarked lane, or for implausibly wide strips.
  */
 export function laneStrip(
   bannerLanes: readonly Lane[] | null | undefined,
@@ -96,6 +118,7 @@ export function laneStrip(
 ): Lane[] | null {
   const lanes = reconcileLanes(bannerLanes, intersectionLanes);
   if (!lanes || lanes.length < LANE_LIMITS.minLanes || lanes.length > LANE_LIMITS.maxLanes) return null;
+  if (lanes.length === 1 && lanes[0]!.directions.every((d) => d === 'none')) return null;
   const out = lanes.map((l) => ({ ...l }));
   if (out.some((l) => l.valid)) return out;
   // No lane flagged valid (common on urban OSM data): infer the lanes whose arrows serve the maneuver side.
@@ -109,7 +132,6 @@ export function laneStrip(
     else if (side < 0) inferred = [out[0]!];
     else inferred = out;
   }
-  if (inferred.length === 0) return null;
   for (const l of inferred) {
     l.valid = true;
     l.active = true;
@@ -126,60 +148,16 @@ function merge(a: Lane, b: Lane): Lane {
   return lane;
 }
 
-const isBay = (l: Lane, edge: 'left' | 'right'): boolean => {
-  if (l.valid || l.directions.length !== 1) return false;
-  const d = l.directions[0] as LaneIndication;
-  return edge === 'left' ? d === 'left' || d === 'sharp left' || d === 'uturn' : d === 'right' || d === 'sharp right';
-};
-
 /**
- * Folds a turn bay at the edge of the strip (a lone `[left]` on the far left / `[right]` on the far right) into its
- * neighbour when neither is used by our maneuver. Short pockets (OSM `width:lanes:start=0`) are often mapped as a
- * full lane; for a driver who is not turning there, one composite "straight+left" lane is what they see on the road.
- * Lanes we drive in, or bays our maneuver uses, are never merged.
- */
-export function foldUnusedBays(lanes: readonly Lane[]): Lane[] {
-  const out = lanes.map((l) => ({ ...l, directions: [...l.directions] }));
-  if (out.length > LANE_LIMITS.minLanes && isBay(out[0]!, 'left') && !out[1]!.valid && out[1]!.directions.includes('straight')) {
-    out.splice(0, 2, merge(out[0]!, out[1]!));
-  }
-  const n = out.length;
-  if (n > LANE_LIMITS.minLanes && isBay(out[n - 1]!, 'right') && !out[n - 2]!.valid && out[n - 2]!.directions.includes('straight')) {
-    out.splice(n - 2, 2, merge(out[n - 2]!, out[n - 1]!));
-  }
-  return out;
-}
-
-/** Merges adjacent lanes that share a movement until there are `count` lanes; null when that is ambiguous. */
-function mergeToCount(lanes: readonly Lane[], count: number): Lane[] | null {
-  let cur = foldUnusedBays(lanes);
-  while (cur.length > count) {
-    const pairs: number[] = [];
-    for (let i = 0; i + 1 < cur.length; i++) {
-      const a = cur[i]!;
-      const b = cur[i + 1]!;
-      if (a.valid === b.valid && a.directions.some((d) => b.directions.includes(d) || (d !== 'straight' && b.directions.includes('straight')) || (b.directions.length === 1 && a.directions.includes('straight')))) pairs.push(i);
-    }
-    if (pairs.length !== 1) return null;
-    const i = pairs[0]!;
-    cur = [...cur.slice(0, i), merge(cur[i]!, cur[i + 1]!), ...cur.slice(i + 2)];
-  }
-  return cur.length === count ? cur : null;
-}
-
-/**
- * Banner `sub` lanes and the lanes on the maneuver intersection describe the same approach. When they disagree in
- * count, the longer list is merged down to the shorter one; if that is ambiguous, the strip is hidden.
- * Unused edge bays are folded in every case (see `foldUnusedBays`).
+ * Banner `sub` lanes and the lanes on the maneuver intersection describe the same approach. The banner (what Mapbox
+ * itself shows) sets the lanes; with the same count, the intersection adds any movement or validity flag the banner
+ * lacks. Lanes are never merged or dropped: every physical lane stays in the strip.
  */
 export function reconcileLanes(banner: readonly Lane[] | null | undefined, intersection: readonly Lane[] | null | undefined): Lane[] | null {
   const a = banner && banner.length > 0 ? banner : null;
   const b = intersection && intersection.length > 0 ? intersection : null;
   if (!a && !b) return null;
-  if (!a || !b) return foldUnusedBays((a ?? b)!);
-  if (a.length === b.length) return foldUnusedBays(a);
-  const [long, short] = a.length > b.length ? [a, b] : [b, a];
-  const merged = mergeToCount(long, foldUnusedBays(short).length);
-  // Fall back to Mapbox's banner lanes rather than blanking lane guidance on ambiguous intersection count mismatches.
-  return merged ?? foldUnusedBays(a);
+  if (!a || !b) return (a ?? b)!.map((l) => ({ ...l, directions: [...l.directions] }));
+  if (a.length !== b.length) return a.map((l) => ({ ...l, directions: [...l.directions] }));
+  return a.map((l, i) => merge(l, b[i]!));
 }

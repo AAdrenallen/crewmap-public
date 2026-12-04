@@ -22,9 +22,11 @@
     "./navigation/externalNavParse": "./src/navigation/externalNavParse.ts",
     "./navigation/advisory": "./src/navigation/advisory.ts",
     "./stats": "./src/stats/index.ts",
+    "./explore": "./src/explore/index.ts",
     "./memories": "./src/memories/index.ts",
     "./i18n": "./src/i18n/index.ts",
     "./places": "./src/places/index.ts",
+    "./location": "./src/location/index.ts",
     "./safety": "./src/safety/index.ts",
     "./insight": "./src/insight/index.ts",
     "./emotes": "./src/emotes.ts",
@@ -35,9 +37,14 @@
     "./friend": "./src/friend.ts",
     "./etaRefresh": "./src/etaRefresh.ts",
     "./apiBudget": "./src/apiBudget.ts",
+    "./weather": "./src/weather/routeWeather.ts",
     "./ttlCache": "./src/ttlCache.ts",
     "./speedLimits": "./src/speedLimits.ts",
     "./companions": "./src/companions/index.ts",
+    "./convoy": "./src/convoy/index.ts",
+    "./meetup": "./src/meetup/index.ts",
+    "./music": "./src/music/index.ts",
+    "./regroup": "./src/regroup/index.ts",
     "./sun": "./src/sun.ts",
     "./units": "./src/units.ts",
     "./avatar": "./src/avatar.ts",
@@ -47,6 +54,10 @@
     "./crewCluster": "./src/crewCluster.ts",
     "./cameraFit": "./src/cameraFit.ts",
     "./groupPoses": "./src/groupPoses.ts",
-    "./parking": "./src/parking/index.ts"
+    "./parking": "./src/parking/index.ts",
+    "./offline": "./src/offline/index.ts",
+    "./alertBubble": "./src/alertBubble.ts",
+    "./crew": "./src/crew/pulseWidget.ts",
+    "./trips": "./src/trips/index.ts"
   }
 }

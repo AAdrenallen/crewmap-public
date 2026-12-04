@@ -1,8 +1,8 @@
 import { AppState } from 'react-native';
 import { create } from 'zustand';
-import { OSM_OVERPASS_ENDPOINTS } from '@crewmap/hazards';
+import { fetchMontrealParkGuard, OSM_OVERPASS_ENDPOINTS, type GuardCache, type ParkGuard } from '@crewmap/hazards';
 import type { Trip } from '@crewmap/shared/driving';
-import { lang } from '@crewmap/shared/i18n';
+import { lang, t } from '@crewmap/shared/i18n';
 import {
   classifyParking,
   NO_PARKING,
@@ -25,7 +25,9 @@ import {
 import type { Place } from '@crewmap/shared/places';
 import * as db from './db';
 import { hasMapboxToken, walkingRoute } from './mapbox';
+import { countRequest } from './apiBudget';
 import { notify } from './notify';
+import { useApp } from './store';
 import { recordError } from './errorLog';
 
 /**
@@ -159,7 +161,47 @@ export async function parkingTripEnded(trip: Trip, myPlaces: readonly Place[]): 
         return null;
       })
     : null;
-  await apply({ type: 'parked', candidate: c, decision: quick.save ? classifyParking(c, ownPlaces, ctx) : quick });
+  const effects = await apply({ type: 'parked', candidate: c, decision: quick.save ? classifyParking(c, ownPlaces, ctx) : quick });
+  const saved = effects.find((e) => e.type === 'saved');
+  if (saved?.type === 'saved') void guardSpot(saved.spot);
+}
+
+const GUARD_CACHE_KEY = 'parking.guard.v1';
+const GUARD_TOAST_MS = 9000;
+const guardCache: GuardCache = {
+  async get(key) {
+    const all = await db.kvGet<Record<string, { at: number; value: ParkGuard }>>(GUARD_CACHE_KEY, {});
+    return all[key] ?? null;
+  },
+  async set(key, v) {
+    const all = await db.kvGet<Record<string, { at: number; value: ParkGuard }>>(GUARD_CACHE_KEY, {});
+    const keys = Object.keys(all).sort((a, b) => all[a]!.at - all[b]!.at);
+    for (const k of keys.slice(0, Math.max(0, keys.length - 19))) delete all[k];
+    await db.kvSet(GUARD_CACHE_KEY, { ...all, [key]: v });
+  },
+};
+
+/** D101: one Montréal parking-sign lookup per saved spot (no polling). Restricted/scheduled: one quiet notice + a toast. */
+async function guardSpot(spot: { tripId: string; lat: number; lng: number }): Promise<void> {
+  const g = await fetchMontrealParkGuard(spot.lat, spot.lng, (url, headers, init) => fetch(url, { headers, signal: init?.signal }), {
+    cache: guardCache,
+    onRequest: () => countRequest('civic'),
+  }).catch(() => null);
+  if (!g || g.status === 'clear') return;
+  const cur = useParking.getState().state;
+  if (!cur.spot || cur.spot.tripId !== spot.tripId) return;
+  const guard = { status: g.status, window: g.window, sign: g.sign };
+  const state = { ...cur, spot: { ...cur.spot, guard } };
+  useParking.setState({ state });
+  await db.kvSet(STATE_KEY, state).catch(() => undefined);
+  const kind = g.status === 'clearing' || g.status === 'towing' ? 'snow' : 'sign';
+  const text = t(kind === 'snow' ? 'park.snowWarn' : 'park.signWarn', { window: g.window ?? g.sign ?? '' });
+  void notify(t('park.title'), text, { channel: 'circle', silent: true, identifier: 'parked-guard', data: { type: 'parked' } }).catch(() => undefined);
+  const at = Date.now();
+  useApp.getState().set({ parkWarn: { kind, text, at } });
+  setTimeout(() => {
+    if (useApp.getState().parkWarn?.at === at) useApp.getState().set({ parkWarn: null });
+  }, GUARD_TOAST_MS);
 }
 
 /** Tracking hook: newest fix of a batch (walk-away notice, walk-there arrival). */

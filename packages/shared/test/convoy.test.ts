@@ -19,7 +19,12 @@ import {
   parseOp,
   regroupAudience,
   RegroupWatch,
+  FallBehindWatch,
+  type FallInput,
   sessionFromInvite,
+  shouldAnnounceSpotHazard,
+  SPOT_HAZARD_TRIGGER_M,
+  SPOT_HAZARD_TTL_MS,
   type DriveAlongSession,
 } from '../src/companions';
 import { destination, type LatLng } from '../src/geo';
@@ -256,5 +261,71 @@ describe('convoy helpers', () => {
     s = markArrived(s, 'a', t0 + 60_000);
     s = markArrived(s, 'h', t0 + 240_000);
     expect(arrivalGaps(groupSummary(s)!).map((r) => [r.id, r.afterS])).toEqual([['a', 0], ['h', 180]]);
+  });
+});
+
+describe('fall-behind watch (D96)', () => {
+  const base = { arrived: false, onRoute: true, gapS: 10, stopped: false, othersMoving: true };
+  const run = (w: FallBehindWatch, i: Partial<FallInput>, from: number, to: number) => {
+    let ev: ReturnType<FallBehindWatch['update']> = null;
+    for (let n = from; n <= to; n += 5000) ev = w.update({ ...base, ...i }, n) ?? ev;
+    return ev;
+  };
+  it('alerts once for a growing time gap, not a steady one, then "caught up" once', () => {
+    const w = new FallBehindWatch();
+    expect(run(w, { gapS: 100 }, 0, 25_000)).toBeNull();
+    const w2 = new FallBehindWatch();
+    let ev = null as ReturnType<FallBehindWatch['update']>;
+    for (let n = 0; n <= 60_000; n += 5000) ev = w2.update({ ...base, gapS: 80 + n / 1000 }, n) ?? ev;
+    expect(ev).toEqual({ kind: 'behind', cause: 'gap' });
+    expect(run(w2, { gapS: 200 }, 65_000, 200_000)).toBeNull();
+    expect(run(w2, { gapS: 20 }, 205_000, 230_000)).toEqual({ kind: 'caught' });
+    expect(run(w2, { gapS: 20 }, 235_000, 300_000)).toBeNull();
+  });
+  it('off route and stopped-while-others-move hold their time; parked convoy does not alert', () => {
+    expect(run(new FallBehindWatch(), { onRoute: false, gapS: null }, 0, CONVOY.fallOffHoldMs)).toEqual({ kind: 'behind', cause: 'off' });
+    expect(run(new FallBehindWatch(), { stopped: true }, 0, CONVOY.fallStopHoldMs)).toEqual({ kind: 'behind', cause: 'stopped' });
+    expect(run(new FallBehindWatch(), { stopped: true, othersMoving: false }, 0, 120_000)).toBeNull();
+    expect(run(new FallBehindWatch(), { onRoute: false, arrived: true }, 0, 120_000)).toBeNull();
+  });
+  it('at most one alert per 5 min per member', () => {
+    const w = new FallBehindWatch();
+    run(w, { stopped: true }, 0, 60_000);
+    run(w, {}, 65_000, 100_000);
+    run(w, { gapS: 10 }, 100_000, 130_000); // caught
+    expect(run(w, { stopped: true }, 135_000, 200_000)).toBeNull();
+    expect(run(w, { stopped: true }, 205_000, 365_000)).toEqual({ kind: 'behind', cause: 'stopped' });
+  });
+});
+
+describe('convoy spot hazard (D100)', () => {
+  const spot = (m: number, id = 'a:1', t = t0) => ({ id, kind: 'brake' as const, ...at(m), t, sender: 'a' });
+  const none = new Set<string>();
+
+  it('fires within 150 m ahead, not beyond', () => {
+    expect(shouldAnnounceSpotHazard(spot(1000 + SPOT_HAZARD_TRIGGER_M - 10), at(1000), 0, none, t0)).toBe(true);
+    expect(shouldAnnounceSpotHazard(spot(1000 + SPOT_HAZARD_TRIGGER_M + 20), at(1000), 0, none, t0)).toBe(false);
+  });
+  it('forward cone: behind me is ignored, side-on beyond 75 deg too, unknown heading skips the cone', () => {
+    expect(shouldAnnounceSpotHazard(spot(900), at(1000), 0, none, t0)).toBe(false);
+    expect(shouldAnnounceSpotHazard(spot(900), at(1000), 180, none, t0)).toBe(true);
+    expect(shouldAnnounceSpotHazard(spot(900), at(1000), null, none, t0)).toBe(true);
+    const side = destination(at(1000), 90, 100);
+    expect(shouldAnnounceSpotHazard({ ...spot(0), ...side }, at(1000), 0, none, t0)).toBe(false);
+    expect(shouldAnnounceSpotHazard({ ...spot(0), ...side }, at(1000), 90, none, t0)).toBe(true);
+  });
+  it('expires after the TTL and is announced once', () => {
+    const h = spot(1050);
+    expect(shouldAnnounceSpotHazard(h, at(1000), 0, none, t0 + SPOT_HAZARD_TTL_MS)).toBe(true);
+    expect(shouldAnnounceSpotHazard(h, at(1000), 0, none, t0 + SPOT_HAZARD_TTL_MS + 1)).toBe(false);
+    expect(shouldAnnounceSpotHazard(h, at(1000), 0, new Set([h.id]), t0)).toBe(false);
+  });
+  it('wire op parses and rejects bad kinds / coordinates; the session ignores it', () => {
+    const op = { v: 1, op: 'convoy-spot', sid: 's1', t: t0, kind: 'pothole', lat: 45.5, lng: -73.5 };
+    expect(parseOp(op)).toEqual(op);
+    expect(parseOp({ ...op, kind: 'nuke' })).toBeNull();
+    expect(parseOp({ ...op, lat: 99 })).toBeNull();
+    const s = convoy();
+    expect(applyOp(s, 'a', parseOp(op)!, t0)).toBe(s);
   });
 });

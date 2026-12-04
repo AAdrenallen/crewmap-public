@@ -1,3 +1,4 @@
+import { SPOT_HAZARD_KINDS, type SpotHazardKind } from './convoy';
 import { DRIVE_ALONG } from './thresholds';
 
 /**
@@ -61,7 +62,9 @@ export type DriveAlongOp =
   /** Group drive: the sender reached the destination of revision `rev`. */
   | { v: 1; op: 'arrive'; sid: string; t: number; rev: number }
   /** Convoy (D65): the host turns convoy mode on / off or picks the leader; the leader may hand the lead over. */
-  | ({ v: 1; op: 'convoy'; sid: string; t: number } & ConvoyInfo);
+  | ({ v: 1; op: 'convoy'; sid: string; t: number } & ConvoyInfo)
+  /** Convoy spot hazard (D100): one tap, relayed to the other members. Older builds ignore the op. */
+  | { v: 1; op: 'convoy-spot'; sid: string; t: number; kind: SpotHazardKind; lat: number; lng: number; /** Driver of the car that flagged it (D110); its passengers skip it, its driver announces it. */ sourceCarDriverId?: string };
 
 export function parseDest(raw: unknown): GroupDest | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -105,6 +108,12 @@ export function parseOp(raw: unknown): DriveAlongOp | null {
   if (o.op === 'convoy') {
     const c = parseConvoy(o);
     return c ? { v: 1, op: 'convoy', sid: o.sid, t: o.t, ...c } : null;
+  }
+  if (o.op === 'convoy-spot') {
+    const kind = SPOT_HAZARD_KINDS.find((k) => k === o.kind);
+    if (!kind || typeof o.lat !== 'number' || typeof o.lng !== 'number' || !Number.isFinite(o.lat) || !Number.isFinite(o.lng)) return null;
+    if (Math.abs(o.lat) > 90 || Math.abs(o.lng) > 180) return null;
+    return { v: 1, op: 'convoy-spot', sid: o.sid, t: o.t, kind, lat: o.lat, lng: o.lng, ...(typeof o.sourceCarDriverId === 'string' && o.sourceCarDriverId.length > 0 && o.sourceCarDriverId.length <= 128 ? { sourceCarDriverId: o.sourceCarDriverId } : {}) };
   }
   if (o.op === 'dest') {
     const dest = parseDest(o.dest);
@@ -192,6 +201,7 @@ export function applyOp(s: DriveAlongSession, from: string, op: DriveAlongOp, no
   }
   if (op.op === 'arrive') return cur?.state === 'joined' && op.rev === s.destRev && s.dest ? markArrived(s, from, op.t) : s;
   if (op.op === 'convoy') return applyConvoy(s, from, op);
+  if (op.op === 'convoy-spot') return s;
   if (op.op === 'leave' && from === s.owner) {
     // The host left: hand over rather than end the drive for everyone.
     const next = successor(s, from);

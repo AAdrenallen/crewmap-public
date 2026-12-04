@@ -1,0 +1,15 @@
+# Device failure signatures (tools/device/failure-sig.mjs) -> the fix that worked. Columns: signature prefix, date the
+# fix landed (YYYY-MM-DD, or empty for advice), fix. Longest prefix wins. A signature seen again after its date is
+# flagged as "the fix did not hold". Add a line whenever a new signature is diagnosed; sharpen one when it recurs.
+locked	2026-12-01	Phone locked or dozing (bf558f6: run-maestro wakes it and keeps the screen on over USB). Unlock a secure lock screen and re-run; never blame the network first (LEARNINGS L1)
+maestro-driver		Maestro device server died: run-maestro self-heals once; if it repeats, adb forward --remove-all, force-stop dev.mobile.maestro, replug USB
+metro-bundle		Metro down or bundle failed: bash tools/dev-relaunch.sh (clean Metro + relaunch), check adb reverse tcp:8081
+app-crash		Real crash: read FATAL/ReactNativeJS lines in .cache/test-errors.txt and fix the code, not the flow
+app-left		The app left the foreground (launcher in front): check the flow's previous step (stopApp, a notification tap, a share sheet)
+logbox-overlay	2026-12-01	A dev LogBox popup covered the app (4d14560, bf558f6): fix the console.error/warn at its source, or allowlist a benign line in tools/device/error-allowlist.txt with a reason
+network-suspect		App logged network errors and an element never showed: rule out lock screen and LogBox first, then dump dev/state?action=dump; Mapbox tile errors alone are not the cause
+element-timeout		Confirm whether the element/data was really absent (dev/state?action=dump) or the wait was too short before changing app code (LEARNINGS L2)
+element-timeout:trip-map	2026-12-01	Flow 03: scroll timeout sized for a ~30 s swipe on the two-map trip detail (a1858ca)
+element-timeout:trip-row-0		Flow 03 found the trip by list position: address the replayed trip through a dev link, not trip-row-0 (LEARNINGS F3/F6)
+element-timeout:emote-popup		Flow 06 (F4): dump dev/state during the drive replay to see if the emote was sent before touching the popup code
+maestro-unknown		Maestro reported "Unknown error": read .cache/maestro/maestro.log tail; usually a driver hiccup, re-run that one flow once and record it

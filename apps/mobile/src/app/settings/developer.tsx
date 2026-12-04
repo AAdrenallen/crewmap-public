@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Share, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { alertCoverage } from '@crewmap/hazards';
 import type { BenchmarkReport, FunctionName } from '@crewmap/p2p';
 import { t } from '@crewmap/shared/i18n';
 import { formatAge } from '@crewmap/shared/units';
@@ -54,6 +55,7 @@ export default function Developer() {
   const visible = useDeveloperVisible();
   const s = useApp((x) => x.settings);
   const health = useApp((x) => x.hazardHealth);
+  const coverage = alertCoverage(health);
   const circle = useApp((x) => x.circle);
   const me = useApp((x) => x.me);
   const [relay, setRelay] = useState(s.pcRelayUrl);
@@ -128,6 +130,11 @@ export default function Developer() {
             </T>
           </View>
         ))}
+        {coverage.wazeDown && (
+          <T soft style={{ fontSize: 12 }} testID="dev-hazard-source-down">
+            🔕 {t('hz.sourceDown')} · {coverage.fallback.join(', ')}
+          </T>
+        )}
         {engine.hazards?.service.log.slice(-6).reverse().map((e, i) => (
           <T key={i} soft style={{ fontSize: 11 }}>
             {new Date(e.t).toISOString().slice(11, 19)} {e.source}: {e.from} → {e.to} ({e.detail})

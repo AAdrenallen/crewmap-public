@@ -9,7 +9,7 @@
  * - Presence carries `pv` (protocol version) and `cp` (capability bitmask). Absent means a pre-capability build
  *   (protocol 1) that supports the baseline kinds only.
  */
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 15;
 
 export const CAPS = {
   /** 'presence-precise' + 'sender-key' (per-friend precision). */
@@ -42,6 +42,22 @@ export const CAPS = {
   statsAgg: 8192,
   /** Trip memories ('memory', 'memory-photo', 'memory-blob', 'memory-react'; protocol 10, D68). Older builds ignore them. */
   memories: 16384,
+  /** SOS alerts ('sos'; protocol 11, D73). Older builds ignore the kind. */
+  sos: 32768,
+  /** Fair meeting point ('meetup': invite / join / decline / cancel / place; protocol 12, D86). Older builds ignore the kind. */
+  meetup: 65536,
+  /** Regroup gate ('regroup': start / here / onway / close; D90). Older builds ignore the kind. */
+  regroup: 131072,
+  /** Route / location chat cards ('chat' `att`) and followable drives ('eta-share' `poly`; D93). Older builds see the chat text and a plain ETA share. */
+  routeCards: 262144,
+  /** Crew music queue ('music': open / state / end / join / leave / add / remove; protocol 13, D92). Older builds ignore the kind. */
+  musicQueue: 524288,
+  /** Same-car co-pilot ('drive-along' ops copilot-on / off / sync / flag / stop; D107). Older builds drop the ops. */
+  copilot: 1048576,
+  /** Dead-zone micro-beacon ('beacon': SOS / check-in in 40 bytes sealed to one peer; protocol 15, D106). Only sent to peers that advertise it. */
+  beacon: 2097152,
+  /** Walkie-horn ('walkie': ephemeral voice clip / horn emote to the convoy; D110). Only sent to peers that advertise it. */
+  walkie: 4194304,
 } as const;
 
 export type Capability = keyof typeof CAPS;
@@ -49,7 +65,7 @@ export type Capability = keyof typeof CAPS;
 /** What a protocol-1 build (no `pv` / `cp` on the wire) is known to do. */
 export const BASELINE_CAPS: Capability[] = ['precisePresence', 'hazards', 'arrivals'];
 
-export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories'];
+export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie'];
 
 export function capMask(caps: Capability[]): number {
   return caps.reduce((m, c) => m | CAPS[c], 0);

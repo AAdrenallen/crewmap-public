@@ -1,6 +1,6 @@
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
-import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary } from '@crewmap/shared/navigation';
+import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute } from '@crewmap/shared/navigation';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
 import { tIn, withLang, type Lang } from '@crewmap/shared/i18n';
@@ -10,9 +10,18 @@ import { ownReports } from './hazards';
 import { useApp } from './store';
 import { DRIVE_SAMPLES_KEY, LAST_PREVIEW_KEY, type Tracking } from './tracking';
 import { budgetLevel, countSaved } from './apiBudget';
+import { isCopilotPassenger } from './copilotGate';
 import { crewBiases } from './etaTruth';
 import { roadWeather } from './roadWeather';
+import { routeWeather } from './routeWeather';
+import { bubbleAlert } from './alertBubble';
+import { roadKnowledge } from './roadKnowledge';
 import { etaCalibrationFactor, loadEtaCalibration, recordEtaCalibration } from './etaCalibration';
+import { laneMarkingsFor } from './laneMarkings';
+import { roadWarnings } from './roadWarnings';
+import { ghostStart, ghostStop, ghostTick } from './ghost';
+
+const STORED_ROUTE_KEY = 'navStoredRoute';
 
 /** Route searches of the last few minutes (preview re-opened, options toggled back): no new Directions calls. */
 const routeResults = new TtlCache<{ candidates: RouteCandidate[]; calls: number }>(ROUTE_CACHE.ttlMs, ROUTE_CACHE.maxEntries);
@@ -51,8 +60,10 @@ export async function setRouteOptions(o: RouteOptions): Promise<void> {
 /** Re-check which system voices are installed (call at nav start; cheap). */
 export async function refreshVoices(): Promise<void> {
   for (const l of ['en', 'fr', 'ru'] as const) {
-    if ((await platform.audio.voiceStatus(l)) === 'missing') missingVoices.add(l);
-    else missingVoices.delete(l);
+    // TTS engine unavailable: keep the last known state rather than failing route preview / guidance start.
+    const st = await platform.audio.voiceStatus(l).catch(() => null);
+    if (st === 'missing') missingVoices.add(l);
+    else if (st !== null) missingVoices.delete(l);
   }
 }
 
@@ -60,10 +71,12 @@ export async function refreshVoices(): Promise<void> {
  * Every spoken output goes through here so the HUD mute (settings.voice) is always respected. `names` are road /
  * place names that may appear in `text`; each is spoken in the language it is written in (D-voice).
  */
-export function say(text: string, kind: 'guidance' | 'alert' | 'test', names: readonly string[] = []): void {
+export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'test', names: readonly string[] = []): void {
   const s = useApp.getState().settings;
   const v = s.voice;
   if (kind !== 'test' && (v === 'off' || (v === 'alerts' && kind === 'guidance'))) return;
+  // Co-pilot passenger (D107): the driver's phone speaks for the car; one voice per car.
+  if (kind !== 'test' && isCopilotPassenger()) return;
   const voice = voiceLang();
   const fix = useApp.getState().fix;
   const fallback: SpeechLang = fix && !inQuebec(fix.lat, fix.lng) ? 'en' : 'fr';
@@ -98,6 +111,10 @@ function hazardCost(route: NavRoute): number {
  */
 export class Navigator {
   private progress: RouteProgress | null = null;
+  private offline: OfflineNav | null = null;
+  /** Tunnel / GPS-loss position source (D94), kept across reroutes. */
+  private position: GpsLossEstimator | null = null;
+  private tick: ReturnType<typeof setInterval> | null = null;
   private announcer = new HazardAnnouncer();
   private onRoute: HazardOnRoute[] = [];
   private unsub: (() => void) | null = null;
@@ -192,10 +209,19 @@ export class Navigator {
     if (!nav) return;
     void refreshVoices();
     this.progress = new RouteProgress(nav.route);
+    this.position = new GpsLossEstimator(nav.route);
+    this.offline = new OfflineNav(nav.route, this.progress, this.position);
+    // The driving IMU already runs while navigating: its magnitude only tells the estimator "stopped" vs "moving".
+    this.tracking.imuTap = (t, m) => this.position?.onImu(t, m);
+    void db.kvSet(STORED_ROUTE_KEY, serializeStoredRoute(nav.route, nav.destination, Date.now()));
+    this.loadLaneMarkings(this.progress);
+    roadWarnings.start(nav.route, true);
     this.arrivalSaid = false;
     this.rerouteSaid = false;
     this.announcer = new HazardAnnouncer();
     roadWeather.reset();
+    routeWeather.reset();
+    roadKnowledge.reset();
     this.reeval = { startedAt: Date.now(), lastCheckAt: null, checks: 0, busy: isBusy(jamAhead(nav.route, 0)) };
     this.reevalMem = emptyMemory();
     this.corridorIds = new Set();
@@ -218,9 +244,17 @@ export class Navigator {
     useApp.getState().set({ nav: { ...nav, active: true, faster: null, autoSwitched: null } });
     this.tracking.setNavigating(true);
     let lastFixT = 0;
+    let lastFixWall = Date.now();
+    // GPS silent: the position source estimates along the route (D94); 1 Hz keeps voice timing and the puck smooth.
+    this.tick = setInterval(() => {
+      if (Date.now() - lastFixWall >= 1500) void this.onFix();
+      ghostTick();
+    }, 1000);
+    void ghostStart(useApp.getState().fix, dest);
     this.unsub = useApp.subscribe((s, prev) => {
       if (s.fix && s.fix.t !== lastFixT) {
         lastFixT = s.fix.t;
+        lastFixWall = Date.now();
         void this.onFix();
       }
       if (s.hazards !== prev.hazards) {
@@ -230,14 +264,30 @@ export class Navigator {
     });
   }
 
+  /** OSM lane dividers / road layout for the route's lane maneuvers, applied when they arrive (if still on that route). */
+  private loadLaneMarkings(progress: RouteProgress): void {
+    void laneMarkingsFor(progress.route).then((m) => {
+      if (m.size > 0 && this.progress === progress) progress.setLaneMarkings(m);
+    });
+  }
+
   /** Latches, reset on every new navigation: "arrived" and "rerouting" are each spoken once. */
   private arrivalSaid = false;
   private rerouteSaid = false;
 
   end(): void {
+    roadWarnings.stop();
+    routeWeather.reset();
+    ghostStop();
     this.unsub?.();
     this.unsub = null;
     this.progress = null;
+    this.offline = null;
+    this.position = null;
+    this.tracking.imuTap = null;
+    if (this.tick) clearInterval(this.tick);
+    this.tick = null;
+    void db.kvSet(STORED_ROUTE_KEY, null);
     // A "still there?" prompt must not outlive the navigation (it also ends automatically on arrival).
     if (this.pendingConfirm !== null) this.confirmAnswer();
     const st = useApp.getState();
@@ -300,6 +350,11 @@ export class Navigator {
   private switchTo(route: NavRoute, autoSwitchedSavesS?: number): void {
     const prevProgress = this.progress;
     this.progress = new RouteProgress(route);
+    this.position?.setRoute(route);
+    this.offline = new OfflineNav(route, this.progress, this.position ?? undefined);
+    void db.kvSet(STORED_ROUTE_KEY, serializeStoredRoute(route, useApp.getState().nav?.destination ?? route.geometry[route.geometry.length - 1]!, Date.now()));
+    this.loadLaneMarkings(this.progress);
+    roadWarnings.start(route, false);
     // Throttle: a fresh route that is immediately "off" must not trigger a burst of requests.
     if (prevProgress) this.progress.markRerouted(useApp.getState().fix?.t ?? Date.now());
     this.rerouteSaid = false;
@@ -326,7 +381,7 @@ export class Navigator {
     const nav = s.nav;
     const fix = s.fix;
     const p = nav?.progress;
-    if (this.checking || !nav?.active || nav.rerouting || !fix || !p || !this.progress) return;
+    if (this.checking || !nav?.active || nav.rerouting || !s.online || !fix || !p || !this.progress) return;
     const now = Date.now();
     const route = nav.route;
     if (!shouldCheck(this.reeval, now, trigger, { s: remainingS(route, p.alongM), m: route.distanceM - p.alongM })) return;
@@ -402,10 +457,16 @@ export class Navigator {
     if (!nav?.active || !fix || !this.progress) return;
     const vl = voiceLang();
     const progress = this.progress;
-    const raw = withLang(vl, () => progress.update(fix));
+    // A repeated (stale) fix is fine: OfflineNav only takes new ones and otherwise asks the position source (D94).
+    const off = withLang(vl, () => this.offline?.update({ fix, now: Date.now(), online: s.online }) ?? null);
+    if (!off) return;
+    const raw = off;
+    // Estimated (tunnel): guidance, voice and hazards continue; nothing that needs a real position runs on it.
+    const est = off.estimate ?? null;
+    const at = est?.fix ?? fix;
     // Displayed ETA: the router's remaining time × the personal calibration (1 until ≥ 3 similar drives).
-    const p = this.etaK === 1 ? raw : { ...raw, remainingS: raw.remainingS * this.etaK, eta: fix.t + raw.remainingS * this.etaK * 1000 };
-    if (this.log) {
+    const p = this.etaK === 1 ? raw : { ...raw, remainingS: raw.remainingS * this.etaK, eta: at.t + raw.remainingS * this.etaK * 1000 };
+    if (this.log && !est && this.log.samples.at(-1)?.t !== fix.t) {
       this.log.samples.push({ t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, limitKph: p.limitKph });
       if (p.arrived) this.log.arrived = true;
     }
@@ -414,6 +475,7 @@ export class Navigator {
     const names = [0, 1, 2].flatMap((k) => namesFromStep(steps[p.stepIndex + k]));
     // Mapbox's own arrival line (the last voice instruction before the arrive step) counts as the arrival announcement.
     const finalLine = steps.length >= 2 ? steps[steps.length - 2]!.voice.at(-1)?.announcement : undefined;
+    if (off.notice) say(tIn(vl, 'nav.offRouteStored'), 'guidance');
     for (const text of p.speak) {
       say(text, 'guidance', names);
       if (finalLine !== undefined && text.startsWith(finalLine)) this.arrivalSaid = true;
@@ -423,17 +485,43 @@ export class Navigator {
         if (a.kind === 'announce') {
           say(tIn(vl, 'hz.ahead', { type: tIn(vl, `hz.${a.hazard.type}`), dist: formatDistance(a.distanceM, vl) }), 'alert');
           platform.haptics.play('warning');
-        } else {
+          const ul = s.settings.lang;
+          bubbleAlert({ kind: 'hazard', id: a.hazard.id, title: tIn(ul, 'hz.ahead', { type: tIn(ul, `hz.${a.hazard.type}`), dist: formatDistance(a.distanceM, ul) }) });
+        } else if (!est) {
+          // "Still there?" only at a real position: an estimate may be off, and a "no" would clear a real hazard.
           this.pendingConfirm = a.hazard.id;
           for (const l of this.confirmListeners) l(a.hazard.id);
           say(tIn(vl, 'nav.stillThere'), 'alert');
         }
       }
     }
+    const rwn = s.settings.hazardAlerts ? roadWarnings.update(p.alongM, Math.max(0, at.speed ?? 0), s.settings.roadWarn ?? {}, Date.now()) : null;
+    if (rwn) {
+      const type = tIn(vl, `rwarn.${rwn.kind}`, { kph: rwn.speedKph ?? 0 });
+      say(tIn(vl, 'hz.ahead', { type, dist: formatDistance(rwn.distanceM, vl) }), 'alert');
+      platform.haptics.play('warning');
+    }
+    const xb = s.settings.hazardAlerts ? roadWarnings.crossing(p.alongM, s.hazards) : null;
+    if (xb) {
+      say(tIn(vl, xb.speechKey, xb.params), 'advisory', [xb.params.name, ...(xb.params.alt ? [xb.params.alt] : [])]);
+      platform.haptics.play('warning');
+    }
     const rw = s.settings.hazardAlerts ? roadWeather.update(nav.route, s.hazards, p.alongM, Date.now()) : null;
     if (rw) {
       const type = tIn(vl, `rw.${rw.zone.category}`);
       say(rw.distanceM > 0 ? tIn(vl, 'hz.ahead', { type, dist: formatDistance(rw.distanceM, vl) }) : tIn(vl, 'rw.here', { type }), 'alert');
+      platform.haptics.play('warning');
+    }
+    if (s.settings.hazardAlerts && !est) {
+      const rk = roadKnowledge.update(fix, roadWeather.slipperyAt(p.alongM), Date.now());
+      if (rk) {
+        const key = rk.kind === 'brake' ? (rk.slippery ? 'rk.brakeIcy' : 'rk.brake') : rk.kind === 'wait' ? 'rk.wait' : 'rk.park';
+        say(tIn(vl, key, { name: rk.name ?? tIn(vl, 'rk.someone') }), 'alert');
+      }
+    }
+    const wxs = s.settings.weatherRoute ? routeWeather.severe(p.alongM) : null;
+    if (wxs) {
+      say(tIn(vl, 'hz.ahead', { type: tIn(vl, `wx.${wxs.kind}`), dist: formatDistance(wxs.distanceM, vl) }), 'alert');
       platform.haptics.play('warning');
     }
     const bw = s.settings.hazardAlerts ? roadWeather.border(nav.route, p.alongM, Date.now()) : null;
@@ -447,6 +535,13 @@ export class Navigator {
       return;
     }
     if (!p.offRoute) this.rerouteSaid = false;
+    if (p.shouldReroute && !useApp.getState().online) {
+      // Offline (D79): Directions cannot answer and there is no on-device router. Keep guiding on the last route
+      // without "rerouting" speech; the map's offline chip shows why. Only the short throttle (no growing backoff), so
+      // the reroute comes within seconds of the network returning.
+      this.progress.markRerouted(fix.t);
+      return;
+    }
     if (p.shouldReroute) {
       this.progress.markRerouted(fix.t);
       useApp.getState().set({ nav: { ...useApp.getState().nav!, rerouting: true } });
@@ -475,7 +570,8 @@ export class Navigator {
     }
     const offer = useApp.getState().nav?.faster;
     if (offer && Date.now() >= offer.expiresAt) this.dismissFaster();
-    void this.maybeReevaluate('timer');
+    // A re-evaluation asks Directions from the last real fix: not while that fix is stale behind an estimate.
+    if (!est) void this.maybeReevaluate('timer');
   }
 }
 

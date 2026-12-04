@@ -6,7 +6,7 @@ import { useDevRouteGuard } from '../../ui/shell/devGate';
 import { useTheme } from '../../ui/theme';
 
 /**
- * Dev-only deep link for Maestro / emulator runs: crewmap://dev/replay?name=highway&speedup=20.
+ * Dev-only deep link for Maestro / emulator runs: crewmapdev://dev/replay?name=highway&speedup=20.
  * Renders nothing and does nothing in release builds.
  */
 export default function DevReplay() {
@@ -19,8 +19,10 @@ export default function DevReplay() {
     if (!__DEV__ || !name) return;
     setState(`replay ${name}`);
     router.replace('/');
-    void import('../../core/devReplay').then(({ runReplay }) =>
-      runReplay(name as Parameters<typeof runReplay>[0], Number(speedup ?? 20)).then(() => setState(`done ${name}`)),
+    void import('../../core/devReplay').then(({ runReplay, stopReplay }) =>
+      name === 'stop'
+        ? stopReplay().then(() => setState('stopped'))
+        : runReplay(name as Parameters<typeof runReplay>[0], Number(speedup ?? 20)).then(() => setState(`done ${name}`)),
     );
   }, [name, speedup, router]);
   if (!allowed) return null;

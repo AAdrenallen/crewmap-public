@@ -1,4 +1,5 @@
 import type { BBox } from '@crewmap/shared/geo';
+import { alertCoverage, type AlertCoverage } from './fallback';
 import type { HealthLogEntry } from './health';
 import { DEFAULT_HAZARD_CONFIG, type HazardConfig } from './killSwitch';
 import { mergeHazards, type MergedHazard } from './merge';
@@ -64,6 +65,11 @@ export class HazardService {
     ];
   }
 
+  /** Police-alert coverage: while Waze is down, official feeds refresh at the driving cadence until it recovers. */
+  coverage(): AlertCoverage {
+    return alertCoverage(this.health());
+  }
+
   /** Fetch the paid Waze API for the route/viewport bbox when enabled. Returns what this phone fetched, to share. */
   async fetchWaze(ctx: FetchContext): Promise<Hazard[]> {
     const live = this.d.waze;
@@ -88,9 +94,10 @@ export class HazardService {
    * keeps the previous records, which still expire on their own TTL (feedExpiry), so nothing stale outlives 2 h.
    */
   async fetchOfficial(bbox: BBox, now: number, driving = false): Promise<Hazard[]> {
-    if (now - this.quebecAt < (driving ? OFFICIAL_REFRESH_DRIVING_MS : OFFICIAL_REFRESH_MS)) return this.quebecCache.filter((h) => h.expiresAt > now);
+    const fast = driving || this.coverage().wazeDown;
+    if (now - this.quebecAt < (fast ? OFFICIAL_REFRESH_DRIVING_MS : OFFICIAL_REFRESH_MS)) return this.quebecCache.filter((h) => h.expiresAt > now);
     this.quebecAt = now;
-    const ctx: FetchContext = { bbox, now, reason: driving ? 'driving' : 'chore' };
+    const ctx: FetchContext = { bbox, now, reason: fast ? 'driving' : 'chore' };
     const [qc, mtl, osm] = await Promise.all([
       this.d.quebec.fetch(ctx),
       this.d.montreal ? this.d.montreal.fetch(ctx) : Promise.resolve([]),

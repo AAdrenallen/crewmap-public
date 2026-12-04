@@ -21,7 +21,7 @@ function routerFor(net: TestNet, id: DeviceIdentity, st: CircleState) {
   return r;
 }
 
-const here: Presence = { lat: 45.651913, lng: -74.336937, acc: 5, spd: 27.4, hdg: 90, act: 'automotive', bat: 81, chg: true, t: Date.now(), prec: 'p', eta: 123456789 };
+const here: Presence = { lat: 45.501713, lng: -73.569313, acc: 5, spd: 27.4, hdg: 90, act: 'automotive', bat: 81, chg: true, t: Date.now(), prec: 'p', eta: 123456789 };
 
 /** Plaintext of every event that left the phone and opens with this crew's keys. */
 function plaintextFor(net: TestNet, st: CircleState): { kind: string; text: string }[] {
@@ -60,13 +60,13 @@ describe('Multiple crews + per-crew sharing (sender-side enforcement)', () => {
     await tick();
 
     const fam = plaintextFor(net, famSt).filter((m) => m.kind === 'presence');
-    expect(fam.some((m) => m.text.includes('45.651913'))).toBe(true);
+    expect(fam.some((m) => m.text.includes('45.501713'))).toBe(true);
 
     const workTexts = plaintextFor(net, workSt);
     expect(workTexts.length).toBeGreaterThan(0);
     expect(workTexts.every((m) => m.kind === 'presence')).toBe(true);
     const all = workTexts.map((m) => m.text).join('\n');
-    expect(all).not.toContain('45.651913');
+    expect(all).not.toContain('45.501713');
     expect(all).not.toContain('27.4');
     expect(all).not.toContain('"bat":81');
     expect(all).not.toContain('automotive');
@@ -96,7 +96,7 @@ describe('Multiple crews + per-crew sharing (sender-side enforcement)', () => {
     await tick();
     expect(book.isPaused(me.deviceId)).toBe(true);
     const texts = plaintextFor(net, st).map((m) => m.text);
-    expect(texts.join('\n')).not.toContain('45.651913');
+    expect(texts.join('\n')).not.toContain('45.501713');
   });
 
   it('profile stats are stripped per policy', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -7,9 +7,11 @@ import Svg, { Rect } from 'react-native-svg';
 import { DEFAULT_ROUTE_OPTIONS, type Congestion, type NavRoute, type RouteCandidate, type RouteOptions } from '@crewmap/shared/navigation';
 import { formatClock, formatDistance, formatMinutes } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
+import { corridorBoxes } from '@crewmap/shared/offline';
 import { engine } from '../core/engine';
 import { useDriveAlong } from '../core/companions';
 import { finite } from '../core/errorScrub';
+import { addRegion, checkRegion, loadOffline, offlineRefusal } from '../core/offlineMaps';
 import { loadRouteOptions, setRouteOptions } from '../core/nav';
 import { useApp } from '../core/store';
 import { computeTripInsight, type DoorToDoorInsight } from '../core/tripInsights';
@@ -72,7 +74,7 @@ export default function RoutePreview() {
   const lay = useLayoutMode();
   const wide = lay.wide;
   const th = useTheme();
-  const nav = useApp((s) => s.nav);
+  const navRoute = useApp((s) => s.nav?.route);
   const session = useDriveAlong((s) => s.session);
   const [routes, setRoutes] = useState<RouteCandidate[] | null>(null);
   const dest = useMemo(() => ({ name: name ?? '', lat: Number(lat), lng: Number(lng) }), [name, lat, lng]);
@@ -81,13 +83,26 @@ export default function RoutePreview() {
     [fromName, fromLat, fromLng],
   );
   const sameDest = !!session?.dest && Math.abs(session.dest.lat - dest.lat) < 1e-4 && Math.abs(session.dest.lng - dest.lng) < 1e-4;
-  const selected = nav?.route ?? routes?.[0]?.route ?? null;
+  const selected = navRoute ?? routes?.[0]?.route ?? null;
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [opts, setOpts] = useState<RouteOptions>(DEFAULT_ROUTE_OPTIONS);
   const [optsOpen, setOptsOpen] = useState(false);
   const [optsReady, setOptsReady] = useState(false);
   const [insight, setInsight] = useState<DoorToDoorInsight | null>(null);
+  // Offline map along the selected route (D79): estimate on the button; the download waits for Wi-Fi + charger.
+  const [offlineReady, setOfflineReady] = useState(false);
+  const [savedOffline, setSavedOffline] = useState<string | null>(null);
+  useEffect(() => void loadOffline().then(() => setOfflineReady(true)), []);
+  const corridor = useMemo(() => (selected && offlineReady ? corridorBoxes(selected.geometry) : null), [selected, offlineReady]);
+  const corridorCheck = useMemo(() => (corridor ? checkRegion(corridor) : null), [corridor]);
+  const saveCorridor = () => {
+    if (!corridor || !selected) return;
+    void addRegion(name ?? '', 'route', corridor).then((c) => {
+      if (c.ok) setSavedOffline(selected.id);
+      ToastAndroid.show(c.ok ? t('offline.queued') : offlineRefusal(c), ToastAndroid.SHORT);
+    });
+  };
 
   useEffect(() => {
     const origin = customOrigin ?? useApp.getState().fix;
@@ -133,7 +148,8 @@ export default function RoutePreview() {
       .boot()
       .then(() => engine.nav.preview(dest, customOrigin))
       .then((r) => live && setRoutes(r))
-      .catch((e: Error) => live && setError(e.message));
+      // Offline (D79): Directions has no on-device fallback; say so instead of a raw fetch error.
+      .catch((e: Error) => live && setError(useApp.getState().online ? e.message : t('offline.noRoute')));
     return () => {
       live = false;
       if (!useApp.getState().nav?.active) useApp.getState().set({ nav: null });
@@ -308,6 +324,9 @@ export default function RoutePreview() {
 
         {selected && routes !== null && routes.length > 0 && <RouteHazards route={selected} />}
         {selected && routes !== null && routes.length > 0 && <ShareEta route={selected} destName={name} />}
+        {selected && corridorCheck && routes !== null && routes.length > 0 && savedOffline !== selected.id && (
+          <Button testID="route-save-offline" kind="secondary" icon="download" label={t('offline.saveRoute', { mb: Math.max(1, Math.round(corridorCheck.estimate.bytes / 1e6)) })} onPress={saveCorridor} />
+        )}
         {selected && <ExternalNavButtons route={selected} destination={dest} others={(routes ?? []).map((c) => c.route).filter((r) => r.id !== selected.id)} />}
         {session?.owner === engine.me.deviceId && Object.keys(session.members).length > 1 && (
           <Text testID="route-invite-status" style={[type.small, font('medium'), { color: th.textSoft }]}>

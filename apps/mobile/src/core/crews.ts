@@ -1,7 +1,10 @@
 import { platform } from '@crewmap/platform';
+import { driverTag, mergeEntries, type RoadEntries } from '@crewmap/shared/insight';
 import {
   chatAllowed,
   checkInAllowed,
+  planRideCards,
+  type RideCardTarget,
   companionKindAllowed,
   crewThread,
   isCompanionKind,
@@ -41,13 +44,20 @@ import {
   recordCodeAttempt,
   resolveJoinCode,
   type CodeLockout,
+  sealSos,
+  sosRecipients,
+  beacon as beaconCodec,
+  peerSupports,
+  type Beacon,
+  type Outgoing,
 } from '@crewmap/p2p';
+import type { SosMsg } from '@crewmap/shared/safety';
 import type { FriendReport, SignedHazardConfig } from '@crewmap/hazards';
 import { DEFAULT_AVATAR, DEFAULT_CAR } from '@crewmap/shared/avatar';
 import { haversineM } from '@crewmap/shared/geo';
 import { restrictAgg, type AggSet, type Period } from '@crewmap/shared/stats';
 import { displayEtaS, planEtaRefresh, type EtaBase, type EtaFriendInput, type EtaView } from '@crewmap/shared/etaRefresh';
-import { applyPlaceSharing, arrivalCrews, placeFromWire, type ArrivalSubscription, type CrewPlaceTarget, type Place } from '@crewmap/shared/places';
+import { applyPlaceSharing, editSharedPlace, placeFields, readSharedPlace, unsharePlace, type StampedStore, arrivalCrews, placeFromWire, type ArrivalSubscription, type CrewPlaceTarget, type Place } from '@crewmap/shared/places';
 import { CircleManager, codeRelays, invitesKey } from './circle';
 import { chatDb, kvGet, kvSet } from './db';
 import { hasMapboxToken, matrixFrom } from './mapbox';
@@ -55,6 +65,7 @@ import { loadCrewBias, setCrewBias } from './etaTruth';
 import { DRIVE_SAMPLES_KEY } from './tracking';
 import { crewBiasOf, fitClassModels, sampleObs, type DriveSample } from '@crewmap/shared/navigation';
 import { Network } from './network';
+import { syncPulseWidget } from './pulseWidget';
 import { useAsks, withOnceShares } from './asksStore';
 import { useApp, type AppFriendAggs, type CrewInfo, type FriendView, type Profile } from './store';
 
@@ -88,6 +99,7 @@ export function mergeFriend(a: FriendView | undefined, b: FriendView): FriendVie
     profile,
     presence: mergePresence<FriendPresence>(a.presence, b.presence),
     paused: a.paused && b.paused,
+    offTrip: a.paused && b.paused && !!(a.offTrip || b.offTrip),
     etaS: a.etaS ?? b.etaS,
     routeM: a.routeM ?? b.routeM,
     isOwner: a.isOwner || b.isOwner,
@@ -112,6 +124,10 @@ export class Crews {
   private readonly demandListeners = new Set<(viewer: string) => void>();
   private readonly handlers = new Map<Kind, Set<CrewHandler>>();
   private readonly deliveryHandlers = new Set<(r: DeliveryReport) => void>();
+  /** Dead-zone outbox (D106): every acked unicast, with whether anything took it. */
+  private readonly outgoingHandlers = new Set<(crewId: string, o: Outgoing) => void>();
+  /** Envelope ids that reached nobody on their first send (beacon trigger, D106); trimmed to the last 64. */
+  private readonly stranded = new Set<string>();
   private readonly docListeners = new Set<() => void>();
   private readonly attached = new Map<string, (() => void)[]>();
   private readonly etaBase = new Map<string, EtaBase>();
@@ -237,7 +253,10 @@ export class Crews {
 
   private makeCrew(): Crew {
     const circle = new CircleManager(this.me, this.pool, () => this.mailbox, this.relays);
-    const net = new Network(this.me, circle, this.pool, () => this.policy(circle.state?.circleId ?? ''), () => this.overrides, () => this.refreshFriends());
+    const net = new Network(this.me, circle, this.pool, () => this.policy(circle.state?.circleId ?? ''), () => this.overrides, () => {
+      this.refreshFriends();
+      syncPulseWidget();
+    });
     return { circle, net };
   }
 
@@ -285,6 +304,16 @@ export class Crews {
     r.onDelivery((d) => {
       for (const h of this.deliveryHandlers) h(d);
     });
+    offs.push(
+      r.onOutgoing((o) => {
+        if (o.reached) this.stranded.delete(o.id);
+        else {
+          this.stranded.add(o.id);
+          if (this.stranded.size > 64) this.stranded.delete(this.stranded.values().next().value!);
+        }
+        for (const h of this.outgoingHandlers) h(id, o);
+      }),
+    );
     this.attached.set(id, offs);
   }
 
@@ -386,6 +415,24 @@ export class Crews {
     await this.crews.get(id)?.circle.rename(name);
   }
 
+  /** Crew road knowledge (D81): writes my entries into every crew that shares location; policy 'hidden' keeps them local. */
+  putRoad(own: RoadEntries, nowMs: number): void {
+    for (const [id, c] of this.crews) if (this.policy(id).location !== 'hidden') c.net.doc.putRoad(own, nowMs);
+  }
+
+  /** All crews' road entries merged, and crewmate names by driver tag. */
+  roadAll(): { entries: RoadEntries; nameOf: (tag: string) => string | null } {
+    let entries: RoadEntries = {};
+    for (const c of this.crews.values()) entries = mergeEntries(entries, Object.fromEntries(c.net.doc.road));
+    const nameOf = (tag: string): string | null => {
+      for (const c of this.crews.values()) {
+        for (const m of c.circle.state?.members.keys() ?? []) if (m !== this.me.deviceId && driverTag(m) === tag) return c.net.doc.profile(m)?.name ?? null;
+      }
+      return null;
+    };
+    return { entries, nameOf };
+  }
+
   policy(id: string): SharingPolicy {
     return this.sharing[id] ?? DEFAULT_SHARING;
   }
@@ -397,6 +444,15 @@ export class Crews {
     this.publishState();
     this.onPolicyChange(id);
     this.pushAggs(id);
+  }
+
+  /** Where a finished drive's ride card goes (D88). */
+  rideCardTargets(): RideCardTarget[] {
+    const list = this.order.flatMap((id) => {
+      const st = this.crews.get(id)?.circle.state;
+      return st ? [{ id, members: [...st.members.keys()], policy: this.policy(id) }] : [];
+    });
+    return planRideCards(list, this.me.deviceId, this.overrides);
   }
 
   /** What one friend may see through one crew: their override ?? that crew's policy (D52). */
@@ -532,6 +588,11 @@ export class Crews {
     await Promise.all([...this.crews.values()].map((c) => c.net.publishPresence(p).catch(() => undefined)));
   }
 
+  /** Each crew's collab store (shared editable places, D89) with its membership test. */
+  collabStores(): { crewId: string; store: StampedStore; isMember(id: string): boolean }[] {
+    return [...this.crews].map(([crewId, c]) => ({ crewId, store: c.net.doc.collab as unknown as StampedStore, isMember: (m: string) => c.net.has(m) }));
+  }
+
   /** Every crew as a place-sharing target (its doc map + places policy). */
   private placeTargets(): (CrewPlaceTarget & { isMember(id: string): boolean })[] {
     return [...this.crews].map(([id, c]) => ({ id, allowsPlaces: this.policy(id).places, places: c.net.doc.places, isMember: (m: string) => c.net.has(m) }));
@@ -580,24 +641,85 @@ export class Crews {
     return [...out];
   }
 
+  /**
+   * SOS (D73) to every current crewmate, once each (first online crew we share), box-sealed per recipient. An explicit
+   * SOS ignores sharing policy, like a one-time share. Returns the device ids it went to.
+   */
+  async sosSend(msg: SosMsg): Promise<string[]> {
+    const sent = new Set<string>();
+    const b = beaconCodec.fromSos(msg);
+    for (const id of this.order) {
+      const c = this.crews.get(id);
+      const st = c?.circle.state;
+      if (!c?.net.router || !st) continue;
+      for (const r of sosRecipients([st], this.me.deviceId, useApp.getState().settings.sosRecipients)) {
+        if (sent.has(r.deviceId)) continue;
+        sent.add(r.deviceId);
+        const envId = await c.net.router.sendTo(r.deviceId, 'sos', sealSos(r.boxPk, msg)).catch(() => '');
+        if (b) await this.beaconIfStranded(c, envId, r.deviceId, r.boxPk, b);
+      }
+    }
+    return [...sent];
+  }
+
+  /**
+   * Dead-zone micro-beacon (D106): the full message reached nobody, so the same news also goes as 40 sealed bytes,
+   * only to a peer that advertises `beacon` (unknown or older builds get just the normal message, retried).
+   */
+  private async beaconIfStranded(c: Crew, envId: string, to: string, boxPk: string, b: Beacon): Promise<void> {
+    if (!envId || !this.stranded.has(envId) || peerSupports(c.net.presenceBook?.get(to), 'beacon') !== true) return;
+    const sealed = beaconCodec.seal(boxPk, b);
+    if (sealed) await c.net.router?.sendTo(to, 'beacon', sealed).catch(() => '');
+  }
+
+  /** Dead-zone outbox (D106): every acked unicast send, per crew, with whether anything took it. */
+  onOutgoing(h: (crewId: string, o: Outgoing) => void): () => void {
+    this.outgoingHandlers.add(h);
+    return () => this.outgoingHandlers.delete(h);
+  }
+
+  /** Re-sends a stored envelope through the crew that sealed it; false when that crew is not online. */
+  async resend(crewId: string, to: string, kind: Kind, env: Uint8Array): Promise<boolean> {
+    const r = this.crews.get(crewId)?.net.router;
+    return r ? r.resend(to, kind, env) : false;
+  }
+
   /** Whether some crew shared with `to` may carry this companion kind (D31). */
   companionAllowed(kind: Kind, to: string): boolean {
     return this.allowedCrews(kind, to).length > 0;
+  }
+
+  /** The policy `companionSend` would hand `build` for this friend (null = no crew can carry the kind now). */
+  companionPolicy(kind: Kind, to: string): SharingPolicy | null {
+    const id = this.allowedCrews(kind, to)[0]?.circle.state?.circleId;
+    return id ? this.effective(id, to) : null;
   }
 
   /**
    * Companion message to one friend (D31): carried by the first crew we share with them whose policy allows the kind;
    * `build` gets THAT crew's policy with the friend's override (null = nothing may be sent); box-sealed to the recipient.
    */
-  async companionSend(to: string, kind: Kind, build: (pol: SharingPolicy) => unknown): Promise<boolean> {
+  async companionSend(to: string, kind: Kind, build: (pol: SharingPolicy) => unknown, beacon?: Beacon): Promise<boolean> {
     const c = this.allowedCrews(kind, to)[0];
     const id = c?.circle.state?.circleId;
     const pk = c?.circle.state?.members.get(to)?.boxPk;
     if (!c?.net.router || !id || !pk) return false;
     const value = build(this.effective(id, to));
     if (value === null || value === undefined) return false;
-    await c.net.router.sendTo(to, kind, sealJson(unb64(pk), value));
+    const envId = await c.net.router.sendTo(to, kind, sealJson(unb64(pk), value));
+    if (beacon) await this.beaconIfStranded(c, envId, to, pk, beacon);
     return true;
+  }
+
+  /**
+   * Live companion op (co-pilot sync / ping, D107): gated like `gate` (e.g. 'drive-along') but sent on the ephemeral
+   * `kind` through `Router.sendLive`: direct link, else ≤ 1 non-stored relay event per 10 s, never acked or outboxed.
+   */
+  async liveSend(to: string, gate: Kind, kind: Kind, value: unknown, relayGapMs?: number): Promise<boolean> {
+    const c = this.allowedCrews(gate, to)[0];
+    const pk = c?.circle.state?.members.get(to)?.boxPk;
+    if (!c?.net.router || !pk) return false;
+    return (await c.net.router.sendLive(to, kind, sealJson(unb64(pk), value), relayGapMs)) !== 'dropped';
   }
 
   /** A member's public box key (1:1 chat sealing), from any crew we share with them. */
@@ -677,7 +799,7 @@ export class Crews {
   readonly doc: CrewDocView = {
     sharedPlaces: () => {
       const seen = new Map<string, Place>();
-      for (const c of this.crews.values()) for (const p of c.net.doc.sharedPlaces()) if (!seen.has(p.id)) seen.set(p.id, p);
+      for (const c of this.crews.values()) for (const p of c.net.doc.sharedPlaces(this.me.deviceId)) if (!seen.has(p.id)) seen.set(p.id, p);
       return [...seen.values()];
     },
     places: { get: (id) => this.firstOf((c) => { const w = c.net.doc.places.get(id); return w ? placeFromWire(w) : undefined; }) },
@@ -685,8 +807,11 @@ export class Crews {
     /** My shared places only enter docs of crews whose policy shares places. */
     putPlace: (p) => {
       applyPlaceSharing(p, this.placeTargets());
+      // The owner's edits flow into the shared editable record too (only fields that changed).
+      for (const { store } of this.collabStores()) if (readSharedPlace(store, p.id)?.owner === this.me.deviceId) editSharedPlace(store, p.id, this.me.deviceId, placeFields(p), Date.now());
     },
     removePlace: (id) => {
+      for (const { store } of this.collabStores()) unsharePlace(store, id, this.me.deviceId);
       for (const c of this.crews.values()) c.net.doc.removePlace(id);
     },
     subscriptions: {

@@ -87,6 +87,11 @@ class RoadWeather {
     return this.zones;
   }
 
+  /** True while a freezing / snow / slippery zone of the current route covers the next 500 m (D81 wording). */
+  slipperyAt(alongM: number): boolean {
+    return this.zones.some((z) => z.category !== 'fog' && z.startM <= alongM + 500 && z.endM >= alongM);
+  }
+
   /** Per fix while navigating; returns the road-weather warning to speak (the banner listeners are notified too). */
   update(route: NavRoute, hazards: MergedHazard[], alongM: number, now: number): RoadWeatherAnnouncement | null {
     const a = this.announcer.update(this.zonesFor(route, hazards, now), alongM);

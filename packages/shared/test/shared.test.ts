@@ -120,11 +120,11 @@ describe('F5 / F1e stats', () => {
 
 describe('geo / units / sun', () => {
   it('polyline round-trip, coarsening ~1 km, formatting', () => {
-    const pts = [{ lat: 45.6519, lng: -74.3369 }, { lat: 45.66, lng: -74.3 }];
-    expect(decodePolyline(encodePolyline(pts))[1]!.lat).toBeCloseTo(45.66, 5);
+    const pts = [{ lat: 45.5017, lng: -73.5693 }, { lat: 45.51, lng: -73.55 }];
+    expect(decodePolyline(encodePolyline(pts))[1]!.lat).toBeCloseTo(45.51, 5);
     const c = coarsen(pts[0]!, 1000);
     expect(haversineM(c, pts[0]!)).toBeLessThan(800);
-    expect(coarsen({ lat: 45.6521, lng: -74.3371 }, 1000)).toEqual(c);
+    expect(coarsen({ lat: 45.5019, lng: -73.5695 }, 1000)).toEqual(c);
     expect(formatDistance(420)).toBe('420 m');
     expect(formatDistance(12_400, 'fr')).toBe('12 km');
     expect(formatDistance(3_450, 'fr')).toBe('3,5 km');

@@ -2,7 +2,7 @@ import type { Fix } from '@crewmap/platform';
 import { parseMapboxRoute } from '@crewmap/shared/navigation';
 import { pointAlong } from '@crewmap/shared/geo';
 import { engine } from './engine';
-import { setReplayRate } from './replayClock';
+import { pace, ReplayTimeline, setReplayRate } from './replayClock';
 import { useApp } from './store';
 
 /**
@@ -14,18 +14,20 @@ export type ReplayName = 'highway' | 'hardBrake' | 'speeding' | 'twoTurns' | 'wa
 
 /** Each run bumps this; an older run stops at its next step so replays never overlap. */
 let generation = 0;
-/** Wall-clock start of the running replay (pacing) and the replay-time end of the last one. */
+/** Wall-clock start of the running replay (pacing). */
 let wallBase = 0;
-let replayEnd = 0;
+const timeline = new ReplayTimeline();
 
-/**
- * Waits until replay time `offsetMs` (since the first fix) is due on the wall clock, scaled by `speedup`. Paced on an
- * absolute timeline, so the time spent processing a fix never stretches the cadence (no drift, no stalls).
- */
-function pace(wallStart: number, offsetMs: number, speedup: number): Promise<void> {
-  const wait = wallStart + offsetMs / speedup - Date.now();
-  return wait > 0 ? new Promise((r) => setTimeout(r, wait)) : Promise.resolve();
+/** Dev link replay?name=stop: stops the running replay, ends its guidance and closes its trip in replay time. */
+export async function stopReplay(): Promise<void> {
+  if (!__DEV__) return;
+  generation++;
+  setReplayRate(1);
+  if (useApp.getState().nav?.active) engine.nav.end();
+  const closeAt = timeline.stop();
+  if (closeAt !== null) await engine.tracking.finishReplay(closeAt);
 }
+
 
 export async function runReplay(name: ReplayName, speedup = 20): Promise<void> {
   if (!__DEV__) return;
@@ -34,9 +36,11 @@ export async function runReplay(name: ReplayName, speedup = 20): Promise<void> {
   const fx = await import('@crewmap/replay/fixtures');
   const mb = await import('@crewmap/replay/mapbox');
   // Replay time must start after the previous replay's trip was closed (its clock ran ahead of the wall clock), else the
-  // trip detector sees these fixes as the past and folds them into the previous trip.
+  // trip detector drops these fixes as the past and splices the rest onto the previous trip. A replay still running
+  // (e.g. a Maestro flow moved on without waiting for it) has its trip closed first.
   wallBase = Date.now();
-  const now = Math.max(wallBase, replayEnd + 60_000);
+  const { now, closeAt } = timeline.begin(wallBase);
+  if (closeAt !== null) await engine.tracking.finishReplay(closeAt);
   setReplayRate(speedup);
   try {
     await play(name, speedup, my, now, fx, mb);
@@ -67,6 +71,7 @@ async function play(
       if (my !== generation) return;
       await pace(wallBase, i * 1000, speedup);
       if (my !== generation) return;
+      timeline.fix(fix.t);
       await engine.tracking.injectFixes([fix]);
       if (name === 'drivingEmote' && i === 20) {
         const from = Object.keys(useApp.getState().friends)[0] ?? 'replay-friend';
@@ -78,8 +83,7 @@ async function play(
     }
     if (my !== generation) return;
     engine.nav.end();
-    replayEnd = now + i * 1000 + 15 * 60_000;
-    await engine.tracking.finishReplay(replayEnd);
+    await engine.tracking.finishReplay(timeline.end(now + i * 1000));
     return;
   }
 
@@ -98,11 +102,10 @@ async function play(
     if (limit !== null && !useApp.getState().nav?.active) useApp.getState().set({ limitKph: limit });
     await pace(wallBase, l.t - t0, speedup);
     if (my !== generation) return;
+    timeline.fix(l.t - t0 + now);
     await engine.tracking.injectFixes([{ t: l.t - t0 + now, lat: l.lat, lng: l.lng, speed: l.speed, heading: l.heading, accuracy: l.accuracy, altitude: null }]);
   }
   if (my !== generation) return;
   // Close the trip in replay time (well past the stop timeout) instead of waiting for the wall clock to catch up.
-  const lastT = drive.locations[drive.locations.length - 1]!.t - t0 + now;
-  replayEnd = lastT + 15 * 60_000;
-  await engine.tracking.finishReplay(replayEnd);
+  await engine.tracking.finishReplay(timeline.end(drive.locations[drive.locations.length - 1]!.t - t0 + now));
 }

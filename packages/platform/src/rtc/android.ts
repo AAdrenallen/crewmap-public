@@ -84,6 +84,9 @@ export class WebRtcLinks implements DirectLinks {
       .then(() => this.applySignal(peer, s))
       .catch(() => {
         if (s.type !== 'ice') this.disconnect(peer);
+      })
+      .finally(() => {
+        if (this.sigChain.get(peer) === next) this.sigChain.delete(peer);
       });
     this.sigChain.set(peer, next);
   }
@@ -114,6 +117,10 @@ export class WebRtcLinks implements DirectLinks {
       if (!p) {
         const list = this.earlyIce.get(peer) ?? [];
         if (list.length < 32) list.push(s);
+        if (!this.earlyIce.has(peer) && this.earlyIce.size >= 32) {
+          const oldest = this.earlyIce.keys().next().value;
+          if (oldest !== undefined) this.earlyIce.delete(oldest);
+        }
         this.earlyIce.set(peer, list);
         return;
       }

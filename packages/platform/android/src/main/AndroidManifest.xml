@@ -4,8 +4,19 @@
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <!-- Crewmate SOS over the lock screen (D80); Android 14+ also needs the user's grant (SosAlert.canFullScreen). -->
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
 
   <application>
+    <activity
+      android:name="app.crewmap.platform.SosAlertActivity"
+      android:exported="false"
+      android:excludeFromRecents="true"
+      android:launchMode="singleTop"
+      android:taskAffinity="app.crewmap.sos"
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     <receiver android:name="app.crewmap.platform.ActivityReceiver" android:exported="false" />
     <receiver android:name="app.crewmap.platform.BootReceiver" android:exported="true">
       <intent-filter>
@@ -19,5 +30,12 @@
       </intent-filter>
     </service>
     <service android:name="app.crewmap.platform.CrewmapSyncTaskService" android:exported="false" />
+    <!-- Crew pulse widget (D113); the launcher binds it, so it must be exported. Redrawn only on app writes. -->
+    <receiver android:name="app.crewmap.platform.CrewPulseWidget" android:exported="true" android:label="@string/crewmap_pulse_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/crewmap_pulse_widget_info" />
+    </receiver>
   </application>
 </manifest>

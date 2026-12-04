@@ -17,6 +17,7 @@ import {
   type StoredChat,
 } from '@crewmap/p2p';
 import { t } from '@crewmap/shared/i18n';
+import { decodeRideCard } from '@crewmap/shared/driving';
 import type { Crews } from './crews';
 import { chatDb } from './db';
 import { say } from './nav';
@@ -25,6 +26,7 @@ import { notifyMode } from '../ui/drive/driveUx';
 import { friendContextNow } from './friendContext';
 import { notify } from './notify';
 import { blipFor, useBlips } from './msgNotify';
+import { bubbleAlert } from './alertBubble';
 import { rideMuted } from './rideMutes';
 import { useApp } from './store';
 import { canSpeakChatNow, ChatSpeechQueue, formatChatSpeech, visibleBlipPreview } from './chatSpeech';
@@ -81,7 +83,8 @@ export class Chat {
   }
 
   /** Send text to a thread (friend deviceId or `crew:<id>`). Returns false when no crew may carry it. */
-  async send(thread: string, raw: string): Promise<boolean> {
+  /** `att`: a route / location card (D93); `raw` is its plain-text fallback for older builds. */
+  async send(thread: string, raw: string, att?: ChatMessage['att']): Promise<boolean> {
     const text = raw.trim().slice(0, CHAT_MAX_CHARS);
     if (!text) return false;
     const crewId = crewOfThread(thread);
@@ -91,6 +94,7 @@ export class Chat {
       to: crewId ? null : thread,
       text,
       t: Date.now(),
+      ...(att ? { att } : {}),
     };
     let envId = '';
     if (crewId) {
@@ -151,6 +155,7 @@ export class Chat {
     const crewName = m.to === null ? (s.crews.find((c) => c.id === crewId)?.name ?? '') : '';
     const title = crewName ? t('notif.chatCrew', { name, crew: crewName }) : name;
     const driving = s.driving || s.nav?.active === true;
+    const shownText = decodeRideCard(m.text) ? t('rideCard.title') : m.text;
     // While driving: silent, never read aloud unless the owner opted in (and voice is fully on).
     const { ctx, next } = friendContextNow();
     // Ride mutes ('Mute {name}' / 'Mute all', until the ride ends) silence chat notices too.
@@ -158,12 +163,12 @@ export class Chat {
     const foreground = AppState.currentState === 'active';
     // Foreground: the chat bubble (with smooth message snippet unless previews are hidden) plus a quiet banner; background: one updating notification.
     if (foreground) {
-      const preview = visibleBlipPreview(m.text, s.settings.hideChatPreviews);
+      const preview = visibleBlipPreview(shownText, s.settings.hideChatPreviews);
       blipFor({ thread, from: m.from, name, kind: crewName ? 'chatCrew' : 'chat1', viewing, muted, ...(preview !== undefined ? { preview } : {}) });
     }
     if (!(foreground && viewing) && !muted && notifyMode('chat', ctx, next) !== 'skip') {
       const n = chatNotif(
-        { title, text: m.text, unread: useApp.getState().chatUnread[thread] ?? 1, hidePreview: s.settings.hideChatPreviews },
+        { title, text: shownText, unread: useApp.getState().chatUnread[thread] ?? 1, hidePreview: s.settings.hideChatPreviews },
         { count: (k) => t('notif.newMsgs', { n: String(k) }), hidden: t('notif.newMsg') },
       );
       void notify(n.title, n.body, {
@@ -172,9 +177,21 @@ export class Chat {
         identifier: notifIdFor('chat', thread),
         data: { type: 'chat', chatId: thread, friendId: m.from },
       }).catch(() => undefined);
+      // Away and driving: also the alert bubble over the navigation app (D85; previews hidden = "New message").
+      if (!foreground) {
+        const color = s.allFriends[m.from]?.profile.car.color;
+        bubbleAlert({
+          kind: 'message',
+          id: thread,
+          title,
+          body: visibleBlipPreview(shownText, s.settings.hideChatPreviews) ?? t('notif.newMsg'),
+          ...(color ? { color } : {}),
+          path: `/chat/${encodeURIComponent(thread)}`,
+        });
+      }
     }
     if (driving && !muted && s.settings.voice === 'on' && s.settings.readChatAloud) {
-      const speech = formatChatSpeech({ name, crewName, text: m.text });
+      const speech = formatChatSpeech({ name, crewName, text: shownText });
       if (speech.text) {
         if (canSpeakChatNow(next)) say(speech.text, 'guidance', speech.names);
         else this.speechQueue.push({ ...speech, at: Date.now() });

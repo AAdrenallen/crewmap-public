@@ -2,6 +2,7 @@ import type { CircleState } from './crypto/circle';
 import { open, sealWithId, type Opened } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
 import { fromUtf8, utf8 } from './crypto/sodium';
+import { raceRelays } from './outbox';
 import { NostrCarrier } from './transport/nostr';
 import {
   DEFAULT_PUBLIC_RELAYS,
@@ -48,6 +49,11 @@ export const KINDS = {
   // to the one recipient (companions.ts), so other crew members who see the event cannot read it.
   'drive-along': { fn: 'presence', durable: true, ttlS: 900, ack: true },
   'presence-live': { fn: 'presence', durable: false, ttlS: 0, ack: false },
+  // Same-car co-pilot live ops (D107: copilot-sync / copilot-ping), sealed to the one peer via `sendLive`: never acked,
+  // stored or outboxed. Builds without the kind ignore it.
+  'copilot-sync': { fn: 'presence', durable: false, ttlS: 0, ack: false },
+  // Walkie-horn clips (D110): sealed to one peer via `sendLive`, never acked, stored or outboxed; only to peers with `walkie`.
+  walkie: { fn: 'presence', durable: false, ttlS: 0, ack: false },
   'route-share': { fn: 'presence', durable: true, ttlS: 3600, ack: false },
   'loc-request': { fn: 'presence', durable: true, ttlS: 300, ack: true },
   // Location asks (D47): ask / answer / one-time share / decline, sealed to one recipient. Kept while an ask can still be pending.
@@ -62,6 +68,16 @@ export const KINDS = {
   'memory-photo': { fn: 'emotes', durable: true, ttlS: 7 * 86_400, ack: true },
   'memory-blob': { fn: 'emotes', durable: true, ttlS: 7 * 86_400, ack: false },
   'memory-react': { fn: 'emotes', durable: true, ttlS: 7 * 86_400, ack: false },
+  // SOS (sos.ts, D73): sealed to each crewmate, acked and retried; kept for the max SOS duration.
+  sos: { fn: 'arrivals', durable: true, ttlS: 900, ack: true },
+  // Dead-zone micro-beacon (outbox.ts, D106): SOS / check-in in 40 bytes sealed to one peer, only to peers advertising `beacon`.
+  beacon: { fn: 'arrivals', durable: true, ttlS: 6 * 3600, ack: true },
+  // Fair meeting point (meetup.ts, D86): sealed to one recipient, acked; kept 1 h so a joiner offline for a while still gets the pick (stale invites are dropped by the receiver).
+  meetup: { fn: 'presence', durable: true, ttlS: 3600, ack: true },
+  // Regroup gate (regroup.ts, D90): sealed to one recipient, acked; 2 h like the gate itself (stale starts are dropped by the receiver).
+  regroup: { fn: 'presence', durable: true, ttlS: 7200, ack: true },
+  // Crew music queue (music.ts, D92): sealed to one recipient, acked; 1 h so a guest back online still gets the latest snapshot (stale ones are dropped by seq).
+  music: { fn: 'presence', durable: true, ttlS: 3600, ack: true },
   // Benchmark probe: acked, never shown to the recipient.
   bench: { fn: 'emotes', durable: true, ttlS: 600, ack: true },
 } as const satisfies Record<string, { fn: FunctionName; durable: boolean; ttlS: number; ack: boolean }>;
@@ -99,6 +115,15 @@ export interface DeliveryReport {
   attempts: number;
 }
 
+/** An acked unicast left the phone (`reached`: a direct link or a relay took it) or reached nobody (D106 outbox). */
+export interface Outgoing {
+  id: string;
+  kind: Kind;
+  to: string;
+  env: Uint8Array;
+  reached: boolean;
+}
+
 interface Pending {
   id: string;
   kind: Kind;
@@ -122,6 +147,7 @@ export class Router {
   private readonly lastSeen = new Map<string, number>();
   private readonly directRetry = new Map<string, { nextAt: number; step: number }>();
   private readonly deliveryListeners = new Set<(r: DeliveryReport) => void>();
+  private readonly outgoingListeners = new Set<(o: Outgoing) => void>();
   private config: TransportConfig;
   private pcRelays: string[];
   private readonly clock: Clock;
@@ -218,6 +244,37 @@ export class Router {
     return () => this.deliveryListeners.delete(h);
   }
 
+  /** Every acked unicast send and retry, with whether anything took it (D106 dead-zone outbox). */
+  onOutgoing(h: (o: Outgoing) => void): () => void {
+    this.outgoingListeners.add(h);
+    return () => this.outgoingListeners.delete(h);
+  }
+
+  private emitOutgoing(p: Pending, reached: boolean): void {
+    for (const l of this.outgoingListeners) l({ id: p.id, kind: p.kind, to: p.to, env: p.env, reached });
+  }
+
+  /**
+   * Re-sends an envelope that reached nobody (D106), unchanged (same id: receivers dedupe and ack it once): direct
+   * link if open, and the relays raced with a short per-socket timeout. True when something took it.
+   */
+  async resend(peer: string, kind: Kind, env: Uint8Array): Promise<boolean> {
+    if (!this.running) return false;
+    let direct = false;
+    if (this.o.direct?.connected().includes(peer) && this.o.direct.send(peer, env)) {
+      direct = true;
+      this.stats.sentDirect++;
+      this.stats.bytesOut += env.length;
+    }
+    const spec = KINDS[kind];
+    const mode = this.config[spec.fn];
+    const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
+    const ev = this.carrier.buildEvent(this.o.circle(), env, this.clock.now(), { durable: spec.durable, ttlS: spec.ttlS, to: peer });
+    const ok = await raceRelays(this.o.pool, direct ? all.slice(0, 1) : all, ev);
+    if (ok) this.stats.bytesOut += ev.content.length;
+    return ok || direct;
+  }
+
   /** Last time we heard anything from each peer. */
   peerLastSeen(deviceId: string): number | null {
     return this.lastSeen.get(deviceId) ?? null;
@@ -256,12 +313,37 @@ export class Router {
     // Register before transmitting: on a fast link the ack can arrive before transmit() resolves.
     const p: Pending | null = KINDS[kind].ack ? { id, kind, to: peer, env, sentAt: now, attempts: 1, timer: null } : null;
     if (p) this.pending.set(id, p);
-    await this.transmit(peer, kind, env, now);
+    const reached = await this.transmit(peer, kind, env, now);
+    if (p) this.emitOutgoing(p, reached);
     if (p && this.pending.has(id)) this.scheduleRetry(p);
     return id;
   }
 
-  private async transmit(peer: string, kind: Kind, env: Uint8Array, now: number): Promise<void> {
+  private readonly liveRelayAt = new Map<string, number>();
+
+  /**
+   * Live stream to one peer (co-pilot sync, D107): only for ephemeral kinds (never acked, retried, relay-stored or
+   * outboxed). Direct link when open; otherwise at most one ephemeral relay event per `relayGapMs` per peer, the rest dropped.
+   */
+  async sendLive(peer: string, kind: Kind, payload: Uint8Array, relayGapMs = 10_000): Promise<'direct' | 'relay' | 'dropped'> {
+    const spec = KINDS[kind];
+    if (!this.running || spec.durable || spec.ack) return 'dropped';
+    const now = this.clock.now();
+    const direct = this.o.direct?.connected().includes(peer) ?? false;
+    const key = `${kind} ${peer}`;
+    if (!direct && now - (this.liveRelayAt.get(key) ?? -Infinity) < relayGapMs) return 'dropped';
+    const env = sealWithId(this.o.circle(), this.o.self, kind, payload, now).wire;
+    if (direct && this.o.direct!.send(peer, env)) {
+      this.stats.sentDirect++;
+      this.stats.bytesOut += env.length;
+      return 'direct';
+    }
+    if (now - (this.liveRelayAt.get(key) ?? -Infinity) < relayGapMs) return 'dropped';
+    this.liveRelayAt.set(key, now);
+    return (await this.viaNostr(kind, env, now, peer)) ? 'relay' : 'dropped';
+  }
+
+  private async transmit(peer: string, kind: Kind, env: Uint8Array, now: number): Promise<boolean> {
     const spec = KINDS[kind];
     let sentDirect = false;
     // Signalling must always travel over Nostr so half-open direct channels never deadlock.
@@ -272,11 +354,12 @@ export class Router {
         this.stats.bytesOut += env.length;
       }
     }
-    if (!sentDirect || spec.durable) await this.viaNostr(kind, env, now, peer, sentDirect ? 1 : undefined);
+    if (!sentDirect || spec.durable) return (await this.viaNostr(kind, env, now, peer, sentDirect ? 1 : undefined)) || sentDirect;
+    return sentDirect;
   }
 
   /** `maxRelays`: already delivered directly, so the relay copy is only a backup (fewer sockets and radio bursts). */
-  private async viaNostr(kind: Kind, env: Uint8Array, now: number, to?: string, maxRelays?: number): Promise<void> {
+  private async viaNostr(kind: Kind, env: Uint8Array, now: number, to?: string, maxRelays?: number): Promise<boolean> {
     const spec = KINDS[kind];
     const mode = this.config[spec.fn];
     const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
@@ -289,6 +372,7 @@ export class Router {
       else this.stats.sentNostr++;
       this.stats.bytesOut += ev.content.length;
     }
+    return ok;
   }
 
   private scheduleRetry(p: Pending): void {
@@ -300,7 +384,10 @@ export class Router {
     p.timer = this.clock.setTimeout(() => {
       if (!this.pending.has(p.id)) return;
       p.attempts++;
-      void this.transmit(p.to, p.kind, p.env, this.clock.now());
+      void this.transmit(p.to, p.kind, p.env, this.clock.now()).then((reached) => {
+        // Acked meanwhile: nothing to keep.
+        if (reached || this.pending.has(p.id)) this.emitOutgoing(p, reached);
+      });
       if (p.attempts === 2) void this.wakePeer(p.to);
       this.scheduleRetry(p);
     }, delay);

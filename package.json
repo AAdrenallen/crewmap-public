@@ -10,6 +10,10 @@
     "typecheck": "pnpm -r --parallel typecheck",
     "test": "vitest run",
     "check:stubs": "node tools/check-stubs.mjs",
+    "verify": "bash tools/verify.sh",
+    "loop": "bash tools/loop.sh",
+    "loop:next": "node tools/loop/next-iteration.mjs",
+    "test:tools": "node --test \"tools/test/*.test.mjs\"",
     "android": "pnpm --filter mobile android",
     "sim": "pnpm --filter @crewmap/replay sim",
     "relay": "pnpm --filter @crewmap/relay start"

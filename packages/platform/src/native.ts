@@ -1,4 +1,5 @@
 import { requireNativeModule, type EventSubscription } from 'expo';
+import type { NativeNetEvent } from './nativeCaps';
 
 /** Typed handle on the Kotlin module in android/src/main/java/app/crewmap/platform/CrewmapPlatformModule.kt. */
 export interface CrewmapPlatformNative {
@@ -42,7 +43,31 @@ export interface CrewmapPlatformNative {
   mediaControl(action: string): boolean;
   mediaBrowse?(pkg: string | null, parentId: string | null): Promise<NativeMediaBrowseItem[]>;
   mediaPlayItem?(pkg: string | null, kind: string, id: string): boolean;
+  /** Plays a song by search (D92): 'session' | 'intent' | 'none'. Missing on dev clients built before D92. */
+  mediaPlaySearch?(pkg: string | null, query: string, title: string | null, artist: string | null): string;
   mediaOpenSplit(pkg: string | null): Promise<string>;
+  /** D80; optional so a JS bundle on an older binary falls back instead of throwing. */
+  sosCanFullScreen?(): boolean;
+  sosRequestFullScreen?(): boolean;
+  sosHasDndAccess?(): boolean;
+  sosRequestDndAccess?(): boolean;
+  sosShow?(json: string): boolean;
+  sosCancel?(key: string): void;
+  /** D85 alert bubble; optional so a JS bundle on an older binary skips it instead of throwing. */
+  bubbleShow?(json: string): boolean;
+  bubbleHide?(): void;
+  /** D113 crew pulse widget; optional so a JS bundle on an older binary skips it. */
+  pulseWidgetSet?(json: string): boolean;
+  pulseWidgetClear?(label: string): void;
+  /** D108; optional so a JS bundle on a binary built before D108 keeps expo-sensors / expo-network. */
+  imuSource?(): 'linear' | 'accel' | null;
+  imuStart?(hz: number): boolean;
+  imuStop?(): void;
+  /** Connected Wi-Fi name, in-process only (hashed at once, never stored or sent); null without Wi-Fi or permission. */
+  wifiSsid?(): Promise<string | null>;
+  netStart?(): boolean;
+  netStop?(): void;
+  netCurrent?(): NativeNetEvent;
   photoCompress(uri: string, maxEdge: number, maxBytes: number): Promise<{ uri: string; width: number; height: number; bytes: number } | null>;
   photoShare(uri: string, mime: string, title: string): Promise<boolean>;
   addListener(event: 'onMedia', cb: (e: ({ none: true } & Partial<NativeNowPlaying>) | ({ none: false } & NativeNowPlaying)) => void): EventSubscription;
@@ -55,6 +80,9 @@ export interface CrewmapPlatformNative {
   ): EventSubscription;
   addListener(event: 'onExternalNavEnded', cb: (e: { app: string; t: number }) => void): EventSubscription;
   addListener(event: 'onPushMessage', cb: (e: { t: number }) => void): EventSubscription;
+  addListener(event: 'onAlertBubble', cb: (e: { key: string; reason: string }) => void): EventSubscription;
+  addListener(event: 'onImu', cb: (e: { t: number[]; m: number[]; src: string }) => void): EventSubscription;
+  addListener(event: 'onNetwork', cb: (e: NativeNetEvent) => void): EventSubscription;
 }
 
 export interface NativeNowPlaying {
@@ -67,6 +95,8 @@ export interface NativeNowPlaying {
   canPrev: boolean;
   canNext: boolean;
   canNextPlaylist: boolean;
+  /** Track length (ms) from the session metadata; absent on dev clients built before D92. */
+  duration?: number | null;
 }
 
 export interface NativeMediaBrowseItem {

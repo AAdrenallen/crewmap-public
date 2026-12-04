@@ -12,6 +12,10 @@ for i in $(seq 1 90); do curl -s -m 2 http://localhost:8081/status | grep -q run
 adb reverse tcp:8081 tcp:8081 > /dev/null
 adb shell am force-stop app.crewmap
 adb logcat -c
-adb shell am start -a android.intent.action.VIEW -d "exp+crewmap://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081" app.crewmap > /dev/null
+# Dev menu (no rebuild): disableOnboarding / __expo_disable_onboarding persist "onboarding finished" in the dev menu
+# prefs (until then the tools sheet reopens at every launch); __expo_disable_auto_launch skips it for this process.
+# Quoted for the device shell: an unquoted & would background the command there.
+URL='exp+crewmap://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8081&disableOnboarding=1&__expo_disable_onboarding=1&__expo_disable_auto_launch=1'
+adb shell "am start -a android.intent.action.VIEW -d '$URL' app.crewmap" > /dev/null
 for i in $(seq 1 120); do adb logcat -d | grep -q 'Running "main"' && break; sleep 2; done
 echo "relaunched"

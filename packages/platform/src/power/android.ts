@@ -1,7 +1,43 @@
 import * as Battery from 'expo-battery';
 import * as Network from 'expo-network';
-import type { PowerService } from '../contracts';
+import type { NetworkChange, PowerService } from '../contracts';
 import { native } from '../native';
+import { nativeCaps, netState } from '../nativeCaps';
+
+/** D108 ConnectivityManager callback, shared by every `onNetwork` subscriber and registered only while one exists. */
+const netSubs = new Set<(n: NetworkChange) => void>();
+let netSub: { remove(): void } | null = null;
+
+function nativeOnNetwork(cb: (n: NetworkChange) => void): (() => void) | null {
+  if (!nativeCaps(native).netCallback) return null;
+  if (!netSub) {
+    try {
+      const sub = native.addListener('onNetwork', (e) => {
+        const s = netState(e);
+        for (const f of [...netSubs]) f({ online: s.online, transport: s.transport, validated: s.validated, signal: s.signal });
+      });
+      if (!native.netStart!()) {
+        sub.remove();
+        return null;
+      }
+      netSub = sub;
+    } catch {
+      return null;
+    }
+  }
+  netSubs.add(cb);
+  return () => {
+    netSubs.delete(cb);
+    if (netSubs.size || !netSub) return;
+    netSub.remove();
+    netSub = null;
+    try {
+      native.netStop?.();
+    } catch {
+      // Module already torn down.
+    }
+  };
+}
 
 export const androidPower: PowerService = {
   isIgnoringBatteryOptimizations: () => native.isIgnoringBatteryOptimizations(),
@@ -23,8 +59,16 @@ export const androidPower: PowerService = {
       b.remove();
     };
   },
+  powerSave: () => Battery.isLowPowerModeEnabledAsync().catch(() => false),
   network: async () => {
     const s = await Network.getNetworkStateAsync();
     return { online: s.isConnected === true && s.isInternetReachable !== false, wifi: s.type === Network.NetworkStateType.WIFI };
+  },
+  onNetwork: (cb) => {
+    // D108: the OS default-network callback (validated edge, instant 1-bar recovery); old binaries keep expo-network.
+    const off = nativeOnNetwork(cb);
+    if (off) return off;
+    const sub = Network.addNetworkStateListener((s) => cb({ online: s.isConnected === true && s.isInternetReachable !== false }));
+    return () => sub.remove();
   },
 };

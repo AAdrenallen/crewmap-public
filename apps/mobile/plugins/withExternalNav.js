@@ -48,6 +48,9 @@ module.exports = function withExternalNav(config) {
     // Any other player that exposes a MediaBrowserService.
     const BROWSER = 'android.media.browse.MediaBrowserService';
     if (!q.intent.some((i) => (i.action ?? []).some((a) => a.$['android:name'] === BROWSER))) q.intent.push({ action: [{ $: { 'android:name': BROWSER } }] });
+    // Crew music queue (D92): any player that answers play-from-search (title/artist extras).
+    const PLAY_SEARCH = 'android.media.action.MEDIA_PLAY_FROM_SEARCH';
+    if (!q.intent.some((i) => (i.action ?? []).some((a) => a.$['android:name'] === PLAY_SEARCH))) q.intent.push({ action: [{ $: { 'android:name': PLAY_SEARCH } }] });
     // Notification Access listener: reads only the Waze / Google Maps navigation notification (D25).
     const app = cfg.modResults.manifest.application[0];
     app.service = app.service ?? [];

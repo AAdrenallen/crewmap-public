@@ -37,4 +37,27 @@ export const INSIGHT = {
     percentile: 0.8,
     bufferS: 120,
   },
+  /** Learned routines (D82): recurring destination + day kind + time window, from on-device trips only. */
+  routines: {
+    /** Trips closer than this to each other share a destination. */
+    clusterM: 250,
+    /** Departures within this many minutes of the cluster's mean belong to it. */
+    windowMin: 60,
+    /** Trips needed before a routine is trusted. */
+    minTrips: 3,
+    /** Trips at which confidence stops growing. */
+    fullTrips: 6,
+    /** Only the most recent trips count, so changed habits fade. */
+    maxTrips: 120,
+    minDriveS: 120,
+    minDistanceM: 500,
+    /** Suggest only when starting within this distance of the usual origin. */
+    originM: 400,
+    minConfidence: 0.35,
+    /** "Leave now" is considered this many minutes either side of the usual departure. */
+    leaveLeadMin: 20,
+    /** ETA must exceed the usual drive by this ratio and by this many seconds. */
+    growthRatio: 1.25,
+    growthMinS: 300,
+  },
 } as const;

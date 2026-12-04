@@ -210,7 +210,7 @@ export default function Onboarding() {
 
   // A link opened before onboarding (possibly before a restart): prefill it.
   useEffect(() => {
-    void inviteStash.load().then((l) => l && setLink((cur) => cur || l));
+    void inviteStash.load().then((l) => l && setLink((cur) => cur || l), () => undefined);
   }, []);
 
   // Installed from the join page, which copied the invite: pick it up from the clipboard (on launch and on each return
@@ -226,7 +226,7 @@ export default function Onboarding() {
       timer = setTimeout(async () => {
         if (found || isInviteLink(linkRef.current)) return;
         const clip = await loadClipboard();
-        const l = clip && (await pickupClipboardInvite(clip, (v) => inviteStash.stash(v)));
+        const l = clip && (await pickupClipboardInvite(clip, (v) => inviteStash.stash(v)).catch(() => null));
         if (!l || found) return;
         found = true;
         setLink((cur) => (isInviteLink(cur) ? cur : l));

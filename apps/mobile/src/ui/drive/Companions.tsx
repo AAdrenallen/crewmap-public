@@ -66,7 +66,10 @@ function labelText(l: ReturnType<typeof relationLabel>): string {
 function useConvoyAlert(): { text: string } | null {
   const a = useDriveAlong((s) => s.convoyAlert);
   const ctx = useFriendContext();
-  const nextM = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
+  const nextM = useApp((s) => {
+    const d = s.nav?.progress?.next?.distanceM;
+    return d != null && d < 250 ? 0 : null;
+  });
   const [, bump] = useState(0);
   useEffect(() => {
     if (!a) return;

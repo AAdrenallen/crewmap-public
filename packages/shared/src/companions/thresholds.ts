@@ -76,6 +76,21 @@ export const CONVOY = {
   regroupEveryMs: 5 * 60_000,
   /** The non-interactive regroup banner stays this long. */
   bannerMs: 8000,
+  /** Fall-behind alert (D96): time gap to the car ahead over this (s) and growing by at least `fallGrowS` over `fallGrowMs`. */
+  fallGapS: 90,
+  fallGrowS: 5,
+  fallGrowMs: 20_000,
+  /** Hold before alerting per cause: time gap, off the convoy route, stopped while the others move. */
+  fallHoldMs: 20_000,
+  fallOffHoldMs: 45_000,
+  fallStopHoldMs: 60_000,
+  /** Stopped: speed under this while another member exceeds `fallMovingMps`. */
+  fallStoppedMps: 1,
+  fallMovingMps: 4,
+  /** At most one fall-behind alert per member this often; "caught up" when the gap is under this fraction of `fallGapS`. */
+  fallEveryMs: 5 * 60_000,
+  fallCaughtFrac: 0.6,
+  fallCaughtHoldMs: 10_000,
 } as const;
 
 export const FRIEND_ALERTS = {
@@ -88,4 +103,43 @@ export const FRIEND_ALERTS = {
   /** Live ETA share: resend when the ETA moved by at least this, or this much time passed. */
   etaResendDeltaMs: 2 * 60_000,
   etaResendEveryMs: 5 * 60_000,
+} as const;
+
+/** Same-car co-pilot (D107): detection, sync and unpair tunables. */
+export const COPILOT = {
+  /** Both cars at least this fast (km/h): never while stopped. */
+  minKph: 20,
+  /** At most this far apart (m), headings within this (deg), speeds within this (km/h). */
+  maxDistM: 20,
+  maxHeadingDeg: 20,
+  maxSpeedDiffKph: 8,
+  /** Every sample must match for this long before the prompt. */
+  sustainMs: 60_000,
+  /** A crewmate sample older than this (or two samples further apart) resets the match. */
+  freshMs: 20_000,
+  /** My fix used for a comparison must be within this of the crewmate's sample time. */
+  maxSkewMs: 2500,
+  /** The prompt stays this long. */
+  promptMs: 20_000,
+  /** Driver sync cadence (on fixes) and heartbeat (while stopped, no new fix). */
+  syncEveryMs: 1500,
+  heartbeatMs: 5000,
+  /** Passenger: no sync for this long unpairs and resumes my GPS. */
+  silenceMs: 30_000,
+  /** Driver: no passenger ping (sent every heartbeat) for this long stops the stream and unpairs. */
+  peerSilenceMs: 60_000,
+  /** Without a direct link, at most one (non-stored) relay sync per this long. */
+  liveRelayGapMs: 10_000,
+  /** Divergence: farther apart than this (m) or speeds further apart than this (km/h), held this long. */
+  divergeM: 150,
+  divergeKph: 25,
+  divergeHoldMs: 30_000,
+  /** My fix is evidence only when this accurate (m): the passenger's Balanced fixes can be Wi-Fi / cell, far off. */
+  divergeMaxAccM: 75,
+  /** Matching window between my fix and the driver's sync for divergence (sync arrives every 1.5 s). */
+  divergeSkewMs: 5000,
+  /** Suggest stop: look this far ahead of the driver on a straight line. */
+  stopAheadM: 5000,
+  /** Driver's trail kept on the passenger, and my own trail kept for detection. */
+  trailMs: 30_000,
 } as const;

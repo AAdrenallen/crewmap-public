@@ -12,6 +12,7 @@ import { useApp } from '../../core/store';
 import { computeTripInsight, type DoorToDoorInsight } from '../../core/tripInsights';
 import { useBackClose } from '../../ui/useBackClose';
 import { Button, Card, H, SectionLabel, T } from '../../ui/kit';
+import { sharedInfo } from '../../core/placeCollab';
 import { PlaceShareChips } from '../../ui/PlaceShareChips';
 import { placeDisplayColor, PLACE_TYPE_ICON } from '../../ui/places';
 import { IconTile } from '../../ui/screens-common/Icon';
@@ -28,6 +29,8 @@ export default function PlaceSheet() {
   const owner = useApp((s) => (p ? s.friends[p.owner]?.profile.name : undefined));
   const fix = useApp((s) => s.fix);
   const places = useApp((s) => s.places);
+  const myId = useApp((s) => s.me?.deviceId);
+  const allFriends = useApp((s) => s.allFriends);
   const [etaS, setEtaS] = useState<number | null>(null);
   const [insight, setInsight] = useState<DoorToDoorInsight | null>(null);
   const wikiInfo = useWikiSummary(p);
@@ -49,6 +52,9 @@ export default function PlaceSheet() {
     };
   }, [p?.id, p?.lat, p?.lng, hasFix, places]);
   if (!p) return null;
+  const collab = myId ? sharedInfo(engine.crews.collabStores(), p.id)[0]?.place : undefined;
+  const canEditShared = !mine && !!collab;
+  const lastBy = collab ? (collab.lastEditor === myId ? t('places.you') : allFriends[collab.lastEditor]?.profile.name ?? '') : '';
   const meta = [t(`placeType.${p.type}`), !mine ? owner : null, fix ? formatDistance(haversineM(fix, p), lang()) : null, etaS !== null ? formatMinutes(etaS) : null].filter(Boolean).join(' · ');
   return (
     <View style={{ flex: 1, backgroundColor: th.bg, padding: 16 }}>
@@ -72,10 +78,17 @@ export default function PlaceSheet() {
             )}
           </View>
         )}
+        {collab && <T soft testID="place-last-edit" style={{ fontSize: 13 }}>{t('places.lastEdit', { name: lastBy })}</T>}
+        {!!p.notes && <T testID="place-notes">{p.notes}</T>}
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}>
             <Button testID="place-navigate" label={t('places.navigate')} onPress={() => router.replace({ pathname: '/route', params: { name: p.name, lat: String(p.lat), lng: String(p.lng) } })} />
           </View>
+          {canEditShared && (
+            <View style={{ flex: 1 }}>
+              <Button testID="place-edit-shared" kind="secondary" label={t('places.edit')} onPress={() => router.replace({ pathname: '/places/shared-edit', params: { id: p.id } })} />
+            </View>
+          )}
           {mine && (
             <View style={{ flex: 1 }}>
               <Button testID="place-edit" kind="secondary" label={t('places.edit')} onPress={() => router.replace({ pathname: '/places/edit', params: { id: p.id } })} />

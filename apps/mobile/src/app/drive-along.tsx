@@ -33,15 +33,15 @@ export default function DriveAlongScreen() {
   const friends = useApp((s) => s.allFriends);
   const crews = useApp((s) => s.crews);
   const fix = useApp((s) => s.fix);
-  const nav = useApp((s) => s.nav);
-  const navEta = nav?.progress?.eta ?? null;
+  const navEta = useApp((s) => s.nav?.progress?.eta ?? null);
+  const navDest = useApp((s) => (s.nav?.active ? s.nav.destination : null));
   const meId = engine.me.deviceId;
 
   // Destination: explicit route param > active session dest > active navigation destination (convenient when already driving).
   const dest: GroupDest | null =
     p.lat && p.lng && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
       ? { name: p.name ?? '', lat: Number(p.lat), lng: Number(p.lng) }
-      : (session?.dest ?? (nav?.active && nav.destination ? { name: nav.destination.name, lat: nav.destination.lat, lng: nav.destination.lng } : null));
+      : (session?.dest ?? (navDest ? { name: navDest.name, lat: navDest.lat, lng: navDest.lng } : null));
 
   const [picked, setPicked] = useState<Record<string, true>>(() => {
     const ids = new Set<string>((p.with ?? '').split(',').filter(Boolean));
@@ -212,6 +212,7 @@ export default function DriveAlongScreen() {
           {ui.leave && (
             <Button testID="gd-leave" kind="ghost" label={t('da.leave')} onPress={() => void engine.companions.leaveDriveAlong()} />
           )}
+          {!!session.dest && <Button testID="cv-regroup" kind="secondary" icon="pin" label={t('rg.start')} onPress={() => void engine.regroups.begin({ name: session.dest!.name, lat: session.dest!.lat, lng: session.dest!.lng }, convoyCrewId)} />}
           <Button testID="da-stop" kind="danger" label={ui.stop === 'end' ? t('gd.end') : t('da.leave')} onPress={() => void engine.companions.stopDriveAlong()} />
         </>
       )}

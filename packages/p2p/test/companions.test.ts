@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateIdentity } from '../src/crypto/identity';
+import { parseOp } from '@crewmap/shared/companions';
 import { mergePresence } from '../src/sharing';
 import { companionKindAllowed, COMPANION_KINDS, livePresenceFor, openJson, parseRouteShare, sealJson } from '../src/companions';
 import { KINDS } from '../src/router';
@@ -7,7 +8,7 @@ import { BASELINE_CAPS, CAPS, capMask, LOCAL_CAP_MASK, PROTOCOL_VERSION, peerSup
 import { DEFAULT_SHARING, type SharingPolicy } from '../src/sharing';
 import type { Presence } from '../src/presence';
 
-const here: Presence = { lat: 45.65191, lng: -74.33693, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: 1, prec: 'p', trail: [[1, 2, 3]] };
+const here: Presence = { lat: 45.50171, lng: -73.56931, acc: 5, spd: 13.9, hdg: 90, act: 'automotive', bat: 81, chg: false, t: 1, prec: 'p', trail: [[1, 2, 3]] };
 const pol = (p: Partial<SharingPolicy>): SharingPolicy => ({ ...DEFAULT_SHARING, ...p });
 
 describe('companion protocol compat', () => {
@@ -111,5 +112,14 @@ describe('location asks protocol (D47)', () => {
     expect(openJson(b, sealed)).toMatchObject({ op: 'ask' });
     expect(openJson(c, sealed)).toBeNull();
     expect(openJson(a, sealed)).toBeNull();
+  });
+});
+
+describe('convoy spot hazard on the wire (D100)', () => {
+  it('rides the sealed drive-along kind and round-trips; an op name an old reader does not know parses to nothing', () => {
+    const a = generateIdentity();
+    const op = { v: 1, op: 'convoy-spot', sid: 's1', t: 5, kind: 'merge', lat: 45.5, lng: -73.56 };
+    expect(parseOp(openJson(a, sealJson(a.boxPk, op)))).toEqual(op);
+    expect(parseOp({ ...op, op: 'convoy-spot-v2' })).toBeNull();
   });
 });

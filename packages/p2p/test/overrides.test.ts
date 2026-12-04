@@ -139,6 +139,27 @@ describe('per-friend overrides on the wire (3 peers)', () => {
     expect(bookF.isPaused(me!.id.deviceId)).toBe(false);
   });
 
+  it('trip-only: off a trip friends see "not on a trip" and no position; on a trip the position is back', async () => {
+    const net = new TestNet();
+    const { ids, log } = crew(2);
+    const [me, f] = ids.map((id) => phone(net, id, log));
+    const pub = new PresencePublisher(me!.router, () => [f!.id.deviceId]);
+    const book = new PresenceBook(f!.router, f!.id);
+    const s = { ghost: false, policy: { ...DEFAULT_SHARING, tripOnly: true }, boxPkOf: () => f!.id.boxPk };
+    await pub.publish(here, { ...s, onTrip: true });
+    await tick();
+    expect(book.get(me!.id.deviceId)!.prec).toBe('p');
+    await pub.publish({ ...here, t: here.t + 1 }, { ...s, onTrip: false });
+    await tick();
+    expect(book.get(me!.id.deviceId)).toBeNull();
+    expect(book.isPaused(me!.id.deviceId)).toBe(true);
+    expect(book.isOffTrip(me!.id.deviceId)).toBe(true);
+    // Ghost mode after that is announced again, as plain paused.
+    await pub.publish({ ...here, t: here.t + 2 }, { ...s, ghost: true });
+    await tick();
+    expect(book.isOffTrip(me!.id.deviceId)).toBe(false);
+  });
+
   it('broadcast and tier of one fix merge instead of the later one wiping fields', async () => {
     const net = new TestNet();
     const { ids, log } = crew(3);

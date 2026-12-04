@@ -180,7 +180,7 @@ export function MusicDrawer() {
           <View style={[styles.grabber, { backgroundColor: th.border }]} />
           <View style={styles.headRow}>
             {folderStack.length > 0 ? (
-              <Pressable onPress={() => setFolderStack((st) => st.slice(0, -1))} hitSlop={8} style={styles.iconHit}>
+              <Pressable testID="music-back" accessibilityRole="button" accessibilityLabel={t('common.back')} onPress={() => setFolderStack((st) => st.slice(0, -1))} hitSlop={8} style={styles.iconHit}>
                 <Icon name="back" size={20} color={th.text} />
               </Pressable>
             ) : (

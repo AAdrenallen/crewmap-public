@@ -9,6 +9,7 @@ import { agoParts, formatCountdown, startOfDay, type FriendEvent } from '@crewma
 import { t } from '@crewmap/shared/i18n';
 import { platform } from '@crewmap/platform';
 import { engine } from '../../core/engine';
+import { goBack } from '../../ui/goBack';
 import { loadFriendLogs, logEmote, useFriendPrefs, type EmoteLogEntry } from '../../core/friendPrefs';
 import { loadPins, togglePin, useEmotePins } from '../../core/emotePins';
 import { muteForRide, setMuteAllForRide } from '../../core/rideMutes';
@@ -16,6 +17,7 @@ import { useApp } from '../../core/store';
 import { Bouncy, Button, EmptyState, SectionLabel } from '../../ui/kit';
 import { EmoteArt } from '../../ui/emotes/EmoteArt';
 import { QuipSection } from '../../ui/emotes/QuipSection';
+import { createHold } from '../../ui/emotes/holdRecord';
 import { useNow } from '../../ui/friend/useNow';
 import { useActiveInterval, useAppActive } from '../../ui/useActiveInterval';
 import { font, palette, type, useTheme } from '../../ui/theme';
@@ -123,12 +125,15 @@ export default function EmotePicker() {
   const [cooldown, setCooldown] = useState(() => engine.emotes.cooldown(id));
   const [recording, setRecording] = useState(false);
   const [leftMs, setLeftMs] = useState<number>(EMOTE_LIMITS.maxClipMs);
+  const [micT0, setMicT0] = useState<number | null>(null);
+  useActiveInterval(() => setLeftMs(Math.max(0, EMOTE_LIMITS.maxClipMs - (Date.now() - (micT0 ?? Date.now())))), 100, micT0 !== null);
   const [failed, setFailed] = useState<EmoteMessage | null>(null);
   const [busy, setBusy] = useState(false);
   const [burst, setBurst] = useState<number>(1);
   const now = useNow(60_000);
   const pulse = useSharedValue(1);
   const press = useSharedValue(1);
+  const hold = useRef(createHold(() => engine.emotes.stopRecording()));
   const pulseStyle = useAnimatedStyle(() => ({ transform: [{ scale: pulse.value * press.value }] }));
 
   useActiveInterval(() => setCooldown(engine.emotes.cooldown(id)), 1000, cooldown > 0);
@@ -147,7 +152,7 @@ export default function EmotePicker() {
   }, [id]);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      router.back();
+      goBack(router);
       return true;
     });
     return () => sub.remove();
@@ -226,18 +231,21 @@ export default function EmotePicker() {
   // Bouncy owns onPressIn/onPressOut for its spring, so the hold-to-record button uses a plain Pressable.
   const recordStart = async () => {
     press.value = withSpring(0.95);
+    hold.current.press();
     setRecording(true);
     setLeftMs(EMOTE_LIMITS.maxClipMs);
-    let tick: ReturnType<typeof setInterval> | null = null;
     try {
       const clip = await engine.emotes.recordClip(() => {
+        hold.current.started();
         // The countdown starts when the microphone really does.
         const t0 = Date.now();
-        tick = setInterval(() => setLeftMs(Math.max(0, EMOTE_LIMITS.maxClipMs - (Date.now() - t0))), 100);
+        setMicT0(t0);
       });
       if (clip) await deliverCustom({ preset: 'custom', ...clip });
+    } catch {
+      // Microphone unavailable: nothing recorded.
     } finally {
-      if (tick) clearInterval(tick);
+      setMicT0(null);
       setRecording(false);
     }
   };
@@ -245,7 +253,7 @@ export default function EmotePicker() {
   if (!friend) {
     return (
       <View style={{ flex: 1, backgroundColor: th.bg }}>
-        <EmptyState testID="emote-gone" icon="person" title={t('friend.gone')} action={{ label: t('common.close'), onPress: () => router.back() }} />
+        <EmptyState testID="emote-gone" icon="person" title={t('friend.gone')} action={{ label: t('common.close'), onPress: () => goBack(router) }} />
       </View>
     );
   }
@@ -398,7 +406,7 @@ export default function EmotePicker() {
           onPressIn={() => void recordStart()}
           onPressOut={() => {
             press.value = withSpring(1);
-            void engine.emotes.stopRecording();
+            hold.current.release();
           }}
           style={[styles.record, { backgroundColor: recording ? palette.danger : th.card, borderColor: recording ? palette.danger : th.border, opacity: recOff ? 0.4 : 1 }]}
         >

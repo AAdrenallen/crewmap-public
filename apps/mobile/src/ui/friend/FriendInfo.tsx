@@ -8,6 +8,7 @@ import {
   todayTimeline,
   type FriendEvent,
 } from '@crewmap/shared/friend';
+import { isLowBattery } from '@crewmap/shared/location';
 import { formatClock, formatKm, formatSpeed, kph } from '@crewmap/shared/units';
 import { cityFor, loadFriendLogs, useFriendPrefs } from '../../core/friendPrefs';
 import { useApp, type FriendView } from '../../core/store';
@@ -17,6 +18,13 @@ import { useNow } from './useNow';
 import { awayLabel, useWithFriend } from './friendMetrics';
 
 const NO_EVENTS: FriendEvent[] = [];
+
+/** D105: a moving friend on the low-battery heartbeat reads "Moving (low battery)". */
+function kindLabel(p: { act: Parameters<typeof presenceKind>[0]; spd: number | null; bat: number | null; chg: boolean }): string {
+  const k = presenceKind(p.act, p.spd);
+  if ((k === 'moving' || k === 'walking') && isLowBattery(p.bat, p.chg)) return t('friend.kind.movingLow');
+  return t(`friend.kind.${k}`);
+}
 
 function Line({ icon, children, testID }: { icon: IconName; children: string; testID?: string }) {
   const th = useTheme();
@@ -106,7 +114,7 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
       <Card style={{ gap: 10 }}>
         <Line icon="motion" testID="friend-kind">
           {[
-            t(`friend.kind.${presenceKind(p.act, p.spd)}`),
+            kindLabel(p),
             speed !== null && speed > 0 ? formatSpeed(speed, lang()) : null,
           ]
             .filter(Boolean)

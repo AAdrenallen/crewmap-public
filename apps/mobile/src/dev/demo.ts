@@ -280,11 +280,22 @@ function demoIdentity(): DeviceIdentity {
   return generateIdentity();
 }
 
-/** Joiner side of a real invite, over the same relays the app uses. */
-async function join(me: DeviceIdentity, link: string, pool: RelayPool): Promise<CircleState> {
+/**
+ * Joiner side of a real invite, over the same relays the app uses. The join's own relay pool is closed once the join
+ * settles: each demo start (every Maestro pass) used to leak a set of public-relay sockets, timed-out joins included.
+ */
+async function join(me: DeviceIdentity, link: string): Promise<CircleState> {
   const token = decodeInvite(link);
   const topics = inviteTopics(unb64(token.k));
   const relays = token.r.length ? token.r : DEFAULT_PUBLIC_RELAYS;
+  const pool = new SimplePool() as unknown as RelayPool & { close(relays: string[]): void };
+  const closePool = () => {
+    try {
+      pool.close(relays);
+    } catch {
+      // already closed
+    }
+  };
   return new Promise<CircleState>((resolve, reject) => {
     const timer = setTimeout(() => {
       sub.close();
@@ -301,7 +312,7 @@ async function join(me: DeviceIdentity, link: string, pool: RelayPool): Promise<
       }
     });
     void publishSealed(pool, relays, topics.request, buildJoinRequest(token, me, NAME), 86_400);
-  });
+  }).finally(closePool);
 }
 
 /** Fresh start every time (a previous demo is removed first), so Maestro runs are deterministic. */
@@ -313,17 +324,17 @@ export async function startDemo(): Promise<void> {
   setStatus('joining');
   try {
     const circleId = await engine.crews.create('Demo crew', me.name);
-    const { link } = await engine.crews.manager(circleId)!.invite();
     const id = demoIdentity();
-    const joinPool = new SimplePool() as unknown as RelayPool;
-    const st = await join(id, link, joinPool);
+    // Saved before the join: a timed-out join can still add Demo Alex on the owner's side, and removeDemo must find that crew.
     await kvSet(KV, { circleId, deviceId: id.deviceId } satisfies Saved);
+    const { link } = await engine.crews.manager(circleId)!.invite();
+    const st = await join(id, link);
     peer = new DemoPeer(id, st);
     await peer.start();
     setStatus('running');
   } catch (e) {
     if (__DEV__) console.warn('demo start failed', e);
-    setStatus('off');
+    await removeDemo().catch(() => setStatus('off'));
   }
 }
 
@@ -345,7 +356,7 @@ export async function spawnDemoCrewmates(n = 8): Promise<number> {
     try {
       const { link } = await mgr.invite();
       const id = demoIdentity();
-      const st = await join(id, link, new SimplePool() as unknown as RelayPool);
+      const st = await join(id, link);
       const mate = new DemoPeer(id, st, EXTRA_NAMES[(extras.length) % EXTRA_NAMES.length]!, true);
       await mate.start();
       extras.push(mate);
@@ -371,6 +382,10 @@ export async function removeDemo(): Promise<void> {
     await engine.chat.deleteThread(saved.deviceId);
     await engine.chat.deleteThread(crewThread(saved.circleId));
     await kvSet(KV, null);
+  }
+  // Orphans from earlier interrupted runs (their saved id was overwritten): only crews this module created by name.
+  for (const id of engine.crews.ids) {
+    if (engine.crews.manager(id)?.state?.name === 'Demo crew') await engine.crews.leave(id).catch(() => undefined);
   }
   setStatus('off');
 }

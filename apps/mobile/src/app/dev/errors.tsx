@@ -1,19 +1,19 @@
 import { useEffect } from 'react';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
+import { useLeaveSelf } from '../../ui/goBack';
 import { clearErrors, dumpErrors } from '../../core/errorLog';
 
 /**
- * Deep link for tools/device/collect-errors.sh: crewmap://dev/errors?action=dump|clear.
+ * Deep link for tools/device/collect-errors.sh: crewmapdev://dev/errors?action=dump|clear.
  * Prints the scrubbed log to logcat (or clears it), then returns home. Renders nothing.
  */
 export default function DevErrors() {
   const { action } = useLocalSearchParams<{ action?: string }>();
-  const router = useRouter();
+  const leave = useLeaveSelf();
   useEffect(() => {
     if (action === 'clear') clearErrors();
     else dumpErrors();
-    if (router.canGoBack()) router.back();
-    else router.replace('/');
-  }, [action, router]);
+    leave();
+  }, [action, leave]);
   return null;
 }

@@ -7,6 +7,7 @@ import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
 import { normalizePlace, PLACE_DEFAULT_RADIUS_M, PLACE_MAX_RADIUS_M, PLACE_MIN_RADIUS_M, PLACE_NAME_MAX, PLACE_TYPE_COLOR, PLACE_TYPES, validPlaceName, type PlaceType } from '@crewmap/shared/places';
 import { lang, t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
+import { goBack } from '../../ui/goBack';
 import { onMapboxLoadingError } from '../../core/errorLog';
 import { finite } from '../../core/errorScrub';
 import { searchForward, type SearchResult } from '../../core/mapbox';
@@ -14,6 +15,7 @@ import { useApp } from '../../core/store';
 import { Bouncy, Button, Chip, Field, KeyboardScroll } from '../../ui/kit';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
 import { PLACE_COLORS, placeDisplayColor, PLACE_TYPE_ICON } from '../../ui/places';
+import { PlaceCollabShare } from '../../ui/PlaceCollabShare';
 import { PlaceShareChips } from '../../ui/PlaceShareChips';
 import { useTheme } from '../../ui/theme';
 import { ScreenHeader, SectionLabel } from '../../ui/screens-common/Layout';
@@ -69,9 +71,10 @@ export default function EditPlace() {
           radiusM: radius,
           sharedWith,
           createdAt: existing?.createdAt ?? Date.now(),
+          notes: existing?.notes,
         }),
       );
-      router.back();
+      goBack(router);
     } finally {
       setSaving(false);
     }
@@ -172,6 +175,7 @@ export default function EditPlace() {
         <SectionLabel>{sharedWith.length ? t('places.sharedWith') : t('places.private')}</SectionLabel>
         <PlaceShareChips value={sharedWith} onChange={setSharedWith} />
       </View>
+      {existing && <PlaceCollabShare place={existing} />}
       <Button testID="place-save" label={t('places.save')} disabled={saving || !pos || !validPlaceName(name)} onPress={() => void save()} />
       {existing && <Button kind="danger" label={t('places.delete')} onPress={remove} />}
       {existing && (
@@ -184,7 +188,7 @@ export default function EditPlace() {
           onConfirm={() => {
             setAskDelete(false);
             void engine.deletePlace(existing.id);
-            router.back();
+            goBack(router);
           }}
         />
       )}

@@ -33,7 +33,7 @@ describe('lanes — real Mapbox data', () => {
     ]);
   });
 
-  it('same Maple lanes when our maneuver is a right: the pocket merges into its neighbour (3 → 2)', () => {
+  it('same Maple lanes when our maneuver is a right: all 3 lanes stay, the unused bay is not merged', () => {
     const banner = parseLanes([
       { directions: ['left'], active: false },
       { directions: ['straight'], active: false },
@@ -46,10 +46,21 @@ describe('lanes — real Mapbox data', () => {
     ]);
     const strip = laneStrip(banner, 'right', inter)!;
     expect(strip.map((l) => [l.directions, l.valid])).toEqual([
-      [['left', 'straight'], false],
+      [['left'], false],
+      [['straight'], false],
       [['straight', 'right'], true],
     ]);
-    expect(matchingIndication(strip[1]!, 'right')).toBe('right');
+    expect(matchingIndication(strip[2]!, 'right')).toBe('right');
+  });
+
+  it('same count: the intersection adds movements and validity the banner lacks', () => {
+    const banner = parseLanes([{ directions: ['left'], active: false }, { directions: ['straight'], active: false }]);
+    const inter = parseLanes([{ indications: ['left', 'uturn'], valid: false }, { indications: ['straight'], valid: true, valid_indication: 'straight' }]);
+    const strip = laneStrip(banner, 'straight', inter)!;
+    expect(strip.map((l) => [l.directions, l.valid])).toEqual([
+      [['uturn', 'left'], false],
+      [['straight'], true],
+    ]);
   });
 
   it('keeps the bay when our maneuver uses it', () => {
@@ -61,7 +72,7 @@ describe('lanes — real Mapbox data', () => {
     expect(laneStrip(l, 'left')).toHaveLength(3);
   });
 
-  it('banner vs intersection count mismatch merges lanes sharing a movement, or keeps banner lanes when ambiguous', () => {
+  it('banner vs intersection count mismatch: the banner lanes are shown as they are, never merged', () => {
     const banner = parseLanes([
       { directions: ['left'], active: false },
       { directions: ['straight'], active: false },
@@ -71,7 +82,9 @@ describe('lanes — real Mapbox data', () => {
       { indications: ['left', 'straight'], valid: false },
       { indications: ['right'], valid: true, valid_indication: 'right' },
     ]);
-    expect(laneStrip(banner, 'right', inter)!.map((l) => l.directions)).toEqual([['left', 'straight'], ['right']]);
+    expect(laneStrip(banner, 'right', inter)!.map((l) => l.directions)).toEqual([['left'], ['straight'], ['right']]);
+    // No banner: the intersection lanes are used.
+    expect(laneStrip(undefined, 'right', inter)!.map((l) => l.directions)).toEqual([['left', 'straight'], ['right']]);
     const four = parseLanes([
       { directions: ['straight'], active: false },
       { directions: ['straight'], active: false },
@@ -128,12 +141,14 @@ describe('lanes — synthetic', () => {
     expect(matchingIndication(l!, 'slight left')).toBe('left');
   });
 
-  it('hides implausible strips', () => {
+  it('shows every lane, hiding only missing or implausible data', () => {
     const mk = (n: number, valid: (i: number) => boolean) => parseLanes(Array.from({ length: n }, (_, i) => ({ indications: ['straight'], valid: valid(i) })));
-    expect(laneStrip(mk(1, () => true), 'straight')).toBeNull(); // single lane
+    expect(laneStrip(mk(1, () => true), 'straight')).toHaveLength(1); // a lone marked lane is still shown
+    expect(laneStrip(parseLanes([{ indications: [] }]), 'straight')).toBeNull(); // a lone unmarked lane says nothing
     expect(laneStrip(mk(9, (i) => i === 0), 'straight')).toHaveLength(9); // wide multi-lane highway
     expect(laneStrip(mk(11, (i) => i === 0), 'straight')).toBeNull(); // too many
-    expect(laneStrip(mk(3, () => false), 'right')).toBeNull(); // no lane can serve the turn
+    // No lane can serve the turn: every lane is still shown, none highlighted.
+    expect(laneStrip(mk(3, () => false), 'right')!.map((l) => l.valid)).toEqual([false, false, false]);
     expect(laneStrip(undefined, 'right')).toBeNull();
   });
 

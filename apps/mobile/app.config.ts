@@ -17,6 +17,12 @@ function loadEnv(): Record<string, string> {
 const env = { ...loadEnv(), ...process.env } as Record<string, string | undefined>;
 /** `APP_VARIANT=preview` builds a side-by-side install (own package + name) so testers keep the dev build's data. */
 const preview = env.APP_VARIANT === 'preview';
+/**
+ * Dev client = no APP_VARIANT (`APP_VARIANT=release` for a store-style app.crewmap release). It registers its own scheme
+ * `crewmapdev` so dev deep links (`crewmapdev://dev/...`, Maestro) never hit the preview install's `crewmap` scheme.
+ * Invites (`crewmap://join#…`) still reach every variant through the join intent filter.
+ */
+const dev = !preview && env.APP_VARIANT !== 'release';
 
 const LOCATION_WHY =
   'CrewMap shares your location with your circle, detects drives and gives turn-by-turn directions, including when the app is in the background.';
@@ -24,7 +30,7 @@ const LOCATION_WHY =
 const config: ExpoConfig = {
   name: preview ? 'CrewMap Preview' : 'CrewMap',
   slug: 'crewmap',
-  scheme: 'crewmap',
+  scheme: dev ? 'crewmapdev' : 'crewmap',
   version: '1.0.0',
   orientation: 'default',
   icon: './assets/icon.png',
@@ -50,6 +56,8 @@ const config: ExpoConfig = {
       'RECEIVE_BOOT_COMPLETED',
       'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
       'WAKE_LOCK',
+      // SOS channel may bypass Do Not Disturb once the receiver grants access (D77, asked receiver-side per D80).
+      'ACCESS_NOTIFICATION_POLICY',
       'RECORD_AUDIO',
       'CAMERA',
       'VIBRATE',
@@ -87,7 +95,9 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-router',
-    'expo-dev-client',
+    // Dev menu: no onboarding, not opened at launch (manifest meta-data: takes effect after the next prebuild + native
+    // build; until then tools/dev-relaunch.sh sets the same prefs via launch-URL params). Shake has no option.
+    ['expo-dev-client', { skipOnboarding: true, showMenuAtLaunch: false }],
     ['expo-splash-screen', { image: './assets/splash-icon.png', imageWidth: 200, backgroundColor: '#0E1424' }],
     [
       'expo-build-properties',

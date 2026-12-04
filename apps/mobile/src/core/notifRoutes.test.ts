@@ -18,6 +18,7 @@ describe('routeFor', () => {
     [{ type: 'hazard', hazardId: 'h1' }, '/hazard/h1'],
     [{ type: 'trip', tripId: 't1' }, '/trips/t1'],
     [{ type: 'moment', friendId: 'f2' }, '/friend/f2'],
+    [{ type: 'music' }, '/music'],
   ];
   it.each(cases)('%j -> %s', (d, path) => expect(routeFor(d)).toBe(path));
   it('returns null without target', () => {

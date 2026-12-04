@@ -950,3 +950,379 @@ A convoy is a group drive (D46) whose members follow one leader. Pure logic in `
 - **Season review**: computed on the phone from its own memories only (outings, km, hours, photos, emotes, week streak,
   busiest month, most rides with, top places, longest), offered for the current and last season and this / last year
   when ≥ 2 outings.
+
+## D71 — Lane guidance: every lane, approximate current lane, OSM lane dividers (2026-11-30)
+- **All lanes, always** (owner): the strip shows one cell per physical lane with every movement it allows. Banner `sub`
+  lanes (what Mapbox shows) set the lanes; intersection lanes only add movements / validity flags when the count
+  matches, or stand in when there is no banner. This reverses the earlier bay folding and count-merging
+  (`foldUnusedBays`, `mergeToCount`, removed): a short pocket mapped as a full lane now shows as its own lane. When no
+  lane can be flagged for the maneuver the strip is still shown with nothing highlighted; a lone marked lane is shown.
+- **Current lane** (`navigation/lanePosition.ts`, tunables `LANE_POSITION` in `lanes.ts`): the raw fix's signed
+  sideways offset from the route line, smoothed (3 s), spread over the lanes as a normal distribution (GPS accuracy /
+  1.51 combined with 1.5 m map-line error). Lanes sit centred on a one-way line, or right of the middle of a two-way
+  line (opposite lane count from the matched OSM way; ramps / motorway / trunk count as one-way). No OSM layout on
+  other roads → no estimate: a divided boulevard drawn down its own carriageway would otherwise be shifted a lane. Shown only
+  within 250 m of the maneuver, accuracy ≤ 10 m, best lane ≥ 45 %. Drawn as a dashed yellow outline (never the white
+  route highlight); the accessibility label says "approximate". Mapbox `entry[in]` is not used for one-way detection:
+  it is false at every maneuver (U-turn onto the approach is not a valid entry).
+- **Dividers from OSM `change:lanes`** (`navigation/laneMarkings.ts`, client `hazards/sources/laneWays.ts`): one
+  Overpass request per ≤ 10 tiles of 0.01° around lane maneuvers only (≤ 30 tiles, ≤ 3 requests per route), ways
+  with a `turn:lanes*` or `change:lanes*` key and geometry (turn:lanes, the source of Mapbox's lane data, finds the
+  approach way and its one-way / per-direction lane counts almost everywhere); tiles cached on the phone 30 days (empty ones too, LRU 400), 15 s timeout,
+  mirrors in turn, backoff 5 min → 6 h, never throws. The approach way is matched by geometry (route points 15–60 m
+  before the maneuver, ≤ 15 m away, parallel within 25°; one-way direction must agree), `:forward` / `:backward` by
+  travel direction. Dividers are used only when OSM lists exactly as many lanes as the strip; otherwise the plain
+  dashed look stays. Kinds: dashed, solid, and solid+dashed double lines for one-way crossing. ODbL credit is already
+  on the map. Requests count as `overpass` in the API budget.
+
+## D72 — Rural buildings: type-based height on the existing Streets tiles (2026-12-01)
+- **Before**: Standard extrudes OSM footprints with no `height` as low uniform grey slabs, so villages and farms look
+  like small grey rectangles while cities (real heights) look great.
+- **After**: one `FillExtrusionLayer` (`rural-buildings`, zoom >= 15, slot middle) on the already-loaded `streets`
+  (Mapbox Streets v8) source, `building` source-layer. Filter: `extrude == "true"`, not `underground`, `height < 4`
+  (treated as unknown). Height from a `match` on `type` (house 7 m, garage/shed 3 m, barn 8 m, church 16 m,
+  commercial/industrial 9 m, apartments 12 m, else 6 m); colour grouped by type (farm, work, civic, small), day/night
+  palettes following the light preset; vertical gradient, rounded edges, light ambient occlusion, faint emissive at
+  night. Base = the slab's own height, so our walls sit on top of Standard's and never z-fight.
+  Builder + test: `apps/mobile/src/ui/map/ruralBuildings.ts`. Streets v8 has no `building:levels`, so levels can't be used.
+- **Battery / cost**: no new source or tile request (the `streets` source already exists for F10); expressions
+  evaluated once per tile on the native side, zero JS per frame. Extra GPU = a few low extrusions per tile at z15+.
+  Mapbox mobile billing is per MAU, unchanged.
+- **Rejected**: hiding Standard buildings and drawing all ours (loses Standard's city models); new hillshade/landuse
+  layers (Standard already shades terrain and greens; duplicates cost overdraw); window lights via patterns (texture
+  cost). Not yet checked on device: colour match against Standard's slab and the night look.
+
+## D73 — SOS: hold to send, sealed to each crewmate, repeats until stopped (2026-12-01)
+- **What**: Crew screen "Hold for SOS" (hold `SOS.holdMs` = 2 s; releasing early cancels; no typing). Sends kind `sos`
+  (protocol 11, cap `sos`) to every current crewmate, box-sealed per recipient inside the crew envelope, with the precise
+  position and battery; then repeats every `repeatS` (60 s) until Stop or `maxDurationS` (15 min). Fixes during an SOS
+  send the first position at once. Rate limits: `minGapS` 15 s between messages, `maxStartsPerHour` 3. Receivers get a
+  high-importance notification ('alerts' channel) and a red root banner over the map (tap routes to the last position);
+  it clears on Stop or `receiverGraceS` after the sender's end time. Never calls emergency services.
+- **Where**: `packages/shared/src/safety/sos.ts` (SosSession, SosInbox, parseSos, tunables), `packages/p2p/src/sos.ts`
+  (recipients, seal/open), `apps/mobile/src/core/sos.ts`, `ui/safety/SosButton.tsx`, `SosBanner.tsx`.
+- **Why**: PRODUCT-GAPS #3 (Life360 parity). An explicit SOS ignores sharing policy and check-in opt-in, like a one-time
+  share (D47): the user chose to tell everyone. Removed members are not recipients and lack the new epoch key (tested).
+- **Rejected**: auto-dialling 911 (false alarms, legal risk); a confirm dialog (needs reading/tapping while driving);
+  a broadcast under the crew key only (a member of another crew could not be reached once; per-recipient sealing
+  matches check-in); a marker ring in the map layer (map files owned elsewhere; the root banner is the highlight).
+
+## D74 — Police-alert fallback when the Waze adapter is down (2026-12-01)
+- **Choice**: `alertCoverage(health)` (packages/hazards/src/fallback.ts) marks Waze down on kill switch, blocked, shape
+  change, cap reached, or 2+ consecutive network failures. While down, `HazardService.fetchOfficial` runs the Québec feeds
+  at the driving cadence (events every 5 min), and the admin screen shows a "Waze alerts down"
+  status line (the driver-facing persistent icon was replaced by D76). Crew reports and Mapbox incidents need no change: they always merge. One good Waze fetch
+  clears the state; no manual step.
+- **Why**: Waze is the single point of failure for police alerts (PRODUCT-GAPS #5). Silent loss is worse than a visible
+  gap, because the driver then trusts an empty map.
+- **Rejected**: retrying Waze more often (evasion risk, D62); a full-screen banner (UI copy minimal); a separate health
+  flag in the store (derived from `hazardHealth` already there).
+
+## D76 — Waze down / back up is a brief notice, never a persistent state (2026-12-01)
+- **Choice**: `wazeNoticeStep` (packages/hazards/src/wazeNotice.ts) tells the driver once at ride or navigation start if
+  Waze is down, then once per change (down / back up): a self-dismissing toast under the top stack (4 s, no tap) and an
+  'alert' voice line ("Waze down" / "Waze back up", en/fr/ru) through `say`, so it follows the voice mute and ducking of
+  other nav prompts. At most one notice per `WAZE_NOTICE.minIntervalMs` (3 min); a flap that returns to the announced
+  state says nothing; a notice waits while the next maneuver is < 200 m. The bell-off icon/row in RouteHazards is gone;
+  the admin screen keeps its status line.
+- **Why**: owner decision: a persistent indicator is clutter the driver can do nothing about; the change is what matters.
+- **Rejected**: a sticky banner (D74's version); speaking every transition (flapping spam).
+
+## D77 — Minimal 3 s SOS, SOS recipients, opt-in crash countdown, alarm-grade SOS notification (2026-12-01)
+- **Choice**: the SOS control is a 48 dp round icon in the crew header (accessible label + hint); `SOS.holdMs` = 3000,
+  the circle fills from the bottom while held. Settings → SOS chooses who gets my SOS: per-crew toggle plus per-person
+  toggles (`SosRecipientPrefs`, `sosIncludes`; absent = included, so the default is every crewmate of every crew; a
+  person's own choice beats the crew's). `sosRecipients` filters on it; removed members are never recipients.
+  Crash crew alert is opt-in (`crashCrewAlert`, default off). Off: unchanged F1 (spike notifies only the owner).
+  On: the spike opens a full-screen countdown (`CRASH_ALERT.countdownS` 30 s) with a big "I'm OK"; at zero the D73
+  `startSos` path sends to the same recipient list. `CrashAlert` (packages/shared/src/safety/crashAlert.ts) never
+  double-triggers (running countdown, 5 min cooldown, SOS already on; passenger flag supported). Never calls anyone.
+  Receivers get a new `sosAlarm` channel: MAX importance, ALARM audio usage, long vibration, PUBLIC on lock screen,
+  `bypassDnd`, sticky MAX-priority notification.
+- **Native / rebuild**: `ACCESS_NOTIFICATION_POLICY` added to app.config (needs a new build). DND bypass only takes
+  effect after the user grants "Do Not Disturb access"; the app opens that system screen only when the user turns the
+  crash alert on. A true full-screen intent (USE_FULL_SCREEN_INTENT + a native notification builder) is not possible
+  with expo-notifications and is NOT done; heads-up + alarm channel is the substitute. **Superseded by D80**: the
+  full-screen alert is now native, and the DND request moved to the receiver side.
+- **Why**: owner decisions: tiny footprint, longer hold, crash escalation only by consent, and SOS must wake a crewmate.
+- **Rejected**: auto-calling emergency services (spec F1); default-on crash escalation (false positives page the crew).
+
+## D80 — Full-screen crewmate SOS, per-sender SOS mute, receiver-side DND request (2026-12-01)
+- **Choice**: a crewmate's SOS posts a native notification (Kotlin `SosAlert`) on the D77 `sosAlarm` channel: MAX
+  priority, CATEGORY_ALARM, insistent (rings until acted on), with a full-screen intent to `SosAlertActivity`
+  (showWhenLocked + turnScreenOn, own task, not in recents): sender, distance from my last fix, Route, Dismiss, and a
+  small "Mute SOS from <name>". Android 14+: the full-screen intent is used only when `canUseFullScreenIntent()`;
+  otherwise the same notification is a heads-up. Labels and scheme-correct deep links (`/route`, `/friend/<id>?sosMute=1`)
+  are built in JS (en/fr/ru). Platform interface `SosAlertService` (contracts.ts), Android in `platform/src/sosAlert`,
+  iOS contract notes Critical Alerts need Apple's entitlement (Time Sensitive until then). An older binary lacks the
+  native calls: `available()` is false and the expo `notify('sos')` alarm stays.
+  Per-sender mute (`packages/shared/src/safety/sosMute.ts`): 1 h / 24 h / until I turn it back on (`until: null`,
+  JSON-safe), from the SOS banner, the full-screen alert and the crewmate's profile; a muted SOS still lands in the
+  inbox, banner and a quiet notice (`sosDelivery` → 'silent'). `SosSpamWatch` suggests the mute once per hour when a
+  sender starts ≥ 3 SOS in an hour (starts, not the 60 s repeats); the banner's mute button then shows the full label.
+  DND access is asked on the receiver side: a Settings → SOS row ("Let crew SOS ring through silent mode", plus the
+  Android 14 full-screen grant row) and a one-time prompt on the first received SOS, shown only when the app is in
+  front (`sosDndAsked`); the crash-alert toggle no longer opens it.
+- **Native / rebuild**: new Kotlin files, module functions, `USE_FULL_SCREEN_INTENT` and the activity in the platform
+  manifest: needs a new dev client / release build.
+- **Why**: owner decisions: an SOS must wake a crewmate like a call; one noisy crewmate must not train the crew to
+  ignore SOS; the person who needs DND bypass is the receiver, not the one enabling crash escalation.
+- **Rejected**: mute by dropping the message (a muted SOS that matters would be lost); a 4-button dialog (Android
+  alerts take 3 buttons, so cancel is a tap outside); opening the DND screen from a background receive (background
+  activity-start limits, and it would interrupt the alarm).
+
+## D79 — Offline map regions: Mapbox tile regions, Wi-Fi + charger only, hard caps for the free tier (2026-12-01)
+- **Choice**: Settings → Offline maps frames the viewport (`onMapIdle` bounds) and saves it as a region; the route
+  preview has "Save map along route", which tiles a 3 km corridor into ≤ 12 boxes aligned to the z11 pack grid
+  (`corridorBoxes`, packages/shared/src/offline). Each box is one `offlineManager.createPack` (rnmapbox 10.3.19 over the
+  Mapbox v11 TileStore; style Standard + `mapbox://mapbox.mapbox-streets-v8` for the D72 source; zooms 6–14, z15+ overzooms;
+  DEM left online-only). The list shows size, date or `%`, and has rename, "Download now" and delete. Region
+  definitions live in kv; pack names are `id.gen.box`, so rename is free and a refresh writes gen+1 and drops the old
+  gen when it completes (TileStore shares packs, so unchanged ones are not fetched again — unverified).
+- **API facts (node_modules, not docs)**: the Android module has no `invalidatePack` and no `setMaximumAmbientCacheSize`
+  although the JS calls them; `resumePackDownload` loses bounds after a restart; `networkRestriction(NONE)` is hard
+  coded and `createPack` starts downloading at once; `deletePack` does not cancel a running load, so we `pause()` first,
+  and `pause()` needs the native cancel handle that `getPackStatus` (`pack.status()`) silently replaces, so we never
+  call `status()`; completion can fire before the JS listener attaches, so during a download a 15 s timer reads the
+  native region list (`getPacks`, which keeps the handle) only after 30 s without a progress event. Hence the JS
+  policy layer and the generation scheme above. `setTileCountLimit` (legacy manager) is not called.
+- **Policy**: downloads and the 30-day refresh run only on Wi-Fi **and** the charger (default). "Download now" skips
+  the charger rule, never the Wi-Fi rule. A running download is cancelled when the conditions drop (checked on charger
+  and online changes, on app foreground, and every 20 s from progress events). No timer of its own.
+- **Limits and cost**: Mapbox bills the mobile SDK by MAU only (docs.mapbox.com/android/maps/guides/pricing: "billed
+  based on monthly active users"); mapbox.com/pricing, Maps SDKs for Mobile: "Up to 25,000 | Free", then $4.00 per
+  1,000 MAU (read 2026-12-01). No per-pack charge is listed anywhere we read (absence, not a quote). ~20 users ≪ 25,000
+  → $0; offline use adds no MAU. Hard limit: "The cumulative number of unique tile packs ... cannot be greater than 750"
+  (…/offline/concepts). Our caps: ≤ 600 packs counted as unique cells × 3 tilesets, ≤ 8 regions, storage cap
+  500 MB / 1 GB (default) / 2 GB on measured + estimated sizes. Offline concepts page: data "may not be preloaded, bundled or otherwise redistributed";
+  we only download on the phone. The general ToS (mapbox.com/legal/tos, 2024-03-31) has no offline clause; the Product
+  Terms were not read. Size estimate = pack cells × per-zoom bytes (uncalibrated guesses), then scaled by the
+  median measured/estimated ratio of finished regions. Example: Montréal → Québec City corridor ≈ 39 cells, ≈ 180 MB.
+- **Routing offline**: Directions has no on-device router (the Navigation SDK's offline routing is not used, D2). While
+  offline, a reroute is not requested and "rerouting" is not spoken: guidance stays on the last route, the map's
+  offline chip shows why, and only the short throttle (no growing backoff) applies so the reroute comes within seconds
+  of the network returning. Route re-evaluation is skipped offline. A new route search offline says so.
+- **Rejected**: TileStore `disk-quota` (may evict region tiles); a `packages/platform` offline interface (Mapbox is
+  already used directly by app UI code and is cross-platform; no native code added); z15–16 (5× packs per area);
+  the legacy offline manager. **Revisit**: measured pack sizes far off the estimate; Mapbox pricing change; > 20k MAU.
+- **Rebuild**: none. `RNMBXOfflineModule` ships in the current @rnmapbox/maps native build; JS-only change.
+
+## D81 — Crew road knowledge: decayed per-cell counters in the crew doc (2026-12-02)
+`packages/shared/src/insight/roadKnowledge.ts` (tests `shared/test/roadKnowledge.test.ts`); builds on D63 cells, pure logic only, not wired yet.
+- Events from crewmates' trips: hard-brake spots, long signal waits (45–180 s), slow parking (240 s or more from 300 m of the destination to the final stop). Warn during navigation within 150 m, once per trip, only when the decayed count is 2 or more (two events, or two crewmates); a brake spot under a D70 slippery-road signal reads "icy, braked hard here".
+- Storage: 50 m cell, one entry per (cell, kind, driver tag) as `key -> [count x100, day]`, ~40 B each. Each driver writes only its own keys, so the Yjs map merges without conflict (newer day wins). Counts decay with a 14-day half-life, entries under 0.2 are dropped on load/write, LRU cap 2000 entries per crew = ~80 KB (budget 200 KB, tested). Pruned keys are deleted from the Y.Map; re-encode the doc occasionally (snapshot) so tombstones/history do not grow.
+- Rejected: raw event lists (unbounded), per-event Yjs arrays. Wired: `CircleDoc.road` map (pruned keys deleted on write; CircleSync snapshots compact history), trip-end recording in tracking, spoken warning in the navigator (hazard alerts setting), i18n `rk.*`.
+
+## D84 — "Let <name> know when I'm close" (2026-12-02)
+- Navigation start offers (system alert, one tap) to tell a crewmate when my route ETA hits 10 and 5 min remaining, when the destination is within 300 m of their position or last known position. Tunables in `NEAR_ALERT` (`shared/companions/near.ts`).
+- Time-based: `NearWatch` fires a threshold once per trip after the remaining time stayed under it 20 s; a rise of 60 s above it forgets the dip. Thresholds already passed when armed never fire; if two are crossed at once only the smaller is sent.
+- Wire: the existing `eta-share` message gets an optional `near` (minutes) with its own sid. Older apps ignore the field and show one plain "shared their ETA" notice; no capability bump. Ghost mode and crew policy gate it like any ETA share (`availability`).
+- **Rejected**: new message kind (needs capability + old-app handling); distance thresholds. **Rebuild**: none, JS-only.
+
+## D82 — Learned routines and predicted destination, on-device (2026-12-02)
+- `learnRoutines` clusters the last 120 own driver trips by destination (250 m), weekday/weekend and departure window (60 min); 3+ trips make a routine. `predictDestination` matches the current time and origin (400 m); `shouldLeaveNow` fires when the router ETA is 25% and 5 min above the usual drive. Tunables: `INSIGHT.routines` (`shared/insight/thresholds.ts`).
+- Evaluated once per home-screen open (no background work, no timers): from the last known position, one routing ETA at most, one "leave now" notification per routine per day. Data is the trips table only; nothing is sent anywhere. Setting `routines`, default on.
+- **Rejected**: background polling or a scheduled ETA job (battery; Android would need a task); sharing routines with the crew (privacy). **Rebuild**: none, JS-only.
+
+## D87 — Explore map mode: pencil-sketch unexplored areas (2026-12-02)
+- Cells: a fixed 1/728 deg grid (~153 m N-S), key `y*2^19+x`, kept as a sorted set and stored in kv as base64 delta varints (`explore.cells.v1`). Roughly 1-2 bytes per cell; 20k cells (a heavy year of driving) is under 60 KB (test caps 100 KB). Geohash-7 rejected: same size, but string keys need decoding for every row scan.
+- Tracked from `onFixes` always (fixes with accuracy > 60 m ignored; gaps under 2 km and 90 s are interpolated); flushed at most once a minute. The mode toggle (`exploreMap`, Settings) only controls drawing.
+- Drawing: while on and zoom >= 11, one polygon "padded viewport minus explored rectangles" (row runs merged vertically, 400 holes max, nearest the centre kept) is built after a 350 ms debounce, and only when the view leaves the built area or new cells appeared (>= 4 s apart). It is the paper-coloured fill, and the same polygon is a `within` filter on pencil-style line layers (roads, buildings, water; two offset strokes each) from the Streets v8 tiles, so no pencil shows over explored areas. No work while off.
+- **Rejected**: a clip layer (not in rnmapbox 10.3); per-cell fill tiles (thousands of features). City percentage skipped (needs city polygons). **Rebuild**: none, JS-only.
+
+## D83 — Road warnings ahead: bumps, tolls, level crossings, sharp curves, limit drops (2026-12-02)
+- **Choice**: OSM nodes (`traffic_calming`, `barrier=toll_booth`, `highway=toll_gantry`, `railway=level_crossing|crossing`) come from ONE Overpass query per route (`around:20` a polyline sampled every 300 m, at most 250 points ≈ 75 km), cached per route fingerprint for 30 days (empty answers too), mirrors rotated, backoff after a failed round (`hazards/sources/roadFeatures.ts`; counted as `overpass`, uncapped). Sharp curves reuse `advisory.ts` (≥ 80° bends); "limit drops" come from the route's own Mapbox `maxspeed` annotation (a drop ≥ 10 km/h that holds ≥ 150 m), no extra request.
+- Announced once per feature (voice via `hz.ahead` + a 6 s banner) when it comes within speed × lead seconds (8–15 s by kind, clamped 60–500 m); features passed or < 20 m away are never announced late; ≥ 5 s between announcements. Tunables in `ROAD_WARN` / `ROAD_FEATURES` with tests. Settings: one switch per type (default on) under Hazard sources; all follow "Hazard sources" and the voice mode.
+- **Rejected**: a second `maxspeed` OSM query (the route annotation already has it); per-tile fetching (a corridor is one request and one cache entry).
+
+## D85 — Transient alert bubble over other apps while driving (2026-12-02)
+- **Choice**: a second, separate overlay window (`AlertBubble.kt`, TYPE_APPLICATION_OVERLAY, same SYSTEM_ALERT_WINDOW grant as the D25 nav overlay) for one short alert at a time: crewmate SOS, hazard ahead, approaching crewmate (the "friends near" moment when I am one of the two), messages and emotes. Opt-in (`settings.alertBubble`, default off); turning it on opens the "Display over other apps" screen, and coming back without the grant turns the switch off again.
+- **When**: only with CrewMap in the background, the user driving, the screen on and unlocked (overlays never draw over the keyguard) and the permission held. Foregrounding the app, the trip ending or the setting going off clears the queue and removes the bubble. "Another app in front" is not detected (it would need Usage Access); background + screen on is the proxy, so the launcher can show it too.
+- **Content**: JS decides. Callers enqueue where they already notify, after friend mutes, ride mutes, quiet modes and `hideChatPreviews` ("New message"); emotes also follow `drivingEmotePopups`. SOS is "always": no per-kind setting filters it (only the D80 muted-sender silent path), it preempts any other bubble and is never dropped from the queue; a crewmate's SOS stop withdraws it.
+- **Queue** (`shared/src/alertBubble.ts`, tunables `ALERT_BUBBLE`, Vitest): priority SOS > hazard > approach > message = emote, then oldest; same key coalesces (in place on screen, in place in the queue; emotes/messages count up "×N"); at most 4 waiting, lowest priority oldest dropped first; stale items (hazard 30 s, emote/approach 60 s, message 2 min) are dropped, not shown late.
+- **Event-driven**: the native side owns the auto-hide (2–15 s) and emits `onAlertBubble` {key, reason: timeout | tap | failed}; that event shows the next item. A tap clears the queue (the app is coming up). The only JS timer is a safety net (duration + 15 s, a drag pauses the native timer) in case the event never comes.
+- **Placement**: pinned to the left/right edge and to the top or bottom 30 % band, at most 60 % of the width, so it never covers the screen centre; a drag moves it and release snaps back (side and height remembered). The nav overlay keeps its own window; the bubble defaults to the right edge, top band.
+- **Android 12+ / limits**: opaque, content-sized, not touch-modal window, so untrusted-touch blocking never touches the app underneath; tap opens CrewMap (the alert's deep link) while the bubble is still visible, which keeps the SYSTEM_ALERT_WINDOW background-start exemption on 14/15. Permission revoked: checked on every show, add/update wrapped, failure ends the alert with `failed` and the JS queue clears. Process death takes the window with it; the module's OnDestroy removes it on a JS reload.
+- **Rejected**: drawing alerts inside the D25 nav overlay card (that one is shown only after a CrewMap handoff and is user-expanded, not transient); Android Bubbles API (conversation notifications only, no free placement); a polling loop for foreground-app detection (battery, Usage Access).
+- **Rebuild**: new dev client needed (Kotlin `AlertBubble.kt`, module functions `bubbleShow/bubbleHide`, event `onAlertBubble`). On an older binary `available()` is false and the Settings switch is hidden. No manifest change (`withExternalNav.js` already declares SYSTEM_ALERT_WINDOW).
+
+## D86 — Fair meeting point: "Meet up" / "Meet halfway" (2026-12-02)
+`packages/shared/src/meetup/` (pure: `fair.ts`, `session.ts`, tunables `MEETUP` in `thresholds.ts`; Vitest `shared/test/meetup.test.ts`), wire `packages/p2p/src/meetup.ts` (`p2p/test/meetup.test.ts`), app `core/meetup.ts`, `app/meetup.tsx`, `ui/drive/MeetupCards.tsx`.
+- **Flow**: opt-in, never from standing presence. The organizer sends a sealed `meetup` invite to each crewmate (crew screen) or to one (friend screen). For 2 min a live list shows who joined, declined or was not reached; older builds show "needs app update". The organizer can go ahead with whoever has joined. A join carries a fresh fix (`location.current()`, falling back to the last fix when it is under 2 min old). The pick goes only to the people who joined, each with their own ETA, and they get a card with Navigate.
+- **Privacy**: the join is coarsened to the joiner's effective policy toward the organizer (per-friend override included) on the same grid presence uses: exact, approx 2 km, city 20 km, marked `prec` and shown as "approximate" with "~" ETAs. **Hidden policy or ghost mode means the person cannot join**: no position is sent and the card offers Decline only. This differs on purpose from D47 one-time shares; the owner asked that sharing permissions be respected. Received positions stay in memory only and are wiped on pick, cancel or leaving the screen. Invitations, which carry no positions, are persisted so a place card survives a restart. Invites from someone whose asks I muted are dropped. Organizer side: crewmates my location is hidden from (policy or ghost) are not invited and "Meet halfway" is disabled for them, since the spot plus their own ETA would reveal roughly where I am. An invite notification opens the friend screen, which shows the same Join / Navigate card.
+- **Algorithm (minimax with tolerance)**: the candidates are:
+  - the smallest-enclosing-circle centre (the straight-line minimax point), the centroid and the geometric median;
+  - two rings around the centre (6 and 8 points at 15 % and 35 % of the radius, clamped to 0.4–15 km);
+  - named places inside the convex hull plus a buffer and the fairness lens: one Search Box `/category/food_and_drink` request (the docs show one category per request; 'parking_lot' is not a documented id) and cached fuel stations (free).
+
+  One Matrix `driving` call (25-coordinate profile; driving-traffic allows only 10) uses `sources=people` and `destinations=candidates`, so the call bills people × candidates elements: ≤ 120 normally, ≤ 40 at the lean budget, and never past the hard cap that remains. Ranking: take the lowest slowest-ETA; within `tieTolS` = 60 s of it, the lowest total wins, and named places get a 120 s bonus. Picks must be ≥ 500 m apart. Null cells drop a candidate (water, no route). A row that is entirely null (an origin that did not snap) falls back to estimates for that person only. Candidates snapped > 400 m from a road are dropped. Geometric spots use the snapped point and the road name. Offline, out of budget or on a failed call, straight-line estimates are used (`DRIVE_EST`), flagged "Estimated times".
+- **Wire**: new kind `meetup` (presence function, durable, ttl 3600 s so a joiner offline for a while still gets the pick; stale invites are dropped by the receiver; acked), a companion kind allowed in every crew. Capability bit `meetup` = 65536, protocol 12. Older builds ignore the kind. Unknown ops and versions parse to null.
+- **Rejected**:
+  - using existing presence without asking: stale, and it ignores the purpose;
+  - the full-square Matrix call: it would bill 625 elements, more than the daily hard cap;
+  - `ceil(max/60)` bucketing: discontinuous at minute edges;
+  - one Search Box request per category: 3 times the search budget.
+- **Rebuild**: none, JS-only.
+
+## D94 — Tunnel / GPS-loss positioning during navigation (2026-12-02)
+- **Choice**: one position source for navigation, `GpsLossEstimator` (`shared/src/navigation/gpsLoss.ts`, interface `NavPositionSource`, tunables `GPS_LOSS`). When usable fixes (≤ 50 m) stop while on the route and moving, the position is dead-reckoned ALONG the route geometry, so curves, forks and exits inside a tunnel follow the route. Speed: last GPS speed (2 s low-pass), eased toward Mapbox live speed when it shows a jam ahead, eased to ≤ limit × 1.1.
+- **Sensors**: none added. The driving pipeline already samples linear-acceleration magnitude at 20 Hz while navigating; `Tracking.imuTap` forwards it. The magnitude has no sign, so it is used only as a stopped / moving detector (0.5 s bin means, 3 s quiet = stopped, 1 s loud = moving), with still / moving levels learned while GPS is good. Distance estimated after the real stop is paid back after the restart; the restart ramps to ≤ 8 m/s (stop-and-go). No gyro, magnetometer or barometer.
+- **Tunnels**: `NavRoute.tunnelsAlongM` from Mapbox intersection class `tunnel` (OSM tunnel=yes) per intersection span; routes without it fall back to steps whose `structures` include `tunnel`. Within 250 m of a tunnel the estimate starts after 2 s (else 4 s) and its caps reach the far portal + 300 m (≤ 15 km).
+- **Limits**: open road 120 s or 3 km, then frozen (confidence ≤ 0.15); never within 60 m of the destination. Confidence `exp(−m/2500)` × 0.6 off known tunnels. Coarse fixes are ignored while estimating; one fix ≤ 30 m or two ≤ 50 m end it.
+- **Guards** (`RouteProgress`, `Fix.estimated`): estimated fixes never arrive, finish, go off-route or guess a lane; the first GPS fix after an estimate is searched around both the pre-loss anchor and the estimate, so an over- or undershoot is not read as off route; behind an overshoot the voice lines not yet really due are re-armed. Voice, hazard announcements and road warnings continue on estimates; trip log, road knowledge, the hazard "still there?" prompt and re-evaluation do not. Estimates never reach `store.fix` (presence, trips, explore stay real-only).
+- **Display**: the puck follows the estimate (`ProgressState.estimate`), fades with confidence (`self-estimated`), and the first GPS fix glides in over 1.2 s whatever the distance (`MotionSmoother.push(…, recoverMs)`).
+- **Supersedes** D91's own 60 s dead reckoning: `OfflineNav` takes a `NavPositionSource` (one estimator kept across reroutes via `setRoute`). Navigator tick 2 s → 1 s, only after 1.5 s without a fix.
+- **Rejected**: Android fused location's own dead reckoning (not exposed, phone-dependent); free-space inertial dead reckoning (drifts in seconds with phone IMUs, needs mount calibration); keeping the gyro/compass on for heading (route geometry is the heading); a separate Overpass query for tunnels (network, battery, fails offline).
+- **Rebuild**: none, JS-only.
+
+## D91 — Offline-safe turn-by-turn from the stored route (2026-12-02)
+- The full `NavRoute` (geometry, maneuvers, voice, banners, lanes) is serialized at route start (`serializeStoredRoute`, versioned, 12 h max age) and navigation runs from it: progress, voice and off-route detection need no network; only a reroute does.
+- Offline and off route: `shouldReroute` is suppressed and `notice: 'offRouteStored'` fires once per episode; online again, the normal reroute runs.
+- GPS lost for more than 4 s: dead-reckoned along the route from the last speed, capped at 60 s, then `quality: 'lost'` (frozen, silent). The controller only consumes a `Fix` source, so tunnel positioning plugs in by supplying fixes.
+- Rejected: a native offline router (PRODUCT-GAPS #30, separate, L); dead reckoning in free space (needs sensor fusion, owned by the tunnel work).
+- **Rebuild**: none, JS-only.
+
+## D89 — Shared editable places and place lists (2026-12-02)
+`packages/shared/src/places/collab.ts` (pure, Vitest `shared/test/places-collab.test.ts`), stored in `CircleDoc.collab`.
+- **Storage**: one flat key per field (`p/<id>/<field>`) holding `{v, by, at}`, so concurrent edits of different fields both survive and the same field is last-writer (Yjs map). "Last edited by" is the newest stamp. Lists are sets of `l/<listId>/<placeId>` keys: adds and removes never conflict.
+- **Permissions**: owner and audience members edit name, pin, radius, notes, icon; only the owner changes the audience, unshares (removes the place and its list entries) or deletes. Audience `members: null` = whole crew, else a device-id list. Individual shares ride the crew doc filtered by audience; a per-pair doc was rejected as a second sync path (the doc is already E2E to crew members; the filter is client-side).
+- **Alerts**: sharing never subscribes anyone; arrival/leave go only to members with their own `ArrivalSubscription`.
+- **App wiring**: `CircleDoc.sharedPlaces(me)` overlays visible collab records on the old read-only `places` map (migration: the old map stays for peers on older versions and the owner mirrors edits into both); the owner device pulls others' edits into its local place (`pullCollabEdits`); `Place.notes` added. UI: owner Share chips in the place editor, `places/shared-edit`, `places/lists`, last editor on the place sheet.
+- **Limit**: the audience list is readable by crew members' devices (client-side filter, same trust as the crew doc).
+
+## D90 — Regroup gate (2026-12-02)
+- **Choice**: any crewmate starts "Regroup here" at a spot (current position or a picked place); a sealed `regroup` message (companion kind, presence function, durable, ack, ttl 2 h) goes to each crewmate whose presence advertises the new `regroup` capability (bit 131072). Members answer `here` / `onway` (optional ETA) / starter `close` to everyone, so each phone shows live who is here, on the way (ETA if shared, hidden after 10 min) and silent.
+- **Logic** (`shared/src/regroup/`, tunables `REGROUP`, Vitest `shared/test/regroup.test.ts`, `p2p/test/regroup.test.ts`): starter counts as here; "here" is final; ends when all are here, the starter closes, or after 2 h (ended cards forgotten after 10 min). Auto-here within 75 m with accuracy <= 50 m. Stale (>= 2 h) and future-dated starts are dropped. Only the starter can close.
+- **Privacy**: the start carries only the spot the starter chose, never a live position; answers carry no coordinates.
+- **Backward compatible**: unknown kind is ignored by older builds, which are simply not targeted. Protocol version not bumped (cap bit only).
+- **App** (`core/regroup.ts`, `ui/drive/RegroupCards.tsx`): home card (testIDs regroup-card/-here/-onway/-navigate/-close), crew screen row `crew-regroup` (spot = my position), convoy screen button `cv-regroup` (spot = destination). Auto-here is a store subscription on existing fixes (no new location requests or wake-ups). Notifications on a received start and on all-here. en/fr/ru `rg.*`.
+
+## D88 — Ride summary card in chat, per crew and per crewmate (2026-12-02)
+- After a saved drive of at least 2 km (not a passenger ride) a card (km, minutes, avg and max speed, score, hard brakes, route thumbnail) is posted to chat. Off by default: `SharingPolicy.rideCard` per crew, `UserOverride.rideCard` per friend (D56 pattern, `true` also works when the crew is off, `false` never).
+- Privacy: each field passes the D56 stats gate (`rideCardVis`: distance, topSpeed, score, events; route needs the Trips switch and exact location). The route is trimmed 300 m at both ends and thinned to 36 points, so start and end are never shown; the thumbnail is drawn client-side (SVG polyline), nothing is uploaded.
+- Routing (`planRideCards`): when every other crew member qualifies, one crew-thread card with the intersection of their field visibility; otherwise a 1:1 card per qualifying member with their own fields.
+- Wire: no new kind. The card is a normal chat text with the prefix `crewmap-ride:` + JSON (about 250 chars, under the 1000 cap). Older builds show the raw text; notices and speech show "Ride summary" instead of the JSON. Rejected: a new chat attachment type (another agent owns that code), image upload (cost, privacy).
+
+## D93 — Route and location chat cards, follow a drive (2026-12-02)
+- **Chat cards**: optional `att` on `ChatMessage` (`{k:'route', dest, lat, lng, poly, eta, sid?}` or `{k:'loc', name, lat, lng}`), wire `v` stays 1. `text` always holds a readable fallback ("My route to X, ETA 14:32"): older builds rebuild the message field by field, drop `att` and show the text. New capability bit `routeCards` (262144); protocol version not bumped.
+- **Encoding** (`shared/navigation/followDrive.ts`, tunables `FOLLOW`): line thinned to 120 points, polyline precision 5, hard cap 2400 chars (halves the point count until it fits).
+- **Follow**: no new kind and no new wake-ups. Sending a route card (chat button, friend screen "Send my route") also starts the existing live ETA share (D31 `eta-share`) with each allowed recipient. Each `eta-share` update carries `rr` (route revision); the encoded line `poly` rides along only on the first update and after a reroute (route id change), which also forces that tick. Followers draw the line, see the sender's normal marker (their presence policy), progress = 1 - remainingM / line length (works on coarse presence), ETA, and a status: arrived / ended > stopped N min (speed < 1.5 m/s for 2 min, fresh position) > rerouted (90 s) > off route (> 150 m) > on route.
+- **Permissions**: 1:1 uses `companionAllowed('eta-share')` + ghost; crew cards are refused when the crew hides location (crew chat is readable by the whole crew); live ETA starts only for members whose availability is ok.
+- Rejected: a new 'follow' stream kind (extra sends and wake-ups); progress by projecting the position (fails on coarse presence).
+- **Rebuild**: none, JS-only (SQLite migration adds `chat.att`).
+- **Follow-up (2026-12-02)**: a crew card goes to the crew thread only when every member may see my location (per-friend overrides included, `planCardTargets`); otherwise it is sealed 1:1 to each allowed member and hidden members get nothing. A route id change pushes the new line to followers at once (one eta-share each), debounced to one push per 10 s (`REROUTE_PUSH_MS`).
+
+## D92 — Crew music queue (2026-12-02)
+`packages/shared/src/music/` (pure: `queue.ts` fair order, `session.ts` host/guest, `ops.ts` wire validation, `links.ts` share-link parsing, `detect.ts` track-end detection, tunables `MUSIC` in `thresholds.ts`; Vitest `shared/test/music.test.ts`), wire `packages/p2p/src/music.ts` (`p2p/test/music.test.ts`), platform `MediaService.playSearch` + `NowPlaying.durationMs` (Kotlin `MediaBridge.playSearch`), app `core/musicQueue.ts`, `app/music.tsx`, crew screen row.
+- **Roles**: one phone (the car's) hosts a queue for one crew and plays it through its own music app; any crewmate with CrewMap joins and queues songs. Guests never need the player's music app: a song is free text (title + artist) or a pasted share link.
+- **Fair order**: round-robin across people. Each person has a FIFO; people sit in a stable rotation (first-queued order); a round ends when everyone with a song waiting has had one. A latecomer is appended and plays in the current round (no "catch-up" burst); someone already served this round who empties and re-queues waits for the next round (remove + re-add cannot jump the line). A host skip counts as that person's turn. The host is a participant. `upcoming()` (what guests see) is by construction the sequence of `next()` calls.
+- **Rejected order rules**: fewest-plays-overall (a latecomer gets a burst of songs in a row); pure FIFO (one person with many songs starves the rest).
+- **Wire**: new companion kind `music`, box-sealed per recipient (presence function, durable, ttl 3600 s, acked). Host → crewmate `open` (no songs or names; only to crewmates whose presence does not rule out `musicQueue`); `state` snapshots (fair order, `seq`; stale ones dropped) only to joined guests, coalesced 700 ms, heartbeat every 10 min; `end`. Guest → host `join` / `leave` / `add` / `remove`. The host checks the envelope sender, never a payload field: only invited crewmates join, only joined guests add, a guest removes only their own (host removes any), caps 10 pending per person, 60 total, 6 adds/min, 12 guests, 100-char text. Capability bit `musicQueue` = 524288, protocol 13. Older builds ignore the kind.
+- **Links (offline only)**: Spotify, YouTube Music and Deezer track links carry only an id, so the title comes from the share text around the link ("Title by Artist", "Artist - Title", quoted titles, en/fr lead-ins); Apple Music `/song/<slug>/` and SoundCloud `<artist>/<track>` slugs are readable. When nothing gives a title the form asks for it and keeps the link (shown, never searched). Rejected: online oEmbed / iTunes lookups (a network call per paste for little gain; can be added later).
+- **Playing**: `platform.media.playSearch` uses the running session's `transportControls.playFromSearch` when it advertises `ACTION_PLAY_FROM_SEARCH` (no activity start, so it works with CrewMap in the background), else `MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH` with `EXTRA_MEDIA_FOCUS` audio + `EXTRA_MEDIA_TITLE` / `EXTRA_MEDIA_ARTIST` to the preferred player (MusicDrawer pick) or any app that answers it (`<queries>` entry added). No account, no paid API. Expected to work (unverified): apps that implement play-from-search for Android Auto / Assistant: Spotify, YouTube Music, Deezer, Apple Music, Amazon Music, Tidal; local-file players vary.
+- **Track end**: read from the music app's media session through the existing Notification Access grant (same listener as D25 nav status; the screen explains it in one sentence and links to the system screen). After firing, the first new playing track (1.5 s grace; the same track is accepted after 8 s for a repeat request) is "ours", whatever the app matched; the end is a change to another track, or playback stopping within 2.5 s of the duration. Pause/resume and late metadata updates are not ends. Without access, or when nothing is identified in 30 s, the host taps Next. The music app's own now-playing info never leaves the host phone (privacy rule); only the queued text is shared.
+- **State**: in memory on the host (no persistence; an app restart ends the queue). Guests keep the last snapshot; a silent host expires after 45 min (an unjoined `open` after 3 h).
+- **iOS**: guest only; `playSearch` → 'none' (media/ios/CONTRACT.md).
+- **Rebuild**: needs a new dev client (Kotlin `mediaPlaySearch`, session duration, `<queries>` for MEDIA_PLAY_FROM_SEARCH). On an older client the queue falls back to the existing plain-query `mediaPlayItem(search)` path (no title/artist extras, no duration).
+
+## D97 — ETA-slip note to the crewmate armed for "close" (2026-12-02)
+- Builds on D84: when "Let <name> know" is armed, a sealed note "<name> is running ~12 min late, now arriving 18:42" goes out when my route ETA is at least 10 min later than the ETA they were last told, held 60 s (jitter), told ETA rebased after each note (one note per 10-min step), at most 3 per trip (`ETA_SLIP`, `SlipWatch`).
+- Reuses the `eta-share` message with an optional `late` field (minutes; `eta` = new ETA). Older builds ignore it and read a plain ETA message.
+- The popup is a system Alert, which has no checkbox: three buttons, "Let them know (and if late)" (default, slip on), "Only when close", "Not now".
+
+## D96 — Convoy fall-behind alert (2026-12-02)
+- `FallBehindWatch` (shared/companions/convoy.ts, tunables `CONVOY.fall*`): lagging = time gap to the car ahead over 90 s and growing (+5 s over 20 s), OR off the convoy route 45 s, OR stopped 60 s while another member moves. One alert per member per 5 min, one "caught up" once back under 60 % of the limit.
+- Same ~2 s convoy update as before (no new wake-ups). Leader and the car ahead get the banner + voice "<name> fell behind (2 min)"; the laggard hears "Convoy is 2 min ahead". Distance-based regroup alert (D65) is suppressed for 5 min after a fall-behind alert on the same member. Muted per crew like other convoy alerts.
+
+## D95 — Weather along the route (Open-Meteo) (2026-12-02)
+- D70 road weather is ECCC + MTMD (alerts, no forecast), so this is a new free source: Open-Meteo `v1/forecast`, no key, ONE batched request with up to 10 comma-separated lat/lon points (every ~30 km from the driver to the destination, ends included), hourly `weather_code` + `temperature_2m`, unix times in GMT; the hour nearest each point's ETA (proportional to distance along the route duration) is used.
+- Refreshed at most every 30 min per route while navigating and online (counted as `weather` in the API budget, never capped; cache hits counted as saved). Navigating phone only; nothing is fetched otherwise. Setting "Weather on route" (`weatherRoute`, default on) gates fetch, widget and voice.
+- Corner card top-right under the nav banner (`weather-corner`): weather here + worst condition ahead ("Snow in 42 km"), tap for a compact strip of the sampled points. One voice line per kind and trip for severe conditions (heavy snow, freezing rain, storm). WMO codes mapped in `shared/weather/routeWeather.ts`.
+
+## D98 — Ride card route at the recipient's location precision (2026-12-02)
+- Replaces D88's fixed 300 m start/end trim. The route follows the recipient's effective location level (crew policy ?? per-friend override): exact = the full route; approx / city = every point snapped to the same 2 km / 20 km grid as live presence (`coarsen`), repeated cells collapsed, so endpoints and detail are no finer than that friend's live dot (`routeAtPrecision`, `RideCardVis.cellM`); hidden = no card at all; ghost mode = no cards.
+- One crew-thread card only when every other member qualifies at the same location level; otherwise a 1:1 card sealed to each member at their own precision. `minVis` takes the coarsest grid as a floor.
+- Trip-only sharing (D99) does not suppress the card: the card is about the finished trip.
+
+## D99 — Location only during a trip or convoy (2026-12-02)
+- `tripOnly` on `SharingPolicy` (crew) and `UserOverride` (per friend), a switch in the same Location section as exact / approx / city / hidden (testID `share-tripOnly`, `share-user-tripOnly`). The level is kept: during a trip the friend sees that precision; turning it on from hidden sets exact.
+- Off a trip (`useApp.driving` false and no drive-along session with convoy on, `core/tripGate.ts`) `applyTripOnly` makes the location hidden before planning presence (`planPresence(..., onTrip)`), so nothing is sealed. A trip or convoy starting or ending publishes at once.
+- The hidden marker is the existing ghost presence plus `off: 'trip'`: friends show "Not on a trip" and drop the last position; older builds show "Paused" and drop it too. The reason is only sent when nobody is hidden for another reason (`PresencePlan.offTrip`), so a friend hidden by policy cannot learn when I start driving.
+- Not gated: a meetup join (an explicit action) and drive-along (only while driving anyway).
+
+## D102 — Bridge and tunnel crossing briefing (2026-12-02)
+- A static table `QC_CROSSINGS` (Champlain, Victoria, Jacques-Cartier, La Fontaine tunnel, Honoré-Mercier, Pie-IX, Papineau-Leblanc, Pierre-Laporte, Québec bridge; span bbox, 3.5-6 km approach radius, aliases) in `packages/shared/src/navigation/crossings.ts`.
+- `crossingBriefing(alongM, route, events, announced)` speaks once per trip per crossing, within 4 km of the approach, only when the Québec feed (MTMD/511, already fetched) has incidents on the span; names the nearest clear parallel crossing. Zero new requests, no backend, transient voice only (no banner, no setting; follows the hazard-alerts toggle).
+- Spans are rough boxes of public landmarks, not surveyed; a miss costs one missing or one extra spoken line.
+## D104 — Best same-side stop along the route (2026-12-02)
+- `pickBestRouteStop` (`packages/shared/src/navigation/sameSide.ts`): projects cached D64 fuel / EV points onto the next 15 km of the route, signed right-hand offset by cross product; kept within 300 m either side. Fuel is ranked by the chosen grade's price, chargers by power then nearness; a left-hand stop (cross-traffic) adds a +1000 penalty, so a right-hand stop wins unless the left one is far cheaper.
+- Zero network: only the Régie / OSM / OCM caches via `Pois.near`. App: `BestStopButton` (testID `best-stop-btn`, shown only while navigating) speaks "Shell 1.49, 1.2 km ahead on your right"; long press asks for a charger. The card's Go button (`best-stop-go`) hands the stop to Google Maps or Waze. Adding a via to the live route is not done: the navigator has no via-reroute.
+## D100 — Convoy spot hazard relay (2026-12-02)
+- One tap in a convoy warns the other joined members: `convoy-spot` op (`v:1, kind: brake|pothole|merge, lat, lng, t`) on the existing sealed `drive-along` kind, so it uses the D65 convoy gate and per-recipient encryption; builds without it parse it as an unknown op and ignore it. No new capability, no new kind.
+- Receivers keep the spot in memory only (no store, no map marker): spoken once when within 150 m and inside a 75 degree forward cone (cone skipped with no heading), dropped after 3 min. The banner reuses the transient convoy alert; voice goes through the maneuver-quiet rule except `brake`.
+- Sending is capped at one per 8 s. HUD button `convoy-spot-btn` (64 dp) sits in the report column only while a convoy is active: tap = brake, long press opens pothole / merge. No timers.
+- Not chosen: a persistent hazard on the shared map (the D65 convoy is short-lived and the existing friend reports already cover persistent hazards).
+## D103 — Time windows for school zones and conditional limits (2026-12-02)
+- `shared/src/navigation/timeWindow.ts`: `isConditionalActive(cond, nowMs, tzOffsetMin)` for an opening_hours subset (weekday ranges, hour ranges, month ranges that wrap, `off`, `@ (...)`); `SCHOOL_ZONE_DEFAULT` = `Sep-Jun Mo-Fr 07:00-17:00` when a school zone has no tagged window.
+- Unparseable or missing text is active: a spurious school-zone warning costs a glance, a missed one costs more.
+- The D83 corridor query gains `maxspeed:conditional` and `hazard=school_zone` selectors (same request; `out tags` already returns every tag). Features keep `opening_hours` and the conditional clauses; the announcer checks them with the phone's clock and zone at announce time, and speaks the conditional limit when its window holds. Outside the window the warning is silent (nothing is marked said, so it can still fire later in the same drive).
+## D101 — Montréal parking-sign guard when the car is parked (2026-12-02)
+- Builds on D67: right after a spot is saved in Montréal (bbox gate, zero calls elsewhere) ONE lookup reads the keyless Ville de Montréal "Signalisation (stationnement sur rue)" CKAN datastore (`datastore_search`, `q={"Latitude":"45.5083:*"}` prefix bands, three parallel requests, 8 s timeout), keeps signs within 25 m and evaluates "\P" schedules (hours, weekdays, date ranges) against the clock. Status restricted (active now) or scheduled (starts within 12 h) gives one quiet circle-channel notification plus a transient toast (`park.signWarn`); the summary is stored on `ParkedSpot.guard` (optional, old saves read fine).
+- Planif-Neige needs a registered token, so no snow status: the "snow" notice kind (`park.snowWarn`, statuses clearing/towing) is reserved for a keyless source and never produced today. Datastore `datastore_search_sql` drops `sql` on GET and forbids CAST, so only the `q` prefix works.
+- Cached per ~80 m cell for 30 min in kv, counted as API budget kind `civic` (never capped). No polling.
+## D105 — Battery-saver ghost heartbeat (2026-12-02)
+- `HeartbeatPlan` (`packages/shared/src/location/heartbeat.ts`) decides normal / minimal: minimal when the setting is on (`settings.batteryHeartbeat`, default on) and battery <= 18 % or OS power-save; back to normal above 25 % (hysteresis), when charging, or when power-save ends. Minimal stops the continuous location request (`stopBackground`) and sends one coarse presence: every 12 min (single Balanced fix, 15 s timeout), or at once on a still/moving flip, or on a local Wi-Fi place match (no GPS at all). Triggers closer than 60 s to the last ping are absorbed.
+- Wire unchanged: the existing Presence with prec 'a' (approx grid via `coarsenForPolicy`), or the place's own position when the Wi-Fi name matched, plus the usual bat/chg. Receivers show "Moving (low battery)" for a moving friend at <= 18 % not charging; "At <place>" already comes from the shared places.
+- Wi-Fi matching: libsodium keyed BLAKE2b (`crypto_generichash`) of the SSID with a random per-device salt, kept in local kv (`placeWifi.v1`); learned while at a place in normal mode; the raw name never leaves the device or is stored. The SSID source is an optional `platform.wifi` (native helper comes later); without it the Wi-Fi path is skipped. SHA-256 is not in our libsodium subset, so keyed BLAKE2b is the salted hash (CLAUDE.md: only libsodium primitives).
+- Not chosen: keeping the foreground service at low priority (still a continuous GNSS request).
+## D107 — Same-car co-pilot and GPS piggyback (2026-12-02)
+- Detection is pure (`shared/companions/copilot.ts`, tunables `COPILOT` in `companions/thresholds.ts`): a crewmate's precise, fresh presence (or drive-along live fix) compared with my own fix nearest its timestamp; both ≥ 20 km/h, ≤ 20 m apart, headings within 20°, speeds within 8 km/h, every sample matching for 60 s (any failing, stale or coarse sample resets it). Never while stopped or while I navigate, and only toward peers advertising capability `copilot` (1048576; no protocol bump).
+- Prompt "Riding with <name>?" (`copilot-prompt`, transient, deferred before a turn). Dismiss mutes that crewmate until my trip ends. Accept = I am the passenger: `copilot-on` to the driver. Both accepting: the smaller device id stays driver (no message). A passenger is never anyone's driver.
+- Wire: new ops on the existing sealed `drive-along` kind (`copilot-on`, `copilot-off`, `copilot-sync`, `copilot-flag`, `copilot-stop`), so the exact-location policy, ghost block and per-recipient sealing apply; older builds' `parseOp` drops unknown ops. Sync = lat, lng, bearing, speed, route id, next maneuver (distance + text), every 1.5 s on the driver's fixes plus a 5 s heartbeat while paired.
+- Passenger: tracking drops to the `walking` profile (Balanced, 30 s); the map fix and my presence to the crew use the driver's position (`estimated`, `piggyback`); `budgetLevel` reports `off` for billable kinds (only explicit requests run) and the Waze / official hazard fetches are skipped (the driver broadcasts them); every automatic voice line is muted (one voice per car). The phone-handling touch signal is skipped (a passenger tapping the bar is not distracted driving).
+- CopilotBar (passenger, one row): flag a spot hazard (D100 `convoy-spot` when in a convoy, else `copilot-flag` spoken by the driver), queue a song (D92 screen), suggest a stop (best D104 stop on a straight line ahead of the driver, sent as a coordinate; the driver gets a card whose Go hands it to Google Maps / Waze, like D104), leave.
+- Unpair: Leave, the driver's trip end (`copilot-off`), no sync for 30 s, or divergence (> 150 m apart or speeds > 25 km/h apart) held 30 s, judged only on my fixes within 75 m accuracy (Balanced fixes can be Wi-Fi / cell). Own GPS resumes at once (`setNavigating`); Leave also mutes the offer for that crewmate until the trip ends. Late syncs older than the last one are dropped. Syncs ride the durable, acked drive-along kind (relay-stored when not direct): accepted for now, a non-durable kind would need a router change.
+- Not chosen: a new router kind for the session ops (the drive-along kind already carries the right policy); switching GPS fully off (divergence needs my own fixes).
+- Revised (review): `copilot-sync` at 1.5 s on the durable, acked drive-along kind meant an ack, retries, a stored relay copy and (with D106) outbox rows per sync. Sync and the new passenger `copilot-ping` (every 5 s heartbeat) now go on the ephemeral kind `copilot-sync` via `Router.sendLive` (gated by the drive-along policy in `Crews.liveSend`): direct link when open, else at most one non-stored relay event per 10 s, the rest dropped; never acked or outboxed. The driver stops streaming and unpairs after 60 s without a passenger op (`COPILOT.peerSilenceMs`). A build from before this change sees no syncs and unpairs after 30 s.
+## D106 — Dead-zone 1-bar opportunistic outbox (2026-12-02)
+- Single-device resilience first. The router reports every acked unicast send and retry (`Router.onOutgoing`, `reached` = a direct link or at least one relay took it). An SOS, check-in or beacon envelope that reached nobody goes to SQLite `delay_outbox(id, target, kind, bytes, created_at, attempts, next_at)` as the already-sealed crew envelope: it is never re-sealed, so receivers dedupe it by envelope id and older builds get the normal message unchanged. A row leaves when anything takes it. Rows older than 48 h are dropped (on load and on every flush).
+- Flush (`core/outbox.ts`): on the offline → online edge (`platform.power.onNetwork`, expo-network listener) every row goes at once (no 30 s timers); `Router.resend` sends it on the direct link if open and races the relays (`raceRelays`: `Promise.any`, 3.5 s per socket, sockets it opened that never answered are closed; sockets already up stay for the live subscription). A failed row backs off 5 s, 15 s, 30 s, 1 min, 2 min, then 5 min. One timer, armed only while rows exist or an SMS fallback is pending.
+- Micro-beacon: 40 fixed bytes (version, kind sos/checkin/loc, msgCode, battery %, t ms, latE5, lngE5, 20-byte SOS id) box-sealed to one crewmate via `crypto/envelope.sealTo` (88 B; cap 180 B is on this sealed payload, the crew envelope and Nostr event around it are larger). New kind `beacon`, capability `beacon` (protocol 15). Sent only when the full message reached nobody AND the peer advertises the capability (`peerSupports === true`; unknown or older peers get only the normal message, retried). Receivers decode it into the existing `SosMsg` (same session id, so the full SOS later is a duplicate or an update) or check-in value (`since` exact, so the full alert later updates silently). `loc` is in the codec but no sender produces it yet; receivers drop it.
+- SMS fallback (opt-in, Settings → SOS: switch `set-sms-fallback` + number `set-sms-phone`, stored only in local settings): armed when an SOS starts or a check-in alert goes out; if nothing of it leaves the phone within 90 s, `sms:<num>?body=<text + coords + map link>` opens via `Linking.openURL` (no SEND_SMS permission, the user taps send). From the background a notification asks for the tap (Android blocks starting an activity there). Once per SOS / alert; SOS stop or "I'm OK" disarms it. The screen says in one line that SMS is plaintext to the carrier.
+- Not done: store-and-forward through other crewmates (multi-device mesh), BLE.
+## D108 — Native linear acceleration, Wi-Fi name hash and connectivity callback (2026-12-02)
+- Three optional native capabilities in the existing Expo module (`CrewmapPlatformModule.kt` + `ImuStream.kt`, `WifiName.kt`, `NetWatch.kt`). Each JS adapter checks for its functions (`nativeCaps` in `packages/platform/src/nativeCaps.ts`) and falls back, so a JS bundle on a dev client built before D108 keeps working unchanged. iOS: contract no-op (expo-sensors, expo-network, no Wi-Fi match).
+- IMU: `TYPE_LINEAR_ACCELERATION` (fused, gravity removed), else `TYPE_ACCELEROMETER` minus a low-pass gravity estimate (alpha 0.9). Registered on a private HandlerThread at the requested rate (20 Hz) with `maxReportLatency` 200 ms; samples cross the bridge as one `onImu` batch (parallel `t[]`/`m[]` arrays) about every 250 ms instead of 20 JS events per second. Sensor timestamps (elapsed-realtime ns) are converted to epoch ms. Same `MotionService.startImu` contract and the same lifecycle: tracking starts it only in the driving / navigating profile (D17 phone handling, hard braking, D94 GPS-loss stop), so no new always-on sensor. The 250 ms batch keeps hard-brake / crash latency well under a second.
+- Wi-Fi name (D105): `WifiName.read` returns the connected SSID on demand. Android 12+: a one-shot `NetworkCallback(FLAG_INCLUDE_LOCATION_INFO)` on a Wi-Fi request (the plain active-network `WifiInfo` is redacted), unregistered after the first capabilities or 1.5 s; older: `WifiManager.connectionInfo`. It needs `ACCESS_FINE_LOCATION`, which the app already holds, and returns null without it (never prompts). NEARBY_WIFI_DEVICES is not requested: it gates scans and peer-to-peer, not the connected network's info. The raw name goes to JS in-process only: `platform.wifi.currentSsidHash(salt)` hashes it at once with `ssidHash` (`p2p/crypto/wifi.ts`, keyed BLAKE2b-128 hex, same output as D105's store) and drops it; the name is never stored, logged or sent.
+- Connectivity (D106): `NetWatch` is a `registerDefaultNetworkCallback` without the location flag, registered only while an `onNetwork` subscriber exists (ref-counted in `power/android.ts`). Events carry kind (available / lost / caps), internet, validated, transport and signal strength (API 29+). Online = INTERNET and VALIDATED: `onAvailable` fires before validation, so a 1-bar link flushes the outbox the moment the OS validates it, not before. When the native callback exists it replaces the expo-network listener for `onNetwork` (both would flap the online edge); `network()` stays on expo-network.
+- Diagnostics (Settings → Help → Diagnostics) lists the three capabilities as native or fallback, so a tester sees whether the installed binary has them.
+- Not chosen: a second always-registered location-flagged callback for the SSID (location-attributed access all day); hashing in Kotlin (crypto stays in libsodium via p2p).
+
+## D109 — Silent SOS (2026-12-02)
+- **Choice:** Add a discreet 32 dp hold-to-send `SilentSosIcon` (`testID="silent-sos-hold"`) on the main Home screen and a `silentSos` setting in `app/settings/sos.tsx`. Holding for `SOS.holdMs` (3 s) triggers `startSos({ silent: true })` over the existing SOS recipient-filtered send path (`settings.sosRecipients`) with zero sender-side sound, haptics, or red screen banner (`sosSenderEffects(true)`). Holding again for 3 s quietly cancels. Receivers still get the full urgent SOS alert.
+- **Why:** When being seen or heard is the danger (PRODUCT-GAPS #19), a red banner or chime puts the sender at risk; reusing the single SOS send path keeps recipient permissions and rate limits identical.
+
+## D111 — Ghost rider, personal best on a repeated route (2026-12-03)
+- **Choice:** `packages/shared/src/navigation/ghost.ts` matches a navigation start and destination (each within 250 m, past drive with at least 10 points) against a local index of at most 50 route signatures (LRU), picks the fastest clean drive (else the only one) as the personal-best `GhostRun`, and `computeGhostState` returns the ghost position at the elapsed time plus the ahead/behind seconds. `core/ghost.ts` builds the index lazily from the existing trips store into the kv store (8 new trips parsed per start, no new table), arms the ghost after a one-tap `ghost-enable-pill` (opt-in remembered per route key, auto-armed next time) and updates from the existing 1 Hz navigation tick (no new timer). UI: translucent `GhostCar` marker (opacity 0.45, theme accent tint) and `ghost-delta-pill` beside the ETA. Setting `ghostRider` (default on, `setting-ghost-rider`).
+- **Why:** repeat commutes are the most common drives; a replay of your own best is a free, local, battery-neutral motivator that needs no network and sends nothing.
+- **Not chosen:** a new trips table column or index table (the kv cache of signatures is enough); a separate ghost timer (the nav tick already runs at 1 Hz); showing the ghost to the crew (local-only data).
+
+## D112 — 3D postcard trip replay (2026-12-03)
+- **Choice:** `packages/shared/src/trips/postcard.ts` turns a finished drive into a deterministic 10 s `PostcardScene`: my route Douglas-Peucker'd to ≤ 120 points (times kept), each participant's samples `[tNorm, lat, lng, bearing]` on one shared clock, bounds, title, stats (distance, duration, top queued song). Crewmates come only from the fixes this phone already recorded for memories (`mem_tracks`: exact precision, not paused, D68), used as received (no snapping), and only when ≥ 3 of them sit within 500 m of me at the same moment; ≤ 60 points each, ≤ 8 cars, me first then by id. `samplePostcardAt` gives each car's pose (hidden before its first sample, parked at its last) and a camera bearing that orbits 90° from the drive's overall direction. Top song = the most-queued D92 song text inside the drive (ties: earliest), from a bounded kv log (`postcard.songs`, 200 entries / 3 days) of the queue's own text only, never the music app's now-playing info.
+- **App:** `/postcard` from a "3D Postcard" button (`trip-postcard-btn`) on the trip summary card and on the group-drive end banner (session start kept as `summaryFrom`). Frameless rounded card (`radius.xl`, `elevation.high`) with a pitched (58°) Mapbox map, glowing route, per-car trail, finish pin and each person's baked ride sprite (`MapSprite`, not GLB model layers: one marker per car is far cheaper). Bottom glass pill: title, km/min, song chip, play/pause, share. The clock ticks via `useActiveInterval` only while the screen is focused and the app is foreground; plays once (10 s) then stops; the camera is re-aimed every 500 ms with a linear animation.
+- **Share:** `MapView.takeSnap(true)` (PNG) + `platform.photos.share`, temp file deleted. No new dependency, no native rebuild. The snapshot holds the GL map (route, trails, pin) but not the RN sprite markers.
+- **Not chosen:** Mapbox `ModelLayer` with cars.glb per participant (heavier, no per-car avatar); react-native-view-shot (not installed; would need a rebuild); looping the animation (battery).
+## D110 — Convoy vehicle topology and walkie-horn (2026-12-03)
+- Topology is pure (`shared/src/convoy/topology.ts`): `ConvoyTopology` maps a driver id to `{ driverId, passengerIds, updatedAt }`. `attachPassenger` moves a passenger out of any prior car (never driver = passenger, a driver is never someone's passenger), `detachPassenger`, `resolveDriverFor`, and `audioTargetsForWalkie` (play: each other car's driver and every solo member; visual only: passengers of a car that has a driver; the sender's own car is skipped).
+- Wire: the D107 driver sends `copilot-join` / `copilot-leave` (`{ v:1, sid: drive-along session sid, t, driver, passenger }`) on the sealed, acked `drive-along` kind to every joined convoy member when a pairing settles or ends, and again to members who join later. Receivers accept a delta only from the driver or passenger it names, from a joined member of the same session, and not older than the last delta for that passenger. Older builds drop the unknown ops (`parseOp` / `parseCopilotOp` return null). Topology resets on convoy end and trip end. Keeps one leaf store (`core/convoyTopo.ts`) so copilot.ts and companions.ts do not import each other more.
+- Routing by car: co-pilot flag / suggest-stop go to `resolveDriverFor(me)` (falling back to the paired peer); convoy spot hazards carry optional `sourceCarDriverId`, which `parseOp` keeps; passengers of that car skip the alert (they saw it), its driver still announces it (D107). The music screen lists my car driver's queue first, so a passenger's add targets their own car; there is no guest skip op in D92 and none was added.
+- Walkie-horn: new ephemeral kind `walkie` (`durable:false, ack:false, ttlS:0`) behind capability `walkie` (4194304), sent through `Crews.liveSend` gated by the drive-along policy, only to peers with `peerSupports(...,'walkie') === true`: direct link when open, else at most one non-stored relay event per 3 s per peer, never acked, stored or outboxed. Payload `{ v:1, op:'walkie', id, from, carDriverId, kind:'voice'|'emote', emoteId?, audioB64?, t }`; voice ≤ 4 s and ≤ 24 KB, recorded with the existing expo-audio `LOW_QUALITY` recorder (mono; the same path as custom emote clips); a larger clip is dropped with a toast. Audio goes only to play targets; visual-only targets get the op without audio.
+- Receiver: `from` must equal the envelope sender; dropped when older than 20 s; 1 clip per 3 s per sender; play queue of 2 (extra clips dropped). Play targets with `walkieAutoPlay` hear it through `platform.audio.playClip` (ducked under the nav voice); visual-only gets a toast "{name}: 🔊". Settings `walkieEnabled` and `walkieAutoPlay`, both default on.
+- UI: hold-to-talk pill `walkie-hold` on the drive HUD report column and in the CopilotBar (one at a time); a quick tap sends the `honkHonk` emote. Shown when a convoy is active or a crewmate's last known position is within 500 m (existing positions, no polling). The microphone permission is asked on the first hold only.
+- Not chosen: walkie on the durable `drive-along` kind (relays would keep 24 KB per recipient for 15 min); reusing the `copilot-sync` kind (it shares the per-peer relay throttle with the co-pilot stream).
+
+## D113 — Crew pulse home-screen widget (2026-12-03)
+- **Choice:** Optional Android home/lock-screen widget `CrewPulseWidget` (`AppWidgetProvider` + `RemoteViews`, `widget_crew_pulse.xml` grid of up to 4 cells: status icon, name, status word; resizable 4x1 (first row) / 4x2; light/dark from `values`/`values-night` colours copied from the theme tokens; tap opens CrewMap; `updatePeriodMillis=0`). Setting `crewPulseWidget`, default **off** (`setting-crew-pulse`). Pure `packages/shared/src/crew/pulseWidget.ts`: `buildPulseSnapshot(friends, musicHosts, copilot, now, maxRows=4)` gives rows `{ id, name, icon: car|home|music|walk|pin, subtitle, fresh }`; ghost, paused and trip-only friends are omitted; approximate / city precision shows a status word only (no minutes, no home match); home = a shared `home`-type place of that friend, shown as "chilling", never the place name. `pulseChanged` ignores ETA changes under a minute and movement under 200 m.
+- **Trigger:** only an existing presence arrival (the `Network` friend-change callback in `core/crews.ts`) with the setting on calls `syncPulseWidget()`; it writes when `pulseChanged` against the last written snapshot and ≥ 60 s since the last write, else drops it (the next presence update catches up). No timer, no AlarmManager, no extra GPS or network. Native writes < 1 KB JSON (names + words, no coordinates) to SharedPreferences and calls `AppWidgetManager.updateAppWidget` only for placed widgets. Turning the setting off clears the data: the widget shows a neutral "Open CrewMap".
+- **Why:** an at-a-glance crew pulse without opening the app, at zero extra battery (it rides on updates the app already receives). Lock-screen visible, so names and status words only.
+- **Not chosen:** periodic `updatePeriodMillis` / WorkManager refresh (battery; data only changes when presence arrives); a `ListView` widget (needs a `RemoteViewsService`); showing distances for approximate sharers; iOS WidgetKit (contract only, `pulseWidget/ios/CONTRACT.md`).

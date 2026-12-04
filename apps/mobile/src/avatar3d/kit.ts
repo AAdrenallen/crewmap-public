@@ -29,8 +29,20 @@ const RIDES = (manifest as unknown as { rides: Record<string, Ride> }).rides;
 const HIP = 0.3;
 
 const cache = new Map<string, Promise<THREE.Group>>();
+const GLB_IDLE_MS = 60_000;
+let glbEvictTimer: ReturnType<typeof setTimeout> | null = null;
+
+function touchGlbCache(): void {
+  if (glbEvictTimer) clearTimeout(glbEvictTimer);
+  // Release ~15–30 MB of parsed Three.js scene graphs once sprite baking / editor idle for 60 s.
+  glbEvictTimer = setTimeout(() => {
+    glbEvictTimer = null;
+    cache.clear();
+  }, GLB_IDLE_MS);
+}
 
 async function loadGlb(mod: number): Promise<THREE.Group> {
+  touchGlbCache();
   const key = String(mod);
   let p = cache.get(key);
   if (!p) {

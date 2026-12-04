@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Image } from 'expo-image';
 import { TipBanner } from '../shell/TipBanner';
@@ -11,6 +11,8 @@ import { blobUri, createQuip, deleteQuip, pickImage, renameQuip, saveReceived, u
 import { useApp } from '../../core/store';
 import { Button, Card, SectionLabel } from '../kit';
 import { palette, font, type, useTheme } from '../theme';
+import { useActiveInterval } from '../useActiveInterval';
+import { createHold } from './holdRecord';
 
 
 /** "My quips": saved/created quips (play, send, rename, delete), quips received from friends (save), and the composer. */
@@ -34,18 +36,24 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
   const canCreate = !!(cap.trim() || emoji.trim() || audio || image);
 
   const [leftMs, setLeftMs] = useState<number>(EMOTE_LIMITS.maxClipMs);
+  const [micT0, setMicT0] = useState<number | null>(null);
+  useActiveInterval(() => setLeftMs(Math.max(0, EMOTE_LIMITS.maxClipMs - (Date.now() - (micT0 ?? Date.now())))), 100, micT0 !== null);
+  const hold = useRef(createHold(() => engine.emotes.stopRecording()));
   const holdRecord = async () => {
+    hold.current.press();
     setRecording(true);
     setLeftMs(EMOTE_LIMITS.maxClipMs);
-    let tick: ReturnType<typeof setInterval> | null = null;
     try {
       const c = await engine.emotes.recordClip(() => {
+        hold.current.started();
         const t0 = Date.now();
-        tick = setInterval(() => setLeftMs(Math.max(0, EMOTE_LIMITS.maxClipMs - (Date.now() - t0))), 100);
+        setMicT0(t0);
       });
       if (c) setAudio({ base64: c.clip, ms: c.clipMs });
+    } catch {
+      // Microphone unavailable: nothing recorded.
     } finally {
-      if (tick) clearInterval(tick);
+      setMicT0(null);
       setRecording(false);
     }
   };
@@ -132,13 +140,13 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
           <TextInput testID="quip-caption" style={input} value={cap} maxLength={QUIP_LIMITS.maxCaption} placeholder={t('quip.caption')} placeholderTextColor={th.textSoft} onChangeText={setCap} />
           <TextInput testID="quip-emoji" style={input} value={emoji} maxLength={8} placeholder={t('quip.emoji')} placeholderTextColor={th.textSoft} onChangeText={setEmoji} />
           <View style={styles.actions}>
-            <Button kind="secondary" compact testID="quip-image" label={image ? `${t('quip.image')} ✓` : t('quip.image')} onPress={() => void pick()} />
+            <Button kind="secondary" compact testID="quip-image" label={image ? `${t('quip.image')} ✓` : t('quip.image')} onPress={() => void pick().catch(() => undefined)} />
             <Pressable
               testID="quip-record"
               accessibilityRole="button"
               accessibilityLabel={t('quip.noVoice')}
               onPressIn={() => void holdRecord()}
-              onPressOut={() => void engine.emotes.stopRecording()}
+              onPressOut={() => hold.current.release()}
               style={[styles.rec, { backgroundColor: recording ? palette.danger : th.card, borderColor: recording ? palette.danger : th.border }]}
             >
               <Text style={[type.body, font('bold'), { color: recording ? '#FFFFFF' : th.text }]}>
@@ -146,7 +154,7 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
               </Text>
             </Pressable>
           </View>
-          <Button testID="quip-create" label={t('quip.create')} disabled={!canCreate} onPress={() => void create()} />
+          <Button testID="quip-create" label={t('quip.create')} disabled={!canCreate} onPress={() => void create().catch(() => setNote(t('quip.failed')))} />
         </Card>
       ) : (
         <Button kind="secondary" testID="quip-new" label={t('quip.new')} onPress={() => setComposing(true)} />

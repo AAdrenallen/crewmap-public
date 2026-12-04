@@ -3,6 +3,7 @@ import { DeviceMotion } from 'expo-sensors';
 import type { Activity } from '@crewmap/shared/driving';
 import type { ActivityReading, MotionService, PermissionState } from '../contracts';
 import { native } from '../native';
+import { imuSamples, imuSourceKind } from '../nativeCaps';
 
 const ACTIVITIES: Activity[] = ['automotive', 'cycling', 'running', 'walking', 'still', 'unknown'];
 const asActivity = (s: string): Activity => (ACTIVITIES.includes(s as Activity) ? (s as Activity) : 'unknown');
@@ -29,6 +30,29 @@ export const androidMotion: MotionService = {
     return () => sub.remove();
   },
   startImu: (hz, cb) => {
+    // D108: native linear acceleration, hardware-batched, one bridge event per ~250 ms; old binaries keep DeviceMotion.
+    const attempt = <T>(f: () => T, fallback: T): T => {
+      try {
+        return f();
+      } catch {
+        return fallback;
+      }
+    };
+    if (imuSourceKind(native, attempt(() => native.imuSource?.() ?? null, null)) === 'native') {
+      const sub = native.addListener('onImu', (b) => {
+        for (const [t, m] of imuSamples(b)) cb(t, m);
+      });
+      if (attempt(() => native.imuStart!(hz), false))
+        return () => {
+          sub.remove();
+          try {
+            native.imuStop?.();
+          } catch {
+            // Module already torn down.
+          }
+        };
+      sub.remove();
+    }
     DeviceMotion.setUpdateInterval(Math.round(1000 / hz));
     const sub = DeviceMotion.addListener((m) => {
       const a = m.acceleration;

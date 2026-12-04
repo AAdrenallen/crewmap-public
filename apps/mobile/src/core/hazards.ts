@@ -43,10 +43,13 @@ import { kvGet, kvSet } from './db';
 import type { Crews } from './crews';
 import { isMuted } from './friendPrefs';
 import { notify } from './notify';
+import { bubbleAlert } from './alertBubble';
 import { Pois } from './pois';
 import { wiki } from './placeInfo';
 import { useApp } from './store';
 import { roadWeather } from './roadWeather';
+import { routeWeather } from './routeWeather';
+import { isCopilotPassenger } from './copilotGate';
 
 const HTTP_TIMEOUT_MS = 12_000;
 const http: HttpGet = async (url, headers) => {
@@ -469,7 +472,9 @@ export class Hazards {
     if (!active) this.lastIdleCycle = now;
     try {
     // Waze: only while someone in the circle drives or the map is open; ≤ 1 req / 2 min / area.
-    if ((anyoneDriving || mapOpen) && now - this.lastWaze >= WAZE_EVERY_MS) {
+    // A co-pilot passenger (D107) skips the hazard fetches: the driver's phone broadcasts them to the crew.
+    const passenger = isCopilotPassenger();
+    if (!passenger && (anyoneDriving || mapOpen) && now - this.lastWaze >= WAZE_EVERY_MS) {
       const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : this.viewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
       if (bbox) {
         this.lastWaze = now;
@@ -480,10 +485,11 @@ export class Hazards {
     }
     // Road-weather alerts for the route being navigated (D70): this phone only, it alone has the route.
     if (s.nav?.active && s.online) await roadWeather.refresh(s.nav.route, now);
+    if (s.nav?.active && s.online && s.settings.weatherRoute) await routeWeather.refresh(s.nav.route, s.nav.progress?.alongM ?? 0, now);
     this.syncAnonSubscription(anyoneDriving || mapOpen || !!s.nav?.active);
     // Official feeds: preferred on charging+Wi-Fi chore peer, with a conservative cellular fallback when nobody in the
     // crew is on Wi-Fi+charging (solo drivers / road trips still get closures, road conditions, cameras & fuel).
-    if ((anyoneDriving || mapOpen) && (await this.isChorePeer(now))) {
+    if (!passenger && (anyoneDriving || mapOpen) && (await this.isChorePeer(now))) {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
       if (pts.length) {
         const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : this.viewport ?? bboxOf(pts, 30_000);
@@ -606,6 +612,7 @@ export class Hazards {
       this.lastNotifyAt = now;
       const type = HZ_KEYS.has(h.type) ? t(`hz.${h.type}` as I18nKey) : t('hz.hazard');
       void notify(t('notif.hazardAhead', { type, dist: formatDistance(ahead, lang()) }), '', { channel: 'alerts', data: { type: 'hazard', hazardId: h.id } });
+      bubbleAlert({ kind: 'hazard', id: h.id, title: t('notif.hazardAhead', { type, dist: formatDistance(ahead, lang()) }), path: `/hazard/${encodeURIComponent(h.id)}` });
       return;
     }
   }

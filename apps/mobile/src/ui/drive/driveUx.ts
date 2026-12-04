@@ -27,6 +27,10 @@ export const DRIVE_UX = {
   celebrateMinS: 5 * 60,
 } as const;
 
+/** Collapse a 1 Hz maneuver distance float into `0 | null` for Zustand selectors that only test `maneuverQuietM`. */
+export const nearManeuverM = (d: number | null | undefined): number | null =>
+  d != null && d < DRIVE_UX.maneuverQuietM ? 0 : null;
+
 export type Motion = 'moving' | 'stopped';
 
 /** Hysteresis: moving at ≥ movingKph; stopped only after < stoppedKph for stopHoldMs. `belowSince` = when speed first fell below. */

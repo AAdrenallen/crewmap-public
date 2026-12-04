@@ -3,8 +3,10 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { platform } from '@crewmap/platform';
 import { BearingSelector, CompassFilter, FRIEND_MOTION, MotionSmoother, SELF_MOTION, type Pose } from '@crewmap/shared/motion';
+import { GPS_LOSS } from '@crewmap/shared/navigation';
 import { replayRate } from '../../core/replayClock';
 import { useApp } from '../../core/store';
+import { samePoseState } from './poseEqual';
 
 /** Smoothed pose tick rates: self feeds the native location provider (camera) and the sprite; friends only sprites. */
 const SELF_TICK_MS = 100;
@@ -46,9 +48,14 @@ export function useSelfMotion(headingUp: boolean): void {
       const now = clock();
       const pose = m.sample(now);
       const wall = Date.now();
-      const fix = useApp.getState().fix;
-      const bearing = sel.bearing(fix?.speed ?? null, pose?.heading ?? null, compass.current.filter.value, wall, fix?.accuracy ?? null);
-      useSelfPose.setState({ pose, bearing });
+      const st = useApp.getState();
+      // In a tunnel the course comes from the route, so it is trusted whatever the estimate's accuracy (D94).
+      const est = st.nav?.active ? st.nav.progress?.estimate : undefined;
+      const fix = est?.fix ?? st.fix;
+      const bearing = sel.bearing(fix?.speed ?? null, pose?.heading ?? null, compass.current.filter.value, wall, est ? null : (fix?.accuracy ?? null));
+      const next = { pose, bearing };
+      // Unchanged ticks (blending out, compass jitter filtered to the same bearing) re-render nothing.
+      if (!samePoseState(useSelfPose.getState(), next)) useSelfPose.setState(next);
       if (!activeRef.current || (!m.animating(now) && !sel.blending(wall))) {
         stopTimer();
       }
@@ -63,14 +70,18 @@ export function useSelfMotion(headingUp: boolean): void {
     };
     const onFix = (s: ReturnType<typeof useApp.getState>) => {
       m.setTrack(s.nav?.active ? s.nav.route : null);
-      const f = s.fix;
+      // GPS lost while navigating: the puck follows the estimate along the route and ignores coarse real fixes; the
+      // first GPS fix after it glides in over GPS_LOSS.recoverBlendMs instead of jumping (D94).
+      const prog = s.nav?.active ? s.nav.progress : null;
+      const f = prog?.estimate?.fix ?? s.fix;
       if (!f || f.t === m.last?.t) return;
+      const recoverMs = !prog?.estimate && prog?.recoveredT === f.t ? GPS_LOSS.recoverBlendMs : undefined;
       // Continue the clock across fixes (blend from where the pose was shown); resync when it drifted off the fix
       // stream (first fix, gaps, a new replay).
       let now = clock();
       if (!anchor || now < f.t || now > f.t + RESYNC_MS * replayRate()) now = f.t;
       anchor = { c: now, w: Date.now() };
-      m.push({ t: f.t, lat: f.lat, lng: f.lng, speed: f.speed, heading: f.heading }, now);
+      m.push({ t: f.t, lat: f.lat, lng: f.lng, speed: f.speed, heading: f.heading }, now, recoverMs);
       if (activeRef.current) {
         publish();
         kick();
@@ -78,7 +89,9 @@ export function useSelfMotion(headingUp: boolean): void {
     };
     onFix(useApp.getState());
     const unsub = useApp.subscribe((s, prev) => {
-      if (s.fix !== prev.fix || s.nav?.route !== prev.nav?.route || s.nav?.active !== prev.nav?.active) onFix(s);
+      const pe = s.nav?.progress;
+      const pp = prev.nav?.progress;
+      if (s.fix !== prev.fix || s.nav?.route !== prev.nav?.route || s.nav?.active !== prev.nav?.active || pe?.estimate !== pp?.estimate || pe?.recoveredT !== pp?.recoveredT) onFix(s);
     });
     const appSub = AppState.addEventListener('change', (st) => {
       const fg = st === 'active';

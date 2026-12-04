@@ -10,7 +10,7 @@ import { Group, ListRow } from '../screens-common/Layout';
 import { LOCATION_ICON, ShareFields, type ShareFlag } from './ShareFields';
 
 /** Per-friend fields (UserOverride): places, emotes and chat stay crew-wide (D52). */
-const FLAGS: ShareFlag[] = ['speed', 'battery', 'driveAlong', 'stats', 'trips', 'checkIn'];
+const FLAGS: ShareFlag[] = ['speed', 'battery', 'driveAlong', 'stats', 'trips', 'checkIn', 'rideCard'];
 
 /**
  * "Share with {name}" (D56): Same as crew (read-only summary of what they see now, from the most permissive shared
@@ -60,6 +60,7 @@ export function ShareUserRow({ friendId, name }: { friendId: string; name: strin
               label={t(`share.${sum.location}`)}
               value={from}
             />
+            {sum.tripOnly && sum.location !== 'hidden' && <ListRow testID="share-user-sum-tripOnly" icon="car" tint={palette.grey} label={t('share.tripOnly')} />}
             <ListRow testID="share-user-sum-speed" icon="speed" tint={palette.grey} label={t('share.speed')} value={on(sum.speed)} />
             <ListRow testID="share-user-sum-battery" icon="battery" tint={palette.grey} label={t('share.battery')} value={on(sum.battery)} />
             <ListRow testID="share-user-sum-stats" icon="trophy" tint={palette.grey} label={t('share.stats')} value={on(sum.stats)} />

@@ -24,6 +24,14 @@ export interface ParkedSpot {
   /** Street (or lot) name from OSM, null when unknown. */
   street: string | null;
   note: string;
+  /** Posted parking restriction found at the spot (D101, Montréal signs); absent when none / unknown / elsewhere. */
+  guard?: ParkedGuard;
+}
+
+export interface ParkedGuard {
+  status: 'scheduled' | 'clearing' | 'towing' | 'restricted';
+  window: string | null;
+  sign: string | null;
 }
 
 /** The part of a finished trip that places the car. */
@@ -183,6 +191,12 @@ export function parkingStep(
   }
 }
 
+function readGuard(g: unknown): { guard?: ParkedGuard } {
+  const r = g as Partial<ParkedGuard> | null | undefined;
+  if (!r || !(r.status === 'scheduled' || r.status === 'clearing' || r.status === 'towing' || r.status === 'restricted')) return {};
+  return { guard: { status: r.status, window: typeof r.window === 'string' ? r.window : null, sign: typeof r.sign === 'string' ? r.sign : null } };
+}
+
 /** Restores a persisted state; anything malformed is dropped (never a crash on a bad kv value). */
 export function readParkingState(raw: unknown): ParkingState {
   const r = raw as { spot?: Partial<ParkedSpot> | null; noticed?: unknown } | null;
@@ -200,6 +214,7 @@ export function readParkingState(raw: unknown): ParkingState {
       kind,
       street: typeof s.street === 'string' ? s.street : null,
       note: typeof s.note === 'string' ? cleanNote(s.note) : '',
+      ...readGuard(s.guard),
     },
     noticed: r.noticed === true,
   };

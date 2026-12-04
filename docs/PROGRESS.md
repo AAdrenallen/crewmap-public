@@ -238,3 +238,290 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Dark-mode place readability: added `placeDisplayColor` in `apps/mobile/src/ui/places.ts` to lighten saturated/dark place pins, fills, and labels on dark themes/maps without changing stored colors.
 - Drive Together 2-step flow: refactored `apps/mobile/src/app/drive-along.tsx` into `1. Pick crewmates` → `2. Drive settings` → `Send invites (N)` so tapping a crewmate only selects them and never fires premature invites.
 - App & loading icons: replaced `apps/mobile/assets/{icon,android-icon-foreground,android-icon-background,android-icon-monochrome,splash-icon,favicon}.png` with cohesive 3D Crewhouse + waving crewmates + big glossy red map thumbtack artwork, feathered inside Android's adaptive icon safe zone and matched to `#4F5FFC` / `#0E1424` in `app.config.ts`.
+
+## D71 — Lane guidance upgrade (2026-11-30)
+- Done: strip always shows every lane with all its movements (no bay folding / merging), route lanes highlighted;
+  approximate current lane (dashed yellow outline, en/fr/ru a11y label) within 250 m of the turn; OSM `change:lanes`
+  dividers (solid / dashed / one-way double) via a small cached Overpass tile client, fetched on nav start and reroute.
+  Vitest: `shared/test/lanes.test.ts`, `shared/test/laneGuidance.test.ts` (recorded Maple route, synthetic Overpass
+  ways built from its geometry), `hazards/test/laneWays.test.ts`, `mobile/src/ui/drive/laneGlyphs.test.ts`.
+- Unverified on a phone: real GPS lateral accuracy (how often a lane is shown, and whether it is right), outline and
+  double-line legibility at 6–10 lanes in portrait/landscape, Overpass from the phone, how often OSM `change:lanes`
+  counts match Mapbox's lanes in practice, TalkBack reading of the new label.
+
+## D72–D77 — loop iterations 2026-12-01 (backfilled by the meta-review)
+- Done (committed, Vitest only): D72 rural building heights (530f880, `ruralBuildings.ts` builder test); D74 Waze-down
+  fallback (db36423, `hazards` fallback tests); D73 SOS hold-to-send (b8ac0d8, `shared/test/sos.test.ts`,
+  `p2p/test/sos.test.ts`); D76 Waze down/up brief toast + voice notice (45a4e9c, `hazards/src/wazeNotice.test.ts`); D77
+  minimal 3 s SOS, recipients, opt-in crash countdown, alarm channel (2b844f1, `shared/test/crashAlert.test.ts`). None of
+  the five added a PROGRESS section; this one backfills them so the ledger has them.
+- Unverified on a phone: D72 rural building colour match against Standard's slab, D72 night look, D74 "Waze alerts down"
+  status line on the admin screen, D73 hold-to-send on the Crew screen, D73 SOS notification and red banner on a
+  crewmate's phone, D73 delivery over Nostr when the crewmate is offline, D73 repeat and Stop clearing the banner, D76 toast placement clear of the route and next turn,
+  D76 "Waze down" / "Waze back up" voice heard and ducked during a real ride, D77 48 dp SOS icon and 3 s fill in the crew
+  header, D77 Settings → SOS recipient toggles, D77 crash countdown screen and "I'm OK", D77 alarm channel through
+  silent mode and DND after granting access.
+- Needs a new dev client: D77 `ACCESS_NOTIFICATION_POLICY` (app.config).
+
+## D79 — Offline map regions (2026-12-01)
+- Done (Vitest `packages/shared/test/offlineMaps.test.ts`: tile math, pack cells, estimate, caps, corridor coverage,
+  Wi-Fi/charger policy, refresh order, stale pack names): Settings → Offline maps (frame + save, list, rename, download
+  now, delete, charger-only switch, storage cap), "Save map along route" on the route preview, offline reroute skip.
+  JS only; no dev-client rebuild needed.
+- Unverified on a phone: a saved area renders in airplane mode (roads, labels, Standard style) at z6–17
+- Unverified on a phone: the last route and turn guidance continue in airplane mode, no "rerouting" speech, reroute within seconds of the network returning
+- Unverified on a phone: download starts only on Wi-Fi + charger, and is cancelled on unplug or Wi-Fi → mobile data
+- Unverified on a phone: completion event arrives (or the 15 s status poll catches it) and the size/date row appears
+- Unverified on a phone: size estimate vs measured `completedResourceSize` (calibrate `OFFLINE_MAPS.cellBytes`)
+- Unverified on a phone: refresh to a new generation does not re-download unchanged packs, and old-gen packs are removed
+- Unverified on a phone: the `streets` VectorSource (D72 buildings) loads from the offline tileset (`mapbox://` tileset form accepted by createPack)
+- Unverified on a phone: cancel on unplug / Wi-Fi loss really stops network traffic (battery-window.sh radio time or data counter)
+- Unverified on a phone: regions near the pack cap load without a tile-pack-limit error (`tilesetsPerCell: 3` is a guess)
+- Unverified on a phone: the framing map pans and zooms inside the Settings scroll view
+
+## D80 — Full-screen crewmate SOS, per-sender mute, receiver DND (2026-12-01)
+- Done (Vitest `packages/shared/test/sosMute.test.ts`: mute expiry 1 h / 24 h / manual + JSON round trip, prune,
+  muted → silent path, ≥ 3 starts / hour suggestion once per window, per sender, not when muted): native SOS alarm
+  notification + lock-screen activity, mute from banner / full-screen alert / profile, Settings → SOS receive rows,
+  first-SOS DND prompt, DND request removed from the crash toggle. Needs a new dev client (Kotlin + manifest).
+- Needs a new dev client: SosAlertActivity shows over the lock screen and turns the screen on for a crewmate's SOS
+- Needs a new dev client: Android 14+ without the full-screen grant falls back to a heads-up, and the Settings → SOS row opens the grant screen
+- Needs a new dev client: the SOS alarm rings through silent mode / DND after the receiver grants DND access from Settings → SOS or the first-SOS prompt
+- Needs a new dev client: Route on the lock-screen alert unlocks and opens the route preview; Mute opens the profile with the duration choices; Dismiss stops the ringing
+- Unverified on a phone: a muted sender's SOS shows on the banner with a quiet notice and no alarm; the mute suggestion appears on the 3rd SOS in an hour
+
+## Status 2026-12-01 (handoff)
+- Dev client rebuilt and installed with the D80 native SOS code (`SosAlert.kt`, `SosAlertActivity.kt`): compiles. Build: `gradlew --stop`, then `:app:installDebug --max-workers=1 -Dorg.gradle.jvmargs=-Xmx2g` (two earlier attempts were killed for low PC memory).
+- Muted SOS (f42232d): a muted sender's alert is a small chip, not the full red card, and never triggers the DND prompt.
+- Device flows (one at a time): 07, 08 pass. 03 still has no `trip-event-*hardBrake*` row. 09 timed out waiting for Demo Alex: phone Wi-Fi had 33% loss and 1.5 s RTT, so relay join and map tiles failed (network, not app). `run-maestro.sh` now warns on a poor phone network before running.
+- Competitive analysis + "Anticipate the owner" loop rules (b5a0e10): `docs/COMPETITIVE.md`, PRODUCT-GAPS #17–#29.
+- Next: fix flow 03's missing hard-brake event; re-run 09 on good Wi-Fi; SOS device checks (lock-screen wake, Route/Mute/Dismiss, DND ring, muted sender silent); quip image compression.
+- Unverified on a phone: the muted-SOS chip layout
+
+## Dev LogBox popups fixed at the source (2026-12-01)
+- GO_BACK "not handled by any navigator": bare `router.back()` on screens a deep link can open with no history
+  (avatar, emote, friend, place edit) now use `goBack(router)` (`apps/mobile/src/ui/goBack.ts`: back or replace '/').
+  The dev/errors and dev/state deep links pop only their own route once (`useLeaveSelf`): clear + dump links queued
+  while the bundle loaded used to pop twice.
+- "location start deferred until foreground" ×N: recorded once per pending stretch as an `info` entry (allowlisted),
+  not `console.warn`; while pending and backgrounded, profile changes no longer re-attempt the foreground-service start
+  (the AppState listener retries on the next foreground).
+- "navigation.isFocused() was called during render": `useBackClose` uses `useIsFocused()`.
+- expo-notifications "Custom sound 'default' not found": the SOS channel omits `sound` (system default with the alarm
+  audio attributes). Expo native-module errors/warnings now also land in our error log (they bypassed the console hook).
+- run-maestro: wakes the screen and dismisses a non-secure keyguard before each flow, fails fast on a secure lock
+  (flows 03/08 had failed on the lock screen); the watchdog aborts on a lock screen (kind `locked`); on errors the
+  summary prints each distinct message once (`tools/device/summarize-errors.mjs`, tests in `tools/test/`).
+
+## Status 2026-12-02 (crew road knowledge, D81)
+- Pure aggregation, decay, LRU prune, merge and warning selection in `shared/src/insight/roadKnowledge.ts`; Vitest incl. a storage-size test.
+- Not wired: Yjs crew-doc adapter, navigation warning UI, i18n strings.
+- Unverified: warning timing on a real drive; real-world thresholds (45 s wait, 240 s parking).
+
+## Close-by ETA notices, D84 (2026-12-02)
+- Starting navigation to/near a crewmate (300 m) offers "Let <name> know when I'm close"; accepted, they get "<name> is 10 min away" / "5 min away" (sealed `eta-share` with `near`). `NearWatch` + `nearCrewmate` with Vitest in `packages/shared/test/near.test.ts`. JS-only, no native rebuild.
+- Unverified on a phone: the start-of-navigation alert appears and arming sends both notices; the receiver notification wording
+
+## Learned routines, D82 (2026-12-02)
+- Home screen suggests "Heading to <place>?" (one tap opens the route) when time, day kind and position match a learned routine, and sends one "Leave now" notification when the traffic ETA has grown. Pure logic in `packages/shared/src/insight/routines.ts` with Vitest in `packages/shared/test/routines.test.ts`; glue in `apps/mobile/src/core/routines.ts`; Settings switch `set-routines` (default on). JS-only, no native rebuild.
+- Unverified on a phone: the suggestion pill appears on a real morning after 3+ similar trips and opens the route; the leave-now notification wording and that it fires once a day
+- Also evaluated when a trip starts (store `tripStartedAt` subscription, 84ddc30). A scheduled daily "leave now" check is intentionally skipped: it needs a background ETA task (battery cost), and the trip-start trigger covers the case.
+- Unverified on a phone: starting a trip at a routine time shows the "Heading to" suggestion or the leave-now notification right away, once per day
+
+## Explore map, D87 (2026-12-02)
+- Settings -> "Explore map": unexplored areas turn into a cream pencil sketch (graphite road, building and water outlines) while visited ~150 m cells show the normal map. Visits are recorded from existing fixes whether or not the mode is on. Pure cell/mask logic in `shared/src/explore` (Vitest: set, packing, size, interpolation, mask polygon).
+- Unverified on a phone: the cover and pencil lines align with Standard map, `within` filter hides lines inside explored holes, pan/zoom rebuild feels smooth, holes appear while driving, line look at zoom 11-18.
+- One-tap toggle `explore-toggle` in the home side control group (globe icon, lit when on), mirrors the Settings switch (same label, en/fr/ru).
+- Unverified on a phone: the globe button flips the cover live and stays in sync with the Settings switch
+- Not done: percent of city explored.
+
+## Road warnings ahead, D83 (2026-12-02)
+- Speed bumps, tolls, level crossings (one cached Overpass corridor query per route), sharp curves and speed-limit drops (from route data) are spoken once with a transient banner, earlier at higher speed. Per-type switches in Settings. Pure logic `shared/navigation/roadWarnings.ts`, client `hazards/sources/roadFeatures.ts`, wiring `core/roadWarnings.ts`, `RoadWarnBanner.tsx`. JS-only: no native rebuild.
+- Unverified on a phone: a real corridor query answers within the timeout and the bump / toll / crossing warning sounds and shows once at a sensible distance; the banner does not overlap the faster-route offer; each Settings switch silences its type.
+- Long routes: the first corridor query covers about 75 km (`maxPoints` x `sampleM`); when less than 15 km of covered route remains ahead, `core/roadWarnings.ts` queries the next segment (`nextCorridorStartM`, cached per segment key, counted by apiBudget; Vitest "corridor re-query trigger").
+- Unverified on a phone: a route over 90 km gets bump / toll warnings after km 75
+- Wired (D81): `CircleDoc.road` Y.Map + `putRoad` (prunes decayed keys), `Crews.putRoad/roadAll`, `core/roadKnowledge.ts` (records at trip end, one spoken warning per spot per navigation, "icy" wording when D70 zones cover the next 500 m), i18n en/fr/ru `rk.*`.
+- Unverified: two-phone sync of the `road` map; warning on a real drive; compaction relies on the existing `CircleSync` snapshot.
+
+## Alert bubble over other apps, D85 (2026-12-02)
+- Done (Vitest `packages/shared/test/alertBubble.test.ts`: priority, coalescing in place and in queue, counts, SOS preemption, cap without dropping SOS, staleness, stale done events, remove, clear): Settings → "Alert bubble over other apps" (opt-in, opens the overlay grant, reverts when denied); `core/alertBubble.ts` gates on background + driving + screen on + permission and feeds SOS (`sos.ts`), new hazards ahead (`hazards.ts`, `nav.ts` announcer), approaching crewmates (`tracking.ts`), messages (`chat.ts`) and emotes/quips (`emotes.ts`). Platform `AlertBubbleService` (iOS contract: no-op). Needs a new dev client (Kotlin); compiles (`:crewmap-platform:compileDebugKotlin`).
+- Needs a new dev client: with the setting on while driving with Waze / Google Maps in front: each alert kind (emote / message / SOS / hazard ahead / close crewmate) shows the bubble at a screen edge for a few seconds before it hides on its own
+- Needs a new dev client: tapping the bubble opens CrewMap on the alert's screen (chat / friend / hazard) on Android 14+ without a background-start block
+- Needs a new dev client: dragging the bubble snaps it back to the nearest edge and to the top or bottom band (never mid-screen) and the spot is kept for the next alert
+- Needs a new dev client: quick repeated emotes from one friend update one bubble with "×N"
+- Needs a new dev client: an SOS replaces any other bubble at once
+- Needs a new dev client: bringing CrewMap to the front or ending the trip removes the bubble
+- Needs a new dev client: revoking "Display over other apps" mid-drive causes no crash and no bubble
+- Needs a new dev client: the bubble does not block touches on the navigation app around it (Android 12+ untrusted-touch rules)
+- Unverified on a phone: denying the overlay grant from the Settings switch turns the switch back off on return
+
+## Fair meeting point, D86 (2026-12-02)
+- Crew screen "Meet up" and crewmate "Meet halfway": sealed opt-in invites, a live answer list (2 min; the organizer can go ahead with whoever joined), and joins at each person's sharing precision ("approximate" marked; hidden/ghost cannot join). One Matrix call scores spots for minimax drive time, with offline estimates as the fallback. The top 3 show everyone's ETA, and the pick goes to whoever joined with one-tap Navigate. Pure logic and tests: `shared/src/meetup/`, `shared/test/meetup.test.ts` (2 and 5 people, colinear, far outlier, null cells, a dead row, snaps, tie-break, budget sizing). Wire tests: `p2p/test/meetup.test.ts`. Protocol 12, capability `meetup`. JS-only.
+- Unverified on a phone: on two phones Meet up → invitee card → Join → the organizer list shows "Joined" live → Find a spot shows 3 suggestions with both ETAs → Choose → the invitee card "Meet <name> at <place>" → Navigate opens the route
+- Unverified on a phone: an approximate-sharing invitee shows "Joined · approximate" and "~" ETAs
+- Unverified on a phone: a hidden-sharing invitee sees Decline only
+- Unverified on a phone: real Matrix response for a Montréal ↔ Québec City pair (sensible spot near the midpoint, Diagnostics counts people × candidates matrix elements and 1 search request)
+- Unverified on a phone: leaving the meetup screen while gathering cancels it on the invitee's card
+
+## Status 2026-12-02 (handoff)
+- Shipped D81-D87 (all JS-only except D85): crew road knowledge (D81, `CircleDoc.road`, spoken per-spot warning), learned routines (D82, home suggestion plus leave-now notification, also at trip start), road warnings ahead (D83, bumps/tolls/crossings/curves/limit drops, next-corridor re-query on long routes), close-by ETA notices (D84), alert bubble over other apps (D85, Kotlin: needs a new dev client before any check), fair meeting point (D86, protocol 12), explore map (D87, Settings switch plus `explore-toggle` on the home map).
+- Device checks pending: every "Unverified on a phone" and "Needs a new dev client" bullet in the D81-D87 sections above (list: `docs/UNVERIFIED.md`). Nothing from D81-D87 has run on a phone. Phone is owned by one agent at a time.
+- Owner's queued idea list awaits a choice: `docs/COMPETITIVE.md` section 4 (pickup "I'm outside" #18, silent SOS #19, timed viewer link #20, temporary crews #22, safety numbers #23, BLE convoy beacon #29) and PRODUCT-GAPS #17-#29. Pick before starting new features; the device burn-down still ranks first.
+- Workflow: parallel agents commit with `tools/commit-own.sh`, which now warns when a shared hot file (i18n, store, PROGRESS) has a large diff; see `docs/LEARNINGS.md` "Device and parallel-agent lessons (2026-12-02)".
+- Next: `pnpm loop`, rebuild the dev client (D85), then work the device checks in one Maestro/adb session.
+
+## Offline-safe turn-by-turn, D91 (2026-12-02)
+- `shared/src/navigation/offlineNav.ts`: stored-route serialize/parse, `OfflineNav` wrapping `RouteProgress` (offline off-route notice, no reroute offline, 60 s dead reckoning after GPS loss). Vitest in `test/offlineNav.test.ts`.
+- Wired in `apps/mobile/src/core/nav.ts`: stored route persisted (kv `navStoredRoute`) at start and reroute, cleared at end; `OfflineNav` drives `onFix` with online state; a 2 s tick feeds null fixes for dead reckoning; `nav.offRouteStored` spoken en/fr/ru. Not done: resuming a stored route after an app restart; tunnel source (none landed).
+- Unverified on a phone: airplane-mode drive continues prompts; GPS-loss dead-reckoning feel (tunnel).
+
+## Shared editable places, D89 (2026-12-02)
+- Shipped: per-field CRDT merge, audience permissions, last editor, named lists; owner Share chips (crew or crewmates) in the place editor, shared-place edit screen, Lists screen, en/fr/ru, testIDs `place-collab-*`, `shared-*`, `list-*`.
+- Unverified on a phone: two phones share a place to one crewmate, both edit different fields at once, both fields survive and the sheet shows the last editor
+- Unverified on a phone: owner unshare removes the place from the crewmate and from lists; arrival alerts still need each member's own subscription
+
+## Regroup gate, D90 (2026-12-02)
+- Shipped end to end: pure state (`shared/src/regroup`), sealed `regroup` kind with capability flag, engine class, home card, crew and convoy entry points, auto-here on existing fixes, notifications, en/fr/ru; tests green.
+- Unverified on a phone: two phones, crew screen Regroup here, card shows who is here / on the way / no response live, I'm here and On my way update both
+- Unverified on a phone: walking within 75 m of the spot marks me here without tapping
+- Unverified on a phone: convoy button regroups at the destination; starter Close ends it for everyone
+
+## Ride summary card in chat, D88 (2026-12-02)
+- Builder, trimming and thinning in `packages/shared/src/driving/rideCard.ts`; routing and visibility gate in `packages/p2p/src/rideCardPlan.ts`; sender `apps/mobile/src/core/rideCard.ts` (called from `onTripEnded`); chat bubble `ui/chat/RideCardBubble.tsx`; switch "Ride summary card" in crew sharing and in a friend's Custom mode. Vitest for builder, trimming and plan.
+- Unverified on a phone: a 2+ km drive posts the card to the crew thread with the thumbnail; a friend with the override off is excluded (1:1 cards to the rest); start and end of the thumbnail are about 300 m from the real ones; an older peer sees the raw text.
+
+## Route / location chat cards and Follow a drive, D93 (2026-12-02)
+- `packages/p2p/src/chat.ts` (`att`, `parseAttachment`), `packages/shared/src/navigation/followDrive.ts` (encoding, progress, status), `EtaShare.poly/rr`; app: `Companions.shareRouteInChat/follow`, chat card `ui/chat/ChatAttachmentCard.tsx`, chat button `chat-share-route`, friend screen `friend-send-route` / `friend-follow`, map line `ui/map/FollowedDrive.tsx`, banner `ui/drive/FollowBanner.tsx`. Vitest: `shared/test/followDrive.test.ts`, `p2p/test/chatCards.test.ts`.
+- Unverified: route card renders and opens the route preview on a phone; Follow draws the sender's line and the banner updates progress, ETA and status; a reroute redraws the line and shows "Rerouted"; an older build shows the plain text fallback.
+
+## Crew music queue, D92 (2026-12-02)
+- Crew screen "Music queue": this phone becomes the player for the crew; crewmates get a sealed invite, join, and queue songs by text or a pasted share link (Spotify / YouTube Music / Apple Music / Deezer / SoundCloud, parsed offline). Fair round-robin order across people, host skip/remove, guests remove their own. Songs play through the player's own music app by search; the track end comes from the media session (Notification Access) or the Next button. Vitest: `shared/test/music.test.ts` (36), `p2p/test/music.test.ts` (4).
+- Needs a new dev client: Kotlin `mediaPlaySearch` plus session duration plus a `<queries>` entry (older clients fall back to a plain-query search)
+- Unverified on a phone: on two phones Music queue → guest notification → Join → add "Bohemian Rhapsody" / "Queen" → the host's music app (Spotify, YouTube Music) starts that song
+- Unverified on a phone: with Notification Access the next queued song starts by itself when the playing song ends (autoplay track change and stop at end)
+- Unverified on a phone: without Notification Access the host sees the explanation card and "Tap Next when the song ends"
+- Unverified on a phone: Allow on that card opens the system screen and the card goes away on return
+- Unverified on a phone: fair order across three phones (A queues 3, B joins with 1 mid-song: B plays next)
+- Unverified on a phone: pasting a Spotify share link shows "Add the song name"
+- Unverified on a phone: pasting share text with "by" fills title and artist
+- Unverified on a phone: which apps honour play-from-search with title and artist extras (Deezer and Apple Music and Amazon Music and Tidal)
+
+## Tunnel / GPS-loss positioning, D94 (2026-12-02)
+- `shared/src/navigation/gpsLoss.ts` (`GpsLossEstimator`, `NavPositionSource`, `GPS_LOSS`): dead reckoning along the route from the last speed, IMU stop/move from the existing 20 Hz driving stream, tunnel pre-arm from `NavRoute.tunnelsAlongM` (parsed in `route.ts`), caps, confidence; `OfflineNav` (D91) now consumes it (its own DR removed). `RouteProgress` guards estimated fixes (no arrival, off-route, lane) and widens the search on recovery. App: `nav.ts` (1 Hz tick after 1.5 s without a fix), `tracking.ts` `imuTap`, `ui/map/motion.ts` (puck follows the estimate, 1.2 s recovery glide), `CrewMapView.tsx` puck fade (`self-estimated`). Vitest: `shared/test/gpsLoss.test.ts` (16), `offlineNav.test.ts` updated. Recovery behind an overshooting estimate re-arms the voice lines not yet really due; the hazard "still there?" prompt is not asked on an estimate.
+- Unverified on a phone: a real tunnel drive (Ville-Marie / Louis-H.-La Fontaine) keeps the faded puck and voice moving along the route and glides back at the exit without a jump
+- Unverified on a phone: the IMU stopped/moving levels (defaults 0.08 / 0.5 m/s², learned while GPS is good) detect a stop in tunnel traffic with the phone in a mount and in a cup holder
+- Unverified on a phone: the 1 s navigation tick and the estimate keep running with the screen off in a tunnel
+- Unverified on a phone: which fixes the OnePlus 8 reports inside a tunnel (none, or cell-grade > 50 m that must be ignored)
+
+## ETA-slip note, D97 (2026-12-02)
+- `SlipWatch`/`ETA_SLIP` in `packages/shared/src/companions/near.ts`, `EtaShare.late` in `alerts.ts`; app: `Companions.armNear(id, slip)` / `nearTick` / `onEta`, popup buttons, strings `fa.etaLate`, `near.yesCloseOnly` (en/fr/ru). Vitest in `near.test.ts`.
+- Unverified on a phone: with the near watch armed, a 10+ min ETA slip sends "running ~N min late, now arriving HH:MM" once per step, max 3, and "Only when close" sends none
+
+## Convoy fall-behind alert, D96 (2026-12-02)
+- `FallBehindWatch` + `CONVOY.fall*`; wired in `core/companions.ts` updateConvoy (banner `convoy-regroup-alert`, voice, strings `cv.fb.*` en/fr/ru); Vitest in convoy.test.ts.
+- Unverified on a phone: two phones in a convoy, the rear one stops 60 s: leader banner + voice "fell behind"; the laggard hears the convoy line; "caught up" after resuming
+- Unverified on a phone: leaving the convoy route 45 s triggers the off-route alert
+
+## Weather on route, D95 (2026-12-02)
+- `packages/shared/src/weather/routeWeather.ts` (sampling, Open-Meteo URL/parse, ETA hour, worst ahead; Vitest `routeWeather.test.ts`), `core/routeWeather.ts` (fetch, 30 min cache, API budget kind `weather`), `ui/drive/WeatherCorner.tsx` in `app/index.tsx`, voice in `nav.ts`, setting `weatherRoute` (`set-weather-route`), strings `wx.*`, `set.weatherRoute` en/fr/ru.
+- Unverified on a phone: the corner card does not overlap the top banner / lanes on the OnePlus 8 and the narrow layout; tap expands the strip
+- Unverified on a phone: a real route fetches once and the severe voice line is spoken once
+
+## Ride card precision and trip-only location, D98 / D99 (2026-12-02)
+- D98: `routeAtPrecision` + `RideCardVis.cellM` (`shared/src/driving/rideCard.ts`), `rideCardVis` / `planRideCards` per-precision split and hidden exclusion (`p2p/src/rideCardPlan.ts`), ghost check in `core/rideCard.ts`. Vitest `rideCard.test.ts`, `rideCardPlan.test.ts`.
+- D99: `tripOnly` + `applyTripOnly` + `planPresence(onTrip)` (`p2p/src/sharing.ts`), `off: 'trip'` marker and `PresenceBook.isOffTrip` (`presence.ts`), summary pin (`shareSummary.ts`); app `core/tripGate.ts`, `network.ts`, `engine.ts` (publish on trip/convoy change), `FriendView.offTrip`, switch in `ShareFields`, status in crew list, friend screen and friend card, strings `share.tripOnly`, `map.offTrip` en/fr/ru. Vitest `tripOnly.test.ts`, `overrides.test.ts`.
+- Unverified on a phone: trip-only sharing shows "Not on a trip" to a crewmate while I am parked and my live position once a drive starts
+- Unverified on a phone: the ride card route is a coarse grid for an approx crewmate and the full route for an exact one
+
+## Montréal parking-sign guard on park, D101 (2026-12-02)
+- `fetchMontrealParkGuard` / `parseNoParkingSign` / `guardFromSigns` in `packages/hazards/src/sources/montreal.ts` (keyless CKAN datastore, Vitest `parkGuard.test.ts`), `ParkedSpot.guard` (optional), `core/parking.ts` `guardSpot` (once per saved spot), `parkWarn` toast in `app/index.tsx`, strings `park.snowWarn` / `park.signWarn` en/fr/ru, API budget kind `civic`.
+- No keyless snow-clearing status exists (Planif-Neige needs a token), so only parking signs ship; 'clearing' and 'towing' are never produced.
+- Unverified on a phone: parking on a Montréal street with a "\P" sign shows the toast and one quiet notification once, and the spot card keeps the guard after a restart
+- Unverified on a phone: the live datastore answer (lat-prefix `q`, 3 requests) returns under 8 s on mobile data and the parsed schedule matches the post at a real curb
+
+## Status 2026-12-02 evening (handoff)
+- Built today (all JS wired, `pnpm verify` green, none run on a phone): D81 crew road knowledge, D82 routines, D83 road warnings (+ next-corridor re-query), D84 near notify, D85 alert bubble, D86 meetup, D87 explore map (+ map toggle), D88/D98 ride cards at recipient precision, D89 shared places, D90 regroup, D91 offline nav, D92 music queue, D93 route cards + follow, D94 GPS-loss estimator (single estimator, used by D91), D95 route weather, D96 convoy fall-behind, D97 ETA-slip note, D99 trip-only sharing.
+- Native: D85 + D92 Kotlin compiles (`:app:compileDebugKotlin`, 1 worker); needs a dev-client install before device checks.
+- Loop: done-check, agents ledger + prompt header, worktree land.sh, failure signatures, rework metric code-only (61f9a3a, f904cd3). Trailer rate 25 % → 56 %, still the worst metric.
+- Next: install dev client; run-maestro full suite; SOS + bubble + music (player app) checks; two-phone checks (regroup, places, follow, meetup, music); tunnel drive. Owner's open idea list: docs/COMPETITIVE.md §6.
+
+## Bridge and tunnel crossing briefing, D102 (2026-12-02)
+- `shared/src/navigation/crossings.ts` (table, `crossingBriefing`; Vitest `crossings.test.ts`), `core/roadWarnings.ts` `crossing()` (once per trip, from `s.hazards` quebec source), `core/nav.ts` tick speaks it via `say(..., 'advisory')`, i18n `wx.crossing.*` en/fr/ru.
+- Unverified on a phone: driving toward a Montréal bridge with an open MTMD incident speaks the briefing once, 4 km before the approach, with the clear parallel crossing named
+## Best same-side stop, D104 (2026-12-02)
+- `shared/src/navigation/sameSide.ts` (Vitest `sameSide.test.ts`), `core/bestStop.ts`, `ui/drive/BestStopButton.tsx` mounted in `app/index.tsx` while navigating; strings `bestStop.*` en/fr/ru.
+- Unverified on a phone: while navigating the Best stop button speaks a right-side station with price and distance, long press speaks a charger, Go opens the installed nav app at the stop
+## Convoy spot hazard, D100 (2026-12-02)
+- `SpotHazard` / `shouldAnnounceSpotHazard` in `packages/shared/src/companions/convoy.ts`, `convoy-spot` op in `session.ts` (parse, ignored by `applyOp`); app `Companions.sendSpotHazard` / `onSpot` / `announceSpots` in `core/companions.ts`, button `convoy-spot-btn` in `ui/drive/DrivingHud.tsx` (ReportBar column), strings `cv.spot.*` en/fr/ru. Vitest in `convoy.test.ts` and p2p `companions.test.ts`.
+- Unverified on a phone: in a two-phone convoy a tap on the lead phone speaks "Braking ahead" on the follower within 150 m once, and the long-press pothole / merge buttons do not cover the voice toggle
+## Time windows for school zones and conditional limits, D103 (2026-12-02)
+- `packages/shared/src/navigation/timeWindow.ts` (opening_hours subset, conditional maxspeed, fail-open), `roadWarnings.ts` (`maxspeed:conditional` / `hazard=school_zone` selectors, `cond` / `maxspeedCond` on features, time gate + conditional limit in `RoadWarnAnnouncer.update`), app `core/roadWarnings.ts` passes the device clock and zone (`deviceTzOffsetMin`) on every fix. Vitest `timeWindow.test.ts`, `roadWarnings.test.ts`.
+- Unverified on a phone: driving past a school-zone node on a weekday morning speaks "Speed limit 30" and stays silent on a Sunday night or in July
+## Battery-saver ghost heartbeat, D105 (2026-12-02)
+- `shared/src/location/heartbeat.ts` (`HeartbeatPlan`, Vitest `heartbeat.test.ts`), `core/ghostHeartbeat.ts` driver wired in `tracking.ts` (tick, activity flips, battery events, `applyProfile` stops the continuous request in minimal), `engine.saveSettings`; optional `platform.wifi`, `power.powerSave`, `location.current({coarse})`; Settings toggle `set-battery-heartbeat`, `friend.kind.movingLow` en/fr/ru.
+- Unverified on a phone: at <= 18 % (or battery saver on) the status-bar location icon goes away and a friend still sees a coarse update within 12 min and a "Moving (low battery)" line after a walk starts
+- Unverified on a phone: JS timers keep firing in the background once the location foreground service is stopped in minimal mode (else the 12 min cadence needs an alarm-based wake)
+- Unverified on a phone: at a learned place on Wi-Fi in minimal mode, a friend sees "At <place>" without a GPS fix (native SSID helper in D108)
+- Unverified on a phone: driving past a school-zone node on a weekday morning speaks "Speed limit 30" and stays silent on a Sunday night or in July
+## Same-car co-pilot and GPS piggyback, D107 (2026-12-02)
+- `packages/shared/src/companions/copilot.ts` (`detectSameCar`, `copilotDiverged`, `copilot-*` ops on the drive-along kind, `lineAhead`; tunables `COPILOT`; Vitest `shared/test/copilot.test.ts`, p2p `copilot.test.ts`), capability `copilot` in `p2p/protocol.ts`. App `core/copilot.ts` (detection, pairing, sync, unpair), `core/copilotGate.ts` (passenger gate: walking GPS profile in `tracking.ts`, driver position for presence, `budgetLevel` off, hazard fetches skipped, voice muted in `say`), `ui/drive/CopilotBar.tsx` (`copilot-prompt`, `copilot-bar`, driver stop card) mounted in `app/index.tsx`; strings `cp.*` en/fr/ru.
+- Unverified on a phone: two phones in one car show "Riding with <name>?" after about a minute at speed and never while parked
+- Unverified on a phone: after accepting the passenger's map dot follows the driver while its own GPS runs at the 30 s rate and only the driver's phone speaks
+- Unverified on a phone: the passenger's flag is spoken on the driver's phone and a suggested stop opens Google Maps or Waze from the driver's Go button
+- Unverified on a phone: the pairing ends when one car turns away or the driver parks
+- Live sync / ping moved to the ephemeral `copilot-sync` kind (`Router.sendLive`, direct only, ≤ 1 relay event per 10 s); driver unpairs after 60 s without a passenger ping. Vitest p2p `copilotLive.test.ts`, shared `copilot.test.ts`.
+- Unverified on a phone: with Wi-Fi Direct/WebRTC down the passenger dot still moves about every 10 s, and killing the passenger app ends the driver's pairing within a minute
+
+## Dead-zone 1-bar outbox, D106 (2026-12-02)
+- `packages/p2p/src/outbox.ts` (beacon codec, `DelayOutbox`, `OnlineEdge`, `raceRelays`, `smsUri`, `SmsFallback`; Vitest `outbox.test.ts`), `Router.onOutgoing` / `Router.resend` + kind `beacon`, capability `beacon` (protocol 15), `PowerService.onNetwork`; app `core/outbox.ts` (SQLite `delay_outbox`, flush on online edge, SMS fallback), `crews.ts` (beacon when stranded, `resend`), `sos.ts` / `checkIn.ts` (arm/disarm SMS, receive beacons, check-in same-stop dedupe), settings `smsFallback` / `emergencyPhone` in `app/settings/sos.tsx`, strings `outbox.*` en/fr/ru.
+- Unverified on a phone: SOS sent in airplane mode lands in `delay_outbox` and reaches the crewmate within seconds of turning data back on
+- Unverified on a phone: with the SMS fallback on, an SOS in airplane mode opens the SMS app with the number and coordinates after 90 s (and a notification when the app is in the background)
+- Unverified on a phone: a crewmate on a build with `beacon` shows the SOS from the beacon first, then one alarm only when the full message lands
+
+## Native linear acceleration, Wi-Fi name hash, connectivity callback, D108 (2026-12-02)
+- Kotlin `ImuStream.kt` (TYPE_LINEAR_ACCELERATION, accelerometer minus low-pass gravity fallback, batched `onImu`), `WifiName.kt` (one-shot SSID read, location permission already held), `NetWatch.kt` (default-network callback, validated edge, transport, signal) in `CrewmapPlatformModule.kt`; JS `packages/platform/src/nativeCaps.ts` (`nativeCaps`, `imuSourceKind`, `imuSamples`, `netState`; Vitest `nativeCaps.test.ts`), adapters `motion/android.ts`, `power/android.ts`, new `wifi/android.ts` (`platform.wifi.currentSsidHash`), p2p `crypto/wifi.ts` `ssidHash` (Vitest `wifiHash.test.ts`); `core/ghostHeartbeat.ts` uses it; Diagnostics card `diag-native` with strings `diag.native`, `diag.cap.*` en/fr/ru. iOS contracts: no-op.
+- Compiled: `expo prebuild --platform android` (dev variant) + `./gradlew :app:compileDebugKotlin`. Needs a new dev client; older binaries keep expo-sensors / expo-network and skip the Wi-Fi match.
+- Unverified on a phone: Diagnostics shows all three as native on a new dev client and all three as fallback on the old one
+- Unverified on a phone: hard braking and phone-handling detection still fire while driving with the native IMU (samples arrive in 250 ms batches with correct timestamps)
+- Unverified on a phone: the connected Wi-Fi name is readable on Android 13+ with only the location permission (no NEARBY_WIFI_DEVICES)
+- Unverified on a phone: an SOS stranded in a dead zone flushes within seconds of the network validating at 1 bar
+- Unverified on a phone: on a phone without a linear-acceleration sensor the accelerometer fallback (0.5 s gravity filter) still flags a hard brake
+
+## Silent SOS, D109 (2026-12-02)
+- `sosSenderEffects` (`packages/shared/src/safety/sos.ts`; Vitest `sos.test.ts`), `startSos({ silent })` + `mine.silent` (`core/sos.ts`), `SilentSosIcon` tiny 32 dp hold-to-send button (`ui/safety/SosButton.tsx`) on `app/index.tsx` (`silent-sos-hold`), `SosBanner` sender-banner suppression, `silentSos` toggle in `app/settings/sos.tsx`, strings `sosSet.silent`, `sos.silentHold` en/fr/ru.
+- Unverified on a phone: holding the tiny Home shield icon for 3 s sends an SOS to permitted crews/crewmates with no sound, vibration or red banner on the sender, and holding 3 s again cancels it
+
+## Ghost rider, D111 (2026-12-03)
+- `navigation/ghost.ts` (`matchRepeatRoute`, `computeGhostState`, `formatGhostDelta`, `buildGhostRun`, `indexSignatures`; Vitest `ghost.test.ts`), `core/ghost.ts` (kv index of 50 signatures from the trips store, per-route opt-in, `ghostTick` from the navigation 1 Hz tick), `ui/drive/GhostChip.tsx` (`ghost-enable-pill`, `ghost-delta-pill` in the EtaPill row), `ui/map/GhostCar.tsx` (`ghost-car`, opacity 0.45), `ghostRider` toggle in Settings (`setting-ghost-rider`), strings `set.ghostRider`, `ghost.*` en/fr/ru.
+- Unverified on a phone: after one drive A to B, starting navigation to B from A shows "Ghost PB available"; tapping it shows the faded car and the delta pill (accent ahead, warn behind), and the next start arms it without a tap
+
+## 3D postcard trip replay, D112 (2026-12-03)
+- `packages/shared/src/trips/postcard.ts` (`buildPostcard`, `samplePostcardAt`, `trailAt`, `topSong`, `simplifyKeep`, tunables `POSTCARD`; Vitest `shared/test/postcard.test.ts`), export `@crewmap/shared/trips`; app `core/postcard.ts` (queued-song log in kv, `loadPostcard` from the trips store + `friendFixesBetween` in `core/memories.ts`), `app/postcard.tsx` (`postcard-map`, `postcard-play`, `postcard-share`, `postcard-song`, `postcard-car-<id>`, `postcard-empty`), entry `trip-postcard-btn` on the trip summary card and the group-drive end banner (`summaryFrom` in `core/companions.ts`), strings `postcard.*` en/fr/ru. No new deps, no native rebuild.
+- Unverified on a phone: the postcard map is clipped to rounded corners (TextureView via `surfaceView={false}`), tilts to 58° and orbits smoothly for 10 s with the ride sprites gliding along the glowing route, then stops
+- Unverified on a phone: leaving the postcard screen stops the clock (no re-renders while blurred) and the share button opens the share sheet with a PNG of the map
+- Unverified on a phone: the group-drive end banner's 3D Postcard opens my drive with the convoy members once the drive is saved, and an empty state before that
+## Convoy vehicle topology and walkie-horn, D110 (2026-12-03)
+- `convoy/topology.ts` (`attachPassenger`, `detachPassenger`, `resolveDriverFor`, `audioTargetsForWalkie`, `parseTopologyOp`, `applyTopologyOp`) and `convoy/walkie.ts` (`parseWalkieOp`, `walkieStale`, `WalkieLimiter`, `WalkieQueue`, `WALKIE`); Vitest `convoyTopology.test.ts`, p2p `walkie.test.ts`. New ephemeral kind `walkie` + capability `walkie` (4194304).
+- App: `core/convoyTopo.ts` (leaf store), `core/copilot.ts` (driver sends `copilot-join` / `copilot-leave` to drive-along members, late joiners too; flag / suggest-stop go to my car's driver), `core/companions.ts` (convoy spot `sourceCarDriverId`, own car's passengers skip), `core/walkie.ts` (hold to record ≤ 4 s / tap to honk, one speaker per car, 20 s stale drop, 3 s per sender, queue of 2), `ui/drive/WalkieButton.tsx` (`walkie-hold`, `walkie-toast`) in the drive HUD report column and the CopilotBar, music screen lists my car's queue first, settings `set-walkie` / `set-walkie-autoplay`, strings `wk.*` en/fr/ru.
+- Unverified on a phone: in a convoy, holding the walkie pill records and the other car's driver hears the clip while its passenger sees "{name}: 🔊"
+- Unverified on a phone: a quick tap on the walkie pill plays the horn emote on the other cars' drivers, and the mic permission prompt appears only on the first hold
+- Unverified on a phone: after a co-pilot pairing, a third convoy member's spot hazard from the passenger is not announced inside the same car
+
+## Crew pulse home-screen widget, D113 (2026-12-03)
+- `packages/shared/src/crew/pulseWidget.ts` (`buildPulseSnapshot`, `pulseChanged`, `pulsePayload`, tunables `PULSE`; Vitest `pulseWidget.test.ts`: ghost/paused/trip-only omitted, approximate = words only, home = "chilling", jitter < 1 min / < 200 m ignored, payload < 1 KB with no coordinates), export `@crewmap/shared/crew`. Platform `PulseWidgetService` (`pulseWidget/android.ts`, iOS `pulseWidget/ios/CONTRACT.md`), Kotlin `CrewPulseWidget.kt` (AppWidgetProvider, SharedPreferences, `updatePeriodMillis=0`), layouts `widget_crew_pulse.xml` (4x2 rows) / `widget_crew_pulse_wide.xml` (4x1 cells), `values`/`values-night` colours from the theme tokens, native strings en/fr/ru. App `core/pulseWidget.ts` (`syncPulseWidget` from the `Network` friend-change callback in `core/crews.ts`, ≥ 60 s between writes, no timer; `clearPulseWidget` when the setting turns off), setting `crewPulseWidget` (default off, `setting-crew-pulse`), strings `pulse.*` en/fr/ru.
+- Compiled: `expo prebuild --platform android` + `./gradlew :app:processDebugResources :app:compileDebugKotlin`. Needs a new dev client; older binaries hide the setting.
+- Unverified on a phone: the widget appears in the launcher's widget picker as "Crew pulse", shows "Open CrewMap" until the setting is on and a presence update arrives, then up to four crewmates with icon, name and status
+- Unverified on a phone: resizing from 4x1 (cells side by side) to 4x2 (rows with the "Crew" title) redraws the right layout, and dark mode switches the widget surface
+- Unverified on a phone: turning the setting off returns the widget to "Open CrewMap", and tapping the widget opens CrewMap
+- Unverified on a phone: a 30 min battery-window run with the widget on shows no extra wake-ups, GPS or radio time versus off
+
+## Status 2026-12-02 night (handoff)
+- Orchestration spec run (waves via worktrees + land.sh): D100 convoy spot-hazard, D101 MTL parking-sign guard (signs only: no keyless snow-status source), D102 QC crossing briefing, D103 school-zone/conditional time windows, D104 same-side fuel/EV stop (handoff only, no via-reroute yet), D105 ghost heartbeat, D106 1-bar outbox + beacon (bit 2097152, protocol 15) + opt-in SMS, D107 same-car co-pilot (ephemeral sync, 60 s unpair), D108 native linear accel / Wi-Fi name / NetworkCallback (compiles; needs new dev client). perf-hygiene --strict ok. All JS gates green; nothing run on a phone.
+- Loop fixes: land.sh unions PRODUCT-GAPS + index.ts barrels; eslint ignores .claude/; agents.mjs check refuses unlanded worktree agents (L7). Ledger first-pass for D103/D104/D106 understated (checked before land).
+- Open: perf-hygiene file-level AppState exemption is coarse (tighten per-timer); NEARBY_WIFI_DEVICES on Android 13+ unverified; D104 needs a via-reroute in our navigator.
+- Next: install new dev client (D85, D92, D108 native); full run-maestro; SOS/bubble/music/heartbeat/outbox airplane-mode checks; two-phone checks.
+
+## Status 2026-12-03 (handoff)
+- Landed today: D111 ghost rider (local personal-best replay on repeated routes), D112 3D postcard trip replay (10 s orbiting diorama, PNG share, no native rebuild), D110 convoy vehicle topology + walkie-horn (one audio target per car, ephemeral `walkie` kind, capability 4194304), D113 crew pulse widget (optional, default off; Android AppWidget fed only by presence the app already receives, ≥ 60 s between writes, names and words only). D113 native code compiles (prebuild + processDebugResources + compileDebugKotlin); all JS gates green; nothing run on a phone.
+- Open: D110 walkie and D113 widget need two phones / a new dev client; iOS has contracts only for the widget (WidgetKit + App Group); D104 via-reroute still open.
+- Next: build and install a new dev client (D85, D92, D108, D113 native); full run-maestro; widget picker + resize + dark-mode check; convoy walkie two-phone run; battery-window with the widget on.

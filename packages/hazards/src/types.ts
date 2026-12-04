@@ -77,7 +77,7 @@ export interface HazardSource {
 }
 
 /** Injected HTTP client (fetch-compatible) so tests run against recorded fixtures. */
-export type HttpGet = (url: string, headers?: Record<string, string>) => Promise<{
+export type HttpGet = (url: string, headers?: Record<string, string>, init?: { signal?: AbortSignal }) => Promise<{
   status: number;
   json(): Promise<unknown>;
   text(): Promise<string>;

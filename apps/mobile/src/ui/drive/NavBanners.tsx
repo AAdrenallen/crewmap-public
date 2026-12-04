@@ -2,13 +2,13 @@ import { memo, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
 import Animated, { FadeInDown, FadeOutUp, withTiming, type EntryExitAnimationFunction } from 'react-native-reanimated';
 import Svg, { Circle, G, Defs, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
-import { matchingIndication, type Lane, type ManeuverModifier, type ManeuverType, type ProgressState } from '@crewmap/shared/navigation';
+import { matchingIndication, type CurrentLane, type Lane, type LaneDivider, type ManeuverModifier, type ManeuverType, type ProgressState } from '@crewmap/shared/navigation';
 import { formatNavDistance } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
 
 import { useApp } from '../../core/store';
 import { ANGLE, VIEWBOX, approachProgress, glyphBounds, headPts, splitDuration, timeToTurnS } from './maneuverGeom';
-import { CELL, laneDividers, laneShape, laneStripLayout, strokeUnits } from './laneGlyphs';
+import { CELL, dividerStrokes, laneDividers, laneShape, laneStripLayout, strokeUnits } from './laneGlyphs';
 
 const RAMPS = new Set<string>(['off ramp', 'on ramp', 'fork', 'merge']);
 const ROUNDABOUTS = new Set<string>(['roundabout', 'rotary', 'roundabout turn', 'exit roundabout', 'exit rotary']);
@@ -106,17 +106,31 @@ export const ManeuverIcon = memo(function ManeuverIcon({ type, modifier, exit, s
 const ON = '#fff';
 const DIM = 'rgba(255,255,255,0.34)';
 const OFF = 'rgba(255,255,255,0.2)';
+/** Approximate "you are here" lane outline: dashed, in the exit-sign yellow so it never reads as the white route highlight. */
+const HERE = '#FFD466';
 
-/** Lane strip drawn as one mini road: solid road edges, dashed lane separators, allowed movements per lane (route movement bright, others dimmed). */
-const Lanes = memo(function Lanes({ lanes, modifier, compact, h }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact?: boolean; h: number }) {
+type LaneExtras = { dividers?: LaneDivider[] | null; currentLane?: CurrentLane | null };
+
+/**
+ * Lane strip drawn as one mini road: solid road edges, lane separators (dashed, or OSM's solid / one-way-crossing
+ * markings when known), every movement each lane allows (route movement bright, others dimmed), and a dashed yellow
+ * outline around the lane we are probably in.
+ */
+const Lanes = memo(function Lanes({ lanes, modifier, compact, h, dividers, currentLane }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact?: boolean; h: number } & LaneExtras) {
   const [w, setW] = useState(0);
   const lay = laneStripLayout(lanes.length, w || 120, h, compact);
-  const { dashed, edges } = laneDividers(lanes.length);
+  const { lines, edges, marked } = laneDividers(lanes.length, dividers);
+  const here = currentLane && currentLane.index < lanes.length ? currentLane : null;
   const hotW = strokeUnits('hot', lay.scale);
   const dimW = strokeUnits('dim', lay.scale);
   const edgeW = strokeUnits('edge', lay.scale);
   return (
-    <View style={[styles.lanes, { height: h }]} accessibilityLabel="lanes" testID="nav-lanes" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+    <View
+      style={[styles.lanes, { height: h }]}
+      accessibilityLabel={here ? `${t('nav.lanes')}, ${t('nav.laneHere', { n: here.index + 1, total: lanes.length })}` : t('nav.lanes')}
+      testID="nav-lanes"
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+    >
       <Svg width={lay.width} height={lay.height} viewBox={`0 0 ${lay.units.w} ${lay.units.h}`}>
         <Rect x={0} y={0} width={lay.units.w} height={lay.units.h} rx={4} fill="rgba(0,0,0,0.3)" />
         {lanes.map((l, i) => {
@@ -142,9 +156,33 @@ const Lanes = memo(function Lanes({ lanes, modifier, compact, h }: { lanes: Lane
             </G>
           );
         })}
-        {dashed.map((x) => (
-          <Path key={x} d={`M${x} 3 V${CELL.h - 3}`} stroke="rgba(255,255,255,0.5)" strokeWidth={edgeW} strokeDasharray="5 4" fill="none" />
-        ))}
+        {lines.flatMap((line) =>
+          dividerStrokes(line, edgeW).map((st) => (
+            <Path
+              key={`${line.x}:${st.x}`}
+              d={st.dashed ? `M${st.x} 3 V${CELL.h - 3}` : `M${st.x} 0 V${CELL.h}`}
+              stroke={marked ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.5)'}
+              strokeWidth={edgeW}
+              {...(st.dashed ? { strokeDasharray: '5 4' } : {})}
+              fill="none"
+            />
+          )),
+        )}
+        {here && (
+          <Rect
+            testID="nav-lane-here"
+            x={here.index * CELL.w + 2.5}
+            y={1.5}
+            width={CELL.w - 5}
+            height={CELL.h - 3}
+            rx={4}
+            stroke={HERE}
+            strokeOpacity={Math.min(1, 0.55 + here.probability * 0.5)}
+            strokeWidth={dimW * 0.8}
+            strokeDasharray="4 3"
+            fill="none"
+          />
+        )}
         {edges.map((x) => (
           <Path key={x} d={`M${x} 0 V${CELL.h}`} stroke="rgba(255,255,255,0.85)" strokeWidth={edgeW * 1.4} fill="none" />
         ))}
@@ -154,11 +192,11 @@ const Lanes = memo(function Lanes({ lanes, modifier, compact, h }: { lanes: Lane
 });
 
 /** Right-hand column: the lane strip, as tall as the banner row allows. */
-const InfoColumn = memo(function InfoColumn({ lanes, modifier, compact }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact: boolean }) {
+const InfoColumn = memo(function InfoColumn({ lanes, modifier, compact, dividers, currentLane }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact: boolean } & LaneExtras) {
   const rowH = compact ? 60 : 84;
   return (
     <View style={[styles.info, { height: rowH }]} testID="nav-info">
-      <Lanes lanes={lanes} modifier={modifier} compact={compact} h={rowH} />
+      <Lanes lanes={lanes} modifier={modifier} compact={compact} h={rowH} dividers={dividers ?? null} currentLane={currentLane ?? null} />
     </View>
   );
 });
@@ -258,7 +296,7 @@ export function NavBanners({ p, onLayout, compact = false }: { p: ProgressState;
             </Text>
           </View>
         </View>
-        {next.lanes ? <InfoColumn lanes={next.lanes} modifier={modifier} compact={compact} /> : null}
+        {next.lanes ? <InfoColumn lanes={next.lanes} modifier={modifier} compact={compact} dividers={next.dividers ?? null} currentLane={next.currentLane ?? null} /> : null}
         </View>
         <TimeLine distanceM={next.distanceM} compact={compact} />
       </Animated.View>

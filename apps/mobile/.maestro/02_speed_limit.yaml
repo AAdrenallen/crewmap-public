@@ -1,7 +1,8 @@
 appId: app.crewmap
 name: F1b — live speed, posted limit, speeding indicator (replay)
 ---
-- openLink: crewmap://dev/replay?name=speeding&speedup=10
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/replay?name=speeding&speedup=10
 - extendedWaitUntil:
     visible:
       id: speed-limit

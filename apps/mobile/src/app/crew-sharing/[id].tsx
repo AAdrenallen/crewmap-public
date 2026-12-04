@@ -12,7 +12,7 @@ import { Group, ListRow, ScreenHeader } from '../../ui/screens-common/Layout';
 import { ShareFields, type ShareFlag } from '../../ui/share/ShareFields';
 import { ShareUserRow } from '../../ui/share/ShareUserRow';
 
-const FLAGS: ShareFlag[] = ['speed', 'battery', 'stats', 'trips', 'places', 'emotes', 'chat', 'checkIn'];
+const FLAGS: ShareFlag[] = ['speed', 'battery', 'stats', 'trips', 'places', 'emotes', 'chat', 'checkIn', 'rideCard'];
 
 /** What THIS phone reveals to one crew, and per member overrides (enforced before anything is encrypted and sent). */
 export default function CrewSharing() {

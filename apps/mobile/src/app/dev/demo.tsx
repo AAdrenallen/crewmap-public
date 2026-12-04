@@ -6,7 +6,7 @@ import { useDevRouteGuard } from '../../ui/shell/devGate';
 import { useTheme } from '../../ui/theme';
 
 /**
- * Dev-only deep link for Maestro: crewmap://dev/demo?action=start|emote|stop|remove (demo friend, see src/dev/demo.ts).
+ * Dev-only deep link for Maestro: crewmapdev://dev/demo?action=start|emote|stop|remove (demo friend, see src/dev/demo.ts).
  * Renders nothing and does nothing in release builds.
  */
 export default function DevDemo() {

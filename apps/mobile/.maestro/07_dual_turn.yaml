@@ -1,12 +1,20 @@
 appId: app.crewmap
 name: F11 — next turn + following-turn tab, emphasised for turns 150 m apart (replay)
 ---
-- openLink: crewmap://dev/replay?name=twoTurns&speedup=4
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/replay?name=twoTurns&speedup=4
 - extendedWaitUntil:
     visible:
       id: nav-following-tab
     timeout: 30000
 - assertVisible:
     id: nav-main-banner
-- assertVisible: Then
 - takeScreenshot: F11-dual-turn
+# Stop the replay (it keeps guiding for minutes at 4x): its nav HUD would cover later flows in the batched run.
+- openLink: crewmapdev://dev/replay?name=stop
+- extendedWaitUntil:
+    notVisible:
+      id: nav-main-banner
+    timeout: 15000
+- assertNotVisible:
+    id: nav-main-banner

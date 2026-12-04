@@ -13,6 +13,7 @@ const toNow = (e: NativeNowPlaying | null): NowPlaying | null =>
         canPrev: !!e.canPrev,
         canNext: !!e.canNext,
         canNextPlaylist: !!e.canNextPlaylist,
+        durationMs: typeof e.duration === 'number' && e.duration > 0 ? e.duration : null,
       }
     : null;
 
@@ -63,6 +64,19 @@ export const androidMedia: MediaService = {
     } catch {
       return false;
     }
+  },
+  playSearch: (song, pkg) => {
+    try {
+      if (typeof native.mediaPlaySearch === 'function') {
+        const r = native.mediaPlaySearch(pkg ?? null, song.query, song.title || null, song.artist || null);
+        return r === 'session' || r === 'intent' ? r : 'none';
+      }
+      // Dev client built before D92: plain-query play-from-search through the older bridge (no title/artist extras).
+      if (typeof native.mediaPlayItem === 'function') return native.mediaPlayItem(pkg ?? null, 'search', song.query) ? 'session' : 'none';
+    } catch {
+      // fall through
+    }
+    return 'none';
   },
   openSplit: async (pkg) => {
     const r = await native.mediaOpenSplit(pkg ?? null);

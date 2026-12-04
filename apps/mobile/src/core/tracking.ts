@@ -34,17 +34,24 @@ import { budgetLevel, countSaved } from './apiBudget';
 import { LimitCache } from '@crewmap/shared/speedLimits';
 import type { Crews } from './crews';
 import { notify, syncNotificationLocale } from './notify';
+import { bubbleAlert } from './alertBubble';
 import { externalEta } from './externalStatus';
 import { useApp } from './store';
+import { GhostHeartbeat } from './ghostHeartbeat';
 import { rememberCenter } from './lastCenter';
 import { overlayShowing } from './overlay';
 import { useDriveAlong } from './companions';
 import { recordError } from './errorLog';
+import { postRideCards } from './rideCard';
 import { headingToMe, type EtaView } from '@crewmap/shared/etaRefresh';
+import { exploreFix } from './explore';
 import { checkInActivity, checkInCrash, checkInFix, startCheckIn } from './checkIn';
+import { sosCrashSpike, sosFix } from './sos';
 import { forgetParkedFromTrip, parkingFix, parkingTick, parkingTripEnded, parkingTripStarted } from './parking';
 import { mergeDriveRoughness, recordTripInsights } from './tripInsights';
 import { recordRiskingIt } from './riskingIt';
+import { roadKnowledge } from './roadKnowledge';
+import { isCopilotPassenger, presenceFix } from './copilotGate';
 
 /** On-device route learning: drives of previewed routes (actual vs predicted) and the last preview. */
 export const DRIVE_SAMPLES_KEY = 'routeDrives';
@@ -93,6 +100,8 @@ const CHURN_LOG_GAP_MS = 10 * 60_000;
  */
 export class Tracking {
   private pipeline: DrivingPipeline;
+  /** D105 battery-saver ghost heartbeat. */
+  private hb: GhostHeartbeat;
   private arrivals = new ArrivalDetector([]);
   private walks = new WalkTracker();
   private stays = new StayDetector();
@@ -121,10 +130,14 @@ export class Tracking {
   private limitsSavedAt = 0;
   private limitsDirty = false;
   private stopImu: (() => void) | null = null;
+  /** Navigation's GPS-loss estimator listens to the driving IMU stream here (D94); no extra sensor. */
+  imuTap: ((t: number, magnitude: number) => void) | null = null;
   private offs: (() => void)[] = [];
   private tickTimer: ReturnType<typeof setInterval> | null = null;
   /** Location start was refused (background start restriction); retried on the next foreground. */
   private locationPending = false;
+  /** The deferral is recorded once per pending stretch (info, not a dev console warning: it is expected on Android 12+). */
+  private deferLogged = false;
   private retrySub: { remove(): void } | null = null;
 
   private retryLocationWhenActive(): void {
@@ -147,6 +160,15 @@ export class Tracking {
     private readonly net: Crews,
     private readonly myPlaces: () => Place[],
   ) {
+    this.hb = new GhostHeartbeat(
+      () => this.relevantPlaces(),
+      async (p) => {
+        await this.beforeSend();
+        await this.net.publishPresence(p);
+      },
+      () => this.battery,
+      () => void this.applyProfile(this.profile, true),
+    );
     this.pipeline = new DrivingPipeline(
       { newId: () => `trip-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}` },
       {
@@ -165,6 +187,7 @@ export class Tracking {
         this.pipeline.activity(a);
         checkInActivity(a);
         useApp.getState().set({ activity: a.activity });
+        void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
         void this.adaptProfile();
       }),
       platform.screen.onChange((e) => {
@@ -183,7 +206,10 @@ export class Tracking {
           if (e.id === HERE_FENCE.id && this.profile === 'still') await this.armHere(true);
         });
       }),
-      platform.power.onBattery((b) => (this.battery = b)),
+      platform.power.onBattery((b) => {
+        this.battery = b;
+        void this.hb.refresh();
+      }),
       this.net.onDemand(() => this.onDemand()),
     );
     this.battery = await platform.power.battery();
@@ -196,6 +222,11 @@ export class Tracking {
       const f = await platform.location.current().catch(() => null);
       if (f && !useApp.getState().fix) useApp.getState().set({ fix: f });
     }
+  }
+
+  /** Settings toggle flipped (D105). */
+  heartbeatRefresh(): void {
+    void this.hb.refresh();
   }
 
   async stop(): Promise<void> {
@@ -269,7 +300,7 @@ export class Tracking {
 
   private async adaptProfile(): Promise<void> {
     const st = useApp.getState();
-    const next: SamplingProfile = st.nav?.active
+    const want: SamplingProfile = st.nav?.active
       ? 'navigating'
       : this.pipeline.state !== 'idle'
         ? 'driving'
@@ -278,6 +309,9 @@ export class Tracking {
           : st.activity === 'automotive'
             ? 'driving'
             : 'still';
+    // Co-pilot passenger (D107): the driver's phone tracks the car; mine keeps a low rate to notice a divergence.
+    // Co-pilot passenger (D107): drop own GPS to 'still' (ultra-low battery) and piggyback 100% off driver's sync stream.
+    const next: SamplingProfile = isCopilotPassenger() ? 'still' : want;
     const r = this.gov.propose(next, Date.now());
     if (r.apply) {
       if (this.govTimer) clearTimeout(this.govTimer);
@@ -297,17 +331,26 @@ export class Tracking {
     const prev = this.profile;
     this.profile = p;
     try {
+      // Already refused and still in the background: another attempt fails the same way (and costs a native
+      // round-trip); the AppState listener retries on the next foreground.
+      if (this.locationPending && AppState.currentState !== 'active') throw new Error('deferred');
       // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
       await syncNotificationLocale().catch(() => undefined);
-      await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
+      // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.
+      if (this.hb.minimal) await platform.location.stopBackground();
+      else await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
       this.locationPending = false;
+      this.deferLogged = false;
       this.checkLocationChurn();
     } catch (e) {
       // Android 12+ refuses to start a location foreground service while the app is in the background (cold start
       // with the screen off, boot, headless wake). Not fatal: keep going and retry as soon as we're in the foreground.
       this.locationPending = true;
       this.retryLocationWhenActive();
-      if (__DEV__) console.warn('location start deferred until foreground', e);
+      if (!this.deferLogged) {
+        this.deferLogged = true;
+        recordError('info', `location start deferred until foreground: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     if (force || TICK_MS[p] !== TICK_MS[prev] || !this.tickTimer) {
       if (this.tickTimer) clearInterval(this.tickTimer);
@@ -323,6 +366,7 @@ export class Tracking {
       this.stopImu = platform.motion.startImu(20, (time, magnitude) => {
         this.pipeline.imu({ t: time, magnitude });
         this.imuBuf.push({ t: time, magnitude });
+        this.imuTap?.(time, magnitude);
         if (this.imuBuf.length >= 1200) {
           mergeDriveRoughness(this.driveRough, this.recent, this.imuBuf);
           this.imuBuf.length = 0;
@@ -362,10 +406,12 @@ export class Tracking {
       if (this.recent.length > 20) this.recent.shift();
       const limit = st.nav?.progress?.limitKph ?? st.limitKph;
       // Phone handling: emit a touch every 2 s while unlocked and moving (not while navigating in-app or in Waze/Maps).
-      if (this.unlockedSince !== null && (f.speed ?? 0) >= 4.17 && !st.nav?.active && !externalEta())
+      if (this.unlockedSince !== null && (f.speed ?? 0) >= 4.17 && !st.nav?.active && !externalEta() && !isCopilotPassenger())
         this.pipeline.interaction({ t: f.t, kind: 'touch' });
       for (const trip of this.pipeline.location(f, limit)) await this.onTripEnded(trip);
+      exploreFix(f);
       checkInFix(f);
+      sosFix(f);
       for (const e of this.arrivals.onFix(f)) await this.onArrival(e);
       const walk = this.walks.onFix(f, st.activity === 'walking' || st.activity === 'running');
       if (walk) await db.saveWalk(walk);
@@ -404,8 +450,9 @@ export class Tracking {
   private tick(): void {
     for (const trip of this.pipeline.tick(Date.now())) void this.onTripEnded(trip);
     parkingTick(Date.now());
+    void this.hb.tick();
     const fix = useApp.getState().fix;
-    if (fix) void this.maybePresence(fix);
+    if (fix && !this.hb.minimal) void this.maybePresence(fix);
     void this.refreshEtas();
     this.checkFriendsNear();
     this.checkLocationChurn();
@@ -490,8 +537,9 @@ export class Tracking {
 
   private lastBatPollAt = 0;
 
-  private async maybePresence(f: Fix): Promise<void> {
+  private async maybePresence(own: Fix): Promise<void> {
     if (!this.net.started) return;
+    const f = presenceFix(own);
     const now = Date.now();
     // A coarse (Wi-Fi/cell) fix jitters by its accuracy: only a move beyond it counts.
     const moved =
@@ -560,6 +608,7 @@ export class Tracking {
       // which replaces it and tells the opted-in crew only if this stays unanswered.
       void notify(t('notif.crash'), '', { channel: 'alerts', data: { type: 'crash' }, identifier: 'checkin' });
       checkInCrash(e.t);
+      sosCrashSpike();
     }
   }
 
@@ -572,6 +621,8 @@ export class Tracking {
     this.driveRough.clear();
     const roughSpot = await recordTripInsights(trip, roughSnapshot, useApp.getState().hazards).catch(() => null);
     await db.saveTrip(trip);
+    void postRideCards(trip);
+    try { roadKnowledge.record(trip); } catch (e) { recordError('js', e); }
     await this.learnRoute(trip);
     useApp
       .getState()
@@ -705,6 +756,18 @@ export class Tracking {
         '',
         { channel: 'circle', data: { type: 'moment', friendId: m.a === st.me!.deviceId ? m.b : m.a } },
       );
+      if (mine) {
+        // A crewmate came within the nearby distance of me: alert bubble over the navigation app (D85).
+        const other = m.a === st.me.deviceId ? m.b : m.a;
+        const color = st.allFriends[other]?.profile.car.color;
+        bubbleAlert({
+          kind: 'approach',
+          id: other,
+          title: t('notif.friendsNear', { a: name(m.a), b: name(m.b), dist: formatDistance(m.distanceM, lang()) }),
+          ...(color ? { color } : {}),
+          path: `/friend/${encodeURIComponent(other)}`,
+        });
+      }
     }
   }
 

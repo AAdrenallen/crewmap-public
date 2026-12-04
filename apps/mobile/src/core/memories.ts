@@ -177,7 +177,15 @@ const rowOf = (m: StoredMemory): MemoryRow => {
   };
 };
 
-export const digestOf = (r: MemoryRow): MemoryDigest => ({ id: r.id, start: r.start, end: r.end, kind: r.kind, distanceM: r.distanceM, members: r.members, places: r.places, photos: r.photos, emotes: r.emotes });
+/** Crewmate fixes this phone recorded in [from, to] (exact-precision, non-paused only; used by the 3D postcard, D112). */
+export async function friendFixesBetween(from: number, to: number): Promise<Record<string, TrackPt[]>> {
+  const rows = await (await sql()).getAllAsync<{ who: string; t: number; lat: number; lng: number }>('SELECT who, t, lat, lng FROM mem_tracks WHERE t >= ? AND t <= ? ORDER BY t', from, to);
+  const out: Record<string, TrackPt[]> = {};
+  for (const r of rows) (out[r.who] ??= []).push({ t: r.t, lat: r.lat, lng: r.lng });
+  return out;
+}
+
+export const digestOf =(r: MemoryRow): MemoryDigest => ({ id: r.id, start: r.start, end: r.end, kind: r.kind, distanceM: r.distanceM, members: r.members, places: r.places, photos: r.photos, emotes: r.emotes });
 
 export async function refreshMemories(): Promise<void> {
   const all = await loadAll();

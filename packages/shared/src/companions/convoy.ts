@@ -1,4 +1,4 @@
-import { cumulativeDistances, haversineM, projectOnPolyline, projectOnSegment, slicePolyline, type LatLng } from '../geo';
+import { angleDiffDeg, bearingDeg, cumulativeDistances, haversineM, projectOnPolyline, projectOnSegment, slicePolyline, type LatLng } from '../geo';
 import type { GroupSummary } from './group';
 import type { DriveAlongSession } from './session';
 import { CONVOY } from './thresholds';
@@ -332,6 +332,75 @@ export class RegroupWatch {
   }
 }
 
+export interface FallInput {
+  arrived: boolean;
+  onRoute: boolean;
+  gapS: number | null;
+  stopped: boolean;
+  /** Another member is moving (the convoy is not all parked). */
+  othersMoving: boolean;
+}
+export type FallEvent = { kind: 'behind'; cause: 'gap' | 'off' | 'stopped' } | { kind: 'caught' };
+
+/**
+ * Fall-behind watch for one member (D96): lagging = time gap over `fallGapS` and growing, OR off the convoy route, OR
+ * stopped while others move. Each cause must hold its own time. One alert per `fallEveryMs`, then one "caught up" once
+ * the member is back under `fallCaughtFrac` of the gap limit, on route and moving.
+ */
+export class FallBehindWatch {
+  private since: number | null = null;
+  private cause: 'gap' | 'off' | 'stopped' | null = null;
+  private flagged = false;
+  private lastAt = -Infinity;
+  private okSince: number | null = null;
+  private samples: { t: number; s: number }[] = [];
+
+  update(i: FallInput, now: number): FallEvent | null {
+    if (i.arrived) {
+      this.since = this.cause = this.okSince = null;
+      this.flagged = false;
+      return null;
+    }
+    if (i.gapS !== null) {
+      this.samples.push({ t: now, s: i.gapS });
+      while (this.samples.length > 1 && now - this.samples[0]!.t > CONVOY.fallGrowMs * 3) this.samples.shift();
+    } else this.samples = [];
+    const old = this.samples.find((x) => now - x.t <= CONVOY.fallGrowMs * 1.5 && now - x.t >= CONVOY.fallGrowMs);
+    const growing = i.gapS !== null && !!old && i.gapS - old.s >= CONVOY.fallGrowS;
+    const cause: 'gap' | 'off' | 'stopped' | null = !i.onRoute
+      ? 'off'
+      : i.stopped && i.othersMoving
+        ? 'stopped'
+        : i.gapS !== null && i.gapS > CONVOY.fallGapS && (growing || this.cause === 'gap')
+          ? 'gap'
+          : null;
+    if (cause) {
+      this.okSince = null;
+      if (cause !== this.cause) this.since = now;
+      this.cause = cause;
+      const hold = cause === 'gap' ? CONVOY.fallHoldMs : cause === 'off' ? CONVOY.fallOffHoldMs : CONVOY.fallStopHoldMs;
+      if (now - this.since! >= hold && now - this.lastAt >= CONVOY.fallEveryMs && !this.flagged) {
+        this.flagged = true;
+        this.lastAt = now;
+        return { kind: 'behind', cause };
+      }
+      return null;
+    }
+    this.since = this.cause = null;
+    const gapOk = i.gapS === null || i.gapS < CONVOY.fallGapS * CONVOY.fallCaughtFrac;
+    const back = i.onRoute && !i.stopped && gapOk;
+    if (!this.flagged || !back) {
+      this.okSince = null;
+      return null;
+    }
+    this.okSince ??= now;
+    if (now - this.okSince < CONVOY.fallCaughtHoldMs) return null;
+    this.flagged = false;
+    this.okSince = null;
+    return { kind: 'caught' };
+  }
+}
+
 /** Who hears a regroup alert about `straggler`: the leader and the car directly ahead of the gap (never the straggler). */
 export function regroupAudience(rows: readonly ConvoyStanding[], leader: string | null, straggler: string): string[] {
   const r = rows.find((x) => x.id === straggler);
@@ -369,4 +438,32 @@ export function convoyCrew(s: DriveAlongSession, crews: readonly { id: string; m
 export function arrivalGaps(summary: GroupSummary): { id: string; name: string; at: number; afterS: number }[] {
   const first = summary.arrivals[0]?.at ?? 0;
   return summary.arrivals.map((a) => ({ ...a, afterS: Math.max(0, Math.round((a.at - first) / 1000)) }));
+}
+
+/** Convoy spot hazard (D100): a one-tap "brake / pothole / merge" a member relays to the others, spoken once as they near the spot. */
+export type SpotHazardKind = 'brake' | 'pothole' | 'merge';
+export const SPOT_HAZARD_KINDS: readonly SpotHazardKind[] = ['brake', 'pothole', 'merge'];
+export interface SpotHazard extends LatLng {
+  id: string;
+  kind: SpotHazardKind;
+  /** Sender clock (ms). */
+  t: number;
+  sender: string;
+}
+/** A spot hazard is dropped after this. */
+export const SPOT_HAZARD_TTL_MS = 180_000;
+/** Announced once the receiver is within this many metres of the spot. */
+export const SPOT_HAZARD_TRIGGER_M = 150;
+/** Minimum gap between my own sends. */
+export const SPOT_HAZARD_COOLDOWN_MS = 8_000;
+/** Half-angle of the forward cone (deg) used when the heading is known. */
+export const SPOT_HAZARD_CONE_DEG = 75;
+
+/** Should this spot hazard be spoken now? Fresh, near, ahead of me (when I know my heading) and not announced before. */
+export function shouldAnnounceSpotHazard(h: SpotHazard, pos: LatLng, headingDeg: number | null, seen: ReadonlySet<string>, now: number): boolean {
+  if (seen.has(h.id) || now - h.t > SPOT_HAZARD_TTL_MS) return false;
+  const d = haversineM(pos, h);
+  if (d > SPOT_HAZARD_TRIGGER_M) return false;
+  if (headingDeg === null || d < 10) return true;
+  return Math.abs(angleDiffDeg(headingDeg, bearingDeg(pos, h))) <= SPOT_HAZARD_CONE_DEG;
 }

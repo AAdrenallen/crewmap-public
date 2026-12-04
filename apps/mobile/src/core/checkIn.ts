@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { create } from 'zustand';
 import type { Fix } from '@crewmap/platform';
 import { OSM_HEADERS, OSM_OVERPASS_ENDPOINTS, overpassUrl } from '@crewmap/hazards';
-import { openJson, type DeviceIdentity, type Incoming } from '@crewmap/p2p';
+import { beacon, openJson, type CheckInValue, type DeviceIdentity, type Incoming } from '@crewmap/p2p';
 import type { Activity } from '@crewmap/shared/driving';
 import { haversineM } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
@@ -27,6 +27,7 @@ import type { Crews } from './crews';
 import * as db from './db';
 import { recordError } from './errorLog';
 import { notify } from './notify';
+import { armSmsFallback, disarmSmsFallback } from './outbox';
 import { useApp } from './store';
 
 /**
@@ -262,19 +263,24 @@ function clearAsk(): void {
 async function sendAlert(s: Stop): Promise<void> {
   if (!crews) return;
   await beforeSend().catch(() => undefined);
-  const value = { v: 1, s: 'alert', lat: s.lat, lng: s.lng, acc: Math.round(s.acc), since: s.since, crash: s.crash, t: now() };
+  const value: CheckInValue = { v: 1, s: 'alert', lat: s.lat, lng: s.lng, acc: Math.round(s.acc), since: s.since, crash: s.crash, t: now() };
+  // Dead-zone outbox (D106): SMS fallback armed before sending (a send that gets out disarms it), beacon if stranded.
+  armSmsFallback({ kind: 'checkin', lat: s.lat, lng: s.lng, crash: s.crash });
+  const b = beacon.fromCheckIn(value);
   const sent: string[] = [];
   for (const to of crews.checkInRecipients()) {
-    if (await crews.companionSend(to, 'check-in', () => value).catch(() => false)) sent.push(to);
+    if (await crews.companionSend(to, 'check-in', () => value, b).catch(() => false)) sent.push(to);
   }
   alertedTo = sent;
 }
 
 async function sendResolve(): Promise<void> {
+  disarmSmsFallback();
   if (!crews || !alertedTo.length) return;
   await beforeSend().catch(() => undefined);
-  const value = { v: 1, s: 'ok', t: now() };
-  for (const to of alertedTo) await crews.companionSend(to, 'check-in', () => value).catch(() => false);
+  const value: CheckInValue = { v: 1, s: 'ok', t: now() };
+  const b = beacon.fromCheckIn(value);
+  for (const to of alertedTo) await crews.companionSend(to, 'check-in', () => value, b).catch(() => false);
   alertedTo = [];
 }
 
@@ -293,13 +299,29 @@ function readAlert(v: unknown): ({ s: 'alert' } & CheckInAlert) | { s: 'ok'; t: 
 }
 
 function onIncoming(me: DeviceIdentity, m: Incoming): void {
-  const a = readAlert(openJson(me, m.payload));
+  onValue(m, openJson(me, m.payload));
+}
+
+/** Dead-zone micro-beacon (D106): decoded into the same check-in value (`since` identifies the stop). */
+function onBeacon(me: DeviceIdentity, m: Incoming): void {
+  const b = beacon.open(me, m.payload);
+  if (b?.kind === 'checkin') onValue(m, beacon.toCheckIn(b));
+}
+
+function onValue(m: Incoming, v: unknown): void {
+  const a = readAlert(v);
   if (!a) return;
   const name = useApp.getState().allFriends[m.sender]?.profile.name ?? '';
   const id = `${NOTIF_ID}-${m.sender}`;
   const cur = useCheckIn.getState().alerts;
   if (a.s === 'alert') {
     const { s: _s, ...alert } = a;
+    const had = cur[m.sender];
+    // The same stop again (beacon then full alert, or a resend): keep the newest, notify once.
+    if (had && had.since === alert.since && (had.crash || !alert.crash)) {
+      if (alert.t > had.t) useCheckIn.setState({ alerts: { ...cur, [m.sender]: { ...had, ...alert } } });
+      return;
+    }
     useCheckIn.setState({ alerts: { ...cur, [m.sender]: alert } });
     void notify(t(a.crash ? 'checkIn.alertCrash' : 'checkIn.alert', { name }), t('checkIn.stoppedAt', { time: formatClock(a.since) }), {
       channel: 'alerts',
@@ -321,4 +343,5 @@ export function startCheckInReceiver(c: Crews, me: DeviceIdentity): void {
   if (receiving || !r) return;
   receiving = true;
   r.on('check-in', (m) => onIncoming(me, m));
+  r.on('beacon', (m) => onBeacon(me, m));
 }

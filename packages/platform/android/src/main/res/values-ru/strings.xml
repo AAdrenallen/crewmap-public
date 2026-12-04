@@ -1,0 +1,5 @@
+<resources>
+  <string name="crewmap_pulse_label">Пульс компании</string>
+  <string name="crewmap_pulse_desc">Твоя компания одним взглядом</string>
+  <string name="crewmap_pulse_open">Открыть CrewMap</string>
+</resources>

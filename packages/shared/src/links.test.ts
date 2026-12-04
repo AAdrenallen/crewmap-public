@@ -55,7 +55,7 @@ describe('toShareLink / inviteRoute', () => {
     const to = `/join?link=${encodeURIComponent(link)}`;
     expect(inviteRoute(link)).toBe(to);
     expect(inviteRoute(toShareLink(link))).toBe(to);
-    expect(inviteRoute('crewmap://dev/errors?action=dump')).toBe('crewmap://dev/errors?action=dump');
+    expect(inviteRoute('crewmapdev://dev/errors?action=dump')).toBe('crewmapdev://dev/errors?action=dump');
     expect(inviteRoute('/friend/abc')).toBe('/friend/abc');
   });
 });

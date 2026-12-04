@@ -3,7 +3,8 @@ name: Demo friend — chat, emotes both ways, shared stats (dev build only)
 tags:
   - demo
 ---
-- openLink: crewmap://dev/demo?action=start
+- runFlow: subflows/dismiss_devmenu.yaml
+- openLink: crewmapdev://dev/demo?action=start
 # Crew creation + invite + join go over public relays: allow time.
 - extendedWaitUntil:
     visible:
@@ -23,6 +24,10 @@ tags:
     timeout: 15000
 - tapOn:
     id: open-chat
+- extendedWaitUntil:
+    visible:
+      id: chat-input
+    timeout: 20000
 - tapOn:
     id: chat-input
 - inputText: "Hi Alex"
@@ -42,9 +47,12 @@ tags:
     id: chat-quick-getMeFood
 - back
 - runFlow: subflows/close_sheets.yaml
-- openLink: crewmap://dev/demo?action=emote
+- openLink: crewmapdev://dev/demo?action=emote
 - extendedWaitUntil:
     visible:
       id: emote-popup
     timeout: 30000
 - takeScreenshot: demo-emote-received
+# Remove the demo crew: its peers otherwise keep publishing presence every second (relay sockets, sync, map
+# markers) long after the run. The next demo start creates a fresh one.
+- openLink: crewmapdev://dev/demo?action=remove

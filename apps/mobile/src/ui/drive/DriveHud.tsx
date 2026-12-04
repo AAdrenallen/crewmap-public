@@ -125,7 +125,10 @@ export function useDriveQueue(motion: Motion): {
 } {
   const chatUnread = useApp((s) => s.chatUnread);
   const chat = useMemo(() => Object.values(chatUnread).reduce((n, x) => n + x, 0), [chatUnread]);
-  const next = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
+  const next = useApp((s) => {
+    const d = s.nav?.progress?.next?.distanceM;
+    return d != null && d < DRIVE_UX.maneuverQuietM ? 0 : null;
+  });
   const [q, setQ] = useState<Interrupt[]>([]);
   const [released, setReleased] = useState(0);
   const prevChat = useRef(chat);
@@ -337,7 +340,10 @@ const styles = StyleSheet.create({
 export function FasterOffer({ motion }: { motion: Motion }) {
   const offer = useApp((s) => s.nav?.faster ?? null);
   const autoSwitched = useApp((s) => s.nav?.autoSwitched ?? null);
-  const next = useApp((s) => s.nav?.progress?.next?.distanceM ?? null);
+  const next = useApp((s) => {
+    const d = s.nav?.progress?.next?.distanceM;
+    return d != null && d < DRIVE_UX.maneuverQuietM ? 0 : null;
+  });
   const visible = offer !== null && routeInterrupt('faster', motion, next) === 'show';
   const spoken = useRef<number | null>(null);
   useEffect(() => {

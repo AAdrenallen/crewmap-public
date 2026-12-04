@@ -7,3 +7,5 @@ export * from './alerts';
 export * from './ask';
 export * from './screen';
 export * from './convoy';
+export * from './near';
+export * from './copilot';

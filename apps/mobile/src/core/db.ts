@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import type { ChatPersistence, ChatStatus, CircleOp, StoredChat } from '@crewmap/p2p';
+import { parseAttachment, type ChatPersistence, type ChatStatus, type CircleOp, type StoredChat } from '@crewmap/p2p';
 import { simplifyToCount, type Trip } from '@crewmap/shared/driving';
 import { decodePolyline, encodePolyline, type LatLng } from '@crewmap/shared/geo';
 import type { RouteTrace, TimedTrace } from '@crewmap/shared/navigation';
@@ -56,6 +56,10 @@ const MIGRATIONS: string[] = [
   // Indexes for retention purge on geocache and bench (eliminates full-table scans).
   `CREATE INDEX IF NOT EXISTS geocache_t ON geocache(t);
    CREATE INDEX IF NOT EXISTS bench_t ON bench(t);`,
+  // Chat route / location cards (D93): the attachment as JSON, null for plain text.
+  `ALTER TABLE chat ADD COLUMN att TEXT;`,
+  // Dead-zone outbox (D106): sealed envelopes that reached nobody, re-sent when the network is back, 48 h max.
+  `CREATE TABLE IF NOT EXISTS delay_outbox (id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL);`,
 ];
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -102,6 +106,36 @@ export async function kvGet<T>(key: string, fallback: T): Promise<T> {
 
 export async function kvSet(key: string, value: unknown): Promise<void> {
   await the().runAsync('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', key, JSON.stringify(value));
+}
+
+// --- dead-zone outbox (D106) ----------------------------------------------------------------------------------------
+
+export interface DelayRow {
+  id: string;
+  target: string;
+  kind: string;
+  bytes: Uint8Array;
+  createdAt: number;
+  attempts: number;
+  nextAt: number;
+}
+
+export async function delayRows(): Promise<DelayRow[]> {
+  const rows = await the().getAllAsync<{ id: string; target: string; kind: string; bytes: Uint8Array; created_at: number; attempts: number; next_at: number }>(
+    'SELECT id, target, kind, bytes, created_at, attempts, next_at FROM delay_outbox',
+  );
+  return rows.map((r) => ({ id: r.id, target: r.target, kind: r.kind, bytes: new Uint8Array(r.bytes), createdAt: r.created_at, attempts: r.attempts, nextAt: r.next_at }));
+}
+
+export async function putDelayRow(r: DelayRow): Promise<void> {
+  await the().runAsync(
+    'INSERT OR REPLACE INTO delay_outbox (id, target, kind, bytes, created_at, attempts, next_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    r.id, r.target, r.kind, r.bytes, r.createdAt, r.attempts, r.nextAt,
+  );
+}
+
+export async function deleteDelayRow(id: string): Promise<void> {
+  await the().runAsync('DELETE FROM delay_outbox WHERE id = ?', id);
 }
 
 // --- circle log -----------------------------------------------------------------------------------------------------
@@ -309,7 +343,24 @@ export async function purgeOlderThan(days: number, now: number): Promise<{ histo
     const mEvents = (await the().runAsync('DELETE FROM mem_events WHERE t < ?', cutoff)).changes;
     const geo = (await the().runAsync('DELETE FROM geocache WHERE t < ?', geoCutoff)).changes;
     const bench = (await the().runAsync('DELETE FROM bench WHERE t < ?', benchCutoff)).changes;
-    totalDeleted = history + trips + walks + traces + visits + chat + mTracks + mEvents + geo + bench;
+    // Prune stale wiki.* and routeVias:*/routeFull:* KV cache entries (> 30 d) so kv stays bounded.
+    const kvCutoff = now - 30 * 86_400_000;
+    const kvRows = await the().getAllAsync<{ key: string; value: string }>(
+      "SELECT key, value FROM kv WHERE key LIKE 'wiki.%' OR key LIKE 'routeVias:%' OR key LIKE 'routeFull:%'",
+    );
+    let kvPruned = 0;
+    for (const r of kvRows) {
+      try {
+        const parsed = JSON.parse(r.value) as { t?: unknown; at?: unknown; savedAt?: unknown } | null;
+        const ts = typeof parsed?.t === 'number' ? parsed.t : typeof parsed?.at === 'number' ? parsed.at : typeof parsed?.savedAt === 'number' ? parsed.savedAt : null;
+        if (ts !== null && ts < kvCutoff) {
+          kvPruned += (await the().runAsync('DELETE FROM kv WHERE key = ?', r.key)).changes;
+        }
+      } catch {
+        // leave unparseable entries untouched
+      }
+    }
+    totalDeleted = history + trips + walks + traces + visits + chat + mTracks + mEvents + geo + bench + kvPruned;
   });
   if (totalDeleted > 0) {
     await the().execAsync('PRAGMA wal_checkpoint(TRUNCATE);').catch(() => undefined);
@@ -358,13 +409,23 @@ export async function myPlaces(): Promise<Place[]> {
 
 // --- chat (local history only; never sent to peers) ----------------------------------------------------------------
 
-type ChatRow = { id: string; thread: string; from_id: string; to_id: string | null; text: string; t: number; mine: number; status: string; read: number };
+type ChatRow = { id: string; thread: string; from_id: string; to_id: string | null; text: string; t: number; mine: number; status: string; read: number; att: string | null };
+
+const chatAtt = (s: string | null) => {
+  if (!s) return {};
+  try {
+    const att = parseAttachment(JSON.parse(s));
+    return att ? { att } : {};
+  } catch {
+    return {};
+  }
+};
 
 export const chatDb: ChatPersistence = {
   put: async (m: StoredChat) => {
     await the().runAsync(
-      'INSERT OR IGNORE INTO chat (id, thread, from_id, to_id, text, t, mine, status, read) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      m.id, m.thread, m.from, m.to, m.text, m.t, m.mine ? 1 : 0, m.status, m.read ? 1 : 0,
+      'INSERT OR IGNORE INTO chat (id, thread, from_id, to_id, text, t, mine, status, read, att) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      m.id, m.thread, m.from, m.to, m.text, m.t, m.mine ? 1 : 0, m.status, m.read ? 1 : 0, m.att ? JSON.stringify(m.att) : null,
     );
   },
   has: async (id: string) => {
@@ -379,7 +440,7 @@ export const chatDb: ChatPersistence = {
   },
   thread: async (thread: string) => {
     const rows = await the().getAllAsync<ChatRow>('SELECT * FROM chat WHERE thread = ? ORDER BY t, rowid', thread);
-    return rows.map((r) => ({ id: r.id, thread: r.thread, from: r.from_id, to: r.to_id, text: r.text, t: r.t, mine: r.mine === 1, status: r.status as ChatStatus, read: r.read === 1 }));
+    return rows.map((r) => ({ id: r.id, thread: r.thread, from: r.from_id, to: r.to_id, text: r.text, t: r.t, mine: r.mine === 1, status: r.status as ChatStatus, read: r.read === 1, ...chatAtt(r.att) }));
   },
   unread: async () => {
     const rows = await the().getAllAsync<{ thread: string; n: number }>('SELECT thread, COUNT(*) AS n FROM chat WHERE mine = 0 AND read = 0 GROUP BY thread');
@@ -412,7 +473,7 @@ export async function benchRows(kind: string, since: number): Promise<{ t: numbe
 
 /** Account + data deletion (X2): wipe every table. Keys are removed separately from secure storage. */
 export async function wipeAll(): Promise<void> {
-  const tables = ['kv', 'circle_ops', 'ydoc', 'trips', 'walks', 'visits', 'history', 'places', 'outbox', 'hazards', 'geocache', 'bench', 'route_traces', 'chat', 'mem_tracks', 'mem_events', 'memories'];
+  const tables = ['kv', 'circle_ops', 'ydoc', 'trips', 'walks', 'visits', 'history', 'places', 'outbox', 'hazards', 'geocache', 'bench', 'route_traces', 'chat', 'mem_tracks', 'mem_events', 'memories', 'delay_outbox'];
   await tx(async () => {
     for (const t of tables) await the().execAsync(`DELETE FROM ${t};`);
   });

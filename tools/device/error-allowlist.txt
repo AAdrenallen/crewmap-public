@@ -31,3 +31,8 @@ DeviceLocationProvider\]: Skipping request to start
 FollowPuckViewportStateImpl\]: Location component is required
 # @rnmapbox MarkerView logs this when a marker is unmounted after its map view already detached it (friend/companion markers leaving the viewport, screen changes); nothing leaks.
 RNMBXMarkerView.*Unable to remove view
+# Tile/network timeouts on a poor phone link (environmental; run-maestro warns via its network precheck).
+Request timed out \(60 seconds\)|Overlong response from network
+# Our own error log's info entries (expected, recorded once for Diagnostics): e.g. Android 12+ refusing a location
+# foreground-service start while the app is backgrounded; tracking retries on the next foreground.
+CMERRLOG \{"t":[0-9]+,"kind":"info"

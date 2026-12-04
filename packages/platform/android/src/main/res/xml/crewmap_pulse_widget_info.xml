@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Crew pulse widget (D113): redrawn only when the app writes new presence; never on a schedule. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+  android:description="@string/crewmap_pulse_desc"
+  android:initialKeyguardLayout="@layout/widget_crew_pulse_wide"
+  android:initialLayout="@layout/widget_crew_pulse_wide"
+  android:minWidth="250dp"
+  android:minHeight="40dp"
+  android:minResizeWidth="180dp"
+  android:minResizeHeight="40dp"
+  android:previewLayout="@layout/widget_crew_pulse_wide"
+  android:resizeMode="horizontal|vertical"
+  android:targetCellWidth="4"
+  android:targetCellHeight="1"
+  android:updatePeriodMillis="0"
+  android:widgetCategory="home_screen|keyguard" />

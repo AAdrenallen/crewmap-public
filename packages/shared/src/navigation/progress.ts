@@ -1,6 +1,8 @@
 import { angleDiffDeg, bearingDeg, haversineM, pointAlong, projectOnPolyline, slicePolyline, type LatLng } from '../geo';
 import { t } from '../i18n';
-import { LANE_LIMITS, laneStrip } from './lanes';
+import { LANE_LIMITS, LANE_POSITION, laneStrip } from './lanes';
+import { estimateLane, LateralSmoother, signedOffsetM, type CurrentLane } from './lanePosition';
+import { stripDividers, type ApproachMarkings, type LaneDivider } from './laneMarkings';
 import type { Banner, Lane, NavRoute, NavStep } from './route';
 
 export const NAV_THRESHOLDS = {
@@ -48,6 +50,10 @@ export interface ManeuverView {
   distanceM: number;
   banner: Banner | null;
   lanes: Lane[] | null;
+  /** One divider per gap between `lanes` from OSM `change:lanes` (next maneuver only); absent → plain dashed look. */
+  dividers?: LaneDivider[] | null;
+  /** Approximate lane we are in (next maneuver only, close to it, good GPS). */
+  currentLane?: CurrentLane | null;
 }
 
 export interface FollowingView extends ManeuverView {
@@ -81,6 +87,10 @@ export interface ProgressState {
   speak: string[];
   /** Upcoming ramp geometry (and its distance) to highlight on the map, if within range. */
   upcomingRamp: { line: LatLng[]; distanceM: number } | null;
+  /** GPS lost (tunnel): the position is estimated along the route (D94). Absent on GPS fixes. */
+  estimate?: { fix: Fix; confidence: number; frozen: boolean };
+  /** Fix time of the first GPS fix after an estimate (the map blends to it instead of jumping). */
+  recoveredT?: number;
 }
 
 export interface Fix {
@@ -90,6 +100,8 @@ export interface Fix {
   speed: number | null;
   heading: number | null;
   accuracy: number;
+  /** Dead-reckoned along the route (D94): never arrives, goes off-route or guesses a lane. */
+  estimated?: boolean;
 }
 
 /**
@@ -106,11 +118,20 @@ export class RouteProgress {
   private arrived = false;
   private arrivedAt: number | null = null;
   private nearSince: number | null = null;
+  private markings: ReadonlyMap<number, ApproachMarkings> = new Map();
+  private readonly lateral = new LateralSmoother();
+  /** Along of the last GPS fix before an estimate began; the first GPS fix after it searches around both. */
+  private estAnchor: number | null = null;
 
   constructor(
     readonly route: NavRoute,
     private readonly th: typeof NAV_THRESHOLDS = NAV_THRESHOLDS,
   ) {}
+
+  /** OSM lane tags matched to the approach of each lane maneuver (step index → tags), once the phone has them. */
+  setLaneMarkings(m: ReadonlyMap<number, ApproachMarkings>): void {
+    this.markings = m;
+  }
 
   /** Call when a reroute request is sent (or a new route was just applied), to start the throttle window. */
   markRerouted(t: number): void {
@@ -126,8 +147,16 @@ export class RouteProgress {
 
   update(fix: Fix): ProgressState {
     const r = this.route;
-    const fromIdx = this.segmentIndexAt(this.lastAlong - this.th.searchBehindM);
-    const toIdx = this.segmentIndexAt(this.lastAlong + this.th.searchAheadM) + 1;
+    const est = fix.estimated === true;
+    if (est) this.estAnchor ??= this.lastAlong;
+    // First GPS fix after an estimate that over- or undershot: search around both, so it is not read as off route.
+    const lo = !est && this.estAnchor !== null ? Math.min(this.estAnchor, this.lastAlong) : this.lastAlong;
+    const hi = !est && this.estAnchor !== null ? Math.max(this.estAnchor, this.lastAlong) : this.lastAlong;
+    const recovering = !est && this.estAnchor !== null;
+    const beforeRecovery = this.lastAlong;
+    if (!est) this.estAnchor = null;
+    const fromIdx = this.segmentIndexAt(lo - this.th.searchBehindM);
+    const toIdx = this.segmentIndexAt(hi + this.th.searchAheadM) + 1;
     const proj = projectOnPolyline(fix, r.geometry, r.cum, fromIdx, toIdx);
     // Never move backwards more than GPS noise allows.
     const alongM = proj.alongM < this.lastAlong - 30 ? proj.alongM : Math.max(proj.alongM, this.lastAlong - 5);
@@ -140,7 +169,7 @@ export class RouteProgress {
       const segEnd = r.geometry[proj.segmentIndex + 1] ?? segStart;
       headingOff = Math.abs(angleDiffDeg(bearingDeg(segStart, segEnd), fix.heading)) > this.th.offRouteHeadingDeg;
     }
-    const far = proj.distanceM > tol;
+    const far = !est && proj.distanceM > tol;
     if (far && (headingOff || proj.distanceM > tol * this.th.offRouteFarK)) {
       this.offSince ??= fix.t;
       this.offCount++;
@@ -154,6 +183,8 @@ export class RouteProgress {
 
     if (!offRoute) this.lastAlong = Math.max(0, alongM);
     const a = this.lastAlong;
+    // GPS back behind an estimate that ran ahead (car stopped unseen): lines it passed are said again when really due.
+    if (recovering && a < beforeRecovery - 30) this.rearmVoiceAfter(a);
 
     const stepIndex = this.stepIndexAt(a);
     const total = r.cum[r.cum.length - 1] ?? 0;
@@ -165,18 +196,19 @@ export class RouteProgress {
     // the searched part of the route, `a` frozen): a route that passes close to its destination earlier (loop, divided
     // road, cul-de-sac) must not arrive or end mid-trip.
     const nearEnd = far || offRoute || remainingM <= this.th.arriveLeaveM;
-    const arrivedNow = !this.arrived && (remainingM <= this.th.arriveM || (nearEnd && toDestM <= this.th.arriveM));
+    const arrivedNow = !est && !this.arrived && (remainingM <= this.th.arriveM || (nearEnd && toDestM <= this.th.arriveM));
     if (arrivedNow) {
       this.arrived = true;
       this.arrivedAt = fix.t;
     }
     const kph = (fix.speed ?? 0) * 3.6;
-    if (nearEnd && toDestM <= this.th.arriveNearM && kph <= this.th.arriveDriveKph) this.nearSince ??= fix.t;
+    if (!est && nearEnd && toDestM <= this.th.arriveNearM && kph <= this.th.arriveDriveKph) this.nearSince ??= fix.t;
     else this.nearSince = null;
     const finished =
-      (nearEnd && toDestM <= this.th.arriveStopM && kph <= this.th.arriveStopKph) ||
-      (this.nearSince !== null && (fix.t - this.nearSince) / 1000 >= this.th.arriveDwellS) ||
-      (this.arrivedAt !== null && (toDestM > this.th.arriveLeaveM || (fix.t - this.arrivedAt) / 1000 >= this.th.arriveMaxS));
+      !est &&
+      ((nearEnd && toDestM <= this.th.arriveStopM && kph <= this.th.arriveStopKph) ||
+        (this.nearSince !== null && (fix.t - this.nearSince) / 1000 >= this.th.arriveDwellS) ||
+        (this.arrivedAt !== null && (toDestM > this.th.arriveLeaveM || (fix.t - this.arrivedAt) / 1000 >= this.th.arriveMaxS)));
 
     const nextStep = r.steps[stepIndex + 1] ?? null;
     const curStep = r.steps[stepIndex]!;
@@ -189,6 +221,11 @@ export class RouteProgress {
       const showLanes = remainingInStep <= LANE_LIMITS.showWithinM;
       const bannerLanes = banner?.lanes ?? (showLanes ? curStep.banners.find((b) => b.lanes)?.lanes : undefined);
       next = { step: nextStep, distanceM: Math.max(0, remainingInStep), banner, lanes: showLanes || banner?.lanes ? laneStrip(bannerLanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes) : null };
+      if (next.lanes) {
+        const mk = this.markings.get(nextStep.index) ?? null;
+        next.dividers = stripDividers(mk, next.lanes.length);
+        next.currentLane = offRoute || est ? null : this.currentLane(fix, proj.segmentIndex, curStep, nextStep, next.lanes.length, remainingInStep, mk);
+      }
       const followStep = r.steps[stepIndex + 2] ?? null;
       if (followStep) {
         const gapM = nextStep.endAlongM - nextStep.startAlongM;
@@ -257,6 +294,18 @@ export class RouteProgress {
     return out;
   }
 
+  private rearmVoiceAfter(a: number): void {
+    for (const s of this.route.steps) {
+      if (s.endAlongM <= a) continue;
+      const remaining = s.endAlongM - a;
+      for (const v of s.voice) {
+        if (v.distanceAlongGeometry >= remaining) continue;
+        this.spoken.delete(`${s.index}:${v.distanceAlongGeometry}`);
+        this.spoken.delete(`${s.index}:${v.distanceAlongGeometry}:said`);
+      }
+    }
+  }
+
   private upcomingRamp(a: number): ProgressState['upcomingRamp'] {
     for (const s of this.route.steps) {
       if (!s.isRamp || s.endAlongM < a) continue;
@@ -277,6 +326,23 @@ export class RouteProgress {
       s += st.durationS * frac;
     }
     return s;
+  }
+
+  /**
+   * Best-effort lane from the fix's smoothed sideways offset. Needs to know where our lanes sit around the route line:
+   * from the matched OSM way, or one-way for ramps / motorways / trunks. Otherwise (e.g. a divided boulevard without
+   * OSM data) no estimate rather than a confidently wrong one.
+   */
+  private currentLane(fix: Fix, seg: number, cur: NavStep, nextStep: NavStep, count: number, remainingM: number, mk: ApproachMarkings | null): CurrentLane | null {
+    if (remainingM > LANE_POSITION.nearManeuverM) return null;
+    const g = this.route.geometry;
+    const a = g[seg]!;
+    const b = g[seg + 1] ?? a;
+    const offset = this.lateral.update(String(nextStep.index), signedOffsetM(fix, a, b), fix.t);
+    const divided = cur.isRamp || cur.roadClass === 'motorway' || cur.roadClass === 'trunk';
+    const opposite = mk ? mk.opposite : divided ? 0 : null;
+    if (opposite === null) return null;
+    return estimateLane(offset, fix.accuracy, { count, opposite, widthM: LANE_POSITION.laneWidthM });
   }
 
   private stepIndexAt(a: number): number {

@@ -30,6 +30,8 @@ export interface ShareSummary {
   statsVis: StatsVisibility;
   /** Gets my safety check-in alerts (D66). */
   checkIn: boolean;
+  /** The shown location only during my trips or convoys (that crew's trip-only setting). */
+  tripOnly: boolean;
   /** Crew that grants the shown location (the most permissive one); null without a shared crew. */
   fromCrew: string | null;
 }
@@ -43,12 +45,13 @@ const VIS_KEYS = Object.keys(DEFAULT_VISIBILITY) as StatsGroup[];
  */
 export function shareSummary(crews: readonly { id: string; pol: SharingPolicy }[], ov: UserOverride | null | undefined): ShareSummary {
   const off = Object.fromEntries(VIS_KEYS.map((k) => [k, false])) as unknown as StatsVisibility;
-  const out: ShareSummary = { location: 'hidden', speed: false, battery: false, driveAlong: false, stats: false, trips: false, statsVis: off, checkIn: false, fromCrew: null };
+  const out: ShareSummary = { location: 'hidden', speed: false, battery: false, driveAlong: false, stats: false, trips: false, statsVis: off, checkIn: false, tripOnly: false, fromCrew: null };
   for (const c of crews) {
     const p = resolveShare(c.pol, ov);
     if (out.fromCrew === null || RANK[p.location] > RANK[out.location]) {
       out.location = p.location;
       out.fromCrew = c.id;
+      out.tripOnly = p.tripOnly === true;
     }
     out.speed ||= p.speed;
     out.battery ||= p.battery;
@@ -63,5 +66,5 @@ export function shareSummary(crews: readonly { id: string; pol: SharingPolicy }[
 
 /** Override that pins every field to what the friend sees now, so switching to Custom changes nothing by itself. */
 export function customFromSummary(s: ShareSummary): UserOverride {
-  return { location: s.location, speed: s.speed, battery: s.battery, driveAlong: s.driveAlong, stats: s.stats, trips: s.trips, statsVis: { ...s.statsVis }, checkIn: s.checkIn };
+  return { location: s.location, speed: s.speed, battery: s.battery, driveAlong: s.driveAlong, stats: s.stats, trips: s.trips, statsVis: { ...s.statsVis }, checkIn: s.checkIn, tripOnly: s.tripOnly };
 }

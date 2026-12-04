@@ -12,16 +12,16 @@ export function straight(from: LatLng, bearing: number, lengthM: number, stepM =
 }
 
 export const PLACES = {
-  /** Val-Clair downtown (rue Centrale). */
-  valClair: { lat: 45.6519, lng: -74.3369 },
+  /** Place Ville Marie, downtown Montréal. */
+  valClair: { lat: 45.5017, lng: -73.5693 },
   /** A-15 northbound at the Boul. Saint-Gabriel on-ramp, Ville-Centre. */
   a15OnRamp: { lat: 45.5703, lng: -73.7389 },
   /** A-15 / A-640 interchange (exit 19), Boisbriand. */
   a15A640Exit: { lat: 45.6383, lng: -73.8106 },
-  /** Saved place "Work" in Mont-Rivière. */
-  work: { lat: 45.7804, lng: -74.0036 },
-  /** A friend's shared Home in Belle-Rive. */
-  friendHome: { lat: 45.6745, lng: -74.0861 },
+  /** Saved place "Work": McGill University. */
+  work: { lat: 45.5048, lng: -73.5772 },
+  /** A friend's shared Home: Olympic Stadium. */
+  friendHome: { lat: 45.5579, lng: -73.5516 },
 } as const;
 
 /**

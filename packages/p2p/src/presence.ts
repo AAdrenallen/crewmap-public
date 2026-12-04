@@ -30,6 +30,8 @@ export interface Presence extends PeerProtocol {
   etaSrc?: 'waze' | 'gmaps';
   /** Ghost mode marker: friends show "paused" and drop the last position. */
   ghost?: true;
+  /** With `ghost`: hidden only because I'm not on a trip (trip-only sharing). Older builds just show paused. */
+  off?: 'trip';
   /** Points queued while offline, sent with the first update after reconnecting: [lat, lng, t]. */
   trail?: [number, number, number][];
 }
@@ -44,6 +46,8 @@ export interface SharingSettings {
   boxPkOf?: (deviceId: string) => Uint8Array | null;
   /** Whether a member reads tiers (capability `userShare`; unknown = yes). */
   canTier?: (deviceId: string) => boolean;
+  /** On a drive or in a convoy (trip-only sharing). Absent = yes. */
+  onTrip?: boolean;
 }
 
 /**
@@ -54,7 +58,8 @@ export interface SharingSettings {
  */
 export class PresencePublisher {
   private readonly tierKeys = new Map<string, { sig: string; key: Uint8Array }>();
-  private ghostAnnounced = false;
+  /** The hidden marker last sent ('ghost' / 'trip'), so a change of reason is announced again. */
+  private ghostAnnounced: 'ghost' | 'trip' | null = null;
 
   constructor(
     private readonly router: Router,
@@ -65,14 +70,14 @@ export class PresencePublisher {
     const friends = this.members();
     // Alone in this crew: nobody can read it, so the radio stays off.
     if (friends.length === 0) return;
-    if (s.ghost) return this.announceGhost(raw.t);
+    if (s.ghost) return this.announceGhost(raw.t, 'ghost');
     const boxPkOf = s.boxPkOf ?? (() => null);
-    const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id));
+    const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id), s.onTrip ?? true);
     const base = presenceForView(raw, plan.base);
     if (base) {
-      this.ghostAnnounced = false;
+      this.ghostAnnounced = null;
       await this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...protocolStamp() })));
-    } else await this.announceGhost(raw.t);
+    } else await this.announceGhost(raw.t, plan.offTrip ? 'trip' : 'ghost');
     for (const tier of plan.tiers) {
       const p = presenceForView(raw, tier.view);
       if (!p) continue;
@@ -85,10 +90,10 @@ export class PresencePublisher {
     for (const k of [...this.tierKeys.keys()]) if (!plan.tiers.some((t) => t.key === k)) this.tierKeys.delete(k);
   }
 
-  private async announceGhost(t: number): Promise<void> {
-    if (this.ghostAnnounced) return;
-    this.ghostAnnounced = true;
-    await this.router.broadcast('presence', utf8(JSON.stringify({ ghost: true, t, ...protocolStamp() })));
+  private async announceGhost(t: number, why: 'ghost' | 'trip'): Promise<void> {
+    if (this.ghostAnnounced === why) return;
+    this.ghostAnnounced = why;
+    await this.router.broadcast('presence', utf8(JSON.stringify({ ghost: true, t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() })));
   }
 
   private async ensureTierKey(tier: PresenceTier, boxPkOf: (id: string) => Uint8Array | null): Promise<Uint8Array> {
@@ -123,6 +128,8 @@ export class PresenceBook {
   private readonly tierKeys = new Map<string, Uint8Array>();
   private readonly latest = new Map<string, FriendPresence>();
   private readonly paused = new Set<string>();
+  private readonly offTrip = new Set<string>();
+  private readonly tierAt = new Map<string, number>();
   private readonly listeners = new Set<(p: FriendPresence | { deviceId: string; ghost: true }) => void>();
 
   constructor(router: Router, me?: DeviceIdentity) {
@@ -131,7 +138,7 @@ export class PresenceBook {
         const v = openJson(me, m.payload) as { k?: unknown } | null;
         if (v && typeof v.k === 'string') this.tierKeys.set(m.sender, unb64(v.k));
       });
-      router.on('presence-tier', (m) => this.openSecret(m, this.tierKeys.get(m.sender)));
+      router.on('presence-tier', (m) => this.openSecret(m, this.tierKeys.get(m.sender), true));
     }
     router.on('sender-key', (m) => {
       const { k } = JSON.parse(fromUtf8(m.payload)) as { k: string };
@@ -140,21 +147,27 @@ export class PresenceBook {
     router.on('presence', (m) => {
       const p = JSON.parse(fromUtf8(m.payload)) as Presence;
       if (p.ghost) {
+        // When a crew is tripOnly (off === 'trip') but this peer has a direct presence-tier override, ignore stale/same-fix broadcast ghost.
+        if (p.off === 'trip' && (this.tierAt.get(m.sender) ?? -1) >= p.t) return;
         this.paused.add(m.sender);
+        if (p.off === 'trip') this.offTrip.add(m.sender);
+        else this.offTrip.delete(m.sender);
         this.latest.delete(m.sender);
         for (const l of this.listeners) l({ deviceId: m.sender, ghost: true });
         return;
       }
       this.accept(m, p);
     });
-    router.on('presence-precise', (m) => this.openSecret(m, this.keys.get(m.sender)));
+    router.on('presence-precise', (m) => this.openSecret(m, this.keys.get(m.sender), false));
   }
 
-  private openSecret(m: Incoming, key: Uint8Array | undefined): void {
+  private openSecret(m: Incoming, key: Uint8Array | undefined, isTier: boolean): void {
     if (!key || m.payload.length < 24 + 16) return;
     try {
       const plain = sodium().crypto_secretbox_open_easy(m.payload.subarray(24), m.payload.subarray(0, 24), key);
-      this.accept(m, JSON.parse(fromUtf8(plain)) as Presence);
+      const p = JSON.parse(fromUtf8(plain)) as Presence;
+      if (isTier) this.tierAt.set(m.sender, Math.max(this.tierAt.get(m.sender) ?? -1, p.t));
+      this.accept(m, p);
     } catch {
       // Key rotated away from us (we were moved down a tier): ignore.
     }
@@ -162,6 +175,7 @@ export class PresenceBook {
 
   private accept(m: Incoming, p: Presence): void {
     this.paused.delete(m.sender);
+    this.offTrip.delete(m.sender);
     const prev = this.latest.get(m.sender);
     const rank = { p: 3, a: 2, c: 1 } as const;
     if (prev && (prev.t > p.t || (prev.t === p.t && rank[prev.prec] > rank[p.prec]))) return;
@@ -183,6 +197,11 @@ export class PresenceBook {
 
   isPaused(deviceId: string): boolean {
     return this.paused.has(deviceId);
+  }
+
+  /** Paused only because they're not on a trip (their trip-only sharing). */
+  isOffTrip(deviceId: string): boolean {
+    return this.offTrip.has(deviceId);
   }
 
   all(): FriendPresence[] {

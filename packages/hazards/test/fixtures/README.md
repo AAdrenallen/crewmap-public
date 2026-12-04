@@ -19,3 +19,4 @@
 - `qc-cameras.json` — **recorded** 2026-11-27 from the MTMD WFS layer `ms:infos_cameras` (3 cameras, Montréal), CC-BY 4.0.
 - `osm-pois-montreal.json` — **recorded** 2026-11-27 from overpass-api.de (`amenity=charging_station` in a downtown
   Montréal bbox; the fuel path is exercised with an inline element), © OpenStreetMap contributors, ODbL 1.0.
+- `waze-shape-changed.json` — **synthetic**: a Waze body whose `alerts` is an object, to test the shape-change fallback.

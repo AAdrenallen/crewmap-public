@@ -1,11 +1,14 @@
+import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
+  crewOfThread,
   fromUtf8,
   livePresenceFor,
   openJson,
   parseRouteShare,
   peerSupports,
   type Capability,
+  type ChatAttachment,
   type DeviceIdentity,
   type Incoming,
   type Kind,
@@ -29,6 +32,9 @@ import {
   livePeriodMs,
   LocateLimiter,
   newSession,
+  NearWatch,
+  SlipWatch,
+  nearCrewmate,
   parseEtaShare,
   parseOp,
   regroupPoint,
@@ -44,6 +50,7 @@ import {
   type GroupSummary,
   type Relation,
   applyConvoy,
+  CONVOY,
   DRIVE_ALONG,
   ConvoyCallouts,
   convoyCrew,
@@ -51,12 +58,18 @@ import {
   convoyOp,
   convoyOrderMap,
   ConvoyTracker,
+  SPOT_HAZARD_COOLDOWN_MS,
+  SPOT_HAZARD_TTL_MS,
+  shouldAnnounceSpotHazard,
+  type SpotHazard,
+  type SpotHazardKind,
   followLine,
   gapLabel,
   lightsBetween,
   neighbours,
   regroupAudience,
   RegroupWatch,
+  FallBehindWatch,
   type ConvoyStanding,
   type GapLabel,
 } from '@crewmap/shared/companions';
@@ -64,6 +77,7 @@ import type { LatLng } from '@crewmap/shared/geo';
 import { currentRouteQuery, excludeList, type NavRoute } from '@crewmap/shared/navigation';
 import { lang, t, tIn, type Lang } from '@crewmap/shared/i18n';
 import { formatClock, formatDistance } from '@crewmap/shared/units';
+import { decodeRouteLine, encodeRouteLine, lineLengthM, nextStillSince, planCardTargets, REROUTE_PUSH_MS, reroutePushDue } from '@crewmap/shared/navigation';
 import { isConvoyMuted, loadConvoyPrefs, useConvoyPrefs } from './convoyPrefs';
 import { directionsQuery } from './mapbox';
 import { getRouteOptions } from './nav';
@@ -74,6 +88,7 @@ import { say, voiceLang } from './nav';
 import { notifyMode } from '../ui/drive/driveUx';
 import { friendContextNow } from './friendContext';
 import { notify } from './notify';
+import { driverOf } from './convoyTopo';
 import { useApp } from './store';
 
 /** A pending invite from someone else (accept / decline / ignore = let it lapse). */
@@ -101,19 +116,37 @@ interface DriveAlongState {
   etaOut: string[];
   /** Group drive: who arrived and when, shown once everyone is in or the drive ended. */
   summary: GroupSummary | null;
+  /** Start of the session the summary is about (3D postcard window, D112). */
+  summaryFrom: number | null;
   /** Convoy (D65): order number per member (1 = front), changes only when the order does (map badges read it). */
   convoyOrder: Record<string, number>;
   /** Convoy regroup alert for the non-interactive banner. */
   convoyAlert: { id: string; text: string; at: number } | null;
   /** Leader whose route I adopted or dismissed (the follow prompt is not offered again for them). */
   followDone: string | null;
+  /** Follow a drive (D93): planned lines received with live ETA shares, per friend. */
+  followLines: Record<string, FollowLine>;
+  /** The friend whose drive I follow on the map (null = none). */
+  following: string | null;
+}
+
+export interface FollowLine {
+  sid: string;
+  rr: number;
+  line: LatLng[];
+  lenM: number;
+  reroutedAt: number | null;
+  end?: EtaShare['end'];
 }
 
 export const useDriveAlong = create<DriveAlongState>(() => ({
   convoyOrder: {},
   convoyAlert: null,
   followDone: null,
+  followLines: {},
+  following: null,
   summary: null,
+  summaryFrom: null,
   session: null,
   invites: [],
   routes: {},
@@ -177,9 +210,18 @@ export class Companions {
   private readonly locate = new LocateLimiter();
   private readonly etaSent = new Map<string, { eta: number; at: number }>();
   private etaSid = '';
+  /** "Let them know when I'm close" (D81): the crewmate I armed for this trip, with the threshold watch. */
+  private near: { friendId: string; sid: string; watch: NearWatch; slip: SlipWatch | null } | null = null;
+  private offeredFor: string | null = null;
   private readonly tracker = new ConvoyTracker();
   private readonly callouts = new Map<string, ConvoyCallouts>();
+  /** Convoy spot hazards (D100) waiting to be announced, and the ones already announced. */
+  private readonly spots = new Map<string, SpotHazard>();
+  private readonly spotSeen = new Set<string>();
+  private lastSpotSentAt = 0;
   private readonly regroupWatch = new Map<string, RegroupWatch>();
+  private readonly fallWatch = new Map<string, FallBehindWatch>();
+  private readonly fallAlertAt = new Map<string, number>();
   private pendingSay: { text: string; names: string[]; kind: 'guidance' | 'alert'; at: number } | null = null;
 
   constructor(
@@ -210,6 +252,9 @@ export class Companions {
         if (s.driving !== prev.driving) this.parkedSince = s.driving ? null : Date.now();
         if (s.allFriends !== prev.allFriends) this.checkBatteries();
         if (s.nav?.active !== prev.nav?.active && !s.nav?.active) void this.endEtaShares('arrived');
+        if (s.nav?.active !== prev.nav?.active) this.onNavToggle(!!s.nav?.active);
+        if (s.nav?.progress !== prev.nav?.progress) void this.nearTick();
+        if (s.nav?.active && prev.nav?.active && s.nav.route.id !== prev.nav.route.id) this.onRouteChanged();
       }),
     );
   }
@@ -218,6 +263,8 @@ export class Companions {
     for (const o of this.offs) o();
     this.offs = [];
     this.setTimer(false);
+    if (this.rerouteTimer) clearTimeout(this.rerouteTimer);
+    this.rerouteTimer = null;
   }
 
   // --- availability ----------------------------------------------------------------------------------------------
@@ -418,10 +465,53 @@ export class Companions {
     }
   }
 
+  /** Convoy member: relay a spot hazard at my position to the others (one tap; at most one per cooldown). False when not sent. */
+  async sendSpotHazard(kind: SpotHazardKind): Promise<boolean> {
+    const s = useDriveAlong.getState().session;
+    const fix = useApp.getState().fix;
+    const now = Date.now();
+    if (!s || !fix || !convoyLeader(s) || now - this.lastSpotSentAt < SPOT_HAZARD_COOLDOWN_MS) return false;
+    this.lastSpotSentAt = now;
+    const op: DriveAlongOp = { v: 1, op: 'convoy-spot', sid: s.sid, t: now, kind, lat: fix.lat, lng: fix.lng, sourceCarDriverId: driverOf(this.me.deviceId) };
+    await Promise.all(liveTargets(s, this.me.deviceId).map((id) => this.crews.companionSend(id, 'drive-along', () => op)));
+    return true;
+  }
+
+  private onSpot(from: string, op: Extract<DriveAlongOp, { op: 'convoy-spot' }>): void {
+    const s = useDriveAlong.getState().session;
+    if (!s || op.sid !== s.sid || s.members[from]?.state !== 'joined' || !convoyLeader(s)) return;
+    // Flagged from my own car (D110): my car's passengers saw it; the driver still hears it (D107).
+    if (op.sourceCarDriverId && op.sourceCarDriverId !== this.me.deviceId && op.sourceCarDriverId === driverOf(this.me.deviceId)) return;
+    const id = `${from}:${op.t}`;
+    if (this.spots.has(id) || this.spotSeen.has(id)) return;
+    this.spots.set(id, { id, kind: op.kind, lat: op.lat, lng: op.lng, t: op.t, sender: from });
+  }
+
+  /** Per fix: speak a received spot hazard once when it is close and ahead. Brake ignores the turn-quiet rule. */
+  private announceSpots(fix: { lat: number; lng: number; heading: number | null }, now: number): void {
+    const s = useDriveAlong.getState().session;
+    for (const [id, h] of this.spots) {
+      if (now - h.t > SPOT_HAZARD_TTL_MS) this.spots.delete(id);
+      else if (shouldAnnounceSpotHazard(h, fix, fix.heading, this.spotSeen, now)) {
+        this.spots.delete(id);
+        this.spotSeen.add(id);
+        if (!s || this.convoyMuted(s)) continue;
+        const key = h.kind === 'brake' ? 'cv.spot.brake' : h.kind === 'pothole' ? 'cv.spot.pothole' : 'cv.spot.merge';
+        useDriveAlong.setState({ convoyAlert: { id, text: t(key), at: now } });
+        if (h.kind === 'brake') say(tIn(voiceLang(), key), 'alert');
+        else this.sayConvoy(tIn(voiceLang(), key), [], 'alert');
+      }
+    }
+  }
+
   private clearConvoy(): void {
+    this.spots.clear();
+    this.spotSeen.clear();
     this.tracker.setLine(null);
     this.callouts.clear();
     this.regroupWatch.clear();
+    this.fallWatch.clear();
+    this.fallAlertAt.clear();
     this.pendingSay = null;
     if (useCompanionLive.getState().convoy) useCompanionLive.setState({ convoy: null });
     const d = useDriveAlong.getState();
@@ -475,6 +565,38 @@ export class Companions {
       const said = c.update(label, now);
       if (said && moving && !muted && name(n.id)) this.sayConvoy(tIn(vl, dir === 'ahead' ? 'cv.say.ahead' : 'cv.say.behind', { name: name(n.id), gap: gapText(said, vl) }), [name(n.id)]);
     }
+    // Fall-behind (D96): time gap / off route / stopped; the leader and the car ahead hear about it, the laggard hears the convoy is ahead.
+    const speedOf = (id: string) => (id === me ? (st.fix?.speed ?? null) : (live[id]?.spd ?? null));
+    for (const r of rows) {
+      let fw = this.fallWatch.get(r.id);
+      if (!fw) this.fallWatch.set(r.id, (fw = new FallBehindWatch()));
+      const spd = speedOf(r.id);
+      const ev = fw.update(
+        {
+          arrived: r.arrived,
+          onRoute: r.onRoute,
+          gapS: r.gapS,
+          stopped: spd !== null && spd < CONVOY.fallStoppedMps,
+          othersMoving: rows.some((o) => o.id !== r.id && !o.arrived && (speedOf(o.id) ?? 0) > CONVOY.fallMovingMps),
+        },
+        now,
+      );
+      if (!ev) continue;
+      if (ev.kind === 'behind') this.fallAlertAt.set(r.id, now);
+      if (muted || !name(r.id)) continue;
+      const gl = gapLabel(r.id === me ? 'ahead' : 'behind', r.gapM ?? 0, r.gapS, null);
+      const gap = (l: Lang) => (gl ? gapText(gl, l) : '');
+      const cause = ev.kind === 'behind' ? ev.cause : null;
+      const key = (own: boolean) =>
+        ev.kind === 'caught' ? 'cv.fb.caught' : cause === 'off' ? (own ? 'cv.fb.meOff' : 'cv.fb.off') : cause === 'stopped' ? (own ? 'cv.fb.meStopped' : 'cv.fb.stopped') : own ? 'cv.fb.meGap' : 'cv.fb.gap';
+      if (r.id === me) {
+        if (ev.kind === 'behind' && moving) this.sayConvoy(tIn(vl, key(true), { gap: gap(vl) }), [], 'alert');
+        continue;
+      }
+      if (!regroupAudience(rows, leader, r.id).includes(me)) continue;
+      useDriveAlong.setState({ convoyAlert: { id: r.id, text: t(key(false), { name: name(r.id), gap: gap(lang()) }), at: now } });
+      if (moving) this.sayConvoy(tIn(vl, key(false), { name: name(r.id), gap: gap(vl) }), [name(r.id)], 'alert');
+    }
     // Regroup: every phone runs the same watches; only the leader and the car ahead of the gap are told.
     const prefs = useConvoyPrefs.getState();
     const lim = { m: prefs.regroupM, s: prefs.regroupMin * 60 };
@@ -482,6 +604,7 @@ export class Companions {
       let w = this.regroupWatch.get(r.id);
       if (!w) this.regroupWatch.set(r.id, (w = new RegroupWatch()));
       if (!w.update(r.arrived ? null : r.gapM, r.gapS, lim, now)) continue;
+      if (now - (this.fallAlertAt.get(r.id) ?? -Infinity) < CONVOY.fallEveryMs) continue;
       if (muted || !regroupAudience(rows, leader, r.id).includes(me) || !name(r.id)) continue;
       const gl = gapLabel('behind', r.gapM ?? 0, r.gapS, null);
       const gap = gl ? gapText(gl, vl) : '';
@@ -547,10 +670,10 @@ export class Companions {
       useCompanionLive.setState({ live: {} });
       // Group drive: keep who arrived for the summary card.
       const summary = prev ? groupSummary(prev) : null;
-      useDriveAlong.setState({ session: null, routes: {}, regroup: null, followDone: null, ...(summary ? { summary } : {}) });
+      useDriveAlong.setState({ session: null, routes: {}, regroup: null, followDone: null, ...(summary ? { summary, summaryFrom: prev!.startedAt } : {}) });
     } else {
       const wasAll = prev ? allArrived(prev) : false;
-      useDriveAlong.setState({ session: s, ...(!wasAll && allArrived(s) ? { summary: groupSummary(s) } : {}) });
+      useDriveAlong.setState({ session: s, ...(!wasAll && allArrived(s) ? { summary: groupSummary(s), summaryFrom: s.startedAt } : {}) });
     }
     this.setTimer(!!s);
     if (prev && !s) void notify(t('da.ended'), '', { channel: 'circle', silent: true });
@@ -582,6 +705,7 @@ export class Companions {
   private onOp(from: string, raw: unknown): void {
     const op = parseOp(raw);
     if (!op) return;
+    if (op.op === 'convoy-spot') return this.onSpot(from, op);
     const now = Date.now();
     const s = useDriveAlong.getState().session;
     if (op.op === 'invite') {
@@ -717,6 +841,7 @@ export class Companions {
     const fix = st.fix;
     if (!s || !fix) return;
     const now = Date.now();
+    if (this.spots.size) this.announceSpots(fix, now);
     if (s.dest && s.arrived[this.me.deviceId] === undefined && atDestination(fix, s.dest)) {
       // Group drive: tell everyone I got there (distance to the destination, not "navigation ended").
       this.setSession(markArrived(s, this.me.deviceId, now));
@@ -874,16 +999,60 @@ export class Companions {
     if (!on) {
       useDriveAlong.setState({ etaOut: cur.filter((x) => x !== friendId) });
       this.etaSent.delete(friendId);
+      this.polyRrSent.delete(friendId);
       await this.sendEta(friendId, 'cancelled');
       return true;
     }
     if (this.availability(friendId, 'etaShare', 'eta-share') !== 'ok' || !useApp.getState().nav?.active)
       return false;
     if (cur.length === 0) this.etaSid = `eta-${Date.now().toString(36)}`;
-    if (!cur.includes(friendId)) useDriveAlong.setState({ etaOut: [...cur, friendId] });
+    if (!cur.includes(friendId)) {
+      useDriveAlong.setState({ etaOut: [...cur, friendId] });
+      this.polyRrSent.delete(friendId);
+    }
     this.etaSent.delete(friendId);
     await this.shareEtaTick();
     return true;
+  }
+
+  // --- "Let <name> know when I'm close" (D81) -------------------------------------------------------------------
+
+  private onNavToggle(active: boolean): void {
+    if (!active) {
+      this.near = null;
+      this.offeredFor = null;
+      return;
+    }
+    const nav = useApp.getState().nav;
+    if (!nav || this.offeredFor === nav.route.id) return;
+    this.offeredFor = nav.route.id;
+    const friends: Record<string, { lat: number; lng: number } | null> = {};
+    for (const [id, f] of Object.entries(useApp.getState().allFriends)) friends[id] = f.presence ? { lat: f.presence.lat, lng: f.presence.lng } : null;
+    const id = nearCrewmate(nav.destination, friends);
+    if (!id || isMuted(id) || useApp.getState().settings.ghost || this.availability(id, 'etaShare', 'eta-share') !== 'ok') return;
+    const name = useApp.getState().allFriends[id]?.profile.name ?? '';
+    if (!name) return;
+    Alert.alert(t('near.offer', { name }), undefined, [
+      { text: t('near.no'), style: 'cancel' },
+      { text: t('near.yesCloseOnly'), onPress: () => this.armNear(id, false) },
+      { text: t('near.yes'), onPress: () => this.armNear(id, true) },
+    ]);
+  }
+
+  /** Arm the 10 / 5 min notices to this crewmate for the current trip. */
+  armNear(friendId: string, slip = true): void {
+    this.near = { friendId, sid: `near-${Date.now().toString(36)}`, watch: new NearWatch(), slip: slip ? new SlipWatch() : null };
+    void this.nearTick();
+  }
+
+  private async nearTick(): Promise<void> {
+    const n = this.near;
+    const pr = useApp.getState().nav?.progress;
+    if (!n || !pr || useApp.getState().settings.ghost) return;
+    const min = n.watch.update(pr.remainingS, Date.now());
+    if (min !== null) await this.sendEta(n.friendId, undefined, { sid: n.sid, min });
+    const late = n.slip?.update(pr.eta, Date.now()) ?? null;
+    if (late) await this.sendEta(n.friendId, undefined, { sid: n.sid, late: late.lateMin });
   }
 
   /** Cancels active live ETA shares when ghost mode is turned on so no updates leak. */
@@ -896,25 +1065,149 @@ export class Companions {
     const pr = useApp.getState().nav?.progress;
     if (!pr) return;
     const now = Date.now();
+    const rr = this.routeRev();
     for (const id of useDriveAlong.getState().etaOut) {
-      if (!etaShareDue(this.etaSent.get(id) ?? null, pr.eta, now)) continue;
+      // A reroute (D93) goes out with the next tick even when the ETA barely moved, so followers redraw the line.
+      const lineDue = this.polyRrSent.has(id) && this.polyRrSent.get(id) !== rr;
+      if (!lineDue && !etaShareDue(this.etaSent.get(id) ?? null, pr.eta, now)) continue;
       this.etaSent.set(id, { eta: pr.eta, at: now });
       await this.sendEta(id);
     }
   }
 
-  private async sendEta(friendId: string, end?: EtaShare['end']): Promise<void> {
+  private async sendEta(friendId: string, end?: EtaShare['end'], near?: { sid: string; min?: number; late?: number }): Promise<void> {
     const nav = useApp.getState().nav;
     const value: EtaShare = {
       v: 1,
-      sid: this.etaSid,
+      sid: near?.sid ?? this.etaSid,
       dest: nav?.destination.name ?? '',
       eta: nav?.progress?.eta ?? Date.now(),
       remainingM: nav?.progress?.remainingM ?? 0,
       t: Date.now(),
       ...(end ? { end } : {}),
+      ...(near?.min ? { near: near.min } : {}),
+      ...(near?.late ? { late: near.late } : {}),
+      ...(!end && !near ? this.followLine(friendId) : {}),
     };
     await this.crews.companionSend(friendId, 'eta-share', () => value);
+  }
+
+  // --- follow a drive (D93) --------------------------------------------------------------------------------------
+
+  private etaRouteId: string | null = null;
+  private etaRr = 0;
+  /** Route revision whose line each recipient already got. */
+  private readonly polyRrSent = new Map<string, number>();
+  /** Follower side: when each friend was last still (for "stopped N min"). */
+  private readonly stillSince = new Map<string, number | null>();
+
+  /** Current route revision: bumps whenever the navigated route id changes (start, reroute). */
+  private routeRev(): number {
+    const id = useApp.getState().nav?.active ? (useApp.getState().nav?.route.id ?? null) : null;
+    if (id && id !== this.etaRouteId) {
+      this.etaRouteId = id;
+      this.etaRr += 1;
+    }
+    return this.etaRr;
+  }
+
+  /** The planned line for a recipient whose build can follow, once per route revision. */
+  private followLine(friendId: string): Pick<EtaShare, 'poly' | 'rr'> {
+    const nav = useApp.getState().nav;
+    if (!nav?.active || peerSupports(useApp.getState().allFriends[friendId]?.presence, 'routeCards') === false) return {};
+    const rr = this.routeRev();
+    if (this.polyRrSent.get(friendId) === rr) return { rr };
+    this.polyRrSent.set(friendId, rr);
+    return { rr, poly: encodeRouteLine(nav.route.geometry) };
+  }
+
+  /**
+   * Post my route (or, when not navigating, my position as a pin) in a chat thread as a card, and for 1:1 / every
+   * allowed crewmate start the live ETA share so they can follow it. Returns false when policy forbids it.
+   */
+  async shareRouteInChat(thread: string, chat: { send(thread: string, text: string, att?: ChatAttachment): Promise<boolean> }): Promise<boolean> {
+    const st = useApp.getState();
+    if (st.settings.ghost) return false;
+    const crewId = crewOfThread(thread);
+    // Crew chat is readable by the whole crew: a route or pin needs the crew to see location.
+    if (crewId && this.crews.policy(crewId).location === 'hidden') return false;
+    const targets = crewId ? Object.entries(st.allFriends).filter(([, f]) => f.crews.includes(crewId)).map(([id]) => id) : [thread];
+    if (!crewId && !this.crews.companionAllowed('eta-share', thread)) return false;
+    // Crew: the crew thread only when every member may see my location (per-friend overrides, D52); otherwise a card
+    // sealed 1:1 to each member who may, none to the ones I hide from.
+    const plan = crewId ? planCardTargets(targets, (id) => this.crews.effective(crewId, id).location !== 'hidden') : { crew: true, direct: [] };
+    const post = async (text: string, att: ChatAttachment): Promise<boolean> => {
+      if (plan.crew) return chat.send(thread, text, att);
+      const sent = await Promise.all(plan.direct.map((id) => chat.send(id, text, att)));
+      return sent.some(Boolean);
+    };
+    const nav = st.nav;
+    if (!nav?.active) {
+      const me = st.fix;
+      if (!me) return false;
+      return post(t('card.locText'), { k: 'loc', name: '', lat: me.lat, lng: me.lng });
+    }
+    const allowed = plan.crew ? targets : plan.direct;
+    const ok = allowed.filter((id) => this.availability(id, 'etaShare', 'eta-share') === 'ok');
+    for (const id of ok) await this.shareEta(id, true);
+    const eta = nav.progress?.eta ?? null;
+    const text = eta ? t('card.routeText', { dest: nav.destination.name, time: formatClock(eta) }) : t('card.routeTextNoEta', { dest: nav.destination.name });
+    return post(text, {
+      k: 'route',
+      dest: nav.destination.name,
+      lat: nav.destination.lat,
+      lng: nav.destination.lng,
+      poly: encodeRouteLine(nav.route.geometry),
+      eta,
+      ...(ok.length ? { sid: this.etaSid } : {}),
+    });
+  }
+
+  private lastReroutePush: number | null = null;
+  private rerouteTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Route id changed while sharing: push the new line to followers now (one message each), debounced. */
+  private onRouteChanged(): void {
+    if (useDriveAlong.getState().etaOut.length === 0 || this.rerouteTimer) return;
+    const now = Date.now();
+    const wait = reroutePushDue(this.lastReroutePush, now) ? 0 : REROUTE_PUSH_MS - (now - (this.lastReroutePush ?? now));
+    this.rerouteTimer = setTimeout(() => {
+      this.rerouteTimer = null;
+      this.lastReroutePush = Date.now();
+      void this.shareEtaTick();
+    }, wait);
+  }
+
+  /** Follow (or stop following) a crewmate's live shared drive. */
+  follow(friendId: string | null): void {
+    useDriveAlong.setState({ following: friendId });
+  }
+
+  private onFollowLine(from: string, e: EtaShare): void {
+    if (e.end) {
+      this.stillSince.delete(from);
+      // Keep the line with its end state, so a follower sees "arrived" until they close the banner.
+      useDriveAlong.setState((st) => {
+        const prev = st.followLines[from];
+        return prev && prev.sid === e.sid ? { followLines: { ...st.followLines, [from]: { ...prev, end: e.end } } } : {};
+      });
+      return;
+    }
+    const p = useApp.getState().allFriends[from]?.presence;
+    if (p) this.stillSince.set(from, nextStillSince(this.stillSince.get(from) ?? null, p.spd ?? null, p.t));
+    if (!e.poly) return;
+    const line = decodeRouteLine(e.poly);
+    if (line.length < 2) return;
+    useDriveAlong.setState((st) => {
+      const prev = st.followLines[from];
+      const rerouted = prev && prev.sid === e.sid && (e.rr ?? 0) !== prev.rr;
+      return { followLines: { ...st.followLines, [from]: { sid: e.sid, rr: e.rr ?? 0, line, lenM: lineLengthM(line), reroutedAt: rerouted ? Date.now() : (prev?.sid === e.sid ? prev.reroutedAt : null) } } };
+    });
+  }
+
+  /** Follower side: when this friend has been still since (null = moving / unknown). */
+  stillSinceOf(friendId: string): number | null {
+    return this.stillSince.get(friendId) ?? null;
   }
 
   private async endEtaShares(end: EtaShare['end']): Promise<void> {
@@ -922,6 +1215,7 @@ export class Companions {
     if (ids.length === 0) return;
     useDriveAlong.setState({ etaOut: [] });
     this.etaSent.clear();
+    this.polyRrSent.clear();
     await Promise.all(ids.map((id) => this.sendEta(id, end)));
   }
 
@@ -931,12 +1225,24 @@ export class Companions {
     const prev = useDriveAlong.getState().etaIn[from];
     if (prev && prev.sid === e.sid && prev.t >= e.t) return;
     const name = useApp.getState().allFriends[from]?.profile.name ?? '';
+    if (e.late) {
+      if (name && !isMuted(from))
+        void notify(t('fa.etaLate', { name, min: e.late, time: formatClock(e.eta) }), '', { channel: 'circle', data: { type: 'friendAlert', friendId: from } });
+      return;
+    }
+    if (e.near) {
+      // "I'm close" notice: a notification only, it neither opens nor replaces a live ETA share.
+      if (name && !isMuted(from))
+        void notify(t('fa.etaNear', { name, min: e.near }), '', { channel: 'circle', data: { type: 'friendAlert', friendId: from } });
+      return;
+    }
     useDriveAlong.setState((st) => {
       const etaIn = { ...st.etaIn };
       if (e.end) delete etaIn[from];
       else etaIn[from] = e;
       return { etaIn };
     });
+    this.onFollowLine(from, e);
     if (!name || isMuted(from)) return;
     const fc = friendContextNow();
     const arrMode = notifyMode('arrival', fc.ctx, fc.next);

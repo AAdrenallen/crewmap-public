@@ -10,21 +10,36 @@ import { loadRiskingIt } from './riskingIt';
 import { needsMigration, normalizePlace, type Place, type RawPlace } from '@crewmap/shared/places';
 import { deleteIdentity, loadOrCreateIdentity } from './circle';
 import { Chat } from './chat';
+import { registerRideCards } from './rideCard';
 import { useAsks } from './asksStore';
 import { Asks } from './asks';
+import { Meetups } from './meetup';
+import { Regroups } from './regroup';
+import { MusicQueues } from './musicQueue';
 import { Memories, wipeMemoryPhotos } from './memories';
 import { Companions, useDriveAlong } from './companions';
+import { Copilot } from './copilot';
+import { Walkie } from './walkie';
+import { watchTrip } from './tripGate';
 import { Crews } from './crews';
+import { roadKnowledge } from './roadKnowledge';
 import { createRelayPool } from './relayPool';
 import * as db from './db';
 import { Emotes } from './emotes';
 import { Hazards } from './hazards';
 import { Navigator, refreshVoices } from './nav';
+import { startWazeNotices } from './wazeNotice';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
 import { startCheckInReceiver, updateCheckInWait } from './checkIn';
+import { startSosReceiver } from './sos';
+import { startDelayOutbox } from './outbox';
 import { loadLastCenter } from './lastCenter';
+import { resetExplore } from './explore';
+import { startOfflineMaps, wipeOfflinePacks } from './offlineMaps';
 import { loadApiBudget } from './apiBudget';
+import { pullCollabEdits } from './placeCollab';
+import { resetSongLog, startSongLog } from './postcard';
 
 /** Radio governor: linger before closing (late acks, a quick re-open of the app), and a wake window's length. */
 const RADIO_LINGER_MS = 180_000;
@@ -46,7 +61,12 @@ class Engine {
   emotes!: Emotes;
   chat!: Chat;
   companions!: Companions;
+  copilot!: Copilot;
+  walkie!: Walkie;
   asks!: Asks;
+  meetups!: Meetups;
+  regroups!: Regroups;
+  musicQueues!: MusicQueues;
   memories!: Memories;
   private places: Place[] = [];
   private booted: Promise<void> | null = null;
@@ -79,16 +99,29 @@ class Engine {
     const pool = createRelayPool();
     this.pool = pool;
     this.crews = new Crews(this.me, pool);
+    roadKnowledge.attach(this.crews, this.me.deviceId);
     this.crews.onPolicyChange = () => void this.reapplySharing();
     await this.crews.load(legacySharing);
     if (legacySharing) await db.kvSet('settings', useApp.getState().settings);
     this.places = await this.migratePlaces((await db.myPlaces()) as RawPlace[]);
     this.tracking = new Tracking(this.net, () => this.places);
     this.nav = new Navigator(this.tracking);
+    startWazeNotices();
+    startOfflineMaps();
     this.hazards = new Hazards(this.net, this.me);
     this.emotes = new Emotes(this.net);
     this.chat = new Chat(this.crews, this.me);
+    registerRideCards((th, tx) => this.chat.send(th, tx), () => this.crews.rideCardTargets());
     this.asks = new Asks(this.crews, this.me);
+    // Meet-up candidates (D86): cached fuel stations are free named places; Search Box adds cafés/restaurants online.
+    this.meetups = new Meetups(this.crews, this.me, (c, r) =>
+      this.hazards.pois
+        .near(c, r, Date.now())
+        .filter((p) => p.kind === 'fuel' && !!(p.name ?? p.brand))
+        .map((p) => ({ id: p.id, name: (p.name ?? p.brand)!, lat: p.lat, lng: p.lng, category: 'fuel' })),
+    );
+    this.regroups = new Regroups(this.crews, this.me);
+    this.musicQueues = new MusicQueues(this.crews, this.me);
     this.memories = new Memories(this.crews, () => this.me.deviceId);
     this.companions = new Companions(
       this.crews,
@@ -111,6 +144,10 @@ class Engine {
         this.nav.start();
       },
     );
+    // Same-car co-pilot (D107): resuming my GPS applies the current nav / driving profile at once.
+    this.copilot = new Copilot(this.crews, this.me, () => this.companions, () => this.hazards, () => this.tracking.setNavigating(!!useApp.getState().nav?.active));
+    // Walkie-horn (D110): horn emotes play through the existing emote voice path.
+    this.walkie = new Walkie(this.crews, this.me, (p) => this.emotes.playSendPreview(p));
     useApp.getState().set({
       me: profile,
       places: this.allPlaces(),
@@ -134,10 +171,21 @@ class Engine {
     this.emotes.start();
     this.chat.start();
     this.companions.start();
+    this.copilot.start();
+    this.walkie.start();
     this.asks.start();
+    this.meetups.start();
+    this.regroups.start();
+    this.musicQueues.start();
     this.memories.start();
+    startSongLog();
     startCheckInReceiver(this.crews, this.me);
-    this.net.doc.onChange(() => useApp.getState().set({ places: this.allPlaces() }));
+    startSosReceiver(this.crews, this.me);
+    void startDelayOutbox(this.crews);
+    this.net.doc.onChange(() => {
+      void pullCollabEdits(this.places, this.crews.collabStores(), this.me.deviceId, (p) => this.savePlace(p));
+      useApp.getState().set({ places: this.allPlaces() });
+    });
     void this.hazards.start().catch((e: unknown) => {
       if (__DEV__) console.warn('hazards start failed', e);
     });
@@ -150,6 +198,8 @@ class Engine {
     this.radioOffs.push(useApp.subscribe((st, prev) => {
       if (prev.tripStartedAt !== null && st.tripStartedAt === null) void this.publishStats();
     }));
+    // Trip-only sharing: a drive or convoy starting or ending shows or hides me now, not at the next fix.
+    this.radioOffs.push(watchTrip(() => void this.publishFixNow()));
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     const sub = AppState.addEventListener('change', () => this.governRadio());
@@ -181,6 +231,9 @@ class Engine {
     const idle = !active && this.tracking.currentProfile === 'still' && !useDriveAlong.getState().session && Date.now() >= this.radioUntil;
     if (this.radioTimer) clearTimeout(this.radioTimer);
     this.radioTimer = null;
+    if (this.windowTimer) clearTimeout(this.windowTimer);
+    this.windowTimer = null;
+    this.radioUntil = 0;
     if (!idle) {
       if (!this.crews.started) void this.reopenRadio();
       return;
@@ -228,11 +281,19 @@ class Engine {
     this.radioOffs = [];
     if (this.radioTimer) clearTimeout(this.radioTimer);
     this.radioTimer = null;
+    if (this.windowTimer) clearTimeout(this.windowTimer);
+    this.windowTimer = null;
+    this.radioUntil = 0;
     this.hazards.stop();
     this.emotes.stop();
     this.chat.stop();
     this.companions.stop();
+    this.copilot.stop();
+    this.walkie.stop();
     this.asks.stop();
+    this.meetups.stop();
+    this.regroups.stop();
+    this.musicQueues.stop();
     this.memories.stop();
     this.crews.stop();
     await this.tracking.stop().catch(() => undefined);
@@ -290,8 +351,13 @@ class Engine {
       this.chat.start();
       this.companions.start();
       this.asks.start();
+      this.meetups.start();
+    this.regroups.start();
+    this.musicQueues.start();
       this.memories.start();
       startCheckInReceiver(this.crews, this.me);
+      startSosReceiver(this.crews, this.me);
+      void startDelayOutbox(this.crews);
       try {
         await this.crews.catchUp();
         // Give relays time to deliver stored events and acks to go out, within the 25 s task window.
@@ -302,6 +368,9 @@ class Engine {
           this.chat.stop();
           this.companions.stop();
           this.asks.stop();
+          this.meetups.stop();
+    this.regroups.stop();
+    this.musicQueues.stop();
           this.memories.stop();
           this.crews.stop();
           const urls = [...(this.pool.listConnectionStatus?.().keys() ?? [])];
@@ -344,6 +413,7 @@ class Engine {
     if (p.hazardAlerts !== undefined) this.nav?.refreshHazards();
     if (p.autoSwitchFaster === true && useApp.getState().nav?.faster) this.nav?.acceptFaster();
     if (p.checkInWaitMin !== undefined) updateCheckInWait(p.checkInWaitMin);
+    if (p.batteryHeartbeat !== undefined) this.tracking.heartbeatRefresh();
     if (p.moments === false) useApp.getState().set({ moments: [] });
     if (p.retentionDays !== undefined) {
       if (this.running) void this.maintenance();
@@ -360,6 +430,12 @@ class Engine {
         }
       }
     }
+  }
+
+  /** Publish the last fix now under the current sharing (a hidden view sends its marker). */
+  private async publishFixNow(): Promise<void> {
+    const fix = useApp.getState().fix;
+    if (fix && this.net.router) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
   }
 
   /** A crew's policy changed (or a crew was added): re-apply places, profile and presence under the new policy. */
@@ -464,9 +540,18 @@ class Engine {
     platform.wake.unregister();
     await platform.geofence.clear().catch(() => undefined);
     this.asks.stop();
+    this.meetups.stop();
+    this.regroups.stop();
+    this.musicQueues.stop();
     this.memories.stop();
     useAsks.setState({ entries: [] });
+    this.meetups.reset();
+    this.regroups.reset();
+    this.musicQueues.reset();
+    resetSongLog();
     await db.wipeAll();
+    resetExplore();
+    await wipeOfflinePacks().catch(() => undefined);
     wipeMemoryPhotos();
     wipeSprites();
     try {

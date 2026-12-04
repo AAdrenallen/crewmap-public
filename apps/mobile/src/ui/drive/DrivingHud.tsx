@@ -6,12 +6,15 @@ import { FRIEND_REPORT_TYPES, type FriendReportType } from '@crewmap/hazards';
 import { formatSpeed, kph, speedUnit } from '@crewmap/shared/units';
 import { curveAdvisories, nextAdvisory, type CurveAdvisory } from '@crewmap/shared/navigation/advisory';
 import { lang, t } from '@crewmap/shared/i18n';
+import type { SpotHazardKind } from '@crewmap/shared/companions';
+import { useCompanionLive } from '../../core/companions';
 import { engine } from '../../core/engine';
 import { useApp, type VoiceMode } from '../../core/store';
 import { useTweenedNumber } from './useTweenedNumber';
 import { sayReported } from '../../core/nav';
 import { DRIVE_UX } from './driveUx';
-import { Bouncy } from '../kit';
+import { WalkieButton } from './WalkieButton';
+import { Bouncy, Icon } from '../kit';
 
 const INK = '#0B0F1A';
 const SIGN_FONT = 'sans-serif-condensed';
@@ -277,6 +280,33 @@ const ReportTile = memo(function ReportTile({ type, onPress }: { type: FriendRep
   );
 });
 
+/** Convoy spot hazard (D100): one tap warns the convoy of braking; long press offers pothole / merge. Only while a convoy is active. */
+function ConvoySpotButton({ size }: { size: number }) {
+  const active = useCompanionLive((s) => !!s.convoy);
+  const [more, setMore] = useState(false);
+  if (!active) return null;
+  const send = (kind: SpotHazardKind) => {
+    setMore(false);
+    void engine.companions.sendSpotHazard(kind);
+  };
+  const btn = { width: size, height: size, borderRadius: size / 2 };
+  return (
+    <View style={styles.reportWrap}>
+      {more &&
+        (['pothole', 'merge'] as const).map((k) => (
+          <Bouncy key={k} testID={`convoy-spot-${k}`} accessibilityLabel={t(`cv.spot.${k}`)} style={[styles.spotBtn, btn, styles.shadow]} onPress={() => send(k)}>
+            <Text style={styles.spotLabel} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+              {t(`cv.spot.${k}`)}
+            </Text>
+          </Bouncy>
+        ))}
+      <Bouncy testID="convoy-spot-btn" accessibilityLabel={t('cv.spot.send')} style={[styles.spotBtn, btn, styles.shadow]} onPress={() => send('brake')} onLongPress={() => setMore((m) => !m)}>
+        <Icon name="alert" size={30} color="#fff" />
+      </Bouncy>
+    </View>
+  );
+}
+
 /** One-tap reports while driving: big buttons, no typing (F4.6). */
 export function ReportBar({ onLayout, size = DRIVE_UX.targetDp, music }: { onLayout?: (r: LayoutRectangle) => void; size?: number; /** Music slot (MusicButton): thumb column, above the voice toggle. */ music?: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -304,7 +334,9 @@ export function ReportBar({ onLayout, size = DRIVE_UX.targetDp, music }: { onLay
           ))}
         </Animated.View>
       )}
-      {!open && music ? <View testID="music-slot">{music}</View> : null}
+      {!open && <ConvoySpotButton size={size} />}
+      {!open && <WalkieButton size={size} />}
+      {!open && music ?<View testID="music-slot">{music}</View> : null}
       {!open && <VoiceToggle />}
       <Bouncy testID="report-open" accessibilityLabel={t('nav.report')} style={[styles.reportFab, { width: size, height: size, borderRadius: size / 2 }, styles.shadow, open ? styles.reportFabOpen : {}]} onPress={() => setOpen((o) => !o)}>
         <Svg width={30} height={30} viewBox="0 0 24 24">
@@ -351,10 +383,10 @@ export function StillThere() {
         {t('nav.stillThere')} {h ? t(`hz.${h.type}`) : ''}
       </Text>
       <View style={{ flexDirection: 'row', gap: 12 }}>
-        <Bouncy style={[styles.stillBtn, { backgroundColor: '#30A46C' }]} onPress={() => answer(true)} accessibilityLabel={t('nav.yes')}>
+        <Bouncy style={[styles.stillBtn, { backgroundColor: '#30A46C' }]} onPress={() => answer(true)} accessibilityRole="button" accessibilityLabel={t('nav.yes')}>
           <Text style={styles.stillBtnText}>{t('nav.yes')}</Text>
         </Bouncy>
-        <Bouncy style={[styles.stillBtn, { backgroundColor: '#E5484D' }]} onPress={() => answer(false)} accessibilityLabel={t('nav.no')}>
+        <Bouncy style={[styles.stillBtn, { backgroundColor: '#E5484D' }]} onPress={() => answer(false)} accessibilityRole="button" accessibilityLabel={t('nav.no')}>
           <Text style={styles.stillBtnText}>{t('nav.no')}</Text>
         </Bouncy>
       </View>
@@ -374,7 +406,9 @@ const styles = StyleSheet.create({
   voiceOff: { backgroundColor: 'rgba(60,18,22,0.94)', borderColor: 'rgba(255,107,110,0.5)' },
   reportWrap: { alignItems: 'flex-end', gap: 12 },
   reportFab: { width: 68, height: 68, borderRadius: 34, backgroundColor: '#FFC845', alignItems: 'center', justifyContent: 'center' },
-  reportFabOpen: { backgroundColor: '#1B2236' },
+  spotBtn: { backgroundColor: '#E5484D', alignItems: 'center', justifyContent: 'center', padding: 4 },
+  spotLabel: { color: '#fff', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  reportFabOpen:{ backgroundColor: '#1B2236' },
   reportGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, width: 272, justifyContent: 'flex-end' },
   reportBtn: { width: 84, height: 84, borderRadius: 22, alignItems: 'center', justifyContent: 'center', gap: 4, overflow: 'hidden' },
   reportLabel: { color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.2, paddingHorizontal: 4 },

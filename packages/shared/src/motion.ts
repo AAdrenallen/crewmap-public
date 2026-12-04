@@ -116,10 +116,13 @@ export class MotionSmoother {
   /** Correction still being blended out: local offset (m) and heading offset (deg), started at `blendAt`. */
   private off = { dx: 0, dy: 0, dh: 0 };
   private blendAt = 0;
+  private blendMs: number;
   /** Segment of the last track match: the next fix is first searched near it (no full-route scan per fix). */
   private seg = -1;
 
-  constructor(private readonly cfg: MotionConfig = SELF_MOTION) {}
+  constructor(private readonly cfg: MotionConfig = SELF_MOTION) {
+    this.blendMs = cfg.blendMs;
+  }
 
   /** Route to map-match onto while navigating (null to stop). */
   setTrack(track: MotionTrack | null): void {
@@ -151,8 +154,12 @@ export class MotionSmoother {
     return pr.alongM;
   }
 
-  push(f: MotionFix, now = f.t): void {
-    if (this.s && f.t <= this.s.fix.t) return;
+  /**
+   * `recoverMs`: first GPS fix after a GPS-loss estimate (D94). It is taken even when its time is not newer than the
+   * last estimated fix, and the correction is always blended over this long, never snapped.
+   */
+  push(f: MotionFix, now = f.t, recoverMs?: number): void {
+    if (this.s && f.t <= this.s.fix.t && recoverMs === undefined) return;
     const shown = this.s ? this.sample(now) : null;
     const old = this.s;
     let heading = f.heading;
@@ -167,7 +174,7 @@ export class MotionSmoother {
     const v = speed ?? 0;
     let accel = 0;
     let turnRate = 0;
-    if (old && f.t - old.fix.t <= 3000) {
+    if (old && f.t > old.fix.t && f.t - old.fix.t <= 3000) {
       const dt = (f.t - old.fix.t) / 1000;
       accel = Math.max(-this.cfg.maxAccelMps2, Math.min(this.cfg.maxAccelMps2, (v - old.speed) / dt));
       if (heading !== null && old.heading !== null && v > 2 && old.speed > 2) {
@@ -180,13 +187,14 @@ export class MotionSmoother {
     if (!shown) return;
     const next = predictState(this.s, now, this.cfg, this.track);
     const o = toLocalXY(next, shown);
-    if (Math.hypot(o.x, o.y) > this.cfg.snapAboveM) {
+    if (recoverMs === undefined && Math.hypot(o.x, o.y) > this.cfg.snapAboveM) {
       this.off = { dx: 0, dy: 0, dh: 0 };
       return;
     }
     const dh = shown.heading !== null && next.heading !== null ? angleDiffDeg(next.heading, shown.heading) : 0;
     this.off = { dx: o.x, dy: o.y, dh };
     this.blendAt = now;
+    this.blendMs = recoverMs ?? this.cfg.blendMs;
   }
 
   /** Pure prediction from the last fix (no blending): what the next fix is compared against. */
@@ -198,7 +206,7 @@ export class MotionSmoother {
   sample(now: number): Pose | null {
     if (!this.s) return null;
     const p = predictState(this.s, now, this.cfg, this.track);
-    const k = this.cfg.blendMs > 0 ? Math.min(1, Math.max(0, (now - this.blendAt) / this.cfg.blendMs)) : 1;
+    const k = this.blendMs > 0 ? Math.min(1, Math.max(0, (now - this.blendAt) / this.blendMs)) : 1;
     if (k >= 1) return p;
     const r = 1 - easeOut(k);
     const q = shift(p, this.off.dx * r, this.off.dy * r);
@@ -208,7 +216,7 @@ export class MotionSmoother {
   /** True while the shown pose still changes (extrapolating or blending): callers tick only then. */
   animating(now: number): boolean {
     if (!this.s) return false;
-    const blending = now - this.blendAt < this.cfg.blendMs && (this.off.dx !== 0 || this.off.dy !== 0 || this.off.dh !== 0);
+    const blending = now - this.blendAt < this.blendMs && (this.off.dx !== 0 || this.off.dy !== 0 || this.off.dh !== 0);
     const extrapolating = this.s.speed >= this.cfg.minSpeedMps && (this.s.heading !== null || this.s.alongM !== null) && now - this.s.fix.t < this.cfg.maxExtrapolateMs;
     return blending || extrapolating;
   }

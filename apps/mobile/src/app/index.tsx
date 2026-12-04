@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert, BackHandler, StyleSheet, Text, View, type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter, useSegments } from 'expo-router';
@@ -7,8 +7,10 @@ import type { Rect } from '@crewmap/shared/emotes';
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../core/engine';
 import { finite } from '../core/errorScrub';
+import { useRoutineSuggestion } from '../core/routines';
 import { useApp, type FriendView } from '../core/store';
 import { CrewMapView, type CrewMapHandle } from '../ui/map/CrewMapView';
+import { FollowBanner } from '../ui/drive/FollowBanner';
 import { LiveCard } from '../ui/home/FriendCard';
 import { CrewDeck } from '../ui/home/CrewDeck';
 import { FriendActions } from '../ui/home/FriendActions';
@@ -24,13 +26,18 @@ import { CrewmateSheet } from '../ui/home/CrewmateSheet';
 import { needsSheet, snapHeights } from '../ui/home/sheetLogic';
 import { NavBanners } from '../ui/drive/NavBanners';
 import { ReportBar, SpeedBadge, StillThere } from '../ui/drive/DrivingHud';
+import { WeatherCorner } from '../ui/drive/WeatherCorner';
+import { GhostChip } from '../ui/drive/GhostChip';
 import { RouteNoticeBanner } from '../ui/drive/RouteNoticeBanner';
+import { RoadWarnBanner } from '../ui/drive/RoadWarnBanner';
 import { EmoteOverlay } from '../ui/drive/EmoteOverlay';
 import { MsgBlips } from '../ui/chat/MsgBlips';
 import { CompanionOverlay } from '../ui/drive/Companions';
 import { GroupDriveCards } from '../ui/drive/GroupDrive';
 import { NavSummarySheet } from '../ui/nav/NavSummarySheet';
 import { AskCards } from '../ui/drive/AskCards';
+import { MeetupCards } from '../ui/drive/MeetupCards';
+import { RegroupCards } from '../ui/drive/RegroupCards';
 import {
   EtaPill,
   FasterOffer,
@@ -40,14 +47,57 @@ import {
   useMomentNotice,
   useMotion,
 } from '../ui/drive/DriveHud';
-import { MusicButton, MusicCard, MusicDrawer } from '../ui/drive/Music';
+import { BestStopButton } from '../ui/drive/BestStopButton';
+import { CopilotBar, CopilotPrompt } from '../ui/drive/CopilotBar';
+import { MusicButton,MusicCard, MusicDrawer } from '../ui/drive/Music';
 import { friendContext, hudPlan } from '../ui/drive/driveUx';
 import { Bouncy, ControlGroup, Icon, IconButton, Toast } from '../ui/kit';
 import { useLayoutMode } from '../ui/layout';
 import { SyncChip } from '../ui/shell/SyncChip';
+import { SilentSosIcon } from '../ui/safety/SosButton';
 import { elevation, radius, type, useTheme } from '../ui/theme';
 
 const EMPTY_ROUTE_PTS: { x: number; y: number }[] = [];
+
+const NavTopSlot = memo(function NavTopSlot({ compact, fallback }: { compact: boolean; fallback: ReactNode }) {
+  const progress = useApp((s) => (s.nav?.active ? s.nav.progress : null));
+  return progress ? <NavBanners p={progress} compact={compact} /> : <>{fallback}</>;
+});
+
+const NavFooterSlot = memo(function NavFooterSlot({
+  endDp,
+  dangerBg,
+  onShare,
+}: {
+  endDp: number;
+  dangerBg: string;
+  onShare: () => void;
+}) {
+  const progress = useApp((s) => (s.nav?.active ? s.nav.progress : null));
+  if (progress) {
+    return (
+      <EtaPill
+        remainingS={progress.remainingS}
+        remainingM={progress.remainingM}
+        endDp={endDp}
+        onEnd={() => engine.nav.end()}
+        onShare={onShare}
+      >
+        <GhostChip />
+      </EtaPill>
+    );
+  }
+  return (
+    <Bouncy
+      accessibilityLabel={t('nav.end')}
+      testID="nav-end"
+      onPress={() => engine.nav.end()}
+      style={[styles.endBtn, { backgroundColor: dangerBg, minHeight: endDp }]}
+    >
+      <Text style={[type.headline, { color: '#FFFFFF' }]}>{t('nav.end')}</Text>
+    </Bouncy>
+  );
+});
 
 export default function Home() {
   const router = useRouter();
@@ -58,13 +108,16 @@ export default function Home() {
   const map = useRef<CrewMapHandle>(null);
   const { focusLat, focusLng, pinFor, pinNote } = useLocalSearchParams<{ focusLat?: string; focusLng?: string; pinFor?: string; pinNote?: string }>();
   useEffect(() => {
-    if (focusLat && focusLng && finite(Number(focusLat)) && finite(Number(focusLng)))
-      setTimeout(() => map.current?.flyTo(Number(focusLat), Number(focusLng), 15), 400);
+    if (!focusLat || !focusLng || !finite(Number(focusLat)) || !finite(Number(focusLng))) return;
+    const task = setTimeout(() => map.current?.flyTo(Number(focusLat), Number(focusLng), 15), 400);
+    return () => clearTimeout(task);
   }, [focusLat, focusLng]);
   const friendCount = useApp((s) => Object.keys(s.friends).length);
-  const nav = useApp((s) => s.nav);
+  const navActive = useApp((s) => s.nav?.active === true);
+  const [routine, clearRoutine] = useRoutineSuggestion();
   const driving = useApp((s) => s.driving || s.nav?.active === true);
   const ghost = useApp((s) => s.settings.ghost);
+  const exploreMap = useApp((s) => s.settings.exploreMap);
   useApp((s) => s.settings.lang);
   // Speed-aware HUD: moving hides secondary controls and enlarges the primary ones; a stop reveals more.
   const motion = useMotion();
@@ -171,7 +224,6 @@ export default function Home() {
   // Hardware back while guiding on Home asks before ending; when a child screen (like /drive-along) is open, back closes that screen instead.
   const segments = useSegments();
   const homeFocused = (segments as string[]).length === 0;
-  const navActive = nav?.active === true;
   useEffect(() => {
     if (!navActive || !homeFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -185,6 +237,8 @@ export default function Home() {
   }, [navActive, homeFocused]);
 
   const moment = notice.moment;
+  const wazeNotice = useApp((s) => s.wazeNotice);
+  const parkWarn = useApp((s) => s.parkWarn);
   const pill = notice.action === 'pill';
   const momentText = (() => {
     if (!moment) return '';
@@ -234,54 +288,59 @@ export default function Home() {
         ]}
         onLayout={onLayout.top}
       >
-        {nav?.active && nav.progress ? (
-          <NavBanners p={nav.progress} compact={wide} />
-        ) : !plan.secondary ? null : (
-          <View style={styles.searchRow}>
-            <Bouncy
-              testID="open-search"
-              accessibilityLabel={t('map.search')}
-              onPress={() => router.push('/search')}
-              style={[styles.search, { backgroundColor: th.glass, borderColor: th.separator }, elevation.mid]}
-            >
-              <Icon name="search" size={22} color={th.textSoft} />
-              <Text style={[type.body, { color: th.textSoft, flex: 1 }]}>{t('map.search')}</Text>
-              {ghost && (
-                <View
-                  accessibilityLabel={t('map.ghost')}
-                  style={[styles.ghost, { backgroundColor: th.accentSoft }]}
+        <NavTopSlot
+          compact={wide}
+          fallback={
+            !plan.secondary ? null : (
+              <View style={styles.searchRow}>
+                <Bouncy
+                  testID="open-search"
+                  accessibilityLabel={t('map.search')}
+                  onPress={() => router.push('/search')}
+                  style={[styles.search, { backgroundColor: th.glass, borderColor: th.separator }, elevation.mid]}
                 >
-                  <Icon name="ghost" size={18} color={th.accent} />
-                </View>
-              )}
-            </Bouncy>
-            {driving && (
-              <IconButton
-                testID="open-drive-along"
-                icon="users"
-                label={t('da.title')}
-                size={54}
-                onPress={() => router.push('/drive-along')}
-              />
-            )}
-            {!driving && (
-              <IconButton
-                testID="open-settings"
-                icon="settings"
-                label={t('set.title')}
-                size={54}
-                onPress={() => router.push('/settings')}
-              />
-            )}
-          </View>
-        )}
+                  <Icon name="search" size={22} color={th.textSoft} />
+                  <Text style={[type.body, { color: th.textSoft, flex: 1 }]}>{t('map.search')}</Text>
+                  {ghost && (
+                    <View
+                      accessibilityLabel={t('map.ghost')}
+                      style={[styles.ghost, { backgroundColor: th.accentSoft }]}
+                    >
+                      <Icon name="ghost" size={18} color={th.accent} />
+                    </View>
+                  )}
+                </Bouncy>
+                {driving && (
+                  <IconButton
+                    testID="open-drive-along"
+                    icon="users"
+                    label={t('da.title')}
+                    size={54}
+                    onPress={() => router.push('/drive-along')}
+                  />
+                )}
+                {!driving && (
+                  <IconButton
+                    testID="open-settings"
+                    icon="settings"
+                    label={t('set.title')}
+                    size={54}
+                    onPress={() => router.push('/settings')}
+                  />
+                )}
+              </View>
+            )
+          }
+        />
         <View style={styles.syncRow}>
           <SyncChip />
+          <SilentSosIcon />
           {driving && (queue.chip || notice.deferred > 0) && (
             <QueueChip count={(queue.chip?.count ?? 0) + notice.deferred} />
           )}
         </View>
         {!driving && <CrewFilterMenu />}
+        <FollowBanner />
       </View>
 
       {!driving && (
@@ -312,6 +371,13 @@ export default function Home() {
                 icon: 'pin',
                 label: t('places.title'),
                 onPress: () => router.push('/places'),
+              },
+              {
+                testID: 'explore-toggle',
+                icon: 'globe',
+                label: t('set.exploreMap'),
+                active: exploreMap,
+                onPress: () => void engine.saveSettings({ exploreMap: !exploreMap }),
               },
             ]}
           />
@@ -376,7 +442,7 @@ export default function Home() {
           >
             <ReportBar size={plan.primaryDp} music={<MusicButton size={plan.primaryDp} />} />
           </View>
-          {nav?.active && (
+          {navActive && (
             <View
               style={[
                 styles.navFooter,
@@ -388,31 +454,19 @@ export default function Home() {
               ]}
               onLayout={onLayout.footer}
             >
-              {nav.progress ? (
-                <EtaPill
-                  remainingS={nav.progress.remainingS}
-                  remainingM={nav.progress.remainingM}
-                  endDp={plan.primaryDp}
-                  onEnd={() => engine.nav.end()}
-                  onShare={() => router.push('/drive-along')}
-                />
-              ) : (
-                <Bouncy
-                  accessibilityLabel={t('nav.end')}
-                  testID="nav-end"
-                  onPress={() => engine.nav.end()}
-                  style={[styles.endBtn, { backgroundColor: th.danger, minHeight: plan.primaryDp }]}
-                >
-                  <Text style={[type.headline, { color: '#FFFFFF' }]}>{t('nav.end')}</Text>
-                </Bouncy>
-              )}
+              <NavFooterSlot endDp={plan.primaryDp} dangerBg={th.danger} onShare={() => router.push('/drive-along')} />
             </View>
           )}
           <View style={[styles.still, { bottom: insets.bottom + (wide ? 112 : 140) }]}>
             <FasterOffer motion={motion} />
+            {navActive && <BestStopButton />}
+            <CopilotPrompt />
+            <CopilotBar />
             <StillThere />
             <RouteNoticeBanner />
+            <RoadWarnBanner />
           </View>
+          <WeatherCorner style={{ top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, right: lay.gutterR }} />
           <CompanionOverlay top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
         </>
       ) : showSheet ? (
@@ -455,6 +509,20 @@ export default function Home() {
 
       <GroupDriveCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
       <AskCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
+      <MeetupCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
+      <RegroupCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
+      {routine && (
+        <Toast
+          testID="routine-suggestion"
+          icon="pin"
+          message={t('routine.heading', { place: routine.name })}
+          onPress={() => {
+            clearRoutine();
+            router.push({ pathname: '/route', params: { name: routine.name, lat: String(routine.lat), lng: String(routine.lng) } });
+          }}
+          style={{ position: 'absolute', top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, left: lay.gutterL, maxWidth: wide ? lay.panelW : '80%' }}
+        />
+      )}
       {!!pinFor && (
         <Toast
           testID="ask-pin-hint"
@@ -463,6 +531,26 @@ export default function Home() {
           message={t('ask.pinHint')}
           onPress={() => router.setParams({ pinFor: '', pinNote: '' })}
           style={{ position: 'absolute', top: insets.top + 12, left: 16, right: 16 }}
+        />
+      )}
+      {wazeNotice && (
+        <Toast
+          key={wazeNotice.at}
+          testID="waze-notice"
+          icon={wazeNotice.kind === 'down' ? 'bellOff' : 'bell'}
+          message={t(wazeNotice.kind === 'down' ? 'hz.sourceDown' : 'hz.wazeUp')}
+          // Brief pill under the top stack (clear of the route, next turn and speed); dismisses itself (D76).
+          style={[styles.moment, { top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, left: lay.gutterL, maxWidth: wide ? lay.panelW : '60%' }]}
+        />
+      )}
+      {parkWarn && (
+        <Toast
+          key={parkWarn.at}
+          testID="park-warn"
+          tone="sun"
+          icon="pin"
+          message={parkWarn.text}
+          style={[styles.moment, { top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, left: lay.gutterL, maxWidth: wide ? lay.panelW : '60%' }]}
         />
       )}
       {moment && (
