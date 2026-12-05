@@ -1,4 +1,4 @@
-import { pointAlong, projectOnPolyline, type LatLng } from '../geo';
+import { haversineM, pointAlong, projectOnPolyline, type LatLng } from '../geo';
 import { curveAdvisories } from './advisory';
 import type { NavRoute } from './route';
 import { SCHOOL_ZONE_DEFAULT, activeConditionalMaxspeed, isConditionalActive, parseConditionalMaxspeed } from './timeWindow';
@@ -19,7 +19,7 @@ export const ROAD_WARN = {
   /** Same-kind features closer than this along the route are one warning (bump trains, double crossings). */
   mergeM: 40,
   /** Lead time (s) per kind; the distance is speed × lead, clamped to [minLeadM, maxLeadM]. */
-  leadS: { bump: 8, toll: 15, crossing: 12, curve: 10, limitDrop: 12 },
+  leadS: { bump: 8, toll: 15, crossing: 12, curve: 10, limitDrop: 12, wildlife: 15, signalsOut: 15 },
   minLeadM: 60,
   maxLeadM: 500,
   /** Never announce a feature closer than this, m. */
@@ -34,10 +34,11 @@ export const ROAD_WARN = {
   requeryAheadM: 15_000,
 } as const;
 
-export const ROAD_WARN_KINDS = ['bump', 'toll', 'crossing', 'curve', 'limitDrop'] as const;
+export const ROAD_WARN_KINDS = ['bump', 'toll', 'crossing', 'curve', 'limitDrop', 'wildlife', 'signalsOut'] as const;
 export type RoadWarnKind = (typeof ROAD_WARN_KINDS)[number];
 export type RoadWarnPrefs = Partial<Record<RoadWarnKind, boolean>>;
-export type RoadFeatureKind = 'bump' | 'toll' | 'crossing' | 'limitDrop';
+/** 'signals' is raw (traffic lights): only warned about inside a power outage (signalsOut, D121). */
+export type RoadFeatureKind = 'bump' | 'toll' | 'crossing' | 'limitDrop' | 'wildlife' | 'signals';
 
 export interface RoadFeature {
   id: string;
@@ -87,8 +88,9 @@ export function roadFeaturesQuery(route: Pick<NavRoute, 'geometry' | 'cum'>, tim
     .map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
     .join(',');
   const a = `(around:${ROAD_WARN.corridorM},${pts})`;
-  const sel = ['[traffic_calming]', '[barrier=toll_booth]', '[highway=toll_gantry]', '[railway=level_crossing]', '[railway=crossing]', '["maxspeed:conditional"]', '[hazard=school_zone]'];
-  return `[out:json][timeout:${timeoutS}];(${sel.map((s) => `node${s}${a};`).join('')});out tags;`;
+  const sel = ['[traffic_calming]', '[barrier=toll_booth]', '[highway=toll_gantry]', '[railway=level_crossing]', '[railway=crossing]', '["maxspeed:conditional"]', '[hazard=school_zone]', '[hazard~"^(animal|deer|moose|wildlife)_crossing$"]', '["hazard:animal"]', '[highway=traffic_signals]'];
+  // The corridor is listed once (a named set), then filtered per tag: the query stays small as kinds are added.
+  return `[out:json][timeout:${timeoutS}];node${a}->.c;(${sel.map((s) => `node.c${s};`).join('')});out tags;`;
 }
 
 function str(v: unknown): string | undefined {
@@ -100,6 +102,9 @@ function kindOf(tags: Record<string, unknown>): RoadFeatureKind | null {
   if (typeof tags.traffic_calming === 'string' && tags.traffic_calming !== 'no') return 'bump';
   if (tags.barrier === 'toll_booth' || tags.highway === 'toll_gantry') return 'toll';
   if (tags.railway === 'level_crossing' || tags.railway === 'crossing') return 'crossing';
+  if (tags.highway === 'traffic_signals') return 'signals';
+  // Wildlife crossing signs (D120): hazard=animal_crossing (+ deer/moose variants) or any hazard:animal.
+  if ((typeof tags.hazard === 'string' && /^(animal|deer|moose|wildlife)_crossing$/.test(tags.hazard)) || str(tags['hazard:animal'])) return 'wildlife';
   return null;
 }
 
@@ -131,6 +136,7 @@ export function parseRoadFeatures(json: unknown): RoadFeature[] | null {
 export function featureWarnings(route: Pick<NavRoute, 'geometry' | 'cum'>, features: readonly RoadFeature[]): RoadAhead[] {
   const placed: RoadAhead[] = [];
   for (const f of features) {
+    if (f.kind === 'signals') continue;
     const pr = projectOnPolyline({ lat: f.lat, lng: f.lng }, route.geometry, route.cum);
     if (pr.distanceM > ROAD_WARN.maxOffM) continue;
     const w: RoadAhead = { id: f.id, kind: f.kind, alongM: pr.alongM };
@@ -180,9 +186,34 @@ export function curveWarnings(route: Parameters<typeof curveAdvisories>[0]): Roa
     .map((c) => ({ id: `curve:${Math.round(c.startAlongM)}`, kind: 'curve' as const, alongM: c.startAlongM, speedKph: c.speedKph, sharp: true }));
 }
 
+/**
+ * Traffic lights on the route inside a power outage (D121): each becomes a 'signalsOut' warning (same-kind neighbours
+ * merge like other features). Outages are points with an estimated radius; restored ones (past restoreAt + 30 min)
+ * are ignored.
+ */
+export function outageSignalWarnings(
+  route: Pick<NavRoute, 'geometry' | 'cum'>,
+  features: readonly RoadFeature[],
+  outages: readonly { lat: number; lng: number; radiusM: number; restoreAt: number | null }[],
+  now: number,
+): RoadAhead[] {
+  const live = outages.filter((o) => o.restoreAt === null || now <= o.restoreAt + 30 * 60_000);
+  if (!live.length) return [];
+  const dark = features.filter((f) => f.kind === 'signals' && live.some((o) => haversineM(f, o) <= o.radiusM));
+  return featureWarnings(
+    route,
+    dark.map((f) => ({ ...f, kind: 'signalsOut' as RoadFeatureKind })),
+  );
+}
+
 /** Every warning on the route, in route order. `features` is empty until the corridor query has answered. */
-export function roadWarningsOf(route: Parameters<typeof curveAdvisories>[0], features: readonly RoadFeature[]): RoadAhead[] {
-  return [...featureWarnings(route, features), ...limitDropWarnings(route), ...curveWarnings(route)].sort((a, b) => a.alongM - b.alongM);
+export function roadWarningsOf(
+  route: Parameters<typeof curveAdvisories>[0],
+  features: readonly RoadFeature[],
+  outages: Parameters<typeof outageSignalWarnings>[2] = [],
+  now = 0,
+): RoadAhead[] {
+  return [...featureWarnings(route, features), ...outageSignalWarnings(route, features, outages, now), ...limitDropWarnings(route), ...curveWarnings(route)].sort((a, b) => a.alongM - b.alongM);
 }
 
 export function leadDistanceM(kind: RoadWarnKind, speedMps: number): number {

@@ -9,3 +9,4 @@ export * from './screen';
 export * from './convoy';
 export * from './near';
 export * from './copilot';
+export * from './arrivalChip';

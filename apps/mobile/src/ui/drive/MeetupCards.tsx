@@ -8,7 +8,9 @@ import { formatMinutes } from '@crewmap/shared/units';
 import { useAsks } from '../../core/asksStore';
 import { useDriveAlong } from '../../core/companions';
 import { engine } from '../../core/engine';
+import { useConverge } from '../../core/converge';
 import { useMeetup } from '../../core/meetup';
+import { ConvergeBlock, useMyPlanText } from '../meetup/ConvergeBlock';
 import { useApp } from '../../core/store';
 import { useNow } from '../friend/useNow';
 import { Bouncy, Button, Icon } from '../kit';
@@ -33,6 +35,9 @@ export const MeetupCard = memo(function MeetupCard({ inv, pill }: { inv: MeetInv
   const placed = inv.state === 'placed' && !!inv.place;
   const prec = pending ? engine.meetups.joinPrecision(inv.id) : 'p';
   const title = placed ? t('meet.placeNotice', { name, place: inv.place!.name }) : pending ? t('meet.invited', { name }) : t('meet.waitingPick', { name });
+  // Arrive together (D115): the pill leads with my own leave line.
+  const myPlan = useMyPlanText(inv.id);
+  const pillTitle = placed && myPlan ? `${myPlan.text} · ${inv.place!.name}` : title;
 
   const join = async () => {
     setBusy(true);
@@ -59,7 +64,7 @@ export const MeetupCard = memo(function MeetupCard({ inv, pill }: { inv: MeetInv
       <View testID="meet-pill" style={[styles.pill, { backgroundColor: th.glass, borderColor: th.separator }, elevation.low]}>
         <Icon name="pin" size={18} color={th.accent} />
         <Text style={[type.caption, font('bold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
-          {title}
+          {pillTitle}
         </Text>
         {(canJoin || placed) && (
           <Bouncy
@@ -85,7 +90,8 @@ export const MeetupCard = memo(function MeetupCard({ inv, pill }: { inv: MeetInv
           {title}
         </Text>
       </View>
-      {placed && inv.place!.eta !== null && <Text style={[type.small, { color: th.textSoft }]}>{`${inv.place!.approx ? '~' : ''}${formatMinutes(inv.place!.eta)}`}</Text>}
+      {placed && inv.at !== undefined && <ConvergeBlock id={inv.id} others={inv.roster ?? []} />}
+      {placed && inv.at === undefined && inv.place!.eta !== null && <Text style={[type.small, { color: th.textSoft }]}>{`${inv.place!.approx ? '~' : ''}${formatMinutes(inv.place!.eta)}`}</Text>}
       {pending && prec === 'hidden' && <Text style={[type.small, { color: th.textSoft }]}>{t('meet.hidden', { name })}</Text>}
       {!!err && <Text style={[type.small, { color: th.danger }]}>{err}</Text>}
       <View style={styles.actions}>
@@ -93,6 +99,44 @@ export const MeetupCard = memo(function MeetupCard({ inv, pill }: { inv: MeetInv
         {pending && <Button testID="meet-decline" compact kind="secondary" label={t('ask.decline')} onPress={close} />}
         {placed && <Button testID="meet-navigate" compact label={t('ask.navigate')} onPress={navigate} />}
         {!pending && <Button testID="meet-dismiss" compact kind="ghost" label={t('ask.dismiss')} onPress={close} />}
+      </View>
+    </View>
+  );
+});
+
+/** The meet-up I host with an arrival time (D115): my leave line, everyone's phase, Navigate / End. */
+export const HostCard = memo(function HostCard({ pill }: { pill: boolean }) {
+  const th = useTheme();
+  const router = useRouter();
+  const host = useConverge((s) => s.host);
+  const myPlan = useMyPlanText(host?.id ?? '');
+  if (!host) return null;
+  const navigate = () => router.push({ pathname: '/route', params: { name: host.place.name, lat: String(host.place.lat), lng: String(host.place.lng) } });
+  const end = () => void engine.meetups.converge.end();
+  if (pill)
+    return (
+      <View testID="conv-host-pill" style={[styles.pill, { backgroundColor: th.glass, borderColor: th.separator }, elevation.low]}>
+        <Icon name="pin" size={18} color={th.accent} />
+        <Text style={[type.caption, font('bold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
+          {myPlan ? `${myPlan.text} · ${host.place.name}` : host.place.name}
+        </Text>
+        <Bouncy testID="conv-host-pill-nav" accessibilityLabel={t('ask.navigate')} onPress={navigate} style={[styles.pillBtn, { backgroundColor: th.accent }]}>
+          <Text style={[type.caption, font('bold'), { color: th.onAccent }]}>{t('ask.navigate')}</Text>
+        </Bouncy>
+      </View>
+    );
+  return (
+    <View testID="conv-host-card" style={[styles.card, { backgroundColor: th.card, borderColor: th.separator }, elevation.high]}>
+      <View style={styles.head}>
+        <Icon name="pin" size={20} color={th.accent} />
+        <Text style={[type.headline, { color: th.text, flex: 1 }]} numberOfLines={2}>
+          {host.place.name}
+        </Text>
+      </View>
+      <ConvergeBlock id={host.id} others={host.members.map((m) => ({ who: m, s: host.statuses[m] ?? null }))} />
+      <View style={styles.actions}>
+        <Button testID="conv-host-navigate" compact label={t('ask.navigate')} onPress={navigate} />
+        <Button testID="conv-host-end" compact kind="ghost" label={t('conv.end')} onPress={end} />
       </View>
     </View>
   );
@@ -107,6 +151,9 @@ export const MeetupCards = memo(function MeetupCards({ top }: { top: number }) {
     return d != null && d < 250 ? 0 : null;
   });
   const invites = useMeetup((s) => s.invites);
+  const hosting = useConverge((s) => !!s.host);
+  // The organizer's meet-up screen shows the same plan: no second card behind it.
+  const onMeetup = useMeetup((s) => s.org?.phase === 'chosen');
   const asksBusy = useAsks((s) => incomingPrompts(s.entries).length > 0 || destinationCards(s.entries).length > 0);
   const groupBusy = useDriveAlong((s) => s.invites.length > 0 || !!s.session?.pendingDest || !!s.summary);
   const now = useNow(15_000, invites.length > 0);
@@ -114,6 +161,12 @@ export const MeetupCards = memo(function MeetupCards({ top }: { top: number }) {
   if (action === 'defer' || action === 'drop' || asksBusy || groupBusy) return null;
   const waiting = invites.find((e) => e.state === 'joined' && now <= e.until + MEETUP.skewMs);
   const inv = pendingInvites(invites)[0] ?? waiting ?? placeCards(invites).slice(-1)[0];
+  if (!inv && hosting && !onMeetup)
+    return (
+      <View pointerEvents="box-none" style={[styles.wrap, { top: top + 8, left: lay.gutterL, right: lay.gutterR, maxWidth: lay.wide ? lay.panelW : undefined }]}>
+        <HostCard pill={action === 'pill'} />
+      </View>
+    );
   if (!inv) return null;
   return (
     <View pointerEvents="box-none" style={[styles.wrap, { top: top + 8, left: lay.gutterL, right: lay.gutterR, maxWidth: lay.wide ? lay.panelW : undefined }]}>

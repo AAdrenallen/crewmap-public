@@ -171,3 +171,14 @@ Each iteration of `IMPROVEMENT-LOOP.md` appends one line: date, item done or dem
 - 2026-12-03 re-rank: 3D postcard (D112, unverified): any drive or group drive replays as a 10 s tilted, orbiting diorama with each crewmate's ride and the top queued song, shareable as an image; cars in the shared image stay open.
 - 2026-12-03 re-rank: convoy topology + walkie-horn (D110, unverified): co-pilot pairings make a shared who-rides-with-whom map so walkie clips, horns, spot hazards and song adds go one per car; group voice chat beyond 4 s clips stays open.
 - 2026-12-03 re-rank: crew pulse widget (D113, unverified): an optional home/lock-screen widget shows up to four crewmates as icon, name and status word, fed only by presence the app already receives; iOS WidgetKit stays open.
+
+## New candidates (search 2026-12-05)
+Not in Life360, Google Maps or Waze; each fits P2P, free tiers and existing modules. Sources checked 2026-12-05 unless marked (?).
+1. **Snow-removal tow alert for the parked car** (Montréal Planif-Neige API; free key by email to donneesouvertes@montreal.ca; street-side status). Extends D67 parking + D101 sign guard: "Snow clearing on this side from 19:00, move the car" + a nearby legal side. Needs the owner to request a key.
+2. **Power-outage traffic lights** — done as D121 (2026-12-05): Info-pannes points × OSM signals on the route.
+3. **Fill up now or later** — done as D117 (2026-12-05): local daily area medians, weekday-dip / low / high advice after 21 days.
+4. **Trip fuel cost + split** — done as D119 (2026-12-05): L/100 km presets, area-median price, split 1–5.
+5. **Fatigue break nudge** on long drives (> 2 h or late night, from F1): suggests the next same-side rest area / service stop (D104 ranking, MTMD service-area layer (?)). Voice, one tap.
+6. **Wildlife crossing warnings** — done as D120 (2026-12-05): OSM animal-crossing signs as a road warning.
+7. **Converge on time** — done as D115 (2026-12-05): per-phone traffic-aware leave times, reminders, phase roster; two-phone check open.
+8. **Live Update arrival chip** — done as D122 (2026-12-05): ongoing lock-screen arrivals notification from received ETA shares.

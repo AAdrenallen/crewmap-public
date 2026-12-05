@@ -16,6 +16,10 @@ const GLYPH: Record<RoadWarnKind, string> = {
   crossing: 'M6 6l12 12M18 6L6 18M4 12h16',
   curve: 'M9 19v-5c0-3 6-2 6-6M12 8h4V4',
   limitDrop: 'M12 5v12M7 12l5 5 5-5',
+  // Antlered head
+  wildlife: 'M8 4v4l4 3 4-3V4M6 6l2 2M18 6l-2 2M9 11l1 7h4l1-7',
+  // Traffic light with a slash
+  signalsOut: 'M9 3h6v18H9zM12 7v.01M12 12v.01M12 17v.01M4 4l16 16',
 };
 
 /** Road warning while navigating (D83): shown for a few seconds with the spoken warning. */

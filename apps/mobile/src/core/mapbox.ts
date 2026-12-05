@@ -68,12 +68,25 @@ export async function snapToRoads(points: LatLng[]): Promise<(Snapped | null)[]>
  * Routed ETA + distance from me to each friend (Matrix API, driving-traffic, 1 source × N destinations).
  * ≤ 24 destinations per call; callers throttle (only friends who moved > 300 m or every 5 min).
  */
+/** Matrix `driving-traffic` takes at most 10 coordinates per request (Mapbox docs): me + 9 destinations. */
+export const TRAFFIC_MATRIX_DESTS = 9;
+
 export async function matrixFrom(me: LatLng, friends: LatLng[]): Promise<{ durationS: (number | null)[]; distanceM: (number | null)[] }> {
-  if (friends.length === 0) return { durationS: [], distanceM: [] };
-  const coords = [me, ...friends.slice(0, 24)].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
-  const url = `${API}/directions-matrix/v1/mapbox/driving-traffic/${coords}?sources=0&annotations=duration,distance&access_token=${MAPBOX_TOKEN}`;
-  const res = await getJson<{ code: string; durations?: (number | null)[][]; distances?: (number | null)[][] }>(url);
-  return { durationS: res.durations?.[0]?.slice(1) ?? [], distanceM: res.distances?.[0]?.slice(1) ?? [] };
+  const durationS: (number | null)[] = [];
+  const distanceM: (number | null)[] = [];
+  for (let i = 0; i < Math.min(friends.length, 24); i += TRAFFIC_MATRIX_DESTS) {
+    const chunk = friends.slice(i, Math.min(i + TRAFFIC_MATRIX_DESTS, 24));
+    const coords = [me, ...chunk].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
+    const url = `${API}/directions-matrix/v1/mapbox/driving-traffic/${coords}?sources=0&annotations=duration,distance&access_token=${MAPBOX_TOKEN}`;
+    const res = await getJson<{ code: string; durations?: (number | null)[][]; distances?: (number | null)[][] }>(url);
+    const d = res.durations?.[0]?.slice(1) ?? [];
+    const m = res.distances?.[0]?.slice(1) ?? [];
+    for (let k = 0; k < chunk.length; k++) {
+      durationS.push(d[k] ?? null);
+      distanceM.push(m[k] ?? null);
+    }
+  }
+  return { durationS, distanceM };
 }
 
 export interface SearchResult {
@@ -164,4 +177,17 @@ export async function meetMatrix(people: LatLng[], candidates: LatLng[]): Promis
 /** Named places (cafés, restaurants) around the fair centre: one Search Box category request. */
 export async function meetPlaces(centre: LatLng, radiusM: number, lang: 'en' | 'fr' | 'ru'): Promise<MeetPoi[]> {
   return parseMeetCategory(await getJson<unknown>(meetCategoryUrl(centre, radiusM, MAPBOX_TOKEN, lang)));
+}
+
+/**
+ * Drive time (s) from `from` to `to` on `driving-traffic`, no steps or geometry (D115 leave times). With `departAt`
+ * the time is predicted for that departure (historic + live traffic); otherwise it is live. Null when no route.
+ */
+export async function driveTimeS(from: LatLng, to: LatLng, departAt: number | null): Promise<number | null> {
+  const coords = [from, to].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
+  const when = departAt !== null ? `&depart_at=${new Date(departAt).toISOString().slice(0, 19)}Z` : '';
+  const url = `${API}/directions/v5/mapbox/driving-traffic/${coords}?alternatives=false&overview=false&steps=false${when}&access_token=${MAPBOX_TOKEN}`;
+  const res = await getJson<{ code: string; routes?: { duration?: number }[] }>(url);
+  const d = res.routes?.[0]?.duration;
+  return res.code === 'Ok' && typeof d === 'number' && Number.isFinite(d) ? d : null;
 }

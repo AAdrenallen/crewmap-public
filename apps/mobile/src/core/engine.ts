@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import { startArrivalChip, stopArrivalChip } from './arrivalChip';
 import { clearErrors } from './errorLog';
 import { pruneUnusedSprites, wipeSprites } from '../avatar3d/baker';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -175,6 +176,7 @@ class Engine {
     this.walkie.start();
     this.asks.start();
     this.meetups.start();
+    startArrivalChip();
     this.regroups.start();
     this.musicQueues.start();
     this.memories.start();
@@ -292,6 +294,7 @@ class Engine {
     this.walkie.stop();
     this.asks.stop();
     this.meetups.stop();
+    stopArrivalChip();
     this.regroups.stop();
     this.musicQueues.stop();
     this.memories.stop();
@@ -541,6 +544,7 @@ class Engine {
     await platform.geofence.clear().catch(() => undefined);
     this.asks.stop();
     this.meetups.stop();
+    stopArrivalChip();
     this.regroups.stop();
     this.musicQueues.stop();
     this.memories.stop();

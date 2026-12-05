@@ -90,6 +90,8 @@ export interface Settings {
   ghostRider: boolean;
   /** Crew pulse home-screen widget (D113, Android). Opt-in. */
   crewPulseWidget: boolean;
+  /** Lock-screen arrival chip while friends share an ETA with me (D122). */
+  arrivalChip: boolean;
   /** Transient alert bubble over other apps while driving (D85, Android, needs "Display over other apps"). Opt-in. */
   alertBubble: boolean;
   /** Per road-warning type (bumps, tolls, level crossings, curves, limit drops): false turns it off; missing = on. */
@@ -116,6 +118,8 @@ export interface Settings {
   fuelGrade: FuelGrade;
   /** Map shows EV chargers instead of gas stations (the "Electric" choice next to the fuel grades). */
   mapEv: boolean;
+  /** Car consumption for trip fuel cost (D119), L/100 km; 0 = off. */
+  fuelL100: number;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
   /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
@@ -276,6 +280,7 @@ export const useApp = create<AppState>((set) => ({
     weatherRoute: true,
     ghostRider: true,
     crewPulseWidget: false,
+    arrivalChip: true,
     alertBubble: false,
     roadWarn: {},
     routines: true,
@@ -289,6 +294,7 @@ export const useApp = create<AppState>((set) => ({
     autoSwitchFaster: false,
     fuelGrade: 'regular',
     mapEv: false,
+    fuelL100: 0,
     mapPois: true,
     exploreMap: false,
     mapTheme: 'adaptive',

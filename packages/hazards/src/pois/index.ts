@@ -8,6 +8,7 @@ export * from './osmPois';
 export * from './mtmdCameras';
 export * from './ocm';
 export * from './fuel';
+export * from './priceHistory';
 export { OverpassCells, overpassUrl, type CellRecord, type OverpassCellOptions } from '../sources/overpass';
 
 /** Points received from the crew's chore peer; the newest copy of each id wins, dropped after two days. */

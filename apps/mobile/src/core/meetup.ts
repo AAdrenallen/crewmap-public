@@ -6,6 +6,7 @@ import {
   MEETUP,
   answerInvite,
   choose,
+  defaultArrival,
   dismissInvite,
   expireInvites,
   fairCentre,
@@ -27,6 +28,7 @@ import {
   type MeetSuggestion,
 } from '@crewmap/shared/meetup';
 import { budgetLeft, budgetLevel } from './apiBudget';
+import { Converge } from './converge';
 import type { Crews } from './crews';
 import { kvGet, kvSet } from './db';
 import { recordError } from './errorLog';
@@ -86,6 +88,11 @@ async function freshFix(): Promise<Fix | null> {
 export class Meetups {
   private offs: (() => void)[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Arrive together (D115): leave times, reminders and statuses for picked meet-ups with an arrival time. */
+  readonly converge = new Converge(
+    (to, op) => this.send(to, op),
+    () => useMeetup.getState().invites,
+  );
 
   constructor(
     private readonly crews: Crews,
@@ -98,6 +105,7 @@ export class Meetups {
     const r = this.crews.router;
     if (!r || this.offs.length) return;
     this.offs.push(r.on('meetup', (m) => void this.onMessage(m)));
+    void this.converge.start();
     void kvGet<MeetInvite[]>(KEY, []).then((saved) => {
       if (saved.length === 0) return;
       const have = new Set(useMeetup.getState().invites.map((e) => e.id));
@@ -106,6 +114,7 @@ export class Meetups {
   }
 
   stop(): void {
+    this.converge.stop();
     for (const o of this.offs) o();
     this.offs = [];
     if (this.timer) clearInterval(this.timer);
@@ -114,6 +123,7 @@ export class Meetups {
 
   /** Delete account / wipe. */
   reset(): void {
+    this.converge.reset();
     useMeetup.setState({ org: null, result: null, computing: false, invites: [] });
   }
 
@@ -135,6 +145,7 @@ export class Meetups {
   private setInvites(invites: MeetInvite[]): void {
     useMeetup.setState({ invites });
     this.syncTimer();
+    this.converge.sync();
     void kvSet(KEY, invites).catch(() => undefined);
   }
 
@@ -237,13 +248,16 @@ export class Meetups {
     const mine = sug.etas.find((e) => e.id === this.me.deviceId);
     const now = Date.now();
     const members = joinedMembers(s);
+    // Arrive together (D115): everyone can make it; the organizer can move it afterwards.
+    const at = defaultArrival(sug.etas.map((e) => e.s), now);
     useMeetup.setState({ org: choose(s, { name, lat: sug.lat, lng: sug.lng, eta: mine?.s ?? null, approx: mine?.approx ?? true }), result: null });
     await Promise.all(
       members.map((m) => {
         const e = sug.etas.find((x) => x.id === m.id);
-        return this.send(m.id, { v: 1, op: 'place', id: s.id, t: now, place: { name, lat: sug.lat, lng: sug.lng, eta: e?.s ?? null, approx: e?.approx ?? true } });
+        return this.send(m.id, { v: 1, op: 'place', id: s.id, t: now, place: { name, lat: sug.lat, lng: sug.lng, eta: e?.s ?? null, approx: e?.approx ?? true }, at });
       }),
     );
+    this.converge.host(s.id, { name, lat: sug.lat, lng: sug.lng }, at, now, members.map((m) => m.id), Math.max(0, ...sug.etas.map((e) => e.s)));
     return { ...sug, name };
   }
 
@@ -283,7 +297,10 @@ export class Meetups {
   }
 
   dismiss(id: string): void {
+    const inv = useMeetup.getState().invites.find((e) => e.id === id);
     this.setInvites(dismissInvite(useMeetup.getState().invites, id));
+    // Leaving an arrive-together plan: the organizer drops me from the list (D115).
+    if (inv?.state === 'placed' && inv.at !== undefined) void this.send(inv.from, { v: 1, op: 'decline', id, t: Date.now() });
   }
 
   // --- wire --------------------------------------------------------------------------------------------------------
@@ -299,6 +316,9 @@ export class Meetups {
     const op = openMeetup(this.me, m.payload);
     if (!op) return;
     const now = Date.now();
+    // Arrive together (D115): a member's status or leave for the plan I host.
+    if ((op.op === 'status' || op.op === 'decline') && this.converge.onMemberOp(m.sender, op)) return;
+    if (op.op === 'status') return;
     if (op.op === 'join' || op.op === 'decline') {
       const s = useMeetup.getState().org;
       if (!s) return;
@@ -312,7 +332,8 @@ export class Meetups {
     if (res.effect === 'ignored') return;
     this.setInvites(res.list);
     const name = useApp.getState().allFriends[m.sender]?.profile.name ?? '';
-    if (!name || res.effect === 'cancelled') return;
+    // Time moves and roster updates refresh the card silently; cancel closes it.
+    if (!name || res.effect === 'cancelled' || res.effect === 'time' || res.effect === 'roster') return;
     const place = res.list.find((e) => e.id === op.id)?.place;
     const title = res.effect === 'prompt' ? t('meet.invited', { name }) : t('meet.placeNotice', { name, place: place?.name ?? '' });
     const { ctx, next } = friendContextNow();

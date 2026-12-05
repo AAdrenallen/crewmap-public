@@ -7,7 +7,9 @@ import { t } from '@crewmap/shared/i18n';
 import { allAnswered, canCompute, secondsLeft, type MeetMember, type MeetSuggestion } from '@crewmap/shared/meetup';
 import { formatMinutes } from '@crewmap/shared/units';
 import { engine } from '../core/engine';
+import { useConverge } from '../core/converge';
 import { useMeetup } from '../core/meetup';
+import { ConvergeBlock } from '../ui/meetup/ConvergeBlock';
 import { useApp } from '../core/store';
 import { Badge, Button, Card, ListItem, ScreenHeader, SectionLabel } from '../ui/kit';
 import { pageX, useLayoutMode } from '../ui/layout';
@@ -31,6 +33,7 @@ export default function Meetup() {
   const friends = useApp((s) => s.allFriends);
   const me = useApp((s) => s.me);
   const gathering = org?.phase === 'gathering';
+  const host = useConverge((s) => (s.host && s.host.id === org?.id ? s.host : null));
   const now = useNow(1000, gathering);
   const [msg, setMsg] = useState('');
   const started = useRef(false);
@@ -143,7 +146,11 @@ export default function Meetup() {
             <Text testID="meet-chosen" style={[type.headline, { color: th.text }]} numberOfLines={2}>
               {org.place.name}
             </Text>
-            {org.place.eta !== null && <Text style={[type.small, { color: th.textSoft }]}>{eta(org.place.eta, org.place.approx)}</Text>}
+            {host ? (
+              <ConvergeBlock id={host.id} others={host.members.map((m) => ({ who: m, s: host.statuses[m] ?? null }))} />
+            ) : (
+              org.place.eta !== null && <Text style={[type.small, { color: th.textSoft }]}>{eta(org.place.eta, org.place.approx)}</Text>
+            )}
             <View style={styles.row}>
               <Button testID="meet-navigate" compact icon="pin" label={t('ask.navigate')} onPress={navigate} />
               <Button testID="meet-close" compact kind="ghost" label={t('common.close')} onPress={leave} />

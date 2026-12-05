@@ -13,6 +13,7 @@ export * from './sources/friends';
 export * from './sources/montreal';
 export * from './sources/osm';
 export * from './sources/laneWays';
+export * from './sources/hydro';
 export * from './route';
 export * from './time';
 export * from './age';

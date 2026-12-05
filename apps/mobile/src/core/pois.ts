@@ -9,6 +9,13 @@ import {
   OcmSource,
   OsmPoiSource,
   RegieFuelSource,
+  areaMedians,
+  cellKey,
+  fuelAdvice,
+  recordDay,
+  type FuelAdvice,
+  type FuelGrade,
+  type PriceHistory,
   SharedPois,
   type CellRecord,
   type HttpGet,
@@ -58,8 +65,34 @@ export class Pois {
     this.ocm = new OcmSource(http, extra.ocmKey ?? '', () => countRequest('ocm'));
   }
 
+  /** Fill up now or later (D117): local daily area medians from the Régie prices already downloaded. */
+  private history: PriceHistory = {};
+
+  private recordHistory(now: number): void {
+    const fix = useApp.getState().fix;
+    if (!fix) return;
+    const m = areaMedians(this.regie.within({ south: fix.lat - 0.2, north: fix.lat + 0.2, west: fix.lng - 0.3, east: fix.lng + 0.3 }, now), fix);
+    if (!m) return;
+    this.history = recordDay(this.history, fix, m, now);
+    void kvSet('fuel.history', this.history);
+  }
+
+  /** Area median pump price (tenths of a cent) for a grade around a point, null when too few stations (D119). */
+  areaPrice(at: LatLng, grade: FuelGrade, now: number): number | null {
+    return areaMedians(this.regie.within({ south: at.lat - 0.2, north: at.lat + 0.2, west: at.lng - 0.3, east: at.lng + 0.3 }, now), at)?.[grade] ?? null;
+  }
+
+  /** Advice for my area and grade, null when the data has nothing to say. */
+  advice(at: LatLng, grade: FuelGrade, now: number): FuelAdvice | null {
+    const days = this.history[cellKey(at)];
+    if (!days) return null;
+    const today = areaMedians(this.regie.within({ south: at.lat - 0.2, north: at.lat + 0.2, west: at.lng - 0.3, east: at.lng + 0.3 }, now), at)?.[grade];
+    return today === undefined ? null : fuelAdvice(days, grade, today, now);
+  }
+
   async start(): Promise<void> {
     const now = Date.now();
+    this.history = await kvGet<PriceHistory>('fuel.history', {});
     const [r, o, c, k, s] = await Promise.all([
       kvGet<RegieSnapshot | null>('poi.regie', null),
       kvGet<Record<string, CellRecord<Poi>> | null>('poi.osm', null),
@@ -95,6 +128,7 @@ export class Pois {
     const camLang = lang() === 'en' ? 'en' : 'fr';
     const [r, o, c, k] = await Promise.all([this.regie.refresh(now), this.osm.refresh(area, now), this.cams.refresh(now, camLang), this.ocm.refresh(area, now)]);
     if (r) void kvSet('poi.regie', this.regie.snapshot());
+    if (r) this.recordHistory(now);
     if (o) void kvSet('poi.osm', this.osm.snapshot());
     if (c) void kvSet('poi.cams', this.cams.snapshot());
     if (k) void kvSet('poi.ocm', this.ocm.snapshot());
@@ -120,6 +154,7 @@ export class Pois {
         this.cams.refresh(now, camLang),
       ]);
       if (r) void kvSet('poi.regie', this.regie.snapshot());
+      if (r) this.recordHistory(now);
       if (o) void kvSet('poi.osm', this.osm.snapshot());
       if (c) void kvSet('poi.cams', this.cams.snapshot());
       return r || o || c;

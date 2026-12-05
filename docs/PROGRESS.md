@@ -551,3 +551,30 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - POI names and fuel price labels: `textOcclusionOpacity: 1`, so 3D buildings in front no longer cut them.
 - Verified on the owner's phone (preview build): fuel search lists Régie prices ("now"), POI names readable over 3D buildings.
 - Unverified: fps/battery of the new label layers; other Android versions.
+
+## D115 Arrive together (2026-12-05)
+- `packages/shared/src/meetup/converge.ts` (+ tests `converge.test.ts`, three-phone out-of-order scenario `convergeScenario.test.ts`), protocol ops in `session.ts`, app engine `core/converge.ts`, UI `ui/meetup/ConvergeBlock.tsx` in the invitee card/pill, the organizer's meet-up screen and a home `HostCard`; `notifyAt`/`cancelNotif`; lean `driveTimeS` with `depart_at`.
+- Found by the scenario test and fixed: a member catching up could receive the newest time before the place and then be rolled back to the original time.
+- Side fix: Matrix `driving-traffic` 10-coordinate limit (`matrixFrom` chunks by 9).
+- Unverified: two phones end to end; scheduled reminders' delivery timing on Android 13 without exact alarms; `depart_at` responses from the live API; the organizer late notice on a real phone.
+
+## D117 Fill up now or later (2026-12-05)
+- `packages/hazards/src/pois/priceHistory.ts` (+ `priceHistory.test.ts`), recording in `core/pois.ts` after each Régie refresh, advice line `fuel-advice-*` in `FuelResults`.
+- Unverified: advice on a real phone (needs 3 weeks of recorded days).
+
+## D119 Trip fuel cost and split (2026-12-05)
+- `packages/shared/src/trips/fuelCost.ts` (+ `fuelCost.test.ts`), setting `fuelL100` (`fuel-l100-*`), trip tile + split (`trip-fuel-split`, `trip-split-n`, `trip-split-each`); price via `pois.areaPrice`.
+- Unverified: trip screen on a phone.
+
+## D120 Wildlife crossing warnings (2026-12-05)
+- `roadWarnings.ts` kind `wildlife` (+ tests), single-set corridor query (live Overpass accepted it), road-feature cache schema 2, banner glyph, settings toggle via `ROAD_WARN_KINDS`.
+- Unverified: Québec OSM density of wildlife crossing tags (Overpass and regional taginfo rate-limited today); a spoken warning on a real drive.
+
+## D121 Traffic lights in power outages (2026-12-05)
+- `packages/hazards/src/sources/hydro.ts` (+ `hydro.test.ts`), `outageSignalWarnings` in `roadWarnings.ts` (+ tests), poll in `core/roadWarnings.ts` while navigating, API kind `hydro`, glyph + settings toggle.
+- The feed answered live (version + 3 KB markers, CloudFront).
+- Unverified: TLS and a warning on the phone during a real outage; how well the radius heuristic matches real outage areas.
+
+## D122 Lock-screen arrival chip (2026-12-05)
+- `packages/shared/src/companions/arrivalChip.ts` (+ `arrivalChip.test.ts`), `core/arrivalChip.ts` (started/stopped with the engine), `postOngoing`/`clearOngoing` + `arrivals` channel in `notify.ts`, setting `setting-arrival-chip`.
+- Unverified: the chip on the lock screen with a real ETA share from a second phone.

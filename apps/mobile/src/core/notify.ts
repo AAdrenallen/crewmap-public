@@ -64,6 +64,8 @@ async function applyLocale(): Promise<void> {
     enableVibrate: true,
     lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
   }).catch(() => undefined);
+  // Arrival chip (D122): quiet, but shown on the lock screen (names + times only).
+  await Notifications.setNotificationChannelAsync('arrivals', { name: t('chip.channel'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0], showBadge: false, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC }).catch(() => undefined);
   await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   const bg = { opensAppToForeground: false };
   await Notifications.setNotificationCategoryAsync(CATEGORY.chat, [
@@ -112,4 +114,39 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
     content: { title, body, data: { ...data }, ...(opts.channel === 'sos' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}), ...(categoryIdentifier ? { categoryIdentifier } : {}), ...(opts.silent ? { sound: false } : {}) },
     trigger: { channelId: channel } as Notifications.NotificationTriggerInput,
   });
+}
+
+/**
+ * A local notification at a future time (D115 leave reminders). Same identifier = replaces the earlier one. Android
+ * may deliver it a little late without the exact-alarm permission; callers schedule an earlier heads-up for that.
+ */
+export async function notifyAt(identifier: string, at: number, title: string, body: string, opts: { data?: NotifData; silent?: boolean } = {}): Promise<void> {
+  if (at <= Date.now()) return;
+  await syncNotificationLocale();
+  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+  await Notifications.scheduleNotificationAsync({
+    identifier,
+    content: { title, body, data: { ...(opts.data ?? {}) }, ...(opts.silent ? { sound: false } : {}) },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(at), channelId: opts.silent ? 'circleQuiet' : 'crew' },
+  });
+}
+
+/** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). */
+export async function postOngoing(identifier: string, title: string, body: string): Promise<void> {
+  await syncNotificationLocale();
+  await Notifications.scheduleNotificationAsync({
+    identifier,
+    content: { title, body, sticky: true, autoDismiss: false, sound: false, priority: Notifications.AndroidNotificationPriority.LOW },
+    trigger: { channelId: 'arrivals' } as Notifications.NotificationTriggerInput,
+  });
+}
+
+export async function clearOngoing(identifier: string): Promise<void> {
+  await Notifications.dismissNotificationAsync(identifier).catch(() => undefined);
+}
+
+/** Cancel a scheduled notification and remove it if it was already shown. */
+export async function cancelNotif(identifier: string, dismiss = true): Promise<void> {
+  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+  if (dismiss) await Notifications.dismissNotificationAsync(identifier).catch(() => undefined);
 }

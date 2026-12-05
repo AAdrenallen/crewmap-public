@@ -1,3 +1,4 @@
+import { CONVERGE, parseStatus, validArrival, type ConvergeStatus } from './converge';
 import { MEETUP } from './thresholds';
 
 /**
@@ -24,12 +25,28 @@ export type MeetOp =
   | { v: 1; op: 'join'; id: string; t: number; lat: number; lng: number; acc: number; prec: MeetPrec }
   | { v: 1; op: 'decline'; id: string; t: number }
   | { v: 1; op: 'cancel'; id: string; t: number }
-  | { v: 1; op: 'place'; id: string; t: number; place: MeetPlace };
+  | { v: 1; op: 'place'; id: string; t: number; place: MeetPlace; at?: number }
+  /** Arrive together (D115): the organizer moved the arrival time. */
+  | { v: 1; op: 'time'; id: string; t: number; at: number }
+  /** A member's departure status for the organizer (no position). */
+  | { v: 1; op: 'status'; id: string; t: number; s: ConvergeStatus }
+  /** The organizer relays everyone's status to the members (device ids, no positions). */
+  | { v: 1; op: 'roster'; id: string; t: number; at: number; list: RosterEntry[] };
+
+export interface RosterEntry {
+  who: string;
+  s: ConvergeStatus | null;
+}
+
+/** Most roster entries accepted (organizer + MEETUP.maxPeople − 1 members). */
+const ROSTER_MAX = 12;
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const lat = (n: unknown): n is number => finite(n) && n >= -90 && n <= 90;
 const lng = (n: unknown): n is number => finite(n) && n >= -180 && n <= 180;
 export const PLACE_NAME_MAX = 60;
+/** Status leave times are accepted up to this far past the op time (the arrival cap). */
+const MEETUP_STATUS_HORIZON_MS = 12 * 3_600_000;
 
 /** Validate a decrypted op; unknown ops, versions and malformed fields give null (older/newer builds stay safe). */
 export function parseMeetOp(raw: unknown): MeetOp | null {
@@ -51,7 +68,28 @@ export function parseMeetOp(raw: unknown): MeetOp | null {
       const p = o.place as Record<string, unknown> | undefined;
       if (!p || typeof p.name !== 'string' || !lat(p.lat) || !lng(p.lng)) return null;
       const eta = finite(p.eta) && p.eta >= 0 ? Math.round(p.eta) : null;
-      return { v: 1, op: 'place', id, t, place: { name: p.name.slice(0, PLACE_NAME_MAX), lat: p.lat, lng: p.lng, eta, approx: p.approx === true } };
+      const place: MeetPlace = { name: p.name.slice(0, PLACE_NAME_MAX), lat: p.lat, lng: p.lng, eta, approx: p.approx === true };
+      // Older builds send no `at`; a bad one is dropped (the place still arrives).
+      return validArrival(o.at, t) ? { v: 1, op: 'place', id, t, place, at: o.at } : { v: 1, op: 'place', id, t, place };
+    }
+    case 'time':
+      return validArrival(o.at, t) ? { v: 1, op: 'time', id, t, at: o.at } : null;
+    case 'status': {
+      // Arrival time is unknown to the parser here; bound leave times by the op time + cap instead.
+      const s = parseStatus(o.s, t, t + MEETUP_STATUS_HORIZON_MS);
+      return s ? { v: 1, op: 'status', id, t, s } : null;
+    }
+    case 'roster': {
+      // A roster keeps flowing after the time (late / arrived) until the plan ends.
+      if (!validArrival(o.at, t, CONVERGE, true) || !Array.isArray(o.list)) return null;
+      const list: RosterEntry[] = [];
+      for (const e of o.list.slice(0, ROSTER_MAX)) {
+        if (!e || typeof e !== 'object') continue;
+        const r = e as Record<string, unknown>;
+        if (typeof r.who !== 'string' || r.who.length === 0 || r.who.length > 128) continue;
+        list.push({ who: r.who, s: r.s == null ? null : parseStatus(r.s, t, o.at as number) });
+      }
+      return { v: 1, op: 'roster', id, t, at: o.at as number, list };
     }
     default:
       return null;
@@ -160,9 +198,15 @@ export interface MeetInvite {
   state: InviteState;
   place?: MeetPlace;
   placedAt?: number;
+  /** Arrive together (D115): the agreed arrival time, and the newest op time that set it. */
+  at?: number;
+  atT?: number;
+  /** Everyone's departure status as last relayed by the organizer. */
+  roster?: RosterEntry[];
+  rosterT?: number;
 }
 
-export type InviteEffect = 'prompt' | 'place' | 'cancelled' | 'ignored';
+export type InviteEffect = 'prompt' | 'place' | 'time' | 'roster' | 'cancelled' | 'ignored';
 
 /** How long a joined invite waits for the organizer's pick before lapsing. */
 export const JOINED_WAIT_MS = 30 * 60_000;
@@ -180,8 +224,21 @@ export function inviteeReceive(list: readonly MeetInvite[], from: string, op: Me
   if (i < 0) return keep;
   const cur = list[i]!;
   const set = (patch: Partial<MeetInvite>, effect: InviteEffect) => ({ list: list.map((x, k) => (k === i ? { ...x, ...patch } : x)), effect });
-  if (op.op === 'cancel' && (cur.state === 'pending' || cur.state === 'joined')) return set({ state: 'cancelled' }, 'cancelled');
-  if (op.op === 'place' && cur.state === 'joined') return set({ state: 'placed', place: op.place, placedAt: now }, 'place');
+  // A placed card is cancelled too: the organizer ended an arrive-together plan (D115).
+  if (op.op === 'cancel' && (cur.state === 'pending' || cur.state === 'joined' || cur.state === 'placed')) return set({ state: 'cancelled' }, 'cancelled');
+  // The place's own time only if nothing newer arrived first (relay catch-up can deliver time/roster before it).
+  if (op.op === 'place' && cur.state === 'joined') {
+    const newer = op.at !== undefined && op.t > (cur.atT ?? -Infinity);
+    return set({ state: 'placed', place: op.place, placedAt: now, ...(newer ? { at: op.at, atT: op.t } : {}) }, 'place');
+  }
+  // Time and roster for a joined or placed meet-up, newest op wins (out-of-order catch-up).
+  const open = cur.state === 'placed' || cur.state === 'joined';
+  if (op.op === 'time' && open && op.t > (cur.atT ?? -Infinity)) return set({ at: op.at, atT: op.t }, 'time');
+  if (op.op === 'roster' && open && op.t > (cur.rosterT ?? -Infinity)) {
+    const patch: Partial<MeetInvite> = { roster: op.list, rosterT: op.t };
+    if (op.t > (cur.atT ?? -Infinity)) Object.assign(patch, { at: op.at, atT: op.t });
+    return set(patch, 'roster');
+  }
   return keep;
 }
 
@@ -196,6 +253,12 @@ export function dismissInvite(list: readonly MeetInvite[], id: string): MeetInvi
   return list.map((e) => (e.id === id ? { ...e, state: 'dismissed' as const } : e));
 }
 
+/** A placed card ends 3 h after the pick, or with a set arrival time, when that plan is over (D115). */
+export function placedOver(x: Pick<MeetInvite, 't' | 'placedAt' | 'at'>, now: number): boolean {
+  if (x.at !== undefined) return now > x.at + CONVERGE.endAfterMs;
+  return now - (x.placedAt ?? x.t) >= MEETUP.cardMs;
+}
+
 /** Lapse stale entries; forget finished ones after 10 min. */
 export function expireInvites(list: readonly MeetInvite[], now: number): MeetInvite[] {
   const out: MeetInvite[] = [];
@@ -203,9 +266,9 @@ export function expireInvites(list: readonly MeetInvite[], now: number): MeetInv
     let x = e;
     if (x.state === 'pending' && now > x.until + MEETUP.skewMs) x = { ...x, state: 'expired' };
     else if (x.state === 'joined' && now > x.until + JOINED_WAIT_MS) x = { ...x, state: 'expired' };
-    else if (x.state === 'placed' && now - (x.placedAt ?? x.t) >= MEETUP.cardMs) x = { ...x, state: 'expired' };
+    else if (x.state === 'placed' && placedOver(x, now)) x = { ...x, state: 'expired' };
     const live = x.state === 'pending' || x.state === 'joined' || x.state === 'placed';
-    if (live || now - Math.max(x.t, x.until, x.placedAt ?? 0) < 10 * 60_000) out.push(x);
+    if (live || now - Math.max(x.t, x.until, x.placedAt ?? 0, x.at ?? 0) < 10 * 60_000) out.push(x);
   }
   return out;
 }

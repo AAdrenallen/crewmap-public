@@ -11,6 +11,8 @@ import { bboxOf } from '@crewmap/shared/geo';
 import { replayAt, speedSeries, type RiskyEvent, type Trip } from '@crewmap/shared/driving';
 import { formatClock, formatKm, formatMinutes, formatSpeed } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
+import { splitCost, tripFuelCost } from '@crewmap/shared/trips';
+import { useApp } from '../../core/store';
 import * as db from '../../core/db';
 import { onMapboxLoadingError } from '../../core/errorLog';
 import { engine } from '../../core/engine';
@@ -51,6 +53,10 @@ export default function TripDetail() {
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState<(typeof RATES)[number]>(4);
+  // Trip fuel cost + split (D119): consumption from Settings, area median price for my grade; split is local only.
+  const l100 = useApp((s) => s.settings.fuelL100);
+  const grade = useApp((s) => s.settings.fuelGrade);
+  const [split, setSplit] = useState(1);
   const [chartW, setChartW] = useState(280);
   const [busy, setBusy] = useState(false);
 
@@ -212,6 +218,10 @@ export default function TripDetail() {
     ['speed', t('trip.top'), formatSpeed(trip.topSpeedKph, l)],
     ['chart', t('trip.avg'), formatSpeed(trip.avgSpeedKph, l)],
   ];
+  const start = trip.points[0];
+  const c10 = start && engine.hazards ? engine.hazards.pois.areaPrice(start, grade, Date.now()) : null;
+  const cost = tripFuelCost(trip.distanceM, l100, c10);
+  if (cost) tiles.push(['bolt', t('trip.fuelCost'), `~${cost.dollars.toFixed(2)} $`]);
   const frac = last > first ? (time - first) / (last - first) : 0;
   const events = [...trip.events].sort((a, b) => a.t - b.t);
 
@@ -311,6 +321,21 @@ export default function TripDetail() {
               </Animated.View>
             ))}
           </View>
+          {cost && (
+            <Card style={{ gap: 8 }}>
+                            <Text testID="trip-fuel-split" style={{ color: th.textSoft, fontSize: 13, fontWeight: '600' }}>{t('trip.split')}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Chip key={n} testID={`trip-split-${n}`} label={String(n)} active={split === n} onPress={() => setSplit(n)} />
+                ))}
+              </View>
+              {split > 1 && (
+                <Text testID="trip-split-each" style={[styles.tileNum, { color: th.text }]}>
+                  {t('trip.each', { amount: `${splitCost(cost.dollars, split).toFixed(2)} $` })}
+                </Text>
+              )}
+            </Card>
+          )}
           <View>
             <SectionLabel>{t('trip.events')}</SectionLabel>
             <Card style={{ gap: 4 }}>

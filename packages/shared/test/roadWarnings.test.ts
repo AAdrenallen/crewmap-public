@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cumulativeDistances, destination, type LatLng } from '../src/geo';
-import { corridorEndM, corridorPoints, nextCorridorStartM, leadDistanceM, limitDropWarnings, parseRoadFeatures, featureWarnings, roadFeaturesQuery, roadWarningsOf, RoadWarnAnnouncer, ROAD_WARN, type RoadFeature } from '../src/navigation/roadWarnings';
+import { corridorEndM, corridorPoints, nextCorridorStartM, leadDistanceM, limitDropWarnings, outageSignalWarnings, parseRoadFeatures, featureWarnings, roadFeaturesQuery, roadWarningsOf, RoadWarnAnnouncer, ROAD_WARN, type RoadFeature } from '../src/navigation/roadWarnings';
 
 // Straight road north from a public landmark in Montréal, 10 m points.
 const START: LatLng = { lat: 45.5017, lng: -73.5673 };
@@ -24,8 +24,8 @@ describe('road feature query + parse', () => {
     for (const k of ['traffic_calming', 'toll_booth', 'toll_gantry', 'level_crossing', 'railway=crossing', 'maxspeed:conditional', 'school_zone']) expect(q).toContain(k);
     expect(q).toContain(`around:${ROAD_WARN.corridorM},`);
     const long = roadFeaturesQuery(route(100_000));
-    expect(long.match(/around:/g)).toHaveLength(7);
-    expect(long.split(',').length).toBeLessThan(7 * (ROAD_WARN.maxPoints * 2 + 5));
+    expect(long.match(/around:/g)).toHaveLength(1);
+    expect(long.split(',').length).toBeLessThan(ROAD_WARN.maxPoints * 2 + 20);
   });
 
   it('parses node tags, skips malformed and non-result answers', () => {
@@ -135,5 +135,39 @@ describe('corridor re-query trigger', () => {
     const first = corridorPoints(r, 1000)[0]!;
     expect(first.lat).toBeCloseTo(at(r, 1000).lat, 4);
     expect(roadFeaturesQuery(r, 20, 1000)).not.toBe(roadFeaturesQuery(r, 20));
+  });
+});
+
+describe('wildlife crossings (D120)', () => {
+  it('parses animal crossing signs and queries them', () => {
+    const json = { elements: [
+      { type: 'node', id: 1, lat: 46.8, lon: -71.2, tags: { hazard: 'animal_crossing' } },
+      { type: 'node', id: 2, lat: 46.8, lon: -71.2, tags: { hazard: 'moose_crossing' } },
+      { type: 'node', id: 3, lat: 46.8, lon: -71.2, tags: { 'hazard:animal': 'deer' } },
+      { type: 'node', id: 4, lat: 46.8, lon: -71.2, tags: { hazard: 'curve' } },
+    ] };
+    expect(parseRoadFeatures(json)!.map((f) => f.kind)).toEqual(['wildlife', 'wildlife', 'wildlife']);
+    const q = roadFeaturesQuery({ geometry: [{ lat: 46.8, lng: -71.2 }, { lat: 46.81, lng: -71.2 }], cum: [0, 1100] });
+    expect(q).toContain('animal');
+  });
+});
+
+describe('traffic lights in power outages (D121)', () => {
+  const r = route(3000);
+  const sig = (id: string, m: number): RoadFeature => ({ id, kind: 'signals', ...at(r, m) });
+  it('signals alone never warn; inside a live outage they do, merged when close', () => {
+    const feats = [sig('a', 500), sig('b', 520), sig('c', 2500)];
+    expect(roadWarningsOf(r, feats).filter((w) => w.kind === 'signalsOut')).toHaveLength(0);
+    const out = { ...at(r, 500), radiusM: 300, restoreAt: null };
+    const w = roadWarningsOf(r, feats, [out], 0).filter((x) => x.kind === 'signalsOut');
+    expect(w.map((x) => x.id)).toEqual(['a']);
+  });
+  it('an outage restored more than 30 min ago is ignored', () => {
+    const out = { ...at(r, 500), radiusM: 300, restoreAt: 1_000 };
+    expect(outageSignalWarnings(r, [sig('a', 500)], [out], 1_000 + 31 * 60_000)).toHaveLength(0);
+    expect(outageSignalWarnings(r, [sig('a', 500)], [out], 1_000 + 29 * 60_000)).toHaveLength(1);
+  });
+  it('the query asks for traffic signals', () => {
+    expect(roadFeaturesQuery(r)).toContain('highway=traffic_signals');
   });
 });

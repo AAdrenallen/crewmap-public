@@ -19,10 +19,13 @@ export const ROAD_FEATURES = {
   queryTimeoutS: 12,
   backoffMinMs: 5 * 60_000,
   backoffMaxMs: 6 * 3600_000,
+  /** Bump when the query gains a kind: older cached answers lack it and are dropped (2: wildlife D120, 3: traffic signals D121). */
+  schema: 3,
 } as const;
 
 export interface RoadFeaturesRecord {
   at: number;
+  v?: number;
   features: RoadFeature[];
 }
 
@@ -63,7 +66,7 @@ export class RoadFeaturesClient {
   restore(rec: Record<string, RoadFeaturesRecord> | null | undefined, now: number): void {
     if (!rec || typeof rec !== 'object') return;
     for (const [k, v] of Object.entries(rec)) {
-      if (v && Array.isArray(v.features) && typeof v.at === 'number' && now - v.at <= ROAD_FEATURES.maxAgeMs) this.routes.set(k, v);
+      if (v && v.v === ROAD_FEATURES.schema && Array.isArray(v.features) && typeof v.at === 'number' && now - v.at <= ROAD_FEATURES.maxAgeMs) this.routes.set(k, v);
     }
   }
 
@@ -92,7 +95,7 @@ export class RoadFeaturesClient {
         this.failures = 0;
         this.retryAt = 0;
         this.routes.delete(key);
-        this.routes.set(key, { at: now, features });
+        this.routes.set(key, { at: now, v: ROAD_FEATURES.schema, features });
         while (this.routes.size > ROAD_FEATURES.maxRoutes) this.routes.delete(this.routes.keys().next().value as string);
         return features;
       } catch {

@@ -17,6 +17,7 @@ import { File } from 'expo-file-system';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MAP_ENERGIES } from '@crewmap/hazards';
+import { FUEL_COST } from '@crewmap/shared/trips';
 import { platform } from '@crewmap/platform';
 import { t, type Lang } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
@@ -368,6 +369,17 @@ export default function Settings() {
                 onChange={(v) => set(v === 'electric' ? { mapEv: true } : { mapEv: false, fuelGrade: v as typeof s.fuelGrade })}
                 options={MAP_ENERGIES.map((g) => ({ key: g, label: t(`fuel.${g}`) }))}
               />
+              {!s.mapEv && (
+                <>
+                  <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.fuelUse')}</Text>
+                  <Segmented
+                    testIDPrefix="fuel-l100-"
+                    value={String(s.fuelL100)}
+                    onChange={(v) => set({ fuelL100: Number(v) })}
+                    options={FUEL_COST.presets.map((n) => ({ key: String(n), label: n === 0 ? t('common.off') : String(n) }))}
+                  />
+                </>
+              )}
             </View>
           )}
           <SwitchRow testID="set-auto-faster" icon="volume" tint={palette.pop} label={t('set.autoFaster')} value={s.autoSwitchFaster} onChange={(v) => set({ autoSwitchFaster: v })} />
@@ -410,6 +422,7 @@ export default function Settings() {
             }}
             testID="setting-ghost-rider"
           />
+          <SwitchRow icon="clock" tint={palette.brand} label={t('chip.setting')} value={s.arrivalChip} onChange={(v) => set({ arrivalChip: v })} testID="setting-arrival-chip" />
           {pulseWidgetAvailable() && (
             <SwitchRow
               icon="users"

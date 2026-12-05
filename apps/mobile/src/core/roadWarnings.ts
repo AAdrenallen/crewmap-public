@@ -1,4 +1,4 @@
-import { RoadFeaturesClient, ROAD_FEATURES, type Hazard, type HttpGet, type RoadFeaturesRecord } from '@crewmap/hazards';
+import { HydroOutages, RoadFeaturesClient, ROAD_FEATURES, type Hazard, type HttpGet, type RoadFeaturesRecord } from '@crewmap/hazards';
 import { RoadWarnAnnouncer, crossingBriefing, type CrossingBrief, corridorEndM, nextCorridorStartM, roadWarningsOf, deviceTzOffsetMin, type NavRoute, type RoadFeature, type RoadWarnPrefs, type RoadAhead } from '@crewmap/shared/navigation';
 import { countRequest } from './apiBudget';
 import { kvGet, kvSet } from './db';
@@ -33,6 +33,9 @@ class RoadWarnings {
       countRequest('overpass');
     },
   });
+  /** Power outages (D121): refreshed while navigating, every 5 min, only if the warning is on. */
+  private readonly hydro = new HydroOutages(http, () => countRequest('hydro'));
+  private hydroBusy = false;
   private loaded: Promise<void> | null = null;
   private announcer = new RoadWarnAnnouncer();
   private readonly crossingsSaid = new Set<string>();
@@ -60,14 +63,14 @@ class RoadWarnings {
     this.features = this.client.cached(route, Date.now());
     this.coveredToM = corridorEndM(route.cum[route.cum.length - 1] ?? 0);
     this.pendingFromM = null;
-    this.warnings = roadWarningsOf(route, this.features);
+    this.rebuild(route);
     const before = this.reqCount;
     void this.load()
       .then(() => this.client.forRoute(route, Date.now()))
       .then(async (features) => {
         if (this.route !== route) return;
         this.features = features;
-        this.warnings = roadWarningsOf(route, features);
+        this.rebuild(route);
         if (this.reqCount > before) await kvSet(KV, this.client.snapshot()).catch(() => undefined);
       })
       .catch(() => undefined);
@@ -87,7 +90,7 @@ class RoadWarnings {
         if (this.route !== route) return;
         const seen = new Set(this.features.map((f) => f.id));
         this.features = [...this.features, ...features.filter((f) => !seen.has(f.id))];
-        this.warnings = roadWarningsOf(route, this.features);
+        this.rebuild(route);
         this.coveredToM = corridorEndM(total, from);
         await kvSet(KV, this.client.snapshot()).catch(() => undefined);
       })
@@ -114,9 +117,29 @@ class RoadWarnings {
     return b;
   }
 
+  private rebuild(route: NavRoute): void {
+    const now = Date.now();
+    this.warnings = roadWarningsOf(route, this.features, this.hydro.current(now), now);
+  }
+
+  private outages(prefs: RoadWarnPrefs, now: number): void {
+    const route = this.route;
+    if (!route || prefs.signalsOut === false || this.hydroBusy) return;
+    this.hydroBusy = true;
+    void this.hydro
+      .refresh(now)
+      .then((changed) => {
+        if (changed && this.route === route) this.rebuild(route);
+      })
+      .finally(() => {
+        this.hydroBusy = false;
+      });
+  }
+
   /** Per fix: the warning to speak now, if any (the banner listeners are notified too). */
   update(alongM: number, speedMps: number, prefs: RoadWarnPrefs, now: number): RoadWarnNotice | null {
     this.extend(alongM);
+    this.outages(prefs, now);
     const n = this.announcer.update(this.warnings, alongM, speedMps, prefs, now, deviceTzOffsetMin(now));
     if (n) for (const l of this.listeners) l(n);
     return n;
