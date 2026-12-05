@@ -8,12 +8,26 @@ export const PERIODIC_SYNC_TASK = 'crewmap-periodic-sync';
 let headless: ((reason: string) => Promise<void>) | null = null;
 
 // Periodic catch-up (WorkManager, ≥ 15 min) for phones that aren't sharing and have no push distributor.
+const PERIODIC_TIMEOUT_MS = 20_000;
+
 TaskManager.defineTask(PERIODIC_SYNC_TASK, async () => {
   try {
-    if (headless) await headless('periodic');
+    // Hard 20 s cap so WorkManager's SystemJobService NEVER holds a multi-minute LONG PARTIAL_WAKE_LOCK.
+    if (headless) {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      await Promise.race([
+        headless('periodic'),
+        new Promise<void>((r) => {
+          timer = setTimeout(r, PERIODIC_TIMEOUT_MS);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    }
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
-    return BackgroundTask.BackgroundTaskResult.Failed;
+    // Return Success on periodic tick errors so WorkManager doesn't retry-loop immediately; next 15 m window retries.
+    return BackgroundTask.BackgroundTaskResult.Success;
   }
 });
 

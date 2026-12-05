@@ -359,9 +359,9 @@ class Engine {
       startSosReceiver(this.crews, this.me);
       void startDelayOutbox(this.crews);
       try {
-        await this.crews.catchUp();
-        // Give relays time to deliver stored events and acks to go out, within the 25 s task window.
-        await new Promise((r) => setTimeout(r, 12_000));
+        await Promise.race([this.crews.catchUp(), new Promise<void>((r) => setTimeout(r, 6_000))]);
+        // Give relays a brief window to deliver stored events and flush acks without holding a long wakelock.
+        await new Promise((r) => setTimeout(r, 5_000));
       } finally {
         if (!this.running) {
           this.emotes.stop();
@@ -380,12 +380,12 @@ class Engine {
       return;
     }
     if (!this.crews.started) {
-      // Relays closed by the radio governor: open them for this sync window only.
-      await this.radioWindow();
-      return void (await new Promise((r) => setTimeout(r, 12_000)));
+      // Relays closed by the radio governor: open them for this sync window only (bounded so WorkManager releases fast).
+      await Promise.race([this.radioWindow(), new Promise<void>((r) => setTimeout(r, 6_000))]);
+      return void (await new Promise((r) => setTimeout(r, 3_000)));
     }
-    await this.crews.catchUp();
-    await new Promise((r) => setTimeout(r, 12_000));
+    await Promise.race([this.crews.catchUp(), new Promise<void>((r) => setTimeout(r, 6_000))]);
+    await new Promise((r) => setTimeout(r, 3_000));
   }
 
   async saveProfile(p: Omit<Profile, 'deviceId'>): Promise<void> {

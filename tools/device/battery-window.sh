@@ -44,8 +44,12 @@ active_loc() {
 
 CPU_START="$(cpu_jiffies)"
 PID_START="$(adb shell pidof -s "$PKG" 2>/dev/null | tr -d '\r')"
+if [ -z "$PID_START" ]; then
+  echo "ERROR: $PKG is not running (pid=none). Launch it first (or pass app.crewmap.preview) — refusing to report a fake 0 ms measurement." >&2
+  exit 1
+fi
 adb shell dumpsys batterystats --reset >/dev/null
-echo "window: ${MIN} min, package $PKG ($UIDSTR, pid=${PID_START:-none}); turning screen off"
+echo "window: ${MIN} min, package $PKG ($UIDSTR, pid=$PID_START); turning screen off"
 adb shell input keyevent 26 >/dev/null 2>&1 || true
 sleep "$((MIN * 60))"
 
