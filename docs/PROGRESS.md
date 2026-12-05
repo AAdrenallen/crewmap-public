@@ -525,3 +525,29 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Landed today: D111 ghost rider (local personal-best replay on repeated routes), D112 3D postcard trip replay (10 s orbiting diorama, PNG share, no native rebuild), D110 convoy vehicle topology + walkie-horn (one audio target per car, ephemeral `walkie` kind, capability 4194304), D113 crew pulse widget (optional, default off; Android AppWidget fed only by presence the app already receives, ≥ 60 s between writes, names and words only). D113 native code compiles (prebuild + processDebugResources + compileDebugKotlin); all JS gates green; nothing run on a phone.
 - Open: D110 walkie and D113 widget need two phones / a new dev client; iOS has contracts only for the widget (WidgetKit + App Group); D104 via-reroute still open.
 - Next: build and install a new dev client (D85, D92, D108, D113 native); full run-maestro; widget picker + resize + dark-mode check; convoy walkie two-phone run; battery-window with the widget on.
+
+## Crash false-positive fixtures (D77) 2026-12-05
+- Added `tools/replay/test/crashFalsePositives.test.ts`: pothole, speed bump, phone drop, door slam/walk, sub-4 g jolt and a pothole before a normal stop must never start the opt-in countdown.
+- Found and fixed a real false positive: any spike followed by a stop within 15 s confirmed as a crash. `crash.confirmWithinS` is now 6 s (a real crash stops in seconds; a light takes longer).
+- Unverified: real-phone IMU/GPS timing of the 6 s window (GPS at 1 Hz may lag a real stop).
+
+## Map energy filter + label declutter (D64 follow-up) 2026-12-05
+- Settings → map points: Regular / Premium / Diesel / Electric (`settings.mapEv`). A fuel grade shows gas stations only, with that grade's price only (no fallback to Regular); Electric shows chargers only. `poiOnMap` + tests in `packages/hazards`.
+- Unpriced brand labels only from zoom 15; our price/brand labels use `symbolZElevate` so they sit above 3D buildings.
+- Mapbox Standard `densityPointOfInterestLabels: 2`: fewer, higher-ranked POI labels when zoomed out.
+- Régie feed checked live 2026-12-05: 200, 2 484 stations, parser reads every price; the phone fetched it twice today, no errors.
+- Unverified: on-device look of the density setting and of `symbolZElevate`; Standard's own POI labels (not ours) can still be occluded by 3D buildings, since imported-style layers cannot be restyled; whether prices were actually missing on the phone (not reproduced).
+
+## Own POI dots + names above 3D buildings 2026-12-05
+- Standard's POI labels off; `poi-dot` + `poi-name` from the already-loaded Streets v8 `poi_label` tiles (no extra network; two GPU layers). Names use `symbolZElevate` (on top of the building), fixed rank-by-zoom table (`ui/map/poiLabels.ts`, tested) so important places show at every zoom and smaller ones appear as you zoom in. Hidden while driving. Fuel/chargers excluded (PoisLayer draws them).
+- A gas station near the owner showed "No price" on the phone while the Régie lists its prices; the OSM node is 28 m from the Régie point, same brand (merges in tests), feed + gunzip + parser verified in Node. Cause on the phone still open: feed health not readable in the preview build.
+- Unverified: on-device look, fps and battery of the label layers; root cause of the missing Régie prices on the phone.
+- Settings → Help → Diagnostics lists feed health (status, HTTP, last ok, last error) and the Régie station count + age in dev builds only (`__DEV__`); preview/release APKs do not include it (owner rule).
+
+## Fuel prices fixed: Régie TLS root on Android ≤ 13 (2026-12-05)
+- Root cause of "lost gas prices": regieessencequebec.ca chains to SSL.com TLS RSA Root CA 2022, which Android 13 and older do not ship; every Régie download failed with "Trust anchor for certification path not found", so no station had a price. Found with dev-only logs on the owner's phone.
+- Fix: `plugins/withExtraTrust.js` adds that public root (SHA-256 pinned, from SSL.com's repository) next to the system roots for `regieessencequebec.ca` only, via Android network security config; debug keeps cleartext for Metro.
+- HTTP body read now has its own deadline and reads text when OkHttp already decompressed (`Content-Encoding`), so a stuck read surfaces as a feed failure.
+- POI names and fuel price labels: `textOcclusionOpacity: 1`, so 3D buildings in front no longer cut them.
+- Verified on the owner's phone (preview build): fuel search lists Régie prices ("now"), POI names readable over 3D buildings.
+- Unverified: fps/battery of the new label layers; other Android versions.

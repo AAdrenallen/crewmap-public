@@ -145,6 +145,7 @@ const config: ExpoConfig = {
     './plugins/withGradleMemory',
     './plugins/withCmakeDir',
     './plugins/withExternalNav',
+    './plugins/withExtraTrust',
   ],
   experiments: { typedRoutes: false },
   extra: {

@@ -114,6 +114,8 @@ export interface Settings {
   autoSwitchFaster: boolean;
   /** Fuel grade whose price the map pins and fuel search show (D64). */
   fuelGrade: FuelGrade;
+  /** Map shows EV chargers instead of gas stations (the "Electric" choice next to the fuel grades). */
+  mapEv: boolean;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
   /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
@@ -286,6 +288,7 @@ export const useApp = create<AppState>((set) => ({
     anonReceive: true,
     autoSwitchFaster: false,
     fuelGrade: 'regular',
+    mapEv: false,
     mapPois: true,
     exploreMap: false,
     mapTheme: 'adaptive',

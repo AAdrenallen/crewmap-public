@@ -72,8 +72,8 @@ export const DRIVING_THRESHOLDS = {
       spikeMps2: 39.2,
       /** Speed just before the spike must have been at least this (20 km/h). */
       minSpeedBeforeMps: 5.56,
-      /** Vehicle must come to a stop within this time after the spike to confirm. */
-      confirmWithinS: 15,
+      /** Vehicle must come to a stop within this time after the spike to confirm (a normal stop at a light takes longer, so a pothole before one is not a crash). */
+      confirmWithinS: 6,
       stoppedSpeedMps: 2,
     },
   },

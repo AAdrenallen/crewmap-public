@@ -16,7 +16,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FUEL_GRADES } from '@crewmap/hazards';
+import { MAP_ENERGIES } from '@crewmap/hazards';
 import { platform } from '@crewmap/platform';
 import { t, type Lang } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
@@ -364,9 +364,9 @@ export default function Settings() {
               <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('poi.fuel')}</Text>
               <Segmented
                 testIDPrefix="fuel-grade-"
-                value={s.fuelGrade}
-                onChange={(v) => set({ fuelGrade: v as typeof s.fuelGrade })}
-                options={FUEL_GRADES.map((g) => ({ key: g, label: t(`fuel.${g}`) }))}
+                value={s.mapEv ? 'electric' : s.fuelGrade}
+                onChange={(v) => set(v === 'electric' ? { mapEv: true } : { mapEv: false, fuelGrade: v as typeof s.fuelGrade })}
+                options={MAP_ENERGIES.map((g) => ({ key: g, label: t(`fuel.${g}`) }))}
               />
             </View>
           )}

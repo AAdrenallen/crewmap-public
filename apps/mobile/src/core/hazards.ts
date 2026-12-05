@@ -57,14 +57,21 @@ const http: HttpGet = async (url, headers) => {
   const to = setTimeout(() => ctl.abort(), HTTP_TIMEOUT_MS);
   try {
     const res = await fetch(url, { headers: headers ?? {}, signal: ctl.signal });
-    // Read bytes inside the timeout & transparently gunzip `.geojson.gz` responses that OkHttp leaves compressed.
+    // Body read has its own hard deadline: an abort does not always reject a pending body read in RN, and a read that
+    // never settles left the Régie refresh (and every later viewport refresh) stuck with no prices and no error.
+    // With Content-Encoding set, OkHttp has already decompressed: read text. Otherwise read bytes and gunzip raw `.gz`.
     let cachedText: Promise<string> | null = null;
     const readText = () => {
       if (!cachedText) {
-        cachedText = res
-          .arrayBuffer()
-          .then((buf) => decodeBodyText(new Uint8Array(buf)))
-          .finally(() => clearTimeout(to));
+        const decoded = res.headers?.get('content-encoding') ? res.text() : res.arrayBuffer().then((buf) => decodeBodyText(new Uint8Array(buf)));
+        let bodyTo: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+          bodyTo = setTimeout(() => reject(new Error('body read timeout')), HTTP_TIMEOUT_MS * 2);
+        });
+        cachedText = Promise.race([decoded, deadline]).finally(() => {
+          clearTimeout(to);
+          clearTimeout(bodyTo);
+        });
       }
       return cachedText;
     };

@@ -57,6 +57,7 @@ import { HAZARD_ICON } from './hazardIcons';
 import { ExploreLayers } from './ExploreLayers';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
+import { POI_LABEL_FILTER } from './poiLabels';
 import { setMapBearing, setMapZoom, useMapBearing } from './mapBearing';
 import { CompanionRoutes } from './CompanionRoutes';
 import { FollowedDrive } from './FollowedDrive';
@@ -109,7 +110,37 @@ const line = (s: LineLayerStyle) => s;
 const circle = (s: CircleLayerStyle) => s;
 const symbol = (s: SymbolLayerStyle) => s;
 const heatmap = (s: HeatmapLayerStyle) => s;
+const poiDot = (color: string): CircleLayerStyle => ({
+  circleColor: color,
+  circleRadius: ['interpolate', ['linear'], ['zoom'], 12, 2.2, 17, 3.6],
+  circleStrokeColor: '#FFFFFF',
+  circleStrokeWidth: 1,
+  circlePitchAlignment: 'map',
+  circleEmissiveStrength: 1,
+});
+const poiName = (color: string, halo: string): SymbolLayerStyle => ({
+  textField: ['get', 'name'],
+  textFont: ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+  textSize: ['interpolate', ['linear'], ['zoom'], 12, 11, 17, 13],
+  textMaxWidth: 8,
+  textAnchor: 'bottom',
+  textOffset: [0, -0.4],
+  textColor: color,
+  textHaloColor: halo,
+  textHaloWidth: 1.4,
+  textAllowOverlap: false,
+  textOptional: false,
+  // Name sits on top of the place's 3D building, and stays fully drawn when a 3D building is in front of it.
+  symbolZElevate: true,
+  textOcclusionOpacity: 1,
+  symbolSortKey: ['get', 'filterrank'],
+  textEmissiveStrength: 1,
+});
 const S = {
+  poiDot: poiDot('#6B7280'),
+  poiDotNight: poiDot('#A5B4FC'),
+  poiName: poiName('#1F2937', '#FFFFFF'),
+  poiNameNight: poiName('#E5E7EB', '#0B0F1A'),
   tunnel: line({
     lineColor: '#8A93A8',
     lineOpacity: 0.35,
@@ -718,12 +749,15 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       show3dFacades: !navigating,
       show3dLandmarks: true,
       show3dTrees: !navigating,
-      showPointOfInterestLabels: !driving,
+      // Our own POI dots + names (poiLabels.ts) replace Standard's, so names sit above 3D buildings.
+      showPointOfInterestLabels: false,
       showTransitLabels: false,
     }),
     [appearance.lightPreset, appearance.basemapTheme, navigating, driving],
   );
   const night = appearance.lightPreset === 'night';
+  const poiDotStyle = useMemo(() => ({ ...(night ? S.poiDotNight : S.poiDot), visibility: driving ? ('none' as const) : ('visible' as const) }), [night, driving]);
+  const poiNameStyle = useMemo(() => ({ ...(night ? S.poiNameNight : S.poiName), visibility: driving ? ('none' as const) : ('visible' as const) }), [night, driving]);
   const ruralStyle = useMemo(() => ruralBuildingStyle(night), [night]);
   const casingStyle = useMemo(
     () =>
@@ -949,7 +983,8 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         onMapLoadingError={onMapboxLoadingError}
       >
         <CameraGestureObserver quietPeriodMs={200} maxIntervalMs={CAMERA_POLL_MS} onMapSteady={onSteady} />
-        <StyleImport id="basemap" existing config={styleConfig} />
+        {/* rnmapbox types config values as string | boolean; the native side passes numbers through (toValueHashMap). */}
+        <StyleImport id="basemap" existing config={styleConfig as unknown as ComponentProps<typeof StyleImport>['config']} />
         <MapMoodLayers appearance={appearance} />
         <Camera
           ref={cam}
@@ -1026,6 +1061,9 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
             filter={RURAL_BUILDING_FILTER}
             style={ruralStyle}
           />
+          {/* Place dot + name above its 3D building; rank-by-zoom progression (poiLabels.ts). Hidden while driving. */}
+          <CircleLayer id="poi-dot" sourceLayerID="poi_label" slot="top" minZoomLevel={12} filter={POI_LABEL_FILTER as unknown as Filter} style={poiDotStyle} />
+          <SymbolLayer id="poi-name" sourceLayerID="poi_label" slot="top" minZoomLevel={12} filter={POI_LABEL_FILTER as unknown as Filter} style={poiNameStyle} />
         </VectorSource>
 
         {exploreOn && <ExploreLayers viewport={exploreView} zoom={exploreZoom} />}

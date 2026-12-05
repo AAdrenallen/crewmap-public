@@ -29,6 +29,8 @@ yarn-error.*
 # macOS
 .DS_Store
 *.pem
+# Public CA root (not a key) needed by plugins/withExtraTrust.js; SHA-256 pinned there.
+!plugins/certs/sslcom_tls_rsa_root_2022.pem
 
 # local env files
 .env*.local

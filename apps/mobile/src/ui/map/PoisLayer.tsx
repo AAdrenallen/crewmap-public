@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, type ComponentProps } from 'react';
 import { CircleLayer, ShapeSource, SymbolLayer, type CircleLayerStyle, type SymbolLayerStyle } from '@rnmapbox/maps';
 import { useRouter } from 'expo-router';
-import { formatC10, fuelPinPrice, POI_TUNING } from '@crewmap/hazards';
+import { formatC10, fuelPinPrice, POI_TUNING, poiOnMap } from '@crewmap/hazards';
 import { useApp } from '../../core/store';
 
 const COLOR = { fuel: '#F97316', charging: '#22A06B', trafficCamera: '#5B6CFF' } as const;
@@ -36,6 +36,8 @@ const S = {
     textAllowOverlap: false,
     textOptional: false,
     symbolSortKey: ['get', 'sortKey'],
+    symbolZElevate: true,
+    textOcclusionOpacity: 1,
   } as SymbolLayerStyle,
   fuelBrand: {
     textField: ['get', 'brandLabel'],
@@ -47,6 +49,8 @@ const S = {
     textHaloColor: '#FFFFFF',
     textHaloWidth: 1.8,
     textOptional: true,
+    symbolZElevate: true,
+    textOcclusionOpacity: 1,
   } as SymbolLayerStyle,
 };
 const HITBOX = { width: 36, height: 36 };
@@ -57,18 +61,19 @@ const UNPRICED_FUEL: Filter = ['all', ['==', ['get', 'kind'], 'fuel'], ['==', ['
 const CHARGER: Filter = ['==', ['get', 'kind'], 'charging'];
 const CAMERA_POI: Filter = ['==', ['get', 'kind'], 'trafficCamera'];
 
-/** Fuel stations (showing the chosen `fuelGrade` price on the map, falling back to Regular or brand), EV chargers, and MTMD cameras. */
+/** Gas stations with the chosen grade's price, or EV chargers when Electric is chosen, plus MTMD cameras. Labels sit above 3D buildings. */
 export const PoisLayer = memo(function PoisLayer() {
   const router = useRouter();
   const pois = useApp((s) => s.pois);
   const grade = useApp((s) => s.settings.fuelGrade);
   const on = useApp((s) => s.settings.mapPois);
+  const ev = useApp((s) => s.settings.mapEv);
   const shape = useMemo(() => {
     const now = Date.now();
     return {
       type: 'FeatureCollection' as const,
-      features: (on ? pois : []).map((p) => {
-        // Show the user's preferred fuelGrade price first, falling back to Regular when that grade is unavailable.
+      // Only the chosen energy: gas stations with that grade's price, or chargers for Electric (never both).
+      features: (on ? pois.filter((p) => poiOnMap(p, ev ? 'electric' : grade)) : []).map((p) => {
         const regPrice = fuelPinPrice(p, grade);
         const priceLabel = regPrice ? `⛽ ${formatC10(regPrice.c10)}¢` : '';
         const brandLabel = p.kind === 'fuel' && !regPrice ? `⛽ ${(p.brand ?? p.name ?? '').slice(0, 14)}`.trim() : '';
@@ -83,7 +88,7 @@ export const PoisLayer = memo(function PoisLayer() {
         };
       }),
     };
-  }, [pois, grade, on]);
+  }, [pois, grade, on, ev]);
   const press = useCallback(
     (e: { features: GeoJSON.Feature[] }) => {
       const id = e.features[0]?.properties?.id as string | undefined;
@@ -94,10 +99,10 @@ export const PoisLayer = memo(function PoisLayer() {
   return (
     <ShapeSource id="pois" shape={shape} onPress={press} hitbox={HITBOX}>
       <CircleLayer id="poi-cams" slot="top" minZoomLevel={11.5} filter={CAMERA_POI} style={S.dot} />
-      {/* A Montréal 0.5° cell holds ~600 OSM chargers: only from street zoom. */}
+      {/* A Montréal 0.5° cell holds ~600 OSM chargers: only from street zoom (and only when Electric is chosen). */}
       <CircleLayer id="poi-chargers" slot="top" minZoomLevel={13.5} filter={CHARGER} style={S.dot} />
       <CircleLayer id="poi-fuel-dots" slot="top" minZoomLevel={10.5} filter={FUEL} style={S.fuelDot} />
-      <SymbolLayer id="poi-fuel-brand" slot="top" minZoomLevel={12.5} filter={UNPRICED_FUEL} style={S.fuelBrand} />
+      <SymbolLayer id="poi-fuel-brand" slot="top" minZoomLevel={15} filter={UNPRICED_FUEL} style={S.fuelBrand} />
       <SymbolLayer id="poi-labels" slot="top" minZoomLevel={11} filter={PRICED_FUEL} style={S.fuelPrice} />
     </ShapeSource>
   );

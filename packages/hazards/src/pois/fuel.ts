@@ -116,10 +116,25 @@ export function isFuelQuery(q: string): boolean {
   return /^(gas|gas station|gasoline|petrol|fuel|diesel|essence|station d.?essence|station.service|poste d.?essence|carburant)(\s|$)/.test(s) || /^(азс|заправк|бензин|дизел|топлив)/.test(s);
 }
 
-/** Fuel price shown on a map pin: preferred grade first, falling back to Regular when unavailable. */
+/** Fuel price shown on a map pin: only the chosen grade (no fallback, so the map never mixes grades). */
 export function fuelPinPrice(poi: Pick<Poi, 'kind' | 'prices'>, grade: FuelGrade): FuelPrice | undefined {
   if (poi.kind !== 'fuel' || !poi.prices) return undefined;
-  return poi.prices[grade] ?? poi.prices.regular;
+  return poi.prices[grade];
+}
+
+/** What the map shows for the chosen energy: a fuel grade shows gas stations only, 'electric' shows chargers only. */
+export type MapEnergy = FuelGrade | 'electric';
+export const MAP_ENERGIES: readonly MapEnergy[] = [...FUEL_GRADES, 'electric'];
+
+/**
+ * Whether a point is drawn on the map for `energy` (anti-clutter): cameras always; chargers only for 'electric';
+ * gas stations only for a fuel grade, and when the Régie lists prices for the station, only if it sells that grade.
+ */
+export function poiOnMap(poi: Pick<Poi, 'kind' | 'prices'>, energy: MapEnergy): boolean {
+  if (poi.kind === 'trafficCamera') return true;
+  if (poi.kind === 'charging') return energy === 'electric';
+  if (energy === 'electric') return false;
+  return !poi.prices || Object.keys(poi.prices).length === 0 || !!poi.prices[energy];
 }
 
 /** "166.4" from 1664. */

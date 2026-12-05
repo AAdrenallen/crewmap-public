@@ -6,6 +6,8 @@ import {
   decodePois,
   encodePois,
   fuelPinPrice,
+  MAP_ENERGIES,
+  poiOnMap,
   gunzipBytes,
   isFuelQuery,
   isGzip,
@@ -286,13 +288,37 @@ describe('Open Charge Map', () => {
 });
 
 describe('fuelPinPrice', () => {
-  it('prefers the chosen fuelGrade and falls back to regular when absent', () => {
+  it('shows only the chosen grade, never another grade', () => {
     const station = {
       kind: 'fuel' as const,
       prices: { regular: { c10: 1599, at: NOW, source: 'regie' as const }, diesel: { c10: 1749, at: NOW, source: 'regie' as const } },
     };
     expect(fuelPinPrice(station, 'diesel')?.c10).toBe(1749);
-    expect(fuelPinPrice(station, 'premium')?.c10).toBe(1599);
+    expect(fuelPinPrice(station, 'premium')).toBeUndefined();
     expect(fuelPinPrice({ kind: 'charging' }, 'regular')).toBeUndefined();
+  });
+});
+
+describe('poiOnMap (map energy filter)', () => {
+  const p = { c10: 1599, at: NOW, source: 'regie' as const };
+  const regOnly = { kind: 'fuel' as const, prices: { regular: p } };
+  const unpriced = { kind: 'fuel' as const };
+  const charger = { kind: 'charging' as const };
+  const cam = { kind: 'trafficCamera' as const };
+  it('hides chargers unless electric is chosen', () => {
+    for (const g of ['regular', 'premium', 'diesel'] as const) expect(poiOnMap(charger, g)).toBe(false);
+    expect(poiOnMap(charger, 'electric')).toBe(true);
+  });
+  it('hides gas stations when electric is chosen', () => {
+    expect(poiOnMap(regOnly, 'electric')).toBe(false);
+    expect(poiOnMap(unpriced, 'electric')).toBe(false);
+  });
+  it('hides a priced station that does not sell the chosen grade, keeps unpriced ones', () => {
+    expect(poiOnMap(regOnly, 'regular')).toBe(true);
+    expect(poiOnMap(regOnly, 'premium')).toBe(false);
+    expect(poiOnMap(unpriced, 'premium')).toBe(true);
+  });
+  it('always keeps traffic cameras', () => {
+    for (const e of MAP_ENERGIES) expect(poiOnMap(cam, e)).toBe(true);
   });
 });

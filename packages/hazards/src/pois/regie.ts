@@ -145,6 +145,11 @@ export class RegieFuelSource {
     return this.tracker.get();
   }
 
+  /** Stations held (Diagnostics). */
+  count(): number {
+    return this.stations.length;
+  }
+
   /** Time of the prices held (feed generation time), 0 if none. */
   asOf(): number {
     return this.at;
