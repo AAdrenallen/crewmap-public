@@ -54,6 +54,15 @@ export function scanFile(rel, text) {
   if (/^apps\/mobile\/src\/(ui|app)\//.test(rel) && /\bbuild(Ride|Avatar)\s*\(/.test(text) && !/\bdispose\b/.test(text)) {
     issues.push(`${rel}: calls buildRide/buildAvatar without disposing cloned Three.js materials on unmount`);
   }
+  // 6. Calling another setState inside a React state updater (concurrent-render / StrictMode bug).
+  if (/^apps\/mobile\/src\/(ui|app)\//.test(rel)) {
+    const nested = /\b(?!setTimeout\b|setInterval\b)set[A-Z]\w*\(\s*\([^)]*\)\s*=>\s*\{[^}]*\b(?!setTimeout\b|setInterval\b)set[A-Z]\w*\s*\(/g;
+    for (const m of text.matchAll(nested)) {
+      const line = text.slice(0, m.index).split(/\r?\n/).length;
+      if (!/perf-hygiene-ok/.test(lines[line - 1] ?? ''))
+        issues.push(`${rel}:${line}: nested setState inside a state updater (move side effect outside updater)`);
+    }
+  }
   return issues;
 }
 

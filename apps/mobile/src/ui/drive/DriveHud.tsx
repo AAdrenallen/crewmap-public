@@ -131,6 +131,8 @@ export function useDriveQueue(motion: Motion): {
   });
   const [q, setQ] = useState<Interrupt[]>([]);
   const [released, setReleased] = useState(0);
+  const qRef = useRef(q);
+  qRef.current = q;
   const prevChat = useRef(chat);
   useEffect(() => {
     if (chat > prevChat.current && noticePolicy('chat', friendContext(true, motion), next) === 'defer')
@@ -139,11 +141,9 @@ export function useDriveQueue(motion: Motion): {
   }, [chat]);
   useEffect(() => {
     if (motion !== 'stopped') return;
-    setQ((x) => {
-      const r = release(x, motion, Date.now());
-      if (r.show.length) setReleased((n) => n + r.show.length);
-      return r.keep;
-    });
+    const r = release(qRef.current, motion, Date.now());
+    if (r.show.length) setReleased((n) => n + r.show.length);
+    if (r.keep.length !== qRef.current.length) setQ(r.keep);
   }, [motion]);
   return { chip: queueChip(q), released, clear: () => setReleased(0) };
 }

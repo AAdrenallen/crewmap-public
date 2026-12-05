@@ -23,11 +23,11 @@ describe('matchRepeatRoute', () => {
     expect(matchRepeatRoute(A, B, [sig({ n: 9 })])).toBeNull();
     expect(matchRepeatRoute(A, B, [sig({ n: GHOST.minSamples })])).not.toBeNull();
   });
-  it('picks the fastest clean drive; a lone unclean drive still counts', () => {
+  it('picks the fastest clean drive; falls back to fastest unclean drive when none are clean', () => {
     const h = [sig({ tripId: 'slow', durationS: 700 }), sig({ tripId: 'fast', durationS: 580 }), sig({ tripId: 'risky', durationS: 500, clean: false })];
     expect(matchRepeatRoute(A, B, h)?.tripId).toBe('fast');
     expect(matchRepeatRoute(A, B, [sig({ tripId: 'only', clean: false })])?.tripId).toBe('only');
-    expect(matchRepeatRoute(A, B, [sig({ clean: false }), sig({ tripId: 'u2', clean: false })])).toBeNull();
+    expect(matchRepeatRoute(A, B, [sig({ tripId: 'u1', durationS: 600, clean: false }), sig({ tripId: 'u2', durationS: 550, clean: false })])?.tripId).toBe('u2');
   });
 });
 

@@ -33,12 +33,35 @@ export function planNext() {
   const rows = withAgents(compute(parseLog(raw)), list).slice(-5);
   const worstMetric = worst(rows);
   const pickModel = suggest(stats(list), 'feature')?.config ?? 'sonnet/medium or gemini/medium';
+  // Detect recent feat/fix commits touching apps/ or packages/ that landed without an Adversarial: review trailer.
+  const recentRaw = execFileSync(
+    'git',
+    ['log', '-n', '5', '--no-merges', '--format=%h%x02%s%x02%b%x03', '--', 'apps/', 'packages/'],
+    { cwd: root, encoding: 'utf8' },
+  );
+  const unreviewed = recentRaw
+    .split('\x03')
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => {
+      const [sha, subj, body = ''] = r.split('\x02');
+      return { sha, subj, hasAdv: /^Adversarial:/m.test(body) };
+    })
+    .filter((c) => /^(feat|fix)(\(|:)/i.test(c.subj) && !c.hasAdv);
 
   let action;
   if (!docs.ok || !handoff.ok) {
     action = { kind: 'fix-docs', priority: 1, reason: !docs.ok ? docs.out : handoff.out, cmd: 'node tools/check-docs.mjs && node tools/check-handoff.mjs' };
   } else if (hygiene.length > 0) {
     action = { kind: 'fix-hygiene', priority: 2, reason: `${hygiene.length} perf-hygiene issue(s)`, cmd: 'node tools/loop/perf-hygiene.mjs --strict', details: hygiene.slice(0, 5) };
+  } else if (unreviewed.length > 0) {
+    const shas = unreviewed.map((c) => c.sha).join(' ');
+    action = {
+      kind: 'adversarial-audit',
+      priority: 2.5,
+      reason: `${unreviewed.length} recent feat/fix commit(s) lack an Adversarial: review (${shas})`,
+      cmd: `git show --stat ${shas}`,
+    };
   } else if (worstMetric && worstMetric.gap > 0.15) {
     action = { kind: 'improve-loop', priority: 3, reason: `worst metric ${worstMetric.metric} (${(worstMetric.value * 100).toFixed(0)}% vs target ${(worstMetric.target * 100).toFixed(0)}%)`, cmd: 'node tools/loop/metrics.mjs 5' };
   } else {

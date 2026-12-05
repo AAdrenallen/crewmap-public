@@ -28,6 +28,7 @@ tools/blender        headless Blender avatar/car pipeline
 - `pnpm i` — install · `pnpm lint` · `pnpm typecheck` · `pnpm test` (Vitest, all packages) · `pnpm verify` (all gates) · `pnpm test:tools`
 - `pnpm loop` — one pass of the improvement loop's bookkeeping (incl. metrics trend + worst metric, done-check of recent
   Dnn, device failure signatures); red `docs`/`handoff` lines are fixed before new work.
+- **Mandatory Risk-Budgeted Adversarial Self-Review (automatic):** Before committing, run `node tools/loop/predict-risks.mjs` (0 tokens) and follow its tier (`skip`=0, `focused`=1, `deep`=2 read-only adversarial subagents scoped strictly to its printed checklist). Fix confirmed findings and include an `Adversarial:` commit trailer (`node tools/loop/next-iteration.mjs` auto-queues `[adversarial-audit]` for any recent commit missing it).
 - `node tools/done-check.mjs Dnn` — feature definition-of-done (logic+test, app import, en/fr/ru keys, docs).
 - `node tools/device/failure-sig.mjs` — classify failed device flows; known fixes in `tools/device/known-fixes.tsv`.
 - `node tools/decision-id.mjs reserve "<title>"` — claim a DECISIONS number before citing it anywhere (shared by worktrees).

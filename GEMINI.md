@@ -13,7 +13,8 @@ This file mirrors `CLAUDE.md` so **both Gemini and Claude** share the exact same
 3. **Reserve & Register:** Claim a decision ID atomically before citing it:
    `node tools/agent/agents.mjs start <id> --task "<title>" --type feature --model gemini --effort low --worktree --reserve "<title>"`
 4. **Implement:** Minimal complete change. Shared logic in `packages/*` with Vitest, wired end-to-end in `apps/mobile/src` (UI + `testID` + `en`/`fr`/`ru` i18n + trigger). Zero paid APIs, no owned backend, battery-thrifty, E2E sealed, minimal UI copy.
-5. **Gate & Record:**
+5. **Mandatory Risk-Budgeted Adversarial Self-Review (automatic, never wait for user prompt):** Before committing, run `node tools/loop/predict-risks.mjs` (0 tokens). Follow its tier: `skip` = 0 subagents (save tokens); `focused` = 1 read-only adversarial subagent scoped strictly to its printed checklist; `deep` = 2 focused adversarial subagents. Fix every confirmed finding and include an `Adversarial:` trailer (`next-iteration.mjs` flags commits missing it).
+6. **Gate & Record:**
    - `node tools/done-check.mjs Dnn` must print `done-check Dnn: pass` (record with `agents.mjs check <id>`).
    - `node tools/loop/perf-hygiene.mjs --strict` must print `perf-hygiene: ok`.
    - `pnpm verify && pnpm test:tools && node tools/check-docs.mjs && node tools/check-handoff.mjs` must be green.

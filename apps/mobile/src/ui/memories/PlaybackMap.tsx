@@ -53,21 +53,18 @@ export function PlaybackMap({ tracks, people, timeline, height = 340 }: { tracks
       const now = Date.now();
       const dt = (now - last.current) * rate;
       last.current = now;
-      setPlay((p) => {
-        const n = p + dt;
-        if (n >= clock.durationMs) {
-          setPlaying(false);
-          platform.haptics.play('success');
-          return clock.durationMs;
-        }
-        return n;
-      });
+      setPlay((p) => Math.min(clock.durationMs, p + dt));
     }, FRAME_MS);
     return () => {
       sub.remove();
       clearInterval(h);
     };
   }, [playing, rate, clock]);
+  useEffect(() => {
+    if (!playing || play < clock.durationMs) return;
+    setPlaying(false);
+    platform.haptics.play('success');
+  }, [playing, play, clock.durationMs]);
 
   const realT = clock.realAt(play);
   const poses = useMemo(() => posesAt(tracks, realT), [tracks, realT]);
