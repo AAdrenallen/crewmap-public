@@ -150,6 +150,7 @@ const config: ExpoConfig = {
     './plugins/withCmakeDir',
     './plugins/withExternalNav',
     './plugins/withExtraTrust',
+    './plugins/withLibsodiumIosFix',
   ],
   experiments: { typedRoutes: false },
   extra: {
