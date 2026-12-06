@@ -6,6 +6,7 @@ import { DEFAULT_AVATAR, DEFAULT_CAR, type AvatarConfig, type CarConfig } from '
 import { samplePostcardAt, type PostcardScene } from '@crewmap/shared/trips';
 import { buildRide } from '../../avatar3d/kit';
 import { useTheme } from '../theme';
+import { useAppActive } from '../useActiveInterval';
 
 const TABLE_SPAN = 5.4;
 const CAR_SCALE = 0.28;
@@ -207,6 +208,7 @@ export const PostcardDiorama3D = memo(function PostcardDiorama3D({
   onFinish: () => void;
 }) {
   const th = useTheme();
+  const appActive = useAppActive();
   const safeCars = useMemo(
     () => (cars.length ? cars : scene.tracks.map((tr) => ({ id: tr.id, avatar: DEFAULT_AVATAR, car: DEFAULT_CAR }))),
     [cars, scene.tracks],
@@ -215,7 +217,7 @@ export const PostcardDiorama3D = memo(function PostcardDiorama3D({
   return (
     <View style={styles.fill} testID="postcard-map" collapsable={false}>
       <Canvas
-        frameloop={playing ? 'always' : 'demand'}
+        frameloop={!appActive ? 'never' : playing ? 'always' : 'demand'}
         camera={{ fov: 42, near: 0.1, far: 60, position: [0, CAM_HEIGHT, CAM_DIST] }}
       >
         <DioramaScene

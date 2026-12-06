@@ -119,6 +119,8 @@ export class Tracking {
   onProfileChange: (p: SamplingProfile) => void = () => undefined;
   /** Engine hook: make sure the radio is open before an outgoing alert. */
   beforeSend: () => Promise<void> = async () => undefined;
+  /** Engine hook: background fix wake-up (used on iOS without APNs push for quick Nostr catch-up). */
+  onBackgroundFix: () => void = () => undefined;
   private lastPresenceAt = 0;
   private lastPresencePos: { lat: number; lng: number } | null = null;
   private offlineTrail: [number, number, number][] = [];
@@ -454,6 +456,7 @@ export class Tracking {
       void this.armHere(true);
     await this.maybeLimit(last);
     await this.maybePresence(last);
+    if (AppState.currentState !== 'active') this.onBackgroundFix();
     void this.adaptProfile();
   }
 
@@ -582,7 +585,7 @@ export class Tracking {
     const ext = externalEta();
     if (ext) {
       p.eta = ext.at;
-      p.etaSrc = ext.app;
+      if (ext.app === 'waze' || ext.app === 'gmaps') p.etaSrc = ext.app;
     }
     const online = (await platform.power.network()).online;
     if (online !== st.online) useApp.getState().set({ online });

@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import {
   AudioModule,
   createAudioPlayer,
@@ -12,9 +13,13 @@ import * as Speech from 'expo-speech';
 import type { AudioService, PermissionState, SpeechLang } from '../contracts';
 
 const LOCALES: Record<SpeechLang, string> = { en: 'en-CA', fr: 'fr-CA', ru: 'ru-RU' };
+/** Cap simultaneous AVPlayers during rapid emote bursts to prevent iOS main-thread hitches. */
+const MAX_CONCURRENT_CLIPS = 6;
 
 let speaking = 0;
+let activeClips = 0;
 let clipModeReady = false;
+let relaxTimer: ReturnType<typeof setTimeout> | null = null;
 let recorder: AudioRecorder | null = null;
 let recordTimer: ReturnType<typeof setTimeout> | null = null;
 let recordResolve: ((v: { uri: string; durationMs: number; bytes: number }) => void) | null = null;
@@ -22,9 +27,39 @@ let recordStartedAt = 0;
 let recordStarting = false;
 let stopWanted = false;
 
+function cancelRelax(): void {
+  if (relaxTimer) {
+    clearTimeout(relaxTimer);
+    relaxTimer = null;
+  }
+}
+
+/** Release ducking and background audio mode once idle so music unducks and iOS can suspend cleanly. */
+function scheduleRelax(delayMs = 0): void {
+  cancelRelax();
+  const apply = () => {
+    relaxTimer = null;
+    if (speaking > 0 || activeClips > 0 || recorder || recordStarting) return;
+    clipModeReady = false;
+    void setAudioModeAsync({
+      allowsRecording: false,
+      interruptionMode: 'mixWithOthers',
+      playsInSilentMode: true,
+      shouldPlayInBackground: false,
+    }).catch(() => undefined);
+  };
+  if (delayMs <= 0) apply();
+  else relaxTimer = setTimeout(apply, delayMs);
+}
+
 async function voiceMode(): Promise<void> {
+  cancelRelax();
   clipModeReady = false;
-  await setAudioModeAsync({ interruptionMode: 'duckOthers', shouldPlayInBackground: true, playsInSilentMode: true });
+  await setAudioModeAsync({
+    interruptionMode: 'duckOthers',
+    shouldPlayInBackground: true,
+    playsInSilentMode: true,
+  });
 }
 
 function speakOne(text: string, lang: SpeechLang): Promise<void> {
@@ -52,6 +87,7 @@ async function speakSegments(segments: readonly { text: string; lang: SpeechLang
     for (const s of segments) await speakOne(s.text, s.lang);
   } finally {
     speaking = Math.max(0, speaking - 1);
+    if (speaking === 0) scheduleRelax(250);
   }
 }
 
@@ -65,12 +101,23 @@ async function finishRecording(): Promise<void> {
   if (recordTimer) clearTimeout(recordTimer);
   recordTimer = null;
   if (!r || !resolve) return;
-  await r.stop();
-  const uri = r.uri ?? '';
-  const bytes = uri ? (new File(uri).size ?? 0) : 0;
-  // Reset audio mode even when auto-stopped at maxMs so subsequent clips don't play through the earpiece.
-  await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
-  resolve({ uri, durationMs: Date.now() - recordStartedAt, bytes });
+  let uri = '';
+  let bytes = 0;
+  try {
+    await r.stop();
+    uri = r.uri ?? '';
+    bytes = uri ? (new File(uri).size ?? 0) : 0;
+  } catch {
+    uri = '';
+    bytes = 0;
+  } finally {
+    if (speaking > 0) {
+      await setAudioModeAsync({ allowsRecording: false, interruptionMode: 'duckOthers', playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
+    } else {
+      scheduleRelax(0);
+    }
+    resolve({ uri, durationMs: Date.now() - recordStartedAt, bytes });
+  }
 }
 
 export const iosAudio: AudioService = {
@@ -94,43 +141,63 @@ export const iosAudio: AudioService = {
       .map((v) => ({ name: v.name, locale: v.language, quality: v.quality === Speech.VoiceQuality.Enhanced ? 500 : 300, network: false }));
   },
   playClip: async (uri, opts) => {
-    const vol = Math.min(1, Math.max(0.05, opts.volume ?? (opts.duckUnderVoice ? 0.35 : 1)));
-    const rate = opts.rate ? Math.min(2, Math.max(0.5, opts.rate)) : 1;
-    if (!clipModeReady && speaking === 0 && !recorder && !recordStarting) {
-      clipModeReady = true;
-      await setAudioModeAsync({ interruptionMode: 'mixWithOthers', playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {
-        clipModeReady = false;
+    if (activeClips >= MAX_CONCURRENT_CLIPS) return;
+    // Increment before any await so burst taps cannot bypass MAX_CONCURRENT_CLIPS or race scheduleRelax.
+    activeClips++;
+    cancelRelax();
+    try {
+      const vol = Math.min(1, Math.max(0.05, opts.volume ?? (opts.duckUnderVoice ? 0.35 : 1)));
+      const rate = opts.rate ? Math.min(2, Math.max(0.5, opts.rate)) : 1;
+      const bg = AppState.currentState !== 'active';
+      if ((!clipModeReady || bg) && speaking === 0 && !recorder && !recordStarting) {
+        clipModeReady = !bg;
+        await setAudioModeAsync({
+          interruptionMode: 'mixWithOthers',
+          playsInSilentMode: true,
+          shouldPlayInBackground: bg,
+        }).catch(() => {
+          clipModeReady = false;
+        });
+      }
+      const player = createAudioPlayer(uri);
+      player.volume = vol;
+      if (rate !== 1) {
+        player.shouldCorrectPitch = false;
+        player.setPlaybackRate(rate);
+      }
+      await new Promise<void>((resolve) => {
+        let done = false;
+        let safety: ReturnType<typeof setTimeout> | null = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (safety) clearTimeout(safety);
+          sub.remove();
+          try {
+            player.remove();
+          } catch {
+            // already released
+          }
+          resolve();
+        };
+        const sub = player.addListener('playbackStatusUpdate', (s) => {
+          if (s.didJustFinish || (s as { error?: unknown }).error) finish();
+        });
+        player.play();
+        safety = setTimeout(finish, 6500);
       });
+    } finally {
+      activeClips = Math.max(0, activeClips - 1);
+      if (activeClips === 0) scheduleRelax(1500);
     }
-    const player = createAudioPlayer(uri);
-    player.volume = vol;
-    if (rate !== 1) {
-      player.shouldCorrectPitch = false;
-      player.setPlaybackRate(rate);
-    }
-    await new Promise<void>((resolve) => {
-      let done = false;
-      let safety: ReturnType<typeof setTimeout> | null = null;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (safety) clearTimeout(safety);
-        sub.remove();
-        player.remove();
-        resolve();
-      };
-      const sub = player.addListener('playbackStatusUpdate', (s) => {
-        if (s.didJustFinish || (s as { error?: unknown }).error) finish();
-      });
-      player.play();
-      safety = setTimeout(finish, 6500);
-    });
   },
   record: async (maxMs, onStart) => {
     if (recorder) await finishRecording();
+    cancelRelax();
     clipModeReady = false;
     recordStarting = true;
     stopWanted = false;
+    let started = false;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
       const preset = RecordingPresets.LOW_QUALITY;
@@ -139,14 +206,15 @@ export const iosAudio: AudioService = {
       await r.prepareToRecordAsync();
       if (stopWanted) {
         stopWanted = false;
-        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
         return { uri: '', durationMs: 0, bytes: 0 };
       }
       recorder = r;
       recordStartedAt = Date.now();
       r.record();
+      started = true;
     } finally {
       recordStarting = false;
+      if (!started && !recorder) scheduleRelax(0);
     }
     onStart?.();
     return new Promise((resolve) => {
@@ -157,7 +225,7 @@ export const iosAudio: AudioService = {
   stopRecording: async () => {
     if (recordStarting) stopWanted = true;
     await finishRecording();
-    await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
+    if (!recordStarting && !recorder) scheduleRelax(0);
   },
   micPermission: async () => {
     const p = await getRecordingPermissionsAsync();

@@ -18,7 +18,9 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform);
 };
 config.resolver.sourceExts.push('cjs');
-config.resolver.assetExts.push('glb', 'wav', 'ogg');
+for (const ext of ['glb', 'wav', 'ogg', 'm4a']) {
+  if (!config.resolver.assetExts.includes(ext)) config.resolver.assetExts.push(ext);
+}
 
 // Production perf (D-perf): inline requires defer module init until first use (faster TTI, less startup RAM);
 // the minifier drops console.log/info/debug calls but keeps console.error/warn, which errorLog.ts routes.

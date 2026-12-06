@@ -1,6 +1,6 @@
 // Builds the original "Crew Radio" announcer emote lines + non-verbal stings (see docs/ASSET-CREDITS.md).
 // Uses expressive Neural TTS (en-AU-WilliamNeural jokey Australian, fr-CA-AntoineNeural, ru-RU-DmitryNeural) via
-// msedge-tts → punchy vocal FFmpeg mastering chain → mono Opus/OGG. Writes apps/mobile/src/core/emoteVoiceAssets.ts.
+// msedge-tts → punchy vocal FFmpeg mastering chain → mono AAC/M4A (native on both iOS AVPlayer and Android SoundPool). Writes apps/mobile/src/core/emoteVoiceAssets.ts.
 // Usage: node tools/voice/build.mjs
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -37,7 +37,7 @@ if (!keep) rmSync(join(out, 'voice'), { recursive: true, force: true });
 rmSync(join(out, 'sting'), { recursive: true, force: true });
 
 const ff = (args) => execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...args]);
-const OPUS = ['-ac', '1', '-c:a', 'libopus', '-b:a', '32k', '-application', 'audio', '-ar', '24000', '-map_metadata', '-1'];
+const AAC = ['-ac', '1', '-c:a', 'aac', '-b:a', '32k', '-ar', '24000', '-movflags', '+faststart', '-map_metadata', '-1'];
 
 const piper = join(tools, 'piper-dl/piper/piper.exe');
 const PIPER_FALLBACK = {
@@ -83,7 +83,7 @@ for (const [lang, v] of Object.entries(VOICES)) {
   for (const [preset, list] of Object.entries(lines[lang])) {
     manifest[lang][preset] = [];
     for (let i = 0; i < list.length; i++) {
-      const file = `${preset}-${i}.ogg`;
+      const file = `${preset}-${i}.m4a`;
       const dest = join(out, 'voice', lang, file);
       const recPath = join(recordings, lang, `${preset}-${i}.wav`);
       const hasCustomRec = existsSync(recPath);
@@ -119,7 +119,7 @@ for (const [lang, v] of Object.entries(VOICES)) {
         norm,
         `atrim=0:${MAX_S},afade=t=out:st=${Math.max(0.1, Math.min(dur / tempo, MAX_S) - 0.06).toFixed(3)}:d=0.06`,
       ].join(',');
-      ff(['-i', trimmed, '-af', chain, ...OPUS, join(out, 'voice', lang, file)]);
+      ff(['-i', trimmed, '-af', chain, ...AAC, join(out, 'voice', lang, file)]);
       manifest[lang][preset].push(`voice/${lang}/${file}`);
     }
   }
@@ -141,7 +141,7 @@ for (const [name, args] of Object.entries(STINGS)) {
   const i = args.indexOf('-af');
   const src = i < 0 ? args : args.slice(0, i);
   const af = [...(i < 0 ? [] : [args[i + 1]]), 'loudnorm=I=-18:TP=-2'].join(',');
-  ff([...src, '-af', af, ...OPUS, join(out, 'sting', `${name}.ogg`)]);
+  ff([...src, '-af', af, ...AAC, join(out, 'sting', `${name}.m4a`)]);
 }
 
 const ts = [
@@ -160,7 +160,7 @@ const ts = [
   '',
   '/** Non-verbal layers under the voice. */',
   'export const STINGS = {',
-  ...Object.keys(STINGS).map((s) => `  ${s}: require('../../assets/emotes/sting/${s}.ogg') as number,`),
+  ...Object.keys(STINGS).map((s) => `  ${s}: require('../../assets/emotes/sting/${s}.m4a') as number,`),
   '} as const;',
   'export type Sting = keyof typeof STINGS;',
   '',

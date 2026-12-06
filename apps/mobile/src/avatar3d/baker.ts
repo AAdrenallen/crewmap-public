@@ -1,3 +1,4 @@
+import { AppState, Platform } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as THREE from 'three';
@@ -124,13 +125,30 @@ export function wipeSprites(): void {
 let queue: Promise<unknown> = Promise.resolve();
 let pruned = false;
 
+/** iOS kills apps that execute OpenGL/Metal commands in the background (gpus_ReturnNotPermittedKillClient). */
+function waitForActiveIos(): Promise<void> {
+  if (Platform.OS !== 'ios' || AppState.currentState === 'active') return Promise.resolve();
+  return new Promise((resolve) => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') {
+        sub.remove();
+        resolve();
+      }
+    });
+  });
+}
+
 /** Serialise bakes: one GL context at a time. */
 function enqueue<T>(job: () => Promise<T>): Promise<T> {
   if (!pruned) {
     pruned = true;
     pruneOldSheets();
   }
-  const next = queue.then(job, job);
+  const run = async (): Promise<T> => {
+    await waitForActiveIos();
+    return job();
+  };
+  const next = queue.then(run, run);
   queue = next.catch(() => undefined);
   return next;
 }
@@ -321,6 +339,7 @@ async function bakeOnce(
     rim.position.set(0.8, 2.5, -4);
     scene.add(key, fill, rim);
     const model = await build();
+    await waitForActiveIos();
     scene.add(model);
     const shadowMesh = contactShadow(model, opts.shadow);
     disposables.push(shadowMesh.geometry, shadowMesh.material as THREE.Material);
@@ -397,6 +416,7 @@ async function bakeOnce(
     gl.getError();
     const framebuffer = (renderer.properties.get(sheet) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
     const snapTo = async (rect: { x: number; y: number; width: number; height: number }, dest: File) => {
+      await waitForActiveIos();
       const snap = await GLView.takeSnapshotAsync(gl, { framebuffer, rect, format: 'png', compress: 1, flip: false });
       const src = new File(typeof snap.uri === 'string' ? snap.uri : String(snap.uri));
       if (dest.exists) dest.delete();
@@ -417,6 +437,7 @@ async function bakeOnce(
       }
     }
     try {
+      await waitForActiveIos();
       await GLView.destroyContextAsync(gl);
     } catch {
       // Context already gone.

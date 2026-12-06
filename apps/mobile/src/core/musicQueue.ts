@@ -115,9 +115,8 @@ export class MusicQueues {
 
   // --- host ------------------------------------------------------------------------------------------------------
 
-  /** Whether this phone can be the player (Android with a music app); 'noAccess' = it can, but track ends need Next. */
+  /** Whether this phone can be the player: Android (auto-advance with Notification Access) or iOS (manual Next via deep-link). */
   hostAvailability(): HostAvailability {
-    if (platform.os !== 'android') return 'notHost';
     return platform.media.hasAccess() ? 'ok' : 'noAccess';
   }
 

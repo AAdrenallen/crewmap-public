@@ -1,11 +1,12 @@
 import { Linking } from 'react-native';
-import { EXTERNAL_NAV } from '@crewmap/shared/navigation/externalNav';
+import { appleMapsUrl, EXTERNAL_NAV } from '@crewmap/shared/navigation/externalNav';
 import type { ExternalNavApp, ExternalNavService } from '../contracts';
 
 const coord = (p: { lat: number; lng: number }) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
 
 function iosNavUrl(app: ExternalNavApp, dest: { lat: number; lng: number }, via?: { lat: number; lng: number }[]): string {
   if (app === 'waze') return `waze://?ll=${coord(dest)}&navigate=yes`;
+  if (app === 'amaps') return appleMapsUrl(dest, via);
   const v = (via ?? []).slice(0, EXTERNAL_NAV.maxWaypoints);
   if (v.length === 0) return `comgooglemaps://?daddr=${coord(dest)}&directionsmode=driving`;
   const wp = encodeURIComponent(v.map(coord).join('|'));
@@ -18,7 +19,7 @@ export const iosExternalNav: ExternalNavService = {
       Linking.canOpenURL('comgooglemaps://').catch(() => false),
       Linking.canOpenURL('waze://').catch(() => false),
     ]);
-    const out: ExternalNavApp[] = [];
+    const out: ExternalNavApp[] = ['amaps'];
     if (gmaps) out.push('gmaps');
     if (waze) out.push('waze');
     return out;
@@ -29,7 +30,7 @@ export const iosExternalNav: ExternalNavService = {
       return true;
     } catch {
       try {
-        await Linking.openURL(`maps://?daddr=${coord(dest)}&dirflg=d`);
+        await Linking.openURL(appleMapsUrl(dest, via));
         return true;
       } catch {
         return false;

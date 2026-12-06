@@ -30,6 +30,7 @@ import { isPiggyback, piggybackFix, useCopilot } from './copilotGate';
 import type { Crews } from './crews';
 import type { Hazards } from './hazards';
 import { markExternalNavLaunched } from './overlay';
+import { clearOngoing, postOngoing } from './notify';
 import { say, voiceLang } from './nav';
 import { useApp } from './store';
 
@@ -239,6 +240,8 @@ export class Copilot {
   private lastPingAt = 0;
   private appSub: { remove(): void } | null = null;
   private bubbleShown = false;
+  private bubbleGen = 0;
+  private bubbleChain: Promise<void> = Promise.resolve();
 
   /** The 5 s tick runs only while paired: driver heartbeat, passenger silence check (passenger pings every 25 s). */
   private arm(on: boolean): void {
@@ -258,9 +261,31 @@ export class Copilot {
 
   private syncBubble(): void {
     const c = useCopilot.getState();
+    const bgPassenger = c.role === 'passenger' && AppState.currentState !== 'active';
+    if (platform.os === 'ios') {
+      if (!bgPassenger) {
+        this.hideBubble();
+        return;
+      }
+      if (this.bubbleShown) return;
+      this.bubbleShown = true;
+      const gen = ++this.bubbleGen;
+      const peerName = c.peerName;
+      this.bubbleChain = this.bubbleChain
+        .then(async () => {
+          if (gen !== this.bubbleGen) return;
+          await postOngoing('copilot:bar', t('cp.bubbleTitle', { name: peerName }), t('cp.bubbleBody'), { type: 'copilot' });
+          if (gen !== this.bubbleGen || useCopilot.getState().role !== 'passenger' || AppState.currentState === 'active') {
+            await clearOngoing('copilot:bar');
+          }
+        })
+        .catch(() => {
+          if (gen === this.bubbleGen) this.bubbleShown = false;
+        });
+      return;
+    }
     const want =
-      c.role === 'passenger' &&
-      AppState.currentState !== 'active' &&
+      bgPassenger &&
       platform.os === 'android' &&
       platform.alertBubble.available() &&
       platform.alertBubble.canDraw();
@@ -282,6 +307,14 @@ export class Copilot {
   }
 
   private hideBubble(): void {
+    if (platform.os === 'ios') {
+      const wasShown = this.bubbleShown;
+      this.bubbleShown = false;
+      this.bubbleGen++;
+      if (!wasShown) return;
+      this.bubbleChain = this.bubbleChain.then(() => clearOngoing('copilot:bar')).catch(() => undefined);
+      return;
+    }
     if (!this.bubbleShown) return;
     this.bubbleShown = false;
     platform.alertBubble.hide();

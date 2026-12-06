@@ -657,6 +657,7 @@ export const ru: Record<I18nKey, string> = {
   'nav.noRoute': 'Маршрут не найден',
   'nav.extWaze': 'Waze',
   'nav.extGmaps': 'Google Maps',
+  'nav.extAmaps': 'Apple Карты',
   'bestStop.btn': 'Лучшая остановка',
   'bestStop.go': 'Поехали',
   'bestStop.right': 'справа',

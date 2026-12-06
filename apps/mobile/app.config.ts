@@ -30,7 +30,7 @@ const LOCATION_WHY =
 const config: ExpoConfig = {
   name: preview ? 'CrewMap Preview' : 'CrewMap',
   slug: 'crewmap',
-  scheme: dev ? 'crewmapdev' : 'crewmap',
+  scheme: dev ? ['crewmapdev', 'crewmap'] : 'crewmap',
   version: '1.0.0',
   orientation: 'default',
   icon: './assets/icon.png',
@@ -91,7 +91,7 @@ const config: ExpoConfig = {
       NSMicrophoneUsageDescription: 'Record short audio emotes for your friends.',
       NSCameraUsageDescription: 'Scan a friend’s QR code to join their circle.',
       NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
-      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps'],
+      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic'],
       BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing'],
       UIBackgroundModes: ['location', 'fetch', 'processing', 'remote-notification', 'audio'],
       ITSAppUsesNonExemptEncryption: true,

@@ -32,8 +32,8 @@ import { Navigator, refreshVoices } from './nav';
 import { startWazeNotices } from './wazeNotice';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
-import { startCheckInReceiver, updateCheckInWait } from './checkIn';
-import { startSosReceiver } from './sos';
+import { startCheckInReceiver, updateCheckInWait, useCheckIn } from './checkIn';
+import { startSosReceiver, useSos } from './sos';
 import { startDelayOutbox } from './outbox';
 import { loadLastCenter } from './lastCenter';
 import { resetExplore } from './explore';
@@ -204,12 +204,26 @@ class Engine {
     this.radioOffs.push(watchTrip(() => void this.publishFixNow()));
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
+    this.tracking.onBackgroundFix = () => {
+      if (platform.os === 'ios' && !this.crews.started) void this.radioWindow(12_000);
+    };
     const sub = AppState.addEventListener('change', () => this.governRadio());
     this.radioOffs.push(
       () => sub.remove(),
       // Re-evaluate radio shutdown as soon as a drive-along session ends while backgrounded.
       useDriveAlong.subscribe((st, prev) => {
         if (Boolean(st.session) !== Boolean(prev.session)) this.governRadio();
+      }),
+      // Never close relays while an SOS or safety check-in is active (outgoing or incoming).
+      useSos.subscribe((st, prev) => {
+        const had = Boolean(prev.mine) || Object.keys(prev.alerts).length > 0;
+        const has = Boolean(st.mine) || Object.keys(st.alerts).length > 0;
+        if (had !== has) this.governRadio();
+      }),
+      useCheckIn.subscribe((st, prev) => {
+        const had = Boolean(prev.ask) || Object.keys(prev.alerts).length > 0;
+        const has = Boolean(st.ask) || Object.keys(st.alerts).length > 0;
+        if (had !== has) this.governRadio();
       }),
       // While the relays are closed this is the only listener for pushes from a live JS context.
       platform.wake.onPing(() => {
@@ -230,12 +244,21 @@ class Engine {
     if (!this.running) return;
     const active = AppState.currentState === 'active';
     this.crews.setForeground(active);
-    const idle = !active && this.tracking.currentProfile === 'still' && !useDriveAlong.getState().session && Date.now() >= this.radioUntil;
+    const safetyActive =
+      Boolean(useSos.getState().mine) ||
+      Object.keys(useSos.getState().alerts).length > 0 ||
+      Boolean(useCheckIn.getState().ask) ||
+      Object.keys(useCheckIn.getState().alerts).length > 0;
+    const now = Date.now();
+    const inWindow = now < this.radioUntil;
+    const idle = !active && this.tracking.currentProfile === 'still' && !useDriveAlong.getState().session && !safetyActive && !inWindow;
     if (this.radioTimer) clearTimeout(this.radioTimer);
     this.radioTimer = null;
-    if (this.windowTimer) clearTimeout(this.windowTimer);
-    this.windowTimer = null;
-    this.radioUntil = 0;
+    if (active || !inWindow) {
+      if (this.windowTimer) clearTimeout(this.windowTimer);
+      this.windowTimer = null;
+      this.radioUntil = 0;
+    }
     if (!idle) {
       if (!this.crews.started) void this.reopenRadio();
       return;
@@ -244,7 +267,20 @@ class Engine {
     this.radioTimer = setTimeout(() => {
       this.radioTimer = null;
       if (this.crews.connectivity().queued > 0) return this.governRadio();
-      if (AppState.currentState === 'active' || this.tracking.currentProfile !== 'still') return;
+      const safetyNow =
+        Boolean(useSos.getState().mine) ||
+        Object.keys(useSos.getState().alerts).length > 0 ||
+        Boolean(useCheckIn.getState().ask) ||
+        Object.keys(useCheckIn.getState().alerts).length > 0;
+      if (
+        AppState.currentState === 'active' ||
+        this.tracking.currentProfile !== 'still' ||
+        Boolean(useDriveAlong.getState().session) ||
+        safetyNow ||
+        Date.now() < this.radioUntil
+      ) {
+        return this.governRadio();
+      }
       this.crews.stop();
       const urls = [...(this.pool.listConnectionStatus?.().keys() ?? [])];
       if (urls.length) this.pool.close?.(urls);
@@ -267,6 +303,10 @@ class Engine {
   /** Keep the radio open for a short window (push ping, periodic sync, an outgoing alert). */
   async radioWindow(ms = RADIO_WINDOW_MS): Promise<void> {
     this.radioUntil = Math.max(this.radioUntil, Date.now() + ms);
+    if (this.radioTimer) {
+      clearTimeout(this.radioTimer);
+      this.radioTimer = null;
+    }
     const wasClosed = !this.crews.started;
     if (wasClosed) await this.reopenRadio();
     else await this.crews.catchUp();

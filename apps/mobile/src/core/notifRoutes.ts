@@ -1,6 +1,6 @@
 /** Pure notification routing: what a notification (or one of its action buttons) opens or does. No platform imports. */
 
-export type NotifType = 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music';
+export type NotifType = 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music' | 'copilot';
 
 /** Safety check-in (D66): my own "are you OK?" ask, and a crewmate's unanswered one. */
 export type CheckInNotifType = 'checkIn' | 'checkInAlert';
@@ -19,12 +19,23 @@ export interface NotifData {
 }
 
 export const DEFAULT_ACTION = 'expo.modules.notifications.actions.DEFAULT';
-export const ACTION = { reply: 'reply', markRead: 'markRead', navigate: 'navigate', sendBack: 'sendBack', pingThink: 'pingThink', pingOmw: 'pingOmw', imOk: 'imOk' } as const;
+export const ACTION = {
+  reply: 'reply',
+  markRead: 'markRead',
+  navigate: 'navigate',
+  sendBack: 'sendBack',
+  pingThink: 'pingThink',
+  pingOmw: 'pingOmw',
+  imOk: 'imOk',
+  copilotBrake: 'copilotBrake',
+  copilotPothole: 'copilotPothole',
+  copilotOpen: 'copilotOpen',
+} as const;
 /** Quick pings offered on every emote notification next to "Send back" (Android shows at most 3 buttons). */
 export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay' };
-export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn' } as const;
+export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot' } as const;
 
-const TYPES: readonly string[] = ['emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music'];
+const TYPES: readonly string[] = ['emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot'];
 const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName'] as const;
 
 /** Narrows an untyped notification payload to NotifData (string fields only). */
@@ -60,6 +71,8 @@ export function routeFor(d: NotifData): string | null {
       return '/parked';
     case 'music':
       return '/music';
+    case 'copilot':
+      return '/copilot';
     case 'emote':
     case 'moment':
     case 'friendAlert':
@@ -77,6 +90,7 @@ export function categoryFor(d: NotifData): string | undefined {
   if (d.type === 'checkIn' || d.type === 'crash') return CATEGORY.checkIn;
   if (d.type === 'arrival' && d.friendId) return CATEGORY.arrival;
   if (d.type === 'emote' && d.friendId && d.preset && d.preset !== 'custom') return CATEGORY.emote;
+  if (d.type === 'copilot') return CATEGORY.copilot;
   return undefined;
 }
 
@@ -90,10 +104,14 @@ export type NotifCommand =
   | { kind: 'markRead'; chatId: string }
   | { kind: 'navigate'; friendId: string; placeName: string }
   | { kind: 'sendBack'; friendId: string; preset: string }
-  | { kind: 'checkInOk' };
+  | { kind: 'checkInOk' }
+  | { kind: 'copilotFlag'; hazard: 'brake' | 'pothole' };
 
 /** Maps a notification response (tap or action button) to what the app should do. */
 export function commandFor(actionId: string, d: NotifData, userText?: string): NotifCommand | null {
+  if (actionId === ACTION.copilotBrake && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'brake' };
+  if (actionId === ACTION.copilotPothole && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'pothole' };
+  if (actionId === ACTION.copilotOpen && d.type === 'copilot') return { kind: 'open', path: '/copilot' };
   if (actionId === ACTION.reply && d.chatId) {
     const text = userText?.trim();
     return text ? { kind: 'reply', chatId: d.chatId, text } : { kind: 'open', path: `/chat/${seg(d.chatId)}` };

@@ -245,7 +245,7 @@ export interface NotificationPermission {
 
 // --- External navigation handoff (Waze / Google Maps) --------------------------------------------------------------
 
-export type ExternalNavApp = 'waze' | 'gmaps';
+export type ExternalNavApp = 'waze' | 'gmaps' | 'amaps';
 
 export interface ExternalNavService {
   /** Installed navigation apps we can hand a destination to. */

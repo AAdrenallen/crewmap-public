@@ -39,7 +39,7 @@ export default function Music() {
 
   const name = (id: string) => (id === me?.deviceId ? t('circle.you') : (friends[id]?.profile.name ?? t('mq.someone')));
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
-  const canHost = platform.os === 'android';
+  const canHost = true;
   // D110: a passenger's adds go to the queue of the car they ride in first (the convoy topology's driver).
   const myDriver = useConvoyTopo((s) => (me ? resolveDriverFor(s.topo, me.deviceId) : null));
   const sessions = guests
@@ -61,7 +61,7 @@ export default function Music() {
 
         {host ? (
           <>
-            {!access && (
+            {!access && platform.os === 'android' && (
               <Card style={{ gap: 8 }}>
                 <Text testID="mq-access-why" style={[type.small, { color: th.text }]}>
                   {t('mq.access')}

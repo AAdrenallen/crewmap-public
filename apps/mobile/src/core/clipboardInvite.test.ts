@@ -44,4 +44,17 @@ describe('clipboard invite pickup', () => {
     const clip: ClipboardLike = { getStringAsync: async () => 'crewmap://join#x', setStringAsync: async () => { throw new Error('denied'); } };
     expect(await pickupClipboardInvite(clip, async () => undefined)).toBe('crewmap://join#x');
   });
+  it('skips getStringAsync when hasUrlAsync reports no URL (avoids iOS 16+ paste banner)', async () => {
+    let read = false;
+    const clip: ClipboardLike = {
+      hasUrlAsync: async () => false,
+      getStringAsync: async () => {
+        read = true;
+        return 'crewmap://join#x';
+      },
+      setStringAsync: async () => true,
+    };
+    expect(await pickupClipboardInvite(clip, async () => undefined)).toBeNull();
+    expect(read).toBe(false);
+  });
 });

@@ -83,6 +83,12 @@ async function applyLocale(): Promise<void> {
   ]);
   // Safety check-in (D66): one big answer, from the lock screen too.
   await Notifications.setNotificationCategoryAsync(CATEGORY.checkIn, [{ identifier: ACTION.imOk, buttonTitle: t('checkIn.ok'), options: bg }]);
+  // Passenger Co-Pilot quick-actions on iOS (replaces Android's floating bubble when backgrounded).
+  await Notifications.setNotificationCategoryAsync(CATEGORY.copilot, [
+    { identifier: ACTION.copilotBrake, buttonTitle: t('cv.spot.brake'), options: bg },
+    { identifier: ACTION.copilotPothole, buttonTitle: t('cv.spot.pothole'), options: bg },
+    { identifier: ACTION.copilotOpen, buttonTitle: t('cp.title'), options: { opensAppToForeground: true } },
+  ]);
   readyLang = l;
 }
 
@@ -158,13 +164,16 @@ export async function notifyAt(identifier: string, at: number, title: string, bo
 }
 
 /** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). */
-export async function postOngoing(identifier: string, title: string, body: string): Promise<void> {
+export async function postOngoing(identifier: string, title: string, body: string, data?: NotifData): Promise<void> {
   await syncNotificationLocale();
+  const categoryIdentifier = data ? categoryFor(data) : undefined;
   await Notifications.scheduleNotificationAsync({
     identifier,
     content: {
       title,
       body,
+      ...(data ? { data: { ...data } } : {}),
+      ...(categoryIdentifier ? { categoryIdentifier } : {}),
       sticky: true,
       autoDismiss: false,
       sound: false,

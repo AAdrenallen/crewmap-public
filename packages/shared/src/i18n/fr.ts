@@ -668,6 +668,7 @@ export const fr: Record<I18nKey, string> = {
   'nav.noRoute': 'Aucun trajet trouvé',
   'nav.extWaze': 'Waze',
   'nav.extGmaps': 'Google Maps',
+  'nav.extAmaps': 'Apple Maps',
   'bestStop.btn': 'Meilleur arrêt',
   'bestStop.go': 'Y aller',
   'bestStop.right': 'droite',

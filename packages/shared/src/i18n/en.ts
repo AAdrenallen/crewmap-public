@@ -666,6 +666,7 @@ export const en = {
   'nav.noRoute': 'No route found',
   'nav.extWaze': 'Waze',
   'nav.extGmaps': 'Google Maps',
+  'nav.extAmaps': 'Apple Maps',
   'bestStop.btn': 'Best stop',
   'bestStop.go': 'Go',
   'bestStop.right': 'right',

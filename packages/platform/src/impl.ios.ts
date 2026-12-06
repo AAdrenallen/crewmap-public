@@ -1,7 +1,6 @@
 import type {
   AlertBubbleService,
   ExternalNavStatusService,
-  MediaService,
   NavOverlayService,
   Platform,
   PulseWidgetService,
@@ -14,6 +13,7 @@ import { iosGeofence } from './geofence/ios';
 import { androidHaptics } from './haptics/android';
 import { androidKeys } from './keys/android';
 import { iosLocation } from './location/ios';
+import { iosMedia } from './media/ios';
 import { iosMotion } from './motion/ios';
 import { iosNotifications } from './notifications/ios';
 import { iosPhotos } from './photos/ios';
@@ -62,20 +62,6 @@ const unsupportedExternalNavStatus: ExternalNavStatusService = {
   onEnded: () => () => undefined,
 };
 
-const unsupportedMedia: MediaService = {
-  hasAccess: () => false,
-  installed: () => [],
-  preferred: () => null,
-  setPreferred: () => undefined,
-  current: () => null,
-  onChange: () => () => undefined,
-  control: () => false,
-  browse: async () => [],
-  playItem: () => false,
-  openSplit: async () => 'none',
-  playSearch: () => 'none',
-};
-
 export const platform: Platform = {
   os: 'ios',
   location: iosLocation,
@@ -94,7 +80,7 @@ export const platform: Platform = {
   alertBubble: unsupportedAlertBubble,
   pulseWidget: unsupportedPulseWidget,
   externalNavStatus: unsupportedExternalNavStatus,
-  media: unsupportedMedia,
+  media: iosMedia,
   photos: iosPhotos,
   sodium: nativeSodium,
   createDirectLinks: (id) => new WebRtcLinks(id),

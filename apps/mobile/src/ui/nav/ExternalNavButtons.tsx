@@ -10,6 +10,7 @@ import { Bouncy, Icon, type IconName } from '../kit';
 import { hit, radius, space, type as typo, useTheme } from '../theme';
 
 const APPS: { app: ExternalNavApp; icon: IconName; label: () => string }[] = [
+  { app: 'amaps', icon: 'route', label: () => t('nav.extAmaps') },
   { app: 'waze', icon: 'compass', label: () => t('nav.extWaze') },
   { app: 'gmaps', icon: 'route', label: () => t('nav.extGmaps') },
 ];
@@ -34,7 +35,7 @@ export function ExternalNavButtons({ route, destination, others = [] }: { route:
   if (shown.length === 0) return null;
 
   const launch = async (app: ExternalNavApp) => {
-    const via = app === 'gmaps' ? shapingWaypoints(route, others) : [];
+    const via = app === 'gmaps' || app === 'amaps' ? shapingWaypoints(route, others) : [];
     if (await platform.externalNav.launch(app, destination, via)) markExternalNavLaunched();
   };
 

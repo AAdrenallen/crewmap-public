@@ -67,7 +67,8 @@ export const IOS_PROFILES: Record<SamplingProfile, Location.LocationTaskOptions>
     showsBackgroundLocationIndicator: false,
   },
   still: {
-    accuracy: Location.LocationAccuracy.Lowest,
+    // Low (~100 m Wi-Fi/cell, zero GNSS power) arms the 150 m HERE_FENCE reliably unlike Lowest (3 km).
+    accuracy: Location.LocationAccuracy.Low,
     timeInterval: 300_000,
     distanceInterval: 100,
     deferredUpdatesInterval: 900_000,

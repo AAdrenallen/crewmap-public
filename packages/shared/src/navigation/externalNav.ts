@@ -2,7 +2,7 @@ import { pointAlong, polylineChunks, projectNearPolyline, type LatLng } from '..
 import type { NavRoute } from './route';
 
 /** External turn-by-turn apps CrewMap can hand a destination to (docs/DECISIONS.md: no Google/Waze data on our map). */
-export type ExternalNavApp = 'waze' | 'gmaps';
+export type ExternalNavApp = 'waze' | 'gmaps' | 'amaps';
 
 export const EXTERNAL_NAV = {
   /** Google Maps accepts more, but its navigate intent only honours a few shaping points reliably. */
@@ -33,8 +33,17 @@ export function googleMapsUrl(dest: LatLng, via: LatLng[] = []): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(coord(dest))}&waypoints=${wp}&travelmode=driving&dir_action=navigate`;
 }
 
+/** Apple Maps deep link (iOS). Multi-stop supported via `+to:` chain on iOS 16+. */
+export function appleMapsUrl(dest: LatLng, via: LatLng[] = []): string {
+  const v = via.slice(0, EXTERNAL_NAV.maxWaypoints);
+  if (v.length === 0) return `maps://?daddr=${coord(dest)}&dirflg=d`;
+  return `maps://?daddr=${[...v, dest].map(coord).join('+to:')}&dirflg=d`;
+}
+
 export function externalNavUrl(app: ExternalNavApp, dest: LatLng, via: LatLng[] = []): string {
-  return app === 'waze' ? wazeUrl(dest) : googleMapsUrl(dest, via);
+  if (app === 'waze') return wazeUrl(dest);
+  if (app === 'amaps') return appleMapsUrl(dest, via);
+  return googleMapsUrl(dest, via);
 }
 
 /**

@@ -1,9 +1,11 @@
 import { extractInviteLink } from '@crewmap/shared/links';
 
-/** The two clipboard calls the pickup needs (expo-clipboard in the app, a fake in tests). */
+/** The clipboard calls the pickup needs (expo-clipboard in the app, a fake in tests). */
 export interface ClipboardLike {
   getStringAsync(): Promise<string>;
   setStringAsync(text: string): Promise<boolean | void>;
+  /** Optional iOS 16+ pre-check: returns false without triggering the OS paste banner when no URL is on the pasteboard. */
+  hasUrlAsync?: () => Promise<boolean>;
 }
 
 /**
@@ -12,6 +14,14 @@ export interface ClipboardLike {
  * clears the clipboard, and only when it really held an invite, so nothing else the user copied is wiped.
  */
 export async function pickupClipboardInvite(clip: ClipboardLike, keep: (link: string) => Promise<void>): Promise<string | null> {
+  if (clip.hasUrlAsync) {
+    try {
+      const hasUrl = await clip.hasUrlAsync();
+      if (!hasUrl) return null;
+    } catch {
+      // Fall through if the platform doesn't support hasUrlAsync.
+    }
+  }
   let text: string;
   try {
     text = await clip.getStringAsync();
@@ -29,7 +39,11 @@ export async function pickupClipboardInvite(clip: ClipboardLike, keep: (link: st
 export async function loadClipboard(): Promise<ClipboardLike | null> {
   try {
     const m = await import('expo-clipboard');
-    return { getStringAsync: () => m.getStringAsync(), setStringAsync: (t) => m.setStringAsync(t) };
+    return {
+      getStringAsync: () => m.getStringAsync(),
+      setStringAsync: (t) => m.setStringAsync(t),
+      hasUrlAsync: typeof m.hasUrlAsync === 'function' ? () => m.hasUrlAsync() : undefined,
+    };
   } catch {
     return null;
   }

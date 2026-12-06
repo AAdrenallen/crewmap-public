@@ -61,6 +61,12 @@ describe('commandFor', () => {
     expect(commandFor('expo.default', { type: 'hazard', hazardId: 'h' })).toEqual({ kind: 'open', path: '/hazard/h' });
     expect(commandFor('x', {})).toBeNull();
   });
+  it('routes iOS copilot quick-action notification buttons', () => {
+    expect(commandFor(ACTION.copilotBrake, { type: 'copilot' })).toEqual({ kind: 'copilotFlag', hazard: 'brake' });
+    expect(commandFor(ACTION.copilotPothole, { type: 'copilot' })).toEqual({ kind: 'copilotFlag', hazard: 'pothole' });
+    expect(commandFor(ACTION.copilotOpen, { type: 'copilot' })).toEqual({ kind: 'open', path: '/copilot' });
+    expect(commandFor('expo.default', { type: 'copilot' })).toEqual({ kind: 'open', path: '/copilot' });
+  });
 });
 
 describe('navigatePath', () => {

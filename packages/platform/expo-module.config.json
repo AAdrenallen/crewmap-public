@@ -1,6 +1,9 @@
 {
-  "platforms": ["android"],
+  "platforms": ["android", "apple"],
   "android": {
     "modules": ["app.crewmap.platform.CrewmapPlatformModule"]
+  },
+  "apple": {
+    "modules": ["CrewmapPlatformModule"]
   }
 }
