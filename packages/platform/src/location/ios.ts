@@ -1,0 +1,163 @@
+import * as Location from 'expo-location';
+import * as TaskManager from 'expo-task-manager';
+import type { Fix, LocationService, PermissionState, SamplingProfile } from '../contracts';
+import { LocationRequestGate } from './gate';
+
+export const LOCATION_TASK = 'crewmap-location';
+
+const listeners = new Set<(fixes: Fix[]) => void>();
+let pending: Fix[] = [];
+
+function toFix(l: Location.LocationObject): Fix {
+  return {
+    t: l.timestamp,
+    lat: l.coords.latitude,
+    lng: l.coords.longitude,
+    accuracy: l.coords.accuracy ?? 999,
+    speed: l.coords.speed !== null && l.coords.speed >= 0 ? l.coords.speed : null,
+    heading: l.coords.heading !== null && l.coords.heading >= 0 ? l.coords.heading : null,
+    altitude: l.coords.altitude ?? null,
+  };
+}
+
+function deliver(fixes: Fix[]): void {
+  if (fixes.length === 0) return;
+  if (listeners.size === 0) {
+    pending = [...pending, ...fixes].slice(-500);
+    return;
+  }
+  for (const l of listeners) l(fixes);
+}
+
+TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, async ({ data, error }) => {
+  if (error || !data) return;
+  deliver(data.locations.map(toFix));
+});
+
+/**
+ * Battery-thrifty iOS CoreLocation profiles:
+ * - `still` & `walking` enable `pausesUpdatesAutomatically: true` so iOS powers down GNSS when stationary
+ *   and hides the blue background-location pill (`showsBackgroundLocationIndicator: false`).
+ * - `driving` & `navigating` use `AutomotiveNavigation` so iOS keeps fixes continuous during trips.
+ */
+export const IOS_PROFILES: Record<SamplingProfile, Location.LocationTaskOptions> = {
+  navigating: {
+    accuracy: Location.LocationAccuracy.BestForNavigation,
+    timeInterval: 1000,
+    distanceInterval: 0,
+    pausesUpdatesAutomatically: false,
+    activityType: Location.ActivityType.AutomotiveNavigation,
+    showsBackgroundLocationIndicator: true,
+  },
+  driving: {
+    accuracy: Location.LocationAccuracy.High,
+    timeInterval: 2000,
+    distanceInterval: 5,
+    pausesUpdatesAutomatically: false,
+    activityType: Location.ActivityType.AutomotiveNavigation,
+    showsBackgroundLocationIndicator: true,
+  },
+  walking: {
+    accuracy: Location.LocationAccuracy.Balanced,
+    timeInterval: 30_000,
+    distanceInterval: 30,
+    deferredUpdatesInterval: 60_000,
+    pausesUpdatesAutomatically: true,
+    activityType: Location.ActivityType.Fitness,
+    showsBackgroundLocationIndicator: false,
+  },
+  still: {
+    accuracy: Location.LocationAccuracy.Lowest,
+    timeInterval: 300_000,
+    distanceInterval: 100,
+    deferredUpdatesInterval: 900_000,
+    pausesUpdatesAutomatically: true,
+    activityType: Location.ActivityType.Other,
+    showsBackgroundLocationIndicator: false,
+  },
+};
+
+const perm = (s: Location.PermissionStatus): PermissionState =>
+  s === Location.PermissionStatus.GRANTED ? 'granted' : s === Location.PermissionStatus.DENIED ? 'denied' : 'undetermined';
+
+const gate = new LocationRequestGate();
+let chain: Promise<void> = Promise.resolve();
+const serial = (fn: () => Promise<void>): Promise<void> => {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+};
+
+export const iosLocation: LocationService = {
+  foregroundPermission: async () => perm((await Location.getForegroundPermissionsAsync()).status),
+  requestForeground: async () => perm((await Location.requestForegroundPermissionsAsync()).status),
+  backgroundPermission: async () => perm((await Location.getBackgroundPermissionsAsync()).status),
+  requestBackground: async () => {
+    const fg = await Location.getForegroundPermissionsAsync();
+    if (fg.status !== Location.PermissionStatus.GRANTED) {
+      const req = await Location.requestForegroundPermissionsAsync();
+      if (req.status !== Location.PermissionStatus.GRANTED) return perm(req.status);
+    }
+    return perm((await Location.requestBackgroundPermissionsAsync()).status);
+  },
+  current: async (opts) => {
+    try {
+      if (opts?.coarse) {
+        const got = await Promise.race([
+          Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.Balanced }),
+          new Promise<null>((r) => setTimeout(() => r(null), opts.timeoutMs ?? 15_000)),
+        ]);
+        return got ? toFix(got) : null;
+      }
+      return toFix(await Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.High }));
+    } catch {
+      const last = await Location.getLastKnownPositionAsync();
+      return last ? toFix(last) : null;
+    }
+  },
+  startBackground: (profile) =>
+    serial(async () => {
+      const options = IOS_PROFILES[profile];
+      const running = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);
+      if (!gate.needsStart(options, running)) return;
+      await Location.startLocationUpdatesAsync(LOCATION_TASK, options);
+      gate.started(options, Date.now());
+    }),
+  stopBackground: () =>
+    serial(async () => {
+      if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false)) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK);
+      }
+      gate.stopped(Date.now());
+    }),
+  isBackgroundRunning: () => Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false),
+  requestChurn: (windowMs) => gate.churn(Date.now(), windowMs),
+  onFixes: (cb) => {
+    listeners.add(cb);
+    if (pending.length > 0) {
+      const p = pending;
+      pending = [];
+      cb(p);
+    }
+    return () => listeners.delete(cb);
+  },
+  watchHeading: (cb) => {
+    let alive = true;
+    let sub: Location.LocationSubscription | null = null;
+    void Location.watchHeadingAsync((h) => {
+      if (!alive || h.accuracy < 1) return;
+      const isTrue = h.trueHeading >= 0;
+      const deg = isTrue ? h.trueHeading : h.magHeading;
+      if (deg >= 0) cb({ t: Date.now(), deg, isTrue });
+    })
+      .then((s) => {
+        if (alive) sub = s;
+        else s.remove();
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      sub?.remove();
+    };
+  },
+};

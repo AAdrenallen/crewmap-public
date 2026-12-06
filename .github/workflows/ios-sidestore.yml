@@ -1,0 +1,101 @@
+name: iOS SideStore IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-sidestore-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-ipa:
+    name: Build iOS IPA + SideStore Source
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Expo prebuild (iOS preview)
+        working-directory: apps/mobile
+        env:
+          APP_VARIANT: preview
+          CI: 1
+          MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: CocoaPods install
+        working-directory: apps/mobile/ios
+        run: pod install
+
+      - name: Build unsigned Release .app and package .ipa
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          WS="$(ls -d *.xcworkspace | head -1)"
+          SCHEME="${WS%.xcworkspace}"
+          echo "Building workspace=$WS scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+          [ -d "$APP_PATH" ] || { echo "No .app produced"; exit 1; }
+          mkdir -p out/Payload
+          cp -R "$APP_PATH" out/Payload/
+          (cd out && zip -qr CrewMap-iOS.ipa Payload)
+          shasum -a 256 out/CrewMap-iOS.ipa > out/CrewMap-iOS.ipa.sha256
+
+      - name: Generate SideStore source feed
+        run: |
+          REPO="${{ github.repository }}"
+          node tools/release/generate-sidestore-source.mjs \
+            --ipa apps/mobile/ios/out/CrewMap-iOS.ipa \
+            --sha256-file apps/mobile/ios/out/CrewMap-iOS.ipa.sha256 \
+            --version 1.0.0 \
+            --build "${{ github.run_number }}" \
+            --bundle-id app.crewmap.preview \
+            --download-url "https://github.com/$REPO/releases/download/ios-preview/CrewMap-iOS.ipa" \
+            --source-url "https://github.com/$REPO/releases/download/ios-preview/sidestore.json" \
+            --icon-url "https://raw.githubusercontent.com/$REPO/main/apps/mobile/assets/icon.png" \
+            --out apps/mobile/ios/out/sidestore.json
+
+      - name: Upload SideStore IPA + source JSON to ios-preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ios-preview"
+          if gh release view "$TAG" -R "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" apps/mobile/ios/out/CrewMap-iOS.ipa apps/mobile/ios/out/sidestore.json -R "${{ github.repository }}" --clobber
+          else
+            gh release create "$TAG" apps/mobile/ios/out/CrewMap-iOS.ipa apps/mobile/ios/out/sidestore.json \
+              -R "${{ github.repository }}" --prerelease --title "iOS SideStore Preview" \
+              --notes "Unsigned IPA + sidestore.json source for SideStore."
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-sidestore
+          path: |
+            apps/mobile/ios/out/CrewMap-iOS.ipa
+            apps/mobile/ios/out/sidestore.json

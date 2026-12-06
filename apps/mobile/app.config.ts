@@ -82,6 +82,7 @@ const config: ExpoConfig = {
   },
   ios: {
     bundleIdentifier: preview ? 'app.crewmap.preview' : 'app.crewmap',
+    buildNumber: '1',
     supportsTablet: false,
     infoPlist: {
       NSLocationWhenInUseUsageDescription: LOCATION_WHY,
@@ -89,6 +90,9 @@ const config: ExpoConfig = {
       NSMotionUsageDescription: 'CrewMap uses motion data to detect when you start and stop driving.',
       NSMicrophoneUsageDescription: 'Record short audio emotes for your friends.',
       NSCameraUsageDescription: 'Scan a friend’s QR code to join their circle.',
+      NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
+      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps'],
+      BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing'],
       UIBackgroundModes: ['location', 'fetch', 'remote-notification', 'audio'],
       ITSAppUsesNonExemptEncryption: true,
     },

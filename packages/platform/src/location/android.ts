@@ -3,7 +3,8 @@ import * as TaskManager from 'expo-task-manager';
 import type { Fix, HeadingReading, LocationService, PermissionState, SamplingProfile } from '../contracts';
 import { LocationRequestGate } from './gate';
 
-export const LOCATION_TASK = 'crewmap-location';
+export const LOCATION_TASK = 'crewmap-loc-bg';
+const LEGACY_LOCATION_TASK = 'crewmap-location';
 
 const listeners = new Set<(fixes: Fix[]) => void>();
 /** Fixes that arrive before any listener is attached (headless start) are held briefly. */
@@ -95,6 +96,9 @@ export const androidLocation: LocationService = {
           killServiceOnDestroy: false,
         },
       };
+      if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
+        await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+      }
       const running = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);
       // Identical options: nothing to do (expo re-creates the request and foreground service on every call).
       if (!gate.needsStart(options, running)) return;
@@ -103,6 +107,9 @@ export const androidLocation: LocationService = {
     }),
   stopBackground: () =>
     serial(async () => {
+      if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
+        await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+      }
       if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false)) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK);
       }

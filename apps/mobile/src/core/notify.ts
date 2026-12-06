@@ -26,15 +26,13 @@ async function applyLocale(): Promise<void> {
     // Separate notification groups so the Android-required background location service never mixes with real CrewMap alerts.
     await Notifications.setNotificationChannelGroupAsync(CREW_GROUP, { name: t('notif.groupCrew') }).catch(() => undefined);
     await Notifications.setNotificationChannelGroupAsync(BG_GROUP, { name: t('notif.groupBg') }).catch(() => undefined);
-  }
-  // Circle events (invites, messages, emotes, asks) pop up as heads-up banners. A channel's importance can't be raised after it
-  // exists, so the old default-importance 'circle' channel is replaced by 'crew'.
-  await Notifications.deleteNotificationChannelAsync('circle').catch(() => undefined);
-  await Notifications.setNotificationChannelAsync('crew', { name: t('notif.chanCircle'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 250, 150, 250], lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE });
-  // Android requires a foreground-service notification for reliable background driving detection & live location sharing.
-  // Pre-create expo-location's channels in their own Background group at MIN importance (silent, no status-bar icon,
-  // hidden on lock screen, collapsed at the very bottom of the notification shade).
-  if (Platform.OS === 'android') {
+    // Circle events (invites, messages, emotes, asks) pop up as heads-up banners. A channel's importance can't be raised after it
+    // exists, so the old default-importance 'circle' channel is replaced by 'crew'.
+    await Notifications.deleteNotificationChannelAsync('circle').catch(() => undefined);
+    await Notifications.setNotificationChannelAsync('crew', { name: t('notif.chanCircle'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 250, 150, 250], lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE });
+    // Android requires a foreground-service notification for reliable background driving detection & live location sharing.
+    // Pre-create expo-location's channels in their own Background group at MIN importance (silent, no status-bar icon,
+    // hidden on lock screen, collapsed at the very bottom of the notification shade).
     const quiet = {
       groupId: BG_GROUP,
       importance: Notifications.AndroidImportance.MIN,
@@ -45,28 +43,33 @@ async function applyLocale(): Promise<void> {
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.SECRET,
     };
     const pkg = Constants.expoConfig?.android?.package;
+    const scopeKey = (Constants.manifest2?.extra as { scopeKey?: string } | undefined)?.scopeKey;
+    if (pkg) await Notifications.deleteNotificationChannelAsync(`${pkg}:crewmap-location`).catch(() => undefined);
     await Notifications.setNotificationChannelAsync('expo.location.next.notification.channel', { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
-    if (pkg) await Notifications.setNotificationChannelAsync(`${pkg}:crewmap-location`, { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
+    if (pkg) await Notifications.setNotificationChannelAsync(`${pkg}:crewmap-loc-bg`, { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
+    if (scopeKey && scopeKey !== pkg) {
+      await Notifications.setNotificationChannelAsync(`${scopeKey}:crewmap-loc-bg`, { name: t('notif.sharing'), ...quiet }).catch(() => undefined);
+    }
+    // Same circle messages without sound or vibration (chat while driving).
+    await Notifications.setNotificationChannelAsync('circleQuiet', { name: t('notif.chanQuiet'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0] });
+    // Crewmates' SOS (D77): max importance, alarm audio (rings through silent mode), DND bypass when access is granted,
+    // shown in full on the lock screen. A channel's settings are fixed once created, so this is a new id.
+    await Notifications.setNotificationChannelAsync('sosAlarm', {
+      name: t('notif.chanSos'),
+      groupId: CREW_GROUP,
+      importance: Notifications.AndroidImportance.MAX,
+      bypassDnd: true,
+      // No `sound` key: the channel gets the system default sound with these attributes. 'default' is looked up as a
+      // res/raw file, which does not exist (expo-notifications logs a console.error on every locale sync).
+      audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION },
+      vibrationPattern: [0, 800, 300, 800, 300, 800, 300, 800],
+      enableVibrate: true,
+      lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+    }).catch(() => undefined);
+    // Arrival chip (D122): quiet, but shown on the lock screen (names + times only).
+    await Notifications.setNotificationChannelAsync('arrivals', { name: t('chip.channel'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0], showBadge: false, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC }).catch(() => undefined);
+    await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   }
-  // Same circle messages without sound or vibration (chat while driving).
-  await Notifications.setNotificationChannelAsync('circleQuiet', { name: t('notif.chanQuiet'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0] });
-  // Crewmates' SOS (D77): max importance, alarm audio (rings through silent mode), DND bypass when access is granted,
-  // shown in full on the lock screen. A channel's settings are fixed once created, so this is a new id.
-  await Notifications.setNotificationChannelAsync('sosAlarm', {
-    name: t('notif.chanSos'),
-    groupId: CREW_GROUP,
-    importance: Notifications.AndroidImportance.MAX,
-    bypassDnd: true,
-    // No `sound` key: the channel gets the system default sound with these attributes. 'default' is looked up as a
-    // res/raw file, which does not exist (expo-notifications logs a console.error on every locale sync).
-    audioAttributes: { usage: Notifications.AndroidAudioUsage.ALARM, contentType: Notifications.AndroidAudioContentType.SONIFICATION },
-    vibrationPattern: [0, 800, 300, 800, 300, 800, 300, 800],
-    enableVibrate: true,
-    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-  }).catch(() => undefined);
-  // Arrival chip (D122): quiet, but shown on the lock screen (names + times only).
-  await Notifications.setNotificationChannelAsync('arrivals', { name: t('chip.channel'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.LOW, sound: null, vibrationPattern: [0], showBadge: false, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC }).catch(() => undefined);
-  await Notifications.setNotificationChannelAsync('alerts', { name: t('notif.chanAlerts'), groupId: CREW_GROUP, importance: Notifications.AndroidImportance.HIGH, vibrationPattern: [0, 400, 200, 400] });
   const bg = { opensAppToForeground: false };
   await Notifications.setNotificationCategoryAsync(CATEGORY.chat, [
     { identifier: ACTION.reply, buttonTitle: t('notif.reply'), textInput: { submitButtonTitle: t('chat.send'), placeholder: t('notif.replyHint') }, options: bg },
@@ -111,8 +114,22 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
   // Same identifier = the earlier notification is replaced (one per conversation / repeated emote).
   await Notifications.scheduleNotificationAsync({
     ...(opts.identifier ? { identifier: opts.identifier } : {}),
-    content: { title, body, data: { ...data }, ...(opts.channel === 'sos' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}), ...(categoryIdentifier ? { categoryIdentifier } : {}), ...(opts.silent ? { sound: false } : {}) },
-    trigger: { channelId: channel } as Notifications.NotificationTriggerInput,
+    content: {
+      title,
+      body,
+      data: { ...data },
+      ...(opts.channel === 'sos' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}),
+      ...(categoryIdentifier ? { categoryIdentifier } : {}),
+      ...(Platform.OS === 'ios'
+        ? {
+            sound: opts.silent ? false : 'default',
+            interruptionLevel: opts.channel === 'sos' ? 'timeSensitive' : opts.silent ? 'passive' : 'active',
+          }
+        : opts.silent
+          ? { sound: false }
+          : {}),
+    },
+    trigger: Platform.OS === 'android' ? ({ channelId: channel } as Notifications.NotificationTriggerInput) : null,
   });
 }
 
@@ -126,8 +143,17 @@ export async function notifyAt(identifier: string, at: number, title: string, bo
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
   await Notifications.scheduleNotificationAsync({
     identifier,
-    content: { title, body, data: { ...(opts.data ?? {}) }, ...(opts.silent ? { sound: false } : {}) },
-    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(at), channelId: opts.silent ? 'circleQuiet' : 'crew' },
+    content: {
+      title,
+      body,
+      data: { ...(opts.data ?? {}) },
+      ...(Platform.OS === 'ios' ? { sound: opts.silent ? false : 'default', interruptionLevel: opts.silent ? 'passive' : 'active' } : opts.silent ? { sound: false } : {}),
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: new Date(at),
+      ...(Platform.OS === 'android' ? { channelId: opts.silent ? 'circleQuiet' : 'crew' } : {}),
+    },
   });
 }
 
@@ -136,8 +162,16 @@ export async function postOngoing(identifier: string, title: string, body: strin
   await syncNotificationLocale();
   await Notifications.scheduleNotificationAsync({
     identifier,
-    content: { title, body, sticky: true, autoDismiss: false, sound: false, priority: Notifications.AndroidNotificationPriority.LOW },
-    trigger: { channelId: 'arrivals' } as Notifications.NotificationTriggerInput,
+    content: {
+      title,
+      body,
+      sticky: true,
+      autoDismiss: false,
+      sound: false,
+      priority: Notifications.AndroidNotificationPriority.LOW,
+      ...(Platform.OS === 'ios' ? { interruptionLevel: 'passive' } : {}),
+    },
+    trigger: Platform.OS === 'android' ? ({ channelId: 'arrivals' } as Notifications.NotificationTriggerInput) : null,
   });
 }
 

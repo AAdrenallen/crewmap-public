@@ -1271,8 +1271,7 @@ export class Companions {
       if (!w) this.battery.set(id, (w = new BatteryWatch()));
       if (w.update(p.bat, p.chg) && !isMuted(id))
         void notify(t('fa.batteryLow', { name: f.profile.name, pct: p.bat ?? 0 }), '', {
-          channel: 'circle',
-          silent: true,
+          channel: 'alerts',
           data: { type: 'friendAlert', friendId: id },
         });
     }
