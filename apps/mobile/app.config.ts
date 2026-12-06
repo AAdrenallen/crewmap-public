@@ -31,7 +31,7 @@ const config: ExpoConfig = {
   name: preview ? 'CrewMap Preview' : 'CrewMap',
   slug: 'crewmap',
   scheme: dev ? ['crewmapdev', 'crewmap'] : 'crewmap',
-  version: '1.0.0',
+  version: env.IOS_BUILD_NUMBER ? `1.0.${env.IOS_BUILD_NUMBER}` : '1.0.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',

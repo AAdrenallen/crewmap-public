@@ -72,7 +72,7 @@ jobs:
           node tools/release/generate-sidestore-source.mjs \
             --ipa apps/mobile/ios/out/CrewMap-iOS.ipa \
             --sha256-file apps/mobile/ios/out/CrewMap-iOS.ipa.sha256 \
-            --version 1.0.0 \
+            --version "1.0.${{ github.run_number }}" \
             --build "${{ github.run_number }}" \
             --bundle-id app.crewmap.preview \
             --download-url "https://github.com/$REPO/releases/download/ios-preview/CrewMap-iOS.ipa" \
