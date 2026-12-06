@@ -116,7 +116,7 @@ function checkSms(): void {
   if (!smsWhat || !sms.take(Date.now(), s.smsFallback, s.emergencyPhone)) return;
   const name = useApp.getState().me?.name ?? '';
   const text = smsWhat.kind === 'sos' ? t('outbox.smsSos', { name }) : t(smsWhat.crash ? 'outbox.smsCrash' : 'outbox.smsCheckIn', { name });
-  const uri = smsUri(s.emergencyPhone, text, smsWhat.lat, smsWhat.lng);
+  const uri = smsUri(s.emergencyPhone, text, smsWhat.lat, smsWhat.lng, platform.os === 'ios');
   if (!uri) return;
   if (AppState.currentState === 'active') openSms(uri);
   else {

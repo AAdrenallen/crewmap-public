@@ -309,9 +309,9 @@ export class Tracking {
           : st.activity === 'automotive'
             ? 'driving'
             : 'still';
-    // Co-pilot passenger (D107): the driver's phone tracks the car; mine keeps a low rate to notice a divergence.
-    // Co-pilot passenger (D107): drop own GPS to 'still' (ultra-low battery) and piggyback 100% off driver's sync stream.
-    const next: SamplingProfile = isCopilotPassenger() ? 'still' : want;
+    // Co-pilot passenger (D107): Android drops to 'still' (background ping stays alive); iOS keeps low-power 'walking'
+    // updates so iOS doesn't freeze the 25 s copilot-ping timer within seconds of switching apps.
+    const next: SamplingProfile = isCopilotPassenger() ? (platform.os === 'ios' ? 'walking' : 'still') : want;
     const r = this.gov.propose(next, Date.now());
     if (r.apply) {
       if (this.govTimer) clearTimeout(this.govTimer);
@@ -413,7 +413,17 @@ export class Tracking {
       checkInFix(f);
       sosFix(f);
       for (const e of this.arrivals.onFix(f)) await this.onArrival(e);
-      const walk = this.walks.onFix(f, st.activity === 'walking' || st.activity === 'running');
+      // On iOS without CoreMotion activity updates, infer walking cleanly from pedestrian GPS speed (0.7–3.0 m/s).
+      const onFoot =
+        st.activity === 'walking' ||
+        st.activity === 'running' ||
+        (platform.os === 'ios' &&
+          st.activity === 'unknown' &&
+          this.pipeline.state === 'idle' &&
+          f.speed !== null &&
+          f.speed >= 0.7 &&
+          f.speed <= 3.0);
+      const walk = this.walks.onFix(f, onFoot);
       if (walk) await db.saveWalk(walk);
       const stay = this.stays.onFix(f);
       if (stay) void this.recordVisit(stay);

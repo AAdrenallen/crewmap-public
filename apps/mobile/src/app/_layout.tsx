@@ -51,7 +51,10 @@ export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   );
 }
 // Boot at module load so background tasks (headless) find the engine initialising.
-void engine.boot();
+void engine.boot().catch((e: unknown) => {
+  recordError('js', e);
+  useApp.setState({ ready: true });
+});
 
 async function execute(cmd: NotifCommand): Promise<void> {
   switch (cmd.kind) {
@@ -98,6 +101,13 @@ export default function RootLayout() {
   const booted = useApp((s) => s.ready);
   const [fontsLoaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold });
   const ready = booted && (fontsLoaded || fontError !== null);
+  // Fail-safe: never leave the user stuck indefinitely on the splash screen if boot or fonts stall.
+  useEffect(() => {
+    const id = setTimeout(() => {
+      void SplashScreen.hideAsync();
+    }, 6000);
+    return () => clearTimeout(id);
+  }, []);
   const onboarded = useApp((s) => s.onboarded);
   const th = useTheme();
   const segments = useSegments();

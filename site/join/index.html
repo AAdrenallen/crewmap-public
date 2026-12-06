@@ -39,6 +39,7 @@ p { margin: 0; color: var(--soft); font-size: 14px; }
   var page = location.origin + location.pathname;
   var share = tok ? page + '#' + tok : '';
   var android = /Android/i.test(navigator.userAgent);
+  var ios = /iPhone|iPad|iPod/i.test(navigator.userAgent);
   var T = {
     en: ['Install CrewMap', 'Open', 'Then open CrewMap'],
     fr: ['Installer CrewMap', 'Ouvrir', 'Puis ouvre CrewMap'],
@@ -74,6 +75,12 @@ p { margin: 0; color: var(--soft); font-size: 14px; }
     $('open').href = intent;
     $('open').hidden = false;
     if (!/[?&]o=1\b/.test(location.search)) location.href = intent;
+  } else if (ios) {
+    var iosUrl = 'crewmap://join#' + tok;
+    $('get').href = 'https://github.com/AAdrenallen/crewmap-public/releases/download/ios-preview/sidestore.json';
+    $('open').href = iosUrl;
+    $('open').hidden = false;
+    if (!/[?&]o=1\b/.test(location.search)) location.href = iosUrl;
   }
 
   // Installing: put the invite on the clipboard so the app's first launch picks it up (it still asks before joining).

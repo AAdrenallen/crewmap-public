@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -100,7 +100,9 @@ export default function RoutePreview() {
     if (!corridor || !selected) return;
     void addRegion(name ?? '', 'route', corridor).then((c) => {
       if (c.ok) setSavedOffline(selected.id);
-      ToastAndroid.show(c.ok ? t('offline.queued') : offlineRefusal(c), ToastAndroid.SHORT);
+      const msg = c.ok ? t('offline.queued') : offlineRefusal(c);
+      if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.SHORT);
+      else Alert.alert('', msg);
     });
   };
 

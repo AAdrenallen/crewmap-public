@@ -68,6 +68,8 @@ async function finishRecording(): Promise<void> {
   await r.stop();
   const uri = r.uri ?? '';
   const bytes = uri ? (new File(uri).size ?? 0) : 0;
+  // Reset audio mode even when auto-stopped at maxMs so subsequent clips don't play through the earpiece.
+  await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
   resolve({ uri, durationMs: Date.now() - recordStartedAt, bytes });
 }
 
@@ -118,7 +120,7 @@ export const iosAudio: AudioService = {
         resolve();
       };
       const sub = player.addListener('playbackStatusUpdate', (s) => {
-        if (s.didJustFinish) finish();
+        if (s.didJustFinish || (s as { error?: unknown }).error) finish();
       });
       player.play();
       safety = setTimeout(finish, 6500);
@@ -137,7 +139,7 @@ export const iosAudio: AudioService = {
       await r.prepareToRecordAsync();
       if (stopWanted) {
         stopWanted = false;
-        await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+        await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => undefined);
         return { uri: '', durationMs: 0, bytes: 0 };
       }
       recorder = r;

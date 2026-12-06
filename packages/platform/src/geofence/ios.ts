@@ -32,11 +32,11 @@ export const iosGeofence: GeofenceService = {
     const capped = regions.slice(0, MAX_GEOFENCES_IOS);
     const key = capped.map((r) => `${r.id}:${r.lat.toFixed(5)},${r.lng.toFixed(5)}:${Math.round(r.radiusM)}`).join('|');
     if (key === appliedKey) return;
-    appliedKey = key;
     if (capped.length === 0) {
       if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) {
         await Location.stopGeofencingAsync(GEOFENCE_TASK);
       }
+      appliedKey = key;
       return;
     }
     await Location.startGeofencingAsync(
@@ -50,12 +50,13 @@ export const iosGeofence: GeofenceService = {
         notifyOnExit: true,
       })),
     );
+    appliedKey = key;
   },
   clear: async () => {
-    appliedKey = null;
     if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) {
       await Location.stopGeofencingAsync(GEOFENCE_TASK);
     }
+    appliedKey = null;
   },
   onEvent: (cb) => {
     listeners.add(cb);

@@ -1,15 +1,17 @@
 // Patches react-native-libsodium's iOS ObjC++ bridge for React Native 0.88 Bridgeless / New Architecture
-// (removes RCTCxxBridge cast in favor of RCTTurboModuleWithJSIBindings).
+// (conforms to RCTTurboModule + RCTTurboModuleWithJSIBindings via ObjCInteropTurboModule so JSI globals install).
 const fs = require('fs');
 const path = require('path');
 const { withDangerousMod } = require('expo/config-plugins');
 
 const PATCHED_MM = `#import "Libsodium.h"
 #import <React/RCTLog.h>
+#import <ReactCommon/RCTInteropTurboModule.h>
+#import <ReactCommon/RCTTurboModule.h>
 #import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
 #import "react-native-libsodium.h"
 
-@interface Libsodium () <RCTTurboModuleWithJSIBindings>
+@interface Libsodium () <RCTTurboModule, RCTTurboModuleWithJSIBindings>
 @end
 
 @implementation Libsodium
@@ -17,6 +19,11 @@ const PATCHED_MM = `#import "Libsodium.h"
 @synthesize bridge=_bridge;
 
 RCT_EXPORT_MODULE()
+
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+    (const facebook::react::ObjCTurboModule::InitParams &)params {
+  return std::make_shared<facebook::react::ObjCInteropTurboModule>(params);
+}
 
 - (void)installJSIBindingsWithRuntime:(facebook::jsi::Runtime &)runtime
                           callInvoker:(const std::shared_ptr<facebook::react::CallInvoker> &)callinvoker {
@@ -40,7 +47,7 @@ module.exports = function withLibsodiumIosFix(config) {
       });
       const mmPath = path.join(path.dirname(pkg), 'ios', 'Libsodium.mm');
       const cur = fs.readFileSync(mmPath, 'utf8');
-      if (cur.includes('RCTCxxBridge')) {
+      if (!cur.includes('getTurboModule:')) {
         fs.writeFileSync(mmPath, PATCHED_MM);
       }
       return cfg;

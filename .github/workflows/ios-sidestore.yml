@@ -34,6 +34,7 @@ jobs:
         env:
           APP_VARIANT: preview
           CI: 1
+          IOS_BUILD_NUMBER: ${{ github.run_number }}
           MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
         run: npx expo prebuild --platform ios --no-install
 

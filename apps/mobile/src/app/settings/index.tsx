@@ -142,7 +142,7 @@ export default function Settings() {
     try {
       const { file, recoveryKey } = await engine.exportBackup();
       setKeyShown(recoveryKey);
-      await Share.share({ url: file.uri, message: file.uri });
+      await Share.share(platform.os === 'ios' ? { url: file.uri } : { url: file.uri, message: file.uri });
     } catch (e) {
       fail(t('set.backup'), e);
     } finally {
@@ -526,7 +526,7 @@ export default function Settings() {
             <Segmented value={s.lang} onChange={(v) => set({ lang: v as Lang })} options={LANGS} />
             <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.voiceLang')}</Text>
             <Segmented value={s.voiceLang ?? s.lang} onChange={(v) => void setVoiceLang(v)} options={LANGS} />
-            {voiceMissing && (
+            {voiceMissing && platform.os === 'android' && (
               <ListRow
                 icon="download"
                 tint={palette.brand}

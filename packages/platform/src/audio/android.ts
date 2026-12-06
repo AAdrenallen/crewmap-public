@@ -116,9 +116,15 @@ export const androidAudio: AudioService = {
     stopWanted = false;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
-      const preset = RecordingPresets.LOW_QUALITY;
-      // 24 kHz / 32 kbps AAC mono: crisp voice over car BT at ~18 KB per 4 s clip.
-      const r = new AudioModule.AudioRecorder({ ...preset, ...preset.android, sampleRate: 24_000, bitRate: 32_000, numberOfChannels: 1 }) as AudioRecorder;
+      const preset = RecordingPresets.HIGH_QUALITY;
+      // 24 kHz / 32 kbps AAC mono (.m4a): identical MPEG4 AAC format to iOS for cross-platform Walkie-Horn.
+      const r = new AudioModule.AudioRecorder({
+        ...preset,
+        ...preset.android,
+        sampleRate: 24_000,
+        bitRate: 32_000,
+        numberOfChannels: 1,
+      }) as AudioRecorder;
       await r.prepareToRecordAsync();
       // Released before the microphone was ready: nothing to record (the old code kept recording the full limit).
       if (stopWanted) {

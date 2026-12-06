@@ -357,12 +357,13 @@ export function cleanPhone(raw: string): string {
 }
 
 /** `sms:` URI the user sends themselves (no SEND_SMS permission). Coordinates rounded to 5 decimals (~1 m). */
-export function smsUri(phone: string, text: string, lat: number | null, lng: number | null): string | null {
+export function smsUri(phone: string, text: string, lat: number | null, lng: number | null, ios = false): string | null {
   const num = cleanPhone(phone);
   if (!num) return null;
   const where = lat !== null && lng !== null && Number.isFinite(lat) && Number.isFinite(lng) ? ` ${lat.toFixed(5)},${lng.toFixed(5)} https://maps.google.com/?q=${lat.toFixed(5)},${lng.toFixed(5)}` : '';
-  // No position: drop the "Last position:" lead-in's trailing colon.
-  return `sms:${num}?body=${encodeURIComponent(where ? `${text}${where}` : text.replace(/\s*:\s*$/, ''))}`;
+  // No position: drop the "Last position:" lead-in's trailing colon. iOS Messages requires `&body=`, Android `?body=`.
+  const sep = ios ? '&' : '?';
+  return `sms:${num}${sep}body=${encodeURIComponent(where ? `${text}${where}` : text.replace(/\s*:\s*$/, ''))}`;
 }
 
 /**

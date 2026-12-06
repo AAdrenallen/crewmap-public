@@ -28,7 +28,12 @@ export const iosExternalNav: ExternalNavService = {
       await Linking.openURL(iosNavUrl(app, dest, via));
       return true;
     } catch {
-      return false;
+      try {
+        await Linking.openURL(`maps://?daddr=${coord(dest)}&dirflg=d`);
+        return true;
+      } catch {
+        return false;
+      }
     }
   },
 };

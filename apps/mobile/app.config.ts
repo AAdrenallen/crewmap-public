@@ -82,7 +82,7 @@ const config: ExpoConfig = {
   },
   ios: {
     bundleIdentifier: preview ? 'app.crewmap.preview' : 'app.crewmap',
-    buildNumber: '1',
+    buildNumber: env.IOS_BUILD_NUMBER || '1',
     supportsTablet: false,
     infoPlist: {
       NSLocationWhenInUseUsageDescription: LOCATION_WHY,
@@ -93,7 +93,7 @@ const config: ExpoConfig = {
       NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
       LSApplicationQueriesSchemes: ['waze', 'comgooglemaps'],
       BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing'],
-      UIBackgroundModes: ['location', 'fetch', 'remote-notification', 'audio'],
+      UIBackgroundModes: ['location', 'fetch', 'processing', 'remote-notification', 'audio'],
       ITSAppUsesNonExemptEncryption: true,
     },
   },

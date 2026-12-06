@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { Alert, Platform, StyleSheet, Text, ToastAndroid, View } from 'react-native';
 import { Camera, MapView, StyleImport } from '@rnmapbox/maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
@@ -51,7 +51,11 @@ export default function OfflineMaps() {
 
   const save = () => {
     if (!box) return;
-    void addRegion('', 'area', [box]).then((c) => ToastAndroid.show(c.ok ? t('offline.queued') : offlineRefusal(c), ToastAndroid.SHORT));
+    void addRegion('', 'area', [box]).then((c) => {
+      const msg = c.ok ? t('offline.queued') : offlineRefusal(c);
+      if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.SHORT);
+      else Alert.alert('', msg);
+    });
   };
 
   return (

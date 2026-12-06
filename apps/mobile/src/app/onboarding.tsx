@@ -432,21 +432,24 @@ export default function Onboarding() {
             />
             <PermCard testID="perm-motion" icon="motion" label={t('onb.motion')} state={perms.motion} onAllow={() => void ask(perms.motion, () => platform.motion.request())} />
             <PermCard testID="perm-notif" icon="bell" label={t('onb.notifications')} state={perms.notif} onAllow={() => void ask('undetermined', requestNotifications)} />
-            <PermCard
-              testID="perm-battery"
-              icon="bolt"
-              label={t('onb.battery')}
-             
-              state={perms.battery ? 'granted' : 'undetermined'}
-              onAllow={() => {
-                platform.power.requestIgnoreBatteryOptimizations();
-                setTimeout(() => void refresh(), 1500);
-              }}
-            />
-            {!['google', 'pixel'].includes(platform.power.device().manufacturer) && (
-              <View style={{ alignSelf: 'flex-start' }}>
-                <Chip testID="perm-oem" icon="settings" label={`${t('onb.oemSteps')} · ${platform.power.device().manufacturer}`} onPress={() => platform.power.openOemBatterySettings()} />
-              </View>
+            {platform.os === 'android' && (
+              <>
+                <PermCard
+                  testID="perm-battery"
+                  icon="bolt"
+                  label={t('onb.battery')}
+                  state={perms.battery ? 'granted' : 'undetermined'}
+                  onAllow={() => {
+                    platform.power.requestIgnoreBatteryOptimizations();
+                    setTimeout(() => void refresh(), 1500);
+                  }}
+                />
+                {!['google', 'pixel'].includes(platform.power.device().manufacturer) && (
+                  <View style={{ alignSelf: 'flex-start' }}>
+                    <Chip testID="perm-oem" icon="settings" label={`${t('onb.oemSteps')} · ${platform.power.device().manufacturer}`} onPress={() => platform.power.openOemBatterySettings()} />
+                  </View>
+                )}
+              </>
             )}
             <View style={{ flex: 1, minHeight: space(2) }} />
             <Button testID="onb-next" label={t('onb.next')} disabled={perms.fg !== 'granted'} onPress={next} />
