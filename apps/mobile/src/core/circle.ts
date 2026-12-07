@@ -71,6 +71,7 @@ export class CircleManager {
   ops: CircleOp[] = [];
   state: CircleState | null = null;
   private inviteSubs = new Map<string, { close(): void }>();
+  private readonly revokedInvites = new Set<string>();
   private readonly listeners = new Set<(st: CircleState | null) => void>();
 
   constructor(
@@ -128,18 +129,47 @@ export class CircleManager {
   }
 
   /**
-   * Short code (D34): a dedicated 10-minute one-time invite, sealed under the code and published on the relays.
-   * At most JOIN_CODE_MAX_LIVE live codes per crew.
+   * Short code (D34): a one-time invite with selectable expiry (`ttlMs`, default 10 min), sealed under the code
+   * and published on the relays. At most JOIN_CODE_MAX_LIVE live codes per crew.
    */
-  async codeInvite(): Promise<{ code: string; expiresAt: number }> {
+  async codeInvite(ttlMs = JOIN_CODE_TTL_MS): Promise<{ code: string; expiresAt: number }> {
     if (!this.state) throw new Error('no circle');
     const key = codesKey(this.state.circleId);
     const live = (await kvGet<PublishedCode[]>(key, [])).filter((c) => c.expiresAt > Date.now());
     if (live.length >= JOIN_CODE_MAX_LIVE) throw new Error('too many codes');
-    const { link, token } = await this.invite(JOIN_CODE_TTL_MS);
-    const pub = await publishJoinCode(this.pool, codeRelays(this.relays()), generateJoinCode(), token.i, link);
-    await kvSet(key, [...live, pub]);
+    const { link, token } = await this.invite(ttlMs);
+    const pub = await publishJoinCode(this.pool, codeRelays(this.relays()), generateJoinCode(), token.i, link, Date.now(), undefined, ttlMs);
+    // Re-read after network publish so concurrent revokeCode / handleJoin changes are never overwritten.
+    const freshLive = (await kvGet<PublishedCode[]>(key, [])).filter((c) => c.expiresAt > Date.now() && c.code !== pub.code);
+    await kvSet(key, [...freshLive, pub]);
     return { code: pub.code, expiresAt: pub.expiresAt };
+  }
+
+  /** Currently active (unexpired) join codes for this crew. */
+  async activeCodes(): Promise<{ code: string; expiresAt: number }[]> {
+    if (!this.state) return [];
+    const key = codesKey(this.state.circleId);
+    const live = (await kvGet<PublishedCode[]>(key, [])).filter((c) => c.expiresAt > Date.now());
+    return live.map((c) => ({ code: c.code, expiresAt: c.expiresAt }));
+  }
+
+  /** Force-expire a live join code immediately: invalidates its one-time invite locally and retracts it from relays (NIP-09). */
+  async revokeCode(code: string): Promise<void> {
+    if (!this.state) return;
+    const circleId = this.state.circleId;
+    const cKey = codesKey(circleId);
+    const all = await kvGet<PublishedCode[]>(cKey, []);
+    const hit = all.find((c) => c.code === code);
+    if (!hit) return;
+    // Immediately revoke in memory and close subscription BEFORE any KV writes so no in-flight join can slip through.
+    this.revokedInvites.add(hit.inviteId);
+    this.inviteSubs.get(hit.inviteId)?.close();
+    this.inviteSubs.delete(hit.inviteId);
+    await kvSet(cKey, all.filter((c) => c.code !== code && c.expiresAt > Date.now()));
+    const iKey = invitesKey(circleId);
+    const invs = await kvGet<StoredInvite[]>(iKey, []);
+    await kvSet(iKey, invs.map((i) => (i.inviteId === hit.inviteId ? { ...i, used: true } : i)));
+    await retractJoinCode(this.pool, codeRelays(this.relays()), hit).catch(() => undefined);
   }
 
   /** Once its invite is used, pull the code's sealed link off the relays (best effort; the invite is already spent). */
@@ -163,7 +193,7 @@ export class CircleManager {
   }
 
   private async handleJoin(inv: StoredInvite, sealed: Uint8Array): Promise<void> {
-    if (!this.state || inv.used) return;
+    if (!this.state || inv.used || this.revokedInvites.has(inv.inviteId) || !this.inviteSubs.has(inv.inviteId)) return;
     const key = invitesKey(this.state.circleId);
     const pending: PendingInvite = { inviteId: inv.inviteId, secret: unb64(inv.secret), expiresAt: inv.expiresAt, used: inv.used };
     let res: ReturnType<typeof acceptJoinRequest>;
@@ -180,33 +210,53 @@ export class CircleManager {
     this.ops = [...this.ops, ...res.ops];
     await this.commit();
     await publishSealed(this.pool, this.relays(), inviteTopics(pending.secret).reply, res.reply, 86_400);
-    await this.propagate();
+    // Send full signed log to the new member's device mailbox too so they auto-adopt the crew even if they missed topics.reply.
+    await this.propagate(true);
   }
 
-  /** Joiner side: send the request and wait (up to 10 min) for the issuer's reply. */
+  /** Joiner side: send the request (retried every 15 s) and wait up to 10 min for the issuer's reply (replaying full 24 h). */
   async join(link: string, myName: string): Promise<void> {
     const token = decodeInvite(link);
     if (token.e < Date.now()) throw new Error('invite expired');
     const secret = unb64(token.k);
     const topics = inviteTopics(secret);
-    const relays = token.r.length ? token.r : this.relays();
+    const relays = [...new Set([...(token.r.length ? token.r : []), ...this.relays()])];
+    const reqPayload = buildJoinRequest(token, this.me, myName);
     await new Promise<void>((resolve, reject) => {
+      let done = false;
+      let sub: { close(): void } | null = null;
+      let retryTimer: ReturnType<typeof setInterval> | null = null;
+      const cleanup = () => {
+        done = true;
+        clearTimeout(timer);
+        if (retryTimer) clearInterval(retryTimer);
+        retryTimer = null;
+        sub?.close();
+      };
       const timer = setTimeout(() => {
-        sub.close();
+        if (done) return;
+        cleanup();
         reject(new Error('no answer from the inviter'));
       }, 10 * 60_000);
-      const sub = subscribeSealed(this.pool, relays, topics.reply, Math.floor(Date.now() / 1000) - 60, (sealed) => {
+      sub = subscribeSealed(this.pool, relays, topics.reply, Math.floor(Date.now() / 1000) - 86_400, (sealed) => {
+        if (done) return;
         try {
           const st = completeJoin(this.me, token, sealed);
-          clearTimeout(timer);
-          sub.close();
+          cleanup();
           this.ops = st.ops;
           void this.commit().then(resolve, reject);
         } catch {
           // reply for someone else using the same topic: ignore
         }
       });
-      void publishSealed(this.pool, relays, topics.request, buildJoinRequest(token, this.me, myName), 86_400);
+      if (done) {
+        sub.close();
+        return;
+      }
+      void publishSealed(this.pool, relays, topics.request, reqPayload, 86_400);
+      retryTimer = setInterval(() => {
+        if (!done) void publishSealed(this.pool, relays, topics.request, reqPayload, 86_400);
+      }, 15_000);
     });
   }
 
@@ -249,14 +299,34 @@ export class CircleManager {
     this.emit();
   }
 
-  /** Send the log tail to every current member's mailbox (they request the rest if they have a gap). */
-  private async propagate(): Promise<void> {
+  /** Adopt a crew directly from a full signed membership log delivered via device mailbox. */
+  async loadFromOps(received: CircleOp[]): Promise<boolean> {
+    if (received.length === 0) return false;
+    try {
+      const st = replay(received, this.me);
+      if (!st.members.has(this.me.deviceId)) return false;
+      this.ops = received;
+      await this.commit();
+      return this.state !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Admin: re-send the full signed membership log to every member's mailbox so any peer who missed a join reply recovers automatically. */
+  async resyncMembers(): Promise<void> {
+    if (!this.state || !this.isAdmin) return;
+    await this.propagate(true);
+  }
+
+  /** Send the log tail (or full log on join/resync) to every current member's mailbox. */
+  private async propagate(full = false): Promise<void> {
     const mail = this.mail();
     const st = this.state;
     if (!st || !mail) return;
-    const tail = this.ops.slice(-12);
+    const payload = full ? this.ops : this.ops.slice(-12);
     await Promise.all(
-      [...st.members.values()].filter((m) => m.deviceId !== this.me.deviceId).map((m) => mail.sendLog(m, st.circleId, tail, Date.now())),
+      [...st.members.values()].filter((m) => m.deviceId !== this.me.deviceId).map((m) => mail.sendLog(m, st.circleId, payload, Date.now())),
     );
   }
 

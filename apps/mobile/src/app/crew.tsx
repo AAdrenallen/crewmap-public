@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,7 +9,8 @@ import { extractInviteLink, toShareLink } from '@crewmap/shared/links';
 import type { AvatarConfig } from '@crewmap/shared/avatar';
 import { engine } from '../core/engine';
 import { useApp } from '../core/store';
-import { Badge, BatteryIcon, Button, Card, Chip, EmptyState, Field, KeyboardScroll, ListItem, PresenceDot, presenceState, ScreenHeader, SectionLabel, Toast } from '../ui/kit';
+import { JOIN_CODE_TTL_MS, JOIN_CODE_TTL_OPTIONS_MS } from '@crewmap/p2p';
+import { Badge, BatteryIcon, Button, Card, Chip, EmptyState, Field, KeyboardScroll, ListItem, PresenceDot, presenceState, ScreenHeader, SectionLabel, Segmented, Toast } from '../ui/kit';
 import { pageX, useLayoutMode } from '../ui/layout';
 import { ListRow } from '../ui/screens-common/Layout';
 import { ConfirmSheet } from '../ui/ConfirmSheet';
@@ -55,8 +56,11 @@ export default function Crew() {
   const [invite, setInvite] = useState<string | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState('');
-  const [code, setCode] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [codes, setCodes] = useState<{ code: string; expiresAt: number }[]>([]);
+  const [codeTtlMs, setCodeTtlMs] = useState<number>(JOIN_CODE_TTL_MS);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [pinging, setPinging] = useState(false);
+  const [pinged, setPinged] = useState(false);
   const [codeOpen, setCodeOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; message?: string; label: string; run: () => void } | null>(null);
@@ -65,11 +69,31 @@ export default function Crew() {
   const [undo, setUndo] = useState<{ id: string; prev: string; name: string } | null>(null);
   const isAdmin = circle?.isAdmin ?? false;
   const members = Object.values(friends).filter((f) => !!circle && f.crews.includes(circle.id));
+  const mountedRef = useRef(true);
+  const selIdRef = useRef<string | null>(circle?.id ?? null);
+  selIdRef.current = circle?.id ?? null;
+  const pingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
+    };
+  }, []);
   useEffect(() => {
     setInvite(null);
-    setCode(null);
     setCodeError(null);
-  }, [circle?.id]);
+    let live = true;
+    const mgr = circle ? engine.crews.manager(circle.id) : null;
+    if (mgr) {
+      void mgr.activeCodes().then((list) => live && setCodes(list)).catch(() => live && setCodes([]));
+    } else {
+      setCodes([]);
+    }
+    return () => {
+      live = false;
+    };
+  }, [circle?.id, circle?.memberIds.length]);
   useEffect(() => {
     if (!undo) return;
     const id = setTimeout(() => setUndo(null), 6_000);
@@ -88,14 +112,44 @@ export default function Crew() {
 
   const makeCode = async () => {
     if (!circle) return;
+    const targetId = circle.id;
     setBusy(true);
     setCodeError(null);
     try {
-      setCode(await engine.crews.manager(circle.id)!.codeInvite());
+      const created = await engine.crews.manager(targetId)!.codeInvite(codeTtlMs);
+      if (mountedRef.current && selIdRef.current === targetId) {
+        setCodes((cur) => [...cur.filter((c) => c.expiresAt > Date.now() && c.code !== created.code), created]);
+      }
     } catch (e) {
-      setCodeError(inviteErrorMessage(e));
+      if (mountedRef.current) setCodeError(inviteErrorMessage(e));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const expireCode = async (c: string) => {
+    if (!circle) return;
+    const targetId = circle.id;
+    await engine.crews.manager(targetId)?.revokeCode(c).catch(() => undefined);
+    if (mountedRef.current && selIdRef.current === targetId) {
+      setCodes((cur) => cur.filter((x) => x.code !== c));
+    }
+  };
+
+  const pingCrew = async () => {
+    if (pinging) return;
+    setPinging(true);
+    try {
+      await engine.crews.pingCrew();
+      if (!mountedRef.current) return;
+      setPinged(true);
+      if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
+      pingTimerRef.current = setTimeout(() => {
+        pingTimerRef.current = null;
+        if (mountedRef.current) setPinged(false);
+      }, 3_000);
+    } finally {
+      if (mountedRef.current) setPinging(false);
     }
   };
 
@@ -134,7 +188,14 @@ export default function Crew() {
           <Button testID="crew-name-save" loading={busy} disabled={!name.trim()} label={edit === 'new' ? t('crew.create') : t('common.save')} onPress={() => void submitName()} />
         </Card>
       )}
-      <SectionLabel>{`${t('crew.members')} · ${t('crew.membersN', { n: members.length + (me ? 1 : 0) })}`}</SectionLabel>
+      <View style={styles.inviteRow}>
+        <View style={{ flex: 1 }}>
+          <SectionLabel>{`${t('crew.members')} · ${t('crew.membersN', { n: members.length + (me ? 1 : 0) })}`}</SectionLabel>
+        </View>
+        {members.length > 0 && (
+          <Button testID="crew-ping" compact kind="secondary" loading={pinging} label={pinged ? t('crew.pinged') : t('crew.ping')} onPress={() => void pingCrew()} />
+        )}
+      </View>
       <Card style={{ paddingVertical: 4 }}>
         {me && (
           <ListItem
@@ -220,7 +281,30 @@ export default function Crew() {
               <Button testID="invite-code-create" kind="secondary" icon="lock" label={t('code.button')} loading={busy} onPress={() => void makeCode()} />
             </View>
           )}
-          {code && <JoinCodeCard code={code.code} expiresAt={code.expiresAt} crewName={circle?.name ?? ''} onExpired={() => setCode(null)} />}
+          <View style={{ gap: 6 }}>
+            <Text style={[type.caption, { color: th.textSoft }]}>{t('code.expiry')}</Text>
+            <Segmented
+              testIDPrefix="code-ttl-"
+              value={String(codeTtlMs)}
+              onChange={(v) => setCodeTtlMs(Number(v))}
+              options={[
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[0]), label: t('code.ttl10m') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[1]), label: t('code.ttl1h') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[2]), label: t('code.ttl24h') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[3]), label: t('code.ttl7d') },
+              ]}
+            />
+          </View>
+          {codes.map((c) => (
+            <JoinCodeCard
+              key={c.code}
+              code={c.code}
+              expiresAt={c.expiresAt}
+              crewName={circle?.name ?? ''}
+              onExpired={() => setCodes((cur) => cur.filter((x) => x.code !== c.code))}
+              onExpireNow={() => void expireCode(c.code)}
+            />
+          ))}
           {codeError && <Text style={[type.caption, { color: th.danger }]}>{codeError}</Text>}
         </>
       )}

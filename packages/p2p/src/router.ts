@@ -18,12 +18,12 @@ import {
 
 /** Message kinds carried inside envelopes, and which switchable function each belongs to. */
 export const KINDS = {
-  presence: { fn: 'presence', durable: false, ttlS: 0, ack: false },
+  presence: { fn: 'presence', durable: true, ttlS: 7200, ack: false },
   'presence-precise': { fn: 'presence', durable: false, ttlS: 0, ack: false },
   'sender-key': { fn: 'presence', durable: true, ttlS: 86_400, ack: true },
   // Per-friend overrides (D52): a tier key box-sealed to each tier member, then one secretbox presence per tier.
   'tier-key': { fn: 'presence', durable: true, ttlS: 86_400, ack: true },
-  'presence-tier': { fn: 'presence', durable: false, ttlS: 0, ack: false },
+  'presence-tier': { fn: 'presence', durable: true, ttlS: 7200, ack: false },
   signal: { fn: 'presence', durable: false, ttlS: 0, ack: false },
   // Kept 72 h (NIP-40) so a friend who is offline still gets the build-up when they open the app.
   emote: { fn: 'emotes', durable: true, ttlS: 72 * 3600, ack: true },
@@ -146,6 +146,7 @@ export class Router {
   private readonly pending = new Map<string, Pending>();
   private readonly lastSeen = new Map<string, number>();
   private readonly directRetry = new Map<string, { nextAt: number; step: number }>();
+  private readonly wakeSentAt = new Map<string, number>();
   private readonly deliveryListeners = new Set<(r: DeliveryReport) => void>();
   private readonly outgoingListeners = new Set<(o: Outgoing) => void>();
   private config: TransportConfig;
@@ -201,6 +202,7 @@ export class Router {
 
   /** Topics are per UTC day: re-subscribe shortly after each midnight. */
   private scheduleDayRollover(): void {
+    if (this.rolloverTimer !== null) this.clock.clearTimeout(this.rolloverTimer);
     const now = this.clock.now();
     const next = (Math.floor(now / 86_400_000) + 1) * 86_400_000 + 5_000;
     this.rolloverTimer = this.clock.setTimeout(() => {
@@ -220,7 +222,10 @@ export class Router {
 
   stop(): void {
     this.running = false;
-    if (this.rolloverTimer) this.clock.clearTimeout(this.rolloverTimer);
+    if (this.rolloverTimer !== null) {
+      this.clock.clearTimeout(this.rolloverTimer);
+      this.rolloverTimer = null;
+    }
     this.carrier.close();
     // Idle peer connections still send ICE consent checks every few seconds: a stopped router drops them.
     this.o.direct?.close();
@@ -278,6 +283,20 @@ export class Router {
   /** Last time we heard anything from each peer. */
   peerLastSeen(deviceId: string): number | null {
     return this.lastSeen.get(deviceId) ?? null;
+  }
+
+  /** Send a content-free wake ping (UnifiedPush / ntfy) to peers so sleeping phones publish a fresh fix (rate-limited). */
+  wakePeers(peers: string[], minGapMs = 60_000): void {
+    if (!this.running || !this.o.wake || !this.o.wakeEndpointOf) return;
+    const now = this.clock.now();
+    for (const peer of peers) {
+      if (now - (this.wakeSentAt.get(peer) ?? -Infinity) < minGapMs) continue;
+      const ep = this.o.wakeEndpointOf(peer);
+      if (!ep) continue;
+      this.wakeSentAt.set(peer, now);
+      this.stats.wakes++;
+      void this.o.wake.ping(ep).catch(() => false);
+    }
   }
 
   async broadcast(kind: Kind, payload: Uint8Array): Promise<string> {

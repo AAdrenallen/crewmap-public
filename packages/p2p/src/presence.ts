@@ -130,6 +130,7 @@ export class PresenceBook {
   private readonly paused = new Set<string>();
   private readonly offTrip = new Set<string>();
   private readonly tierAt = new Map<string, number>();
+  private readonly ghostAt = new Map<string, number>();
   private readonly listeners = new Set<(p: FriendPresence | { deviceId: string; ghost: true }) => void>();
 
   constructor(router: Router, me?: DeviceIdentity) {
@@ -149,6 +150,9 @@ export class PresenceBook {
       if (p.ghost) {
         // When a crew is tripOnly (off === 'trip') but this peer has a direct presence-tier override, ignore stale/same-fix broadcast ghost.
         if (p.off === 'trip' && (this.tierAt.get(m.sender) ?? -1) >= p.t) return;
+        // Out-of-order durable replay: ignore a stale ghost older than a newer visible fix or newer ghost.
+        if ((this.latest.get(m.sender)?.t ?? -1) > p.t || (this.ghostAt.get(m.sender) ?? -1) > p.t) return;
+        this.ghostAt.set(m.sender, p.t);
         this.paused.add(m.sender);
         if (p.off === 'trip') this.offTrip.add(m.sender);
         else this.offTrip.delete(m.sender);
@@ -174,6 +178,8 @@ export class PresenceBook {
   }
 
   private accept(m: Incoming, p: Presence): void {
+    // Out-of-order durable replay: never resurrect a stale visible fix older than a newer ghost marker.
+    if ((this.ghostAt.get(m.sender) ?? -1) > p.t) return;
     this.paused.delete(m.sender);
     this.offTrip.delete(m.sender);
     const prev = this.latest.get(m.sender);
@@ -206,6 +212,20 @@ export class PresenceBook {
 
   all(): FriendPresence[] {
     return [...this.latest.values()];
+  }
+
+  /** Pre-load last-known presences from local cache so the map never flashes empty before relays reply. */
+  hydrate(entries: readonly FriendPresence[], now = Date.now(), maxAgeMs = 24 * 3600_000): void {
+    for (const fp of entries) {
+      if (!fp || typeof fp.deviceId !== 'string' || typeof fp.t !== 'number' || now - fp.t > maxAgeMs) continue;
+      const prev = this.latest.get(fp.deviceId);
+      if (!prev || fp.t > prev.t) this.latest.set(fp.deviceId, fp);
+    }
+  }
+
+  /** Persistable snapshot of non-ghost presences (capped to recent 24 h). */
+  snapshot(now = Date.now(), maxAgeMs = 24 * 3600_000): FriendPresence[] {
+    return [...this.latest.values()].filter((p) => now - p.t <= maxAgeMs);
   }
 
   on(cb: (p: FriendPresence | { deviceId: string; ghost: true }) => void): () => void {

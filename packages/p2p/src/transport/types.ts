@@ -14,13 +14,12 @@ export const DEFAULT_TRANSPORT_CONFIG: TransportConfig = {
   wake: 'p2p',
 };
 
-/** Public Nostr relays that advertise NIP-40 (checked via NIP-11, see docs/RESEARCH.md). */
+/** Public Nostr relays verified live for anonymous kind 1420 write + readback with NIP-40 expiration. */
 export const DEFAULT_PUBLIC_RELAYS = [
-  'wss://relay.damus.io',
-  'wss://nos.lol',
   'wss://relay.primal.net',
-  'wss://nostr.mom',
-  'wss://offchain.pub',
+  'wss://nostr.bitcoiner.social',
+  'wss://relay.snort.social',
+  'wss://relay.nostr.wirednet.jp',
 ];
 
 /** Nostr event kinds. Ephemeral (20000–29999) are never stored by relays; regular ones carry NIP-40 expiration. */

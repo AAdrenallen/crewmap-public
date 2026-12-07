@@ -12,6 +12,15 @@ export const JOIN_CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export const JOIN_CODE_LENGTH = 6;
 export const JOIN_CODE_TTL_MS = 10 * 60_000;
 export const JOIN_CODE_BUCKET_MS = 10 * 60_000;
+export const JOIN_CODE_DAY_BUCKET_MS = 24 * 60 * 60_000;
+export const JOIN_CODE_WEEK_BUCKET_MS = 7 * 24 * 60 * 60_000;
+/** Selectable code expiry presets: 10 min, 1 hour, 24 hours, 7 days. */
+export const JOIN_CODE_TTL_OPTIONS_MS = [
+  10 * 60_000,
+  60 * 60_000,
+  24 * 60 * 60_000,
+  7 * 24 * 60 * 60_000,
+] as const;
 /** Live codes one crew may have at a time. */
 export const JOIN_CODE_MAX_LIVE = 3;
 export const JOIN_CODE_MAX_FAILS = 5;
@@ -80,6 +89,41 @@ export function joinCodeBuckets(now: number): number[] {
   const out = [b, b - 1];
   if (joinCodeBucket(now + JOIN_CODE_SKEW_MS) !== b) out.push(b + 1);
   return out;
+}
+
+function deriveLongBucket(code: string, periodS: number, bucket: number, cost: PwhashCost = defaultPwhashCost()): JoinCodeKeys {
+  const s = sodium();
+  const salt = s.crypto_generichash(
+    s.crypto_pwhash_SALTBYTES,
+    concat(utf8('crewmap-join-code-v2'), new Uint8Array([0]), u32be(periodS), u32be(bucket)),
+  );
+  const master = s.crypto_pwhash(32, utf8(code), salt, cost.ops, cost.mem, s.crypto_pwhash_ALG_ARGON2ID13);
+  return { topic: s.to_hex(keyedHash(master, 'code-topic')).slice(0, 32), key: keyedHash(master, 'code-key') };
+}
+
+/** Derive the publish key/topic for a code with a chosen `ttlMs` (10m uses v1 buckets for full backwards compatibility). */
+export function deriveJoinCodeForTtl(code: string, now: number, ttlMs: number, cost?: PwhashCost): JoinCodeKeys {
+  if (ttlMs <= JOIN_CODE_BUCKET_MS) return deriveJoinCode(code, joinCodeBucket(now), cost);
+  if (ttlMs <= JOIN_CODE_DAY_BUCKET_MS) {
+    return deriveLongBucket(code, Math.floor(JOIN_CODE_DAY_BUCKET_MS / 1000), Math.floor(now / JOIN_CODE_DAY_BUCKET_MS), cost);
+  }
+  return deriveLongBucket(code, Math.floor(JOIN_CODE_WEEK_BUCKET_MS / 1000), Math.floor(now / JOIN_CODE_WEEK_BUCKET_MS), cost);
+}
+
+/** All candidate topic/key pairs a joiner checks (10m v1 buckets + 24h day buckets + 7d week buckets). */
+export function deriveJoinCodeCandidates(code: string, now: number, cost?: PwhashCost): JoinCodeKeys[] {
+  const shortKeys = joinCodeBuckets(now).map((b) => deriveJoinCode(code, b, cost));
+  const dayP = Math.floor(JOIN_CODE_DAY_BUCKET_MS / 1000);
+  const dayB = Math.floor(now / JOIN_CODE_DAY_BUCKET_MS);
+  const dayBuckets = [dayB, dayB - 1];
+  if (Math.floor((now + JOIN_CODE_SKEW_MS) / JOIN_CODE_DAY_BUCKET_MS) !== dayB) dayBuckets.push(dayB + 1);
+  const dayKeys = dayBuckets.map((b) => deriveLongBucket(code, dayP, b, cost));
+  const weekP = Math.floor(JOIN_CODE_WEEK_BUCKET_MS / 1000);
+  const weekB = Math.floor(now / JOIN_CODE_WEEK_BUCKET_MS);
+  const weekBuckets = [weekB, weekB - 1];
+  if (Math.floor((now + JOIN_CODE_SKEW_MS) / JOIN_CODE_WEEK_BUCKET_MS) !== weekB) weekBuckets.push(weekB + 1);
+  const weekKeys = weekBuckets.map((b) => deriveLongBucket(code, weekP, b, cost));
+  return [...shortKeys, ...dayKeys, ...weekKeys];
 }
 
 interface CodeBody {

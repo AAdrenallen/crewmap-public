@@ -1,9 +1,9 @@
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
 import {
-  deriveJoinCode,
-  joinCodeBucket,
-  joinCodeBuckets,
+  deriveJoinCodeCandidates,
+  deriveJoinCodeForTtl,
   JOIN_CODE_TTL_MS,
+  JOIN_CODE_WEEK_BUCKET_MS,
   openJoinCode,
   sealJoinCode,
   type PwhashCost,
@@ -20,7 +20,7 @@ export interface PublishedCode {
   expiresAt: number;
 }
 
-/** Admin: seal `link` under the code and publish it, expiring (NIP-40) with the code. */
+/** Admin: seal `link` under the code and publish it, expiring (NIP-40) with the chosen `ttlMs`. */
 export async function publishJoinCode(
   pool: RelayPool,
   relays: string[],
@@ -29,9 +29,11 @@ export async function publishJoinCode(
   link: string,
   now = Date.now(),
   cost?: PwhashCost,
+  ttlMs = JOIN_CODE_TTL_MS,
 ): Promise<PublishedCode> {
-  const expiresAt = now + JOIN_CODE_TTL_MS;
-  const { topic, key } = deriveJoinCode(code, joinCodeBucket(now), cost);
+  const safeTtl = Math.max(60_000, Math.min(ttlMs, JOIN_CODE_WEEK_BUCKET_MS));
+  const expiresAt = now + safeTtl;
+  const { topic, key } = deriveJoinCodeForTtl(code, now, safeTtl, cost);
   const sk = generateSecretKey();
   const ev = finalizeEvent(
     {
@@ -49,7 +51,7 @@ export async function publishJoinCode(
   return { code, inviteId, eventId: ev.id, sk: b64(sk), expiresAt };
 }
 
-/** Admin: best-effort NIP-09 deletion once the code is used or withdrawn (the one-time invite inside is the real guard). */
+/** Admin: best-effort NIP-09 deletion once the code is used or force-expired (the one-time invite inside is the real guard). */
 export async function retractJoinCode(pool: RelayPool, relays: string[], pub: PublishedCode, now = Date.now()): Promise<void> {
   const ev = finalizeEvent(
     { kind: 5, created_at: Math.floor(now / 1000), tags: [['e', pub.eventId], ['k', String(KIND_DURABLE)]], content: '' },
@@ -58,7 +60,7 @@ export async function retractJoinCode(pool: RelayPool, relays: string[], pub: Pu
   await Promise.allSettled(pool.publish(relays, ev));
 }
 
-/** Joiner: derive the candidate buckets, look for a sealed link and open it; null if nothing opens within `waitMs`. */
+/** Joiner: derive candidate buckets (10m, 24h, 7d), look for a sealed link and open it; null if nothing opens within `waitMs`. */
 export function resolveJoinCode(
   pool: RelayPool,
   relays: string[],
@@ -67,7 +69,7 @@ export function resolveJoinCode(
   waitMs = 8_000,
   cost?: PwhashCost,
 ): Promise<string | null> {
-  const keys = joinCodeBuckets(now).map((b) => deriveJoinCode(code, b, cost));
+  const keys = deriveJoinCodeCandidates(code, now, cost);
   return new Promise((resolve) => {
     let done = false;
     const finish = (link: string | null) => {
@@ -81,7 +83,7 @@ export function resolveJoinCode(
     let sub: { close(): void } | null = null;
     sub = pool.subscribe(
       relays,
-      { kinds: [KIND_DURABLE], '#t': keys.map((k) => k.topic), since: Math.floor((now - 2 * JOIN_CODE_TTL_MS) / 1000) },
+      { kinds: [KIND_DURABLE], '#t': keys.map((k) => k.topic), since: Math.floor((now - JOIN_CODE_WEEK_BUCKET_MS - 86_400_000) / 1000) },
       {
         onevent: (e) => {
           const topic = e.tags.find((t) => t[0] === 't')?.[1];

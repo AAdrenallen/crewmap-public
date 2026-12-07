@@ -183,25 +183,82 @@ export class Crews {
     return this.crews.get(id)?.net ?? null;
   }
 
+  /** Called when the device mailbox auto-adopts a crew we were added to while offline/onboarding. */
+  onMailboxAdopted: ((circleId: string) => void) | null = null;
+  private lastResyncAt = 0;
+  private mailboxChain: Promise<void> = Promise.resolve();
+  private joiningCount = 0;
+
+  get isJoining(): boolean {
+    return this.joiningCount > 0;
+  }
+
+  /** Start the device mailbox early (even with 0 crews) so a newly invited phone auto-adopts its crew. */
+  async startMailbox(): Promise<void> {
+    if (this.mailbox) return;
+    const mb = new Mailbox(
+      this.pool,
+      this.relays,
+      this.me,
+      (circleId, ops) => {
+        this.mailboxChain = this.mailboxChain
+          .then(async () => {
+            const existing = this.crews.get(circleId);
+            if (existing) await existing.circle.absorb(ops);
+            else await this.adoptFromMailbox(ops);
+          })
+          .catch(() => undefined);
+      },
+      (circleId, from, fromSeq) => void this.crews.get(circleId)?.circle.answerLogRequest(from, fromSeq),
+    );
+    this.mailbox = mb;
+    const nowS = Math.floor(Date.now() / 1000);
+    const lastMailbox = await kvGet<number>('lastOnline:mailbox', 0);
+    if (this.mailbox !== mb) return;
+    mb.start(Date.now(), Math.max(nowS - 30 * 86_400, lastMailbox - 3600));
+    void kvSet('lastOnline:mailbox', nowS);
+  }
+
+  /** Stop only the pre-onboarding mailbox when backgrounded with 0 crews so no idle relay sockets stay open. */
+  stopMailbox(): void {
+    this.mailbox?.stop();
+    this.mailbox = null;
+  }
+
+  private async adoptFromMailbox(ops: Parameters<CircleManager['loadFromOps']>[0]): Promise<void> {
+    const c = this.makeCrew();
+    const ok = await c.circle.loadFromOps(ops);
+    if (!ok || !c.circle.state) return;
+    const id = c.circle.state.circleId;
+    const existing = this.crews.get(id);
+    if (existing) {
+      await existing.circle.absorb(ops);
+      return;
+    }
+    this.adopt(c);
+    await this.save();
+    if (this.running) await this.startCrew(c);
+    this.refreshFriends();
+    this.onPolicyChange(id);
+    this.pushAggs(id);
+    this.onMailboxAdopted?.(id);
+  }
+
   /** Mailbox, invites and every crew's router. */
   async start(): Promise<void> {
     this.running = true;
     void loadCrewBias();
     if (Object.keys(useApp.getState().friendAggs).length === 0) useApp.getState().set({ friendAggs: await kvGet<AppFriendAggs>(AGG_KEY, {}) });
     this.mailbox?.stop();
-    this.mailbox = new Mailbox(
-      this.pool,
-      this.relays,
-      this.me,
-      (circleId, ops) => void this.crews.get(circleId)?.circle.absorb(ops),
-      (circleId, from, fromSeq) => void this.crews.get(circleId)?.circle.answerLogRequest(from, fromSeq),
-    );
-    // Membership mailbox: replay from the last session (1 h overlap), capped at 30 days.
-    const nowS = Math.floor(Date.now() / 1000);
-    const lastMailbox = await kvGet<number>('lastOnline:mailbox', 0);
-    this.mailbox.start(Date.now(), Math.max(nowS - 30 * 86_400, lastMailbox - 3600));
-    void kvSet('lastOnline:mailbox', nowS);
-    for (const c of this.crews.values()) await this.startCrew(c);
+    this.mailbox = null;
+    await this.startMailbox();
+    for (const c of [...this.crews.values()]) await this.startCrew(c);
+    // In foreground, periodically re-propagate full membership log for admin crews (at most once per 30 min) so any missed join recovers automatically.
+    const now = Date.now();
+    if (this.foreground && now - this.lastResyncAt >= 30 * 60_000) {
+      this.lastResyncAt = now;
+      for (const c of this.crews.values()) void c.circle.resyncMembers().catch(() => undefined);
+    }
   }
 
   stop(): void {
@@ -217,6 +274,15 @@ export class Crews {
 
   async catchUp(): Promise<void> {
     await Promise.all([...this.crews.values()].map((c) => c.net.catchUp()));
+  }
+
+  /** Manual crew refresh: wake sleeping peers, broadcast watch, catch up relays, and re-sync admin membership logs. */
+  async pingCrew(): Promise<void> {
+    for (const c of this.crews.values()) {
+      c.net.demand?.pingNow();
+      void c.circle.resyncMembers().catch(() => undefined);
+    }
+    await this.catchUp();
   }
 
   get started(): boolean {
@@ -274,9 +340,11 @@ export class Crews {
 
   private async startCrew(c: Crew): Promise<void> {
     if (!this.running || !c.circle.state) return;
+    const id = c.circle.state.circleId;
+    const alreadyAttached = this.attached.has(id);
     await c.circle.startNetwork();
     await c.net.start();
-    const id = c.circle.state.circleId;
+    if (alreadyAttached || this.attached.has(id)) return;
     this.attach(id, c);
     const demand = c.net.demand;
     if (demand) {
@@ -365,19 +433,27 @@ export class Crews {
   }
 
   async join(link: string, myName: string, opts: { checkIn?: boolean } = {}): Promise<string> {
-    const c = this.makeCrew();
-    await c.circle.join(link, myName);
-    const id = c.circle.state!.circleId;
-    const existing = this.crews.get(id);
-    if (existing) return id;
-    this.adopt(c);
-    if (opts.checkIn !== undefined) this.sharing[id] = { ...this.policy(id), checkIn: opts.checkIn };
-    await this.save();
-    await this.startCrew(c);
-    this.refreshFriends();
-    this.onPolicyChange(id);
-    this.pushAggs(id);
-    return id;
+    this.joiningCount++;
+    try {
+      const c = this.makeCrew();
+      await c.circle.join(link, myName);
+      const id = c.circle.state!.circleId;
+      const existing = this.crews.get(id);
+      if (existing) {
+        if (opts.checkIn !== undefined) await this.setPolicy(id, { checkIn: opts.checkIn });
+        return id;
+      }
+      this.adopt(c);
+      if (opts.checkIn !== undefined) this.sharing[id] = { ...this.policy(id), checkIn: opts.checkIn };
+      await this.save();
+      await this.startCrew(c);
+      this.refreshFriends();
+      this.onPolicyChange(id);
+      this.pushAggs(id);
+      return id;
+    } finally {
+      this.joiningCount = Math.max(0, this.joiningCount - 1);
+    }
   }
 
   /**

@@ -11,6 +11,7 @@ import {
   StatsAggChannel,
   ViewerDemand,
   type DeviceIdentity,
+  type FriendPresence,
   type Presence,
   type RelayPool,
   type SharingPolicy,
@@ -106,6 +107,21 @@ export class Network {
     this.router = router;
     this.sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));
     this.presenceBook = new PresenceBook(router, this.me);
+    const cacheKey = `presenceCache:${st.circleId}`;
+    const cachedPresence = await kvGet<FriendPresence[]>(cacheKey, []);
+    if (cachedPresence.length) this.presenceBook.hydrate(cachedPresence);
+    let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    const flushPresenceCache = () => {
+      if (cacheSaveTimer) {
+        clearTimeout(cacheSaveTimer);
+        cacheSaveTimer = null;
+      }
+      if (this.presenceBook) void kvSet(cacheKey, this.presenceBook.snapshot()).catch(() => undefined);
+    };
+    const schedulePresenceCache = () => {
+      if (cacheSaveTimer) return;
+      cacheSaveTimer = setTimeout(flushPresenceCache, 5_000);
+    };
     this.presencePub = new PresencePublisher(router, () => this.friendIds());
     const book = this.presenceBook;
     this.demand = new ViewerDemand(router, () => this.friendIds(), (id) => book.get(id));
@@ -113,24 +129,38 @@ export class Network {
       const pk = this.circle.state?.members.get(id)?.boxPk;
       return pk ? unb64(pk) : null;
     }, (id) => book.get(id));
-    // Replay only what we missed: from the last time this crew was online (10 min overlap), never more than 3 days.
-    // Replaying a fixed 3-day window on every launch re-verified and re-decrypted thousands of events (~45 s of CPU).
     const nowS = Math.floor(Date.now() / 1000);
     const onlineKey = `lastOnline:${st.circleId}`;
     const lastOnline = await kvGet<number>(onlineKey, 0);
-    router.start(Math.max(nowS - 3 * 86_400, lastOnline - 600));
+    if (this.router !== router) {
+      router.stop();
+      return;
+    }
+    // Replay 2 h on first boot or cold cache so durable presences load immediately; otherwise resume from lastOnline - 10m.
+    const baseSince = Math.max(nowS - 3 * 86_400, lastOnline - 600);
+    const sinceS = lastOnline === 0 || cachedPresence.length === 0 ? Math.min(nowS - 7200, baseSince) : baseSince;
+    router.start(sinceS);
     const markOnline = () => void kvSet(onlineKey, Math.floor(Date.now() / 1000));
     markOnline();
     const untrack = trackOnline(markOnline);
     this.offs.push(() => {
       untrack();
       markOnline();
+      flushPresenceCache();
     });
     await this.sync.start();
+    if (this.router !== router) {
+      this.sync?.stop();
+      router.stop();
+      return;
+    }
     let lastEpoch = st.epoch;
     let lastMembers = st.members.size;
     this.offs.push(
-      this.presenceBook.on(() => this.onFriends()),
+      this.presenceBook.on(() => {
+        schedulePresenceCache();
+        this.onFriends();
+      }),
       this.doc.onChange(() => this.onFriends()),
       this.circle.onChange(() => {
         const cur = this.circle.state;
@@ -170,10 +200,11 @@ export class Network {
     this.router = null;
   }
 
-  /** After a wake ping / reconnect: re-subscribe from 10 min back and exchange state vectors. */
+  /** After a wake ping / reconnect: re-subscribe from 10 min back (or 2 h if no cached presences yet) and exchange state vectors. */
   async catchUp(): Promise<void> {
     if (!this.router) return;
-    this.router.resubscribe(Math.floor(Date.now() / 1000) - 600);
+    const lookbackS = (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 600;
+    this.router.resubscribe(Math.floor(Date.now() / 1000) - lookbackS);
     await this.sync?.announce();
   }
 

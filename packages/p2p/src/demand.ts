@@ -55,7 +55,16 @@ export class ViewerDemand {
     if (this.renew) clearInterval(this.renew);
     this.renew = null;
     void this.send(open);
-    if (open) this.renew = setInterval(() => void this.send(true), WATCH_RENEW_MS);
+    if (open) {
+      this.router.wakePeers(this.members());
+      this.renew = setInterval(() => void this.send(true), WATCH_RENEW_MS);
+    }
+  }
+
+  /** Manual refresh: immediately broadcast watch + wake sleeping peers so they publish a fresh fix. */
+  pingNow(): void {
+    if (this.open) void this.send(true);
+    this.router.wakePeers(this.members(), 15_000);
   }
 
   onDemand(cb: (viewer: string) => void): () => void {

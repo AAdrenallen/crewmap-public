@@ -143,4 +143,24 @@ describe('join codes', () => {
     expect(await resolveJoinCode(joinPool, [], typed, NOW + JOIN_CODE_TTL_MS + 1, 20, CHEAP)).toBeNull();
     expect(joinCodeBucket(NOW)).toBeGreaterThan(0);
   });
+
+  it('supports selectable 24h and 7d code expiry across bucket boundaries', async () => {
+    const now = Date.now();
+    const net = new TestNet();
+    const adminPool = net.pool('admin');
+    const joinPool = net.pool('joiner');
+    const code24h = generateJoinCode();
+    const ttl24h = 24 * 60 * 60_000;
+    await publishJoinCode(adminPool, [], code24h, 'inv-24h', 'crewmap://join#day', now, CHEAP, ttl24h);
+    // Resolves 18 hours later (well past the 10-minute bucket) and fails after 24h.
+    expect(await resolveJoinCode(joinPool, [], code24h, now + 18 * 3600_000, 100, CHEAP)).toBe('crewmap://join#day');
+    expect(await resolveJoinCode(joinPool, [], code24h, now + ttl24h + 1, 20, CHEAP)).toBeNull();
+
+    const code7d = generateJoinCode();
+    const ttl7d = 7 * 24 * 60 * 60_000;
+    await publishJoinCode(adminPool, [], code7d, 'inv-7d', 'crewmap://join#week', now, CHEAP, ttl7d);
+    // Resolves 5 days later and fails after 7d.
+    expect(await resolveJoinCode(joinPool, [], code7d, now + 5 * 86_400_000, 100, CHEAP)).toBe('crewmap://join#week');
+    expect(await resolveJoinCode(joinPool, [], code7d, now + ttl7d + 1, 20, CHEAP)).toBeNull();
+  });
 });

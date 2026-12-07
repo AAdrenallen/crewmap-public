@@ -149,11 +149,24 @@ class Engine {
     this.copilot = new Copilot(this.crews, this.me, () => this.companions, () => this.hazards, () => this.tracking.setNavigating(!!useApp.getState().nav?.active));
     // Walkie-horn (D110): horn emotes play through the existing emote voice path.
     this.walkie = new Walkie(this.crews, this.me, (p) => this.emotes.playSendPreview(p));
+    this.crews.onMailboxAdopted = () => {
+      if (useApp.getState().me && !this.running && !this.crews.isJoining) {
+        void this.finishOnboarding().catch(() => undefined);
+      }
+    };
     useApp.getState().set({
       me: profile,
       places: this.allPlaces(),
       onboarded: !!profile && this.crews.count > 0 && (await db.kvGet('onboarded', false)),
       ready: true,
+    });
+    // Start the device mailbox while active (even with 0 crews) so an iPhone/Android added by an admin auto-adopts its crew;
+    // pause it when backgrounded before onboarding completes so no idle relay sockets stay open.
+    if (AppState.currentState === 'active') void this.crews.startMailbox().catch(() => undefined);
+    AppState.addEventListener('change', (st) => {
+      if (this.running) return;
+      if (st === 'active') void this.crews.startMailbox().catch(() => undefined);
+      else this.crews.stopMailbox();
     });
     platform.wake.registerHeadlessSync((reason) => this.headlessSync(reason));
   }
@@ -423,7 +436,7 @@ class Engine {
       return;
     }
     if (!this.crews.started) {
-      // Relays closed by the radio governor: open them for this sync window only (bounded so WorkManager releases fast).
+      // Relays closed by the radio governor: open them for this sync window only (bounded so WorkManager/BGAppRefresh releases fast).
       await Promise.race([this.radioWindow(), new Promise<void>((r) => setTimeout(r, 6_000))]);
       return void (await new Promise((r) => setTimeout(r, 3_000)));
     }
