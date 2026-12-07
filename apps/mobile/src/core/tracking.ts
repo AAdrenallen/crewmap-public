@@ -294,23 +294,33 @@ export class Tracking {
   }
 
   setNavigating(on: boolean): void {
-    // Explicit user action: applies at once (the governor treats entering/leaving navigation as urgent).
-    const p: SamplingProfile = on ? 'navigating' : this.pipeline.state === 'driving' ? 'driving' : 'still';
-    this.gov.set(p, Date.now());
-    void this.applyProfile(p);
+    if (this.govTimer) {
+      clearTimeout(this.govTimer);
+      this.govTimer = null;
+    }
+    if (on) {
+      // Explicit user action: applies at once (the governor treats entering navigation as urgent).
+      this.gov.set('navigating', Date.now());
+      void this.applyProfile('navigating');
+      return;
+    }
+    // Delegate leaving navigation to adaptProfile (ProfileGovernor treats leaving 'navigating' as urgent
+    // while preserving co-pilot passenger / candidate / walking / automotive states cleanly).
+    void this.adaptProfile();
   }
 
   private async adaptProfile(): Promise<void> {
     const st = useApp.getState();
-    const want: SamplingProfile = st.nav?.active
-      ? 'navigating'
-      : this.pipeline.state !== 'idle'
-        ? 'driving'
-        : st.activity === 'walking' || st.activity === 'running' || st.activity === 'cycling'
-          ? 'walking'
-          : st.activity === 'automotive'
-            ? 'driving'
-            : 'still';
+    const want: SamplingProfile =
+      st.nav?.active || st.freeDrive
+        ? 'navigating'
+        : this.pipeline.state !== 'idle'
+          ? 'driving'
+          : st.activity === 'walking' || st.activity === 'running' || st.activity === 'cycling'
+            ? 'walking'
+            : st.activity === 'automotive'
+              ? 'driving'
+              : 'still';
     // Co-pilot passenger (D107): Android drops to 'still' (background ping stays alive); iOS keeps low-power 'walking'
     // updates so iOS doesn't freeze the 25 s copilot-ping timer within seconds of switching apps.
     const next: SamplingProfile = isCopilotPassenger() ? (platform.os === 'ios' ? 'walking' : 'still') : want;
@@ -642,6 +652,7 @@ export class Tracking {
       .set({
         tripStartedAt: null,
         driving: false,
+        freeDrive: false,
         limitKph: null,
         lastTripEnd: {
           id: trip.id,

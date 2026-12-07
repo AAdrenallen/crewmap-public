@@ -11,6 +11,7 @@ import { useApp } from './store';
 import { DRIVE_SAMPLES_KEY, LAST_PREVIEW_KEY, type Tracking } from './tracking';
 import { budgetLevel, countSaved } from './apiBudget';
 import { isCopilotPassenger } from './copilotGate';
+import { isBackgroundQuietDriving } from './freeDrive';
 import { crewBiases } from './etaTruth';
 import { roadWeather } from './roadWeather';
 import { routeWeather } from './routeWeather';
@@ -72,6 +73,7 @@ export async function refreshVoices(): Promise<void> {
  * place names that may appear in `text`; each is spoken in the language it is written in (D-voice).
  */
 export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'test', names: readonly string[] = []): void {
+  if (kind !== 'test' && isBackgroundQuietDriving()) return;
   const s = useApp.getState().settings;
   const v = s.voice;
   if (kind !== 'test' && (v === 'off' || (v === 'alerts' && kind === 'guidance'))) return;
@@ -241,7 +243,7 @@ export class Navigator {
       this.learned = fix && excludeList(getRouteOptions()).length === 0 ? learnedRoutes(traces, fix, dest, Date.now()) : [];
     });
     this.refreshHazards();
-    useApp.getState().set({ nav: { ...nav, active: true, faster: null, autoSwitched: null } });
+    useApp.getState().set({ freeDrive: false, nav: { ...nav, active: true, faster: null, autoSwitched: null } });
     this.tracking.setNavigating(true);
     let lastFixT = 0;
     let lastFixWall = Date.now();

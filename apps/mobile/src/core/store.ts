@@ -186,6 +186,8 @@ export interface AppState {
   fix: Fix | null;
   activity: Activity;
   driving: boolean;
+  /** Opt-in Free-Drive navigation mode (no destination): keeps HUD/lanes/hazards active while driving. */
+  freeDrive: boolean;
   tripStartedAt: number | null;
   /** Last finished trip summary (for the calm trip-end card); never synced. */
   lastTripEnd: {
@@ -244,6 +246,7 @@ export const useApp = create<AppState>((set) => ({
   fix: null,
   activity: 'unknown',
   driving: false,
+  freeDrive: false,
   tripStartedAt: null,
   lastTripEnd: null,
   liveEvents: [],

@@ -42,6 +42,7 @@ import { useApp } from './store';
 import { addReceived, blobUri, blobsOf, quipStore, refreshQuips } from './quips';
 import { STINGS, VOICE_LINES, type Sting } from './emoteVoiceAssets';
 import { maskCustomLabel, visibleBlipPreview } from './chatSpeech';
+import { isBackgroundQuietDriving } from './freeDrive';
 
 /** Non-verbal layer under each preset's announcer line (newer presets reuse their fallback's). */
 const LEGACY_STING: Record<string, Sting> = {
@@ -372,8 +373,8 @@ export class Emotes {
         ],
       });
     }
-    // Sound only when the emote policy allows it (always when stopped; ducked under nav voice while driving).
-    if (clipUri && (!driving || (s.settings.drivingEmoteSound && s.settings.voice === 'on'))) void platform.audio.playClip(clipUri, { duckUnderVoice: driving });
+    // Sound only when the emote policy allows it and not in background quiet-driving mode.
+    if (clipUri && !isBackgroundQuietDriving() && (!driving || (s.settings.drivingEmoteSound && s.settings.voice === 'on'))) void platform.audio.playClip(clipUri, { duckUnderVoice: driving });
     platform.haptics.play('bounce');
   }
 
@@ -608,7 +609,7 @@ export class Emotes {
       clipUri = f.uri;
     }
     const showPopup = emotePopup(fc.ctx, fc.next, s.settings.drivingEmotePopups);
-    const playSound = !driving || (s.settings.drivingEmoteSound && s.settings.voice === 'on');
+    const playSound = !isBackgroundQuietDriving() && (!driving || (s.settings.drivingEmoteSound && s.settings.voice === 'on'));
     if (showPopup) {
       useApp
         .getState()

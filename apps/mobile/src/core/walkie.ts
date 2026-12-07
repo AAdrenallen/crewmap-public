@@ -11,6 +11,7 @@ import { useDriveAlong } from './companions';
 import { driverOf, useConvoyTopo } from './convoyTopo';
 import type { Crews } from './crews';
 import { recordError } from './errorLog';
+import { isBackgroundQuietDriving } from './freeDrive';
 import { useApp, type AppState } from './store';
 
 /** A crewmate's last known position counts for "nearby" only this long. */
@@ -178,7 +179,9 @@ export class Walkie {
     const name = st.allFriends[sender]?.profile.name ?? '';
     this.notice(t('wk.heard', { name }));
     // One speaker per car: the driver (or a solo member) plays it; passengers only see the toast.
-    if (myCar !== me || !st.settings.walkieAutoPlay) return;
+    // Never play walkie audio in background quiet-driving mode unless in an active convoy.
+    const inConvoy = !!useDriveAlong.getState().session;
+    if (myCar !== me || !st.settings.walkieAutoPlay || (!inConvoy && isBackgroundQuietDriving())) return;
     if (op.kind === 'emote') {
       const preset = EMOTE_PRESETS.find((p) => p === op.emoteId);
       if (preset) this.playEmote(preset);

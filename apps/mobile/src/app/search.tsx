@@ -9,6 +9,7 @@ import { lang, t } from '@crewmap/shared/i18n';
 import { hasPlace, RequestSeq, type SavedPlace } from '@crewmap/shared/navigation';
 import { hasMapboxToken, searchForward, type SearchResult } from '../core/mapbox';
 import { engine } from '../core/engine';
+import { useCopilot } from '../core/copilotGate';
 import { addRecent, clearRecent, loadFavourites, loadRecent, removeRecent, toggleFav } from '../core/searchHistory';
 import { useApp } from '../core/store';
 import { useBackClose } from '../ui/useBackClose';
@@ -134,6 +135,12 @@ export default function Search() {
     if (place) void addRecent(place);
     if (answer) {
       void reply(name, lat, lng);
+      return;
+    }
+    // Co-Pilot passenger: send the chosen destination directly to the driver (works in Free-Drive and active nav).
+    if (!pickOrigin && useCopilot.getState().role === 'passenger') {
+      void engine.copilot.suggestDestination({ name, lat, lng });
+      close();
       return;
     }
     if (pickOrigin === '1' && destLat && destLng) {

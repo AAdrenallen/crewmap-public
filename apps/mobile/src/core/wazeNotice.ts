@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { alertCoverage, initialWazeNotice, WAZE_NOTICE, wazeNoticeStep, type WazeNoticeState } from '@crewmap/hazards';
 import { tIn } from '@crewmap/shared/i18n';
 import { say, voiceLang } from './nav';
@@ -13,7 +14,7 @@ export function startWazeNotices(): () => void {
   return useApp.subscribe((s, prev) => {
     if (s.hazardHealth === prev.hazardHealth && s.driving === prev.driving && s.nav === prev.nav) return;
     const r = wazeNoticeStep(st, {
-      active: s.driving || !!s.nav?.active,
+      active: (s.driving && (AppState.currentState === 'active' || s.freeDrive)) || !!s.nav?.active,
       wazeDown: alertCoverage(s.hazardHealth).wazeDown,
       now: Date.now(),
       maneuverM: s.nav?.active ? (s.nav.progress?.next?.distanceM ?? null) : null,

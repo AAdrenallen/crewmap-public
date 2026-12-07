@@ -49,7 +49,7 @@ class CrewmapPlatformModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("CrewmapPlatform")
-    Events("onActivity", "onScreen", "onPushEndpoint", "onPushMessage", "onExternalNavRaw", "onExternalNavEnded", "onMedia", "onAlertBubble", "onImu", "onNetwork")
+    Events("onActivity", "onScreen", "onPushEndpoint", "onPushMessage", "onExternalNavRaw", "onExternalNavEnded", "onMedia", "onAlertBubble", "onNavOverlayHidden", "onImu", "onNetwork")
 
     OnCreate {
       CrewmapBus.attach(this@CrewmapPlatformModule)

@@ -11,6 +11,7 @@ import { useRoutineSuggestion } from '../core/routines';
 import { useApp, type FriendView } from '../core/store';
 import { CrewMapView, type CrewMapHandle } from '../ui/map/CrewMapView';
 import { FollowBanner } from '../ui/drive/FollowBanner';
+import { FreeDriveBar } from '../ui/drive/FreeDriveBar';
 import { LiveCard } from '../ui/home/FriendCard';
 import { CrewDeck } from '../ui/home/CrewDeck';
 import { FriendActions } from '../ui/home/FriendActions';
@@ -340,6 +341,7 @@ export default function Home() {
           )}
         </View>
         {!driving && <CrewFilterMenu />}
+        <FreeDriveBar motion={motion} />
         <FollowBanner />
       </View>
 

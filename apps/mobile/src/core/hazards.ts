@@ -481,8 +481,9 @@ export class Hazards {
     // Waze: only while someone in the circle drives or the map is open; ≤ 1 req / 2 min / area.
     // A co-pilot passenger (D107) skips the hazard fetches: the driver's phone broadcasts them to the crew.
     const passenger = isCopilotPassenger();
+    const activeViewport = AppState.currentState === 'active' ? this.viewport : null;
     if (!passenger && (anyoneDriving || mapOpen) && now - this.lastWaze >= WAZE_EVERY_MS) {
-      const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : this.viewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
+      const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : activeViewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
       if (bbox) {
         this.lastWaze = now;
         const got = await this.service.fetchWaze({ bbox, now, reason: s.driving ? 'driving' : 'mapOpen' });
@@ -499,7 +500,7 @@ export class Hazards {
     if (!passenger && (anyoneDriving || mapOpen) && (await this.isChorePeer(now))) {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
       if (pts.length) {
-        const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : this.viewport ?? bboxOf(pts, 30_000);
+        const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : activeViewport ?? bboxOf(pts, 30_000);
         const prevOfficialAt = this.service.officialFetchedAt;
         const qc = await this.service.fetchOfficial(bbox, now, anyoneDriving);
         if (this.osm.health().lastOkAt === now) void kvSet('osmCameras', this.osm.snapshot());
@@ -560,7 +561,8 @@ export class Hazards {
     });
     for (const [id, t] of this.mapboxFirstSeen) if (now - t > 24 * 3600_000) this.mapboxFirstSeen.delete(id);
     const fromFriends = hazardsFromReports(this.net.doc.allReports(), now);
-    const osmArea = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : this.viewport;
+    const liveViewport = AppState.currentState === 'active' ? this.viewport : null;
+    const osmArea = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : liveViewport ?? (s.freeDrive && s.fix ? bboxOf([s.fix], 5000) : null);
     const osm = osmArea ? this.osm.cached(osmArea, now) : [];
     const anonHazards = s.settings.anonReceive ? this.anon.hazards(now) : [];
     const merged = this.service.merged([...this.local, ...fromRoute, ...fromFriends, ...osm, ...anonHazards], now);

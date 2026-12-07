@@ -34,6 +34,7 @@ function useExpired(at: number | null, ms: number): boolean {
  */
 export function CopilotPrompt() {
   const th = useTheme();
+  const router = useRouter();
   const prompt = useCopilot((s) => s.prompt);
   const notice = useCopilot((s) => s.notice);
   const stop = useCopilot((s) => s.stop);
@@ -72,7 +73,19 @@ export function CopilotPrompt() {
           <Text style={[typo.body, styles.grow, { color: th.text }]} numberOfLines={1}>
             {stop.name}
           </Text>
-          <Bouncy testID="copilot-stop-go" accessibilityLabel={t('bestStop.go')} onPress={() => void engine.copilot.goToStop()} style={[styles.btn, { backgroundColor: th.accent }]}>
+          <Bouncy
+            testID="copilot-stop-go"
+            accessibilityLabel={t('bestStop.go')}
+            onPress={() => {
+              if (useApp.getState().freeDrive) {
+                engine.copilot.dismissStop();
+                router.push({ pathname: '/route', params: { name: stop.name, lat: String(stop.lat), lng: String(stop.lng) } });
+              } else {
+                void engine.copilot.goToStop();
+              }
+            }}
+            style={[styles.btn, { backgroundColor: th.accent }]}
+          >
             <Text style={[typo.body, { color: th.onAccent }]}>{t('bestStop.go')}</Text>
           </Bouncy>
           <Bouncy testID="copilot-stop-dismiss" accessibilityLabel={t('cp.no')} onPress={() => engine.copilot.dismissStop()} style={styles.btn}>
@@ -102,6 +115,7 @@ export function CopilotBar() {
   if (!passenger) return null;
   const actions: { id: string; icon: IconName; label: string; run: () => void }[] = [
     { id: 'copilot-flag', icon: 'alert', label: t('cp.flag'), run: () => void engine.copilot.flag('brake') },
+    { id: 'copilot-dest', icon: 'route', label: t('cp.modifyDir'), run: () => router.push('/search') },
     { id: 'copilot-song', icon: 'volume', label: t('cp.song'), run: () => router.push('/music') },
     { id: 'copilot-stop', icon: 'store', label: t('cp.stop'), run: () => void engine.copilot.suggestStop() },
     { id: 'copilot-leave', icon: 'close', label: t('cp.leave'), run: () => void engine.copilot.leave() },

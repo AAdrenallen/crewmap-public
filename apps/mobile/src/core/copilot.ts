@@ -208,6 +208,23 @@ export class Copilot {
     return ok;
   }
 
+  /** Passenger: send a searched destination to the driver (works in both Free-Drive and active navigation). */
+  async suggestDestination(dest: { name: string; lat: number; lng: number }): Promise<boolean> {
+    const c = useCopilot.getState();
+    if (c.role !== 'passenger' || !c.peer || !c.sid) return false;
+    const ok = await this.send(this.carDriver(c.peer), {
+      v: 1,
+      op: 'copilot-stop',
+      sid: c.sid,
+      t: Date.now(),
+      lat: dest.lat,
+      lng: dest.lng,
+      name: dest.name,
+    });
+    useCopilot.setState({ notice: { text: t(ok ? 'cp.stopSent' : 'cp.noStop', { name: dest.name }), at: Date.now() } });
+    return ok;
+  }
+
   // --- driver actions --------------------------------------------------------------------------------------------
 
   /** Driver: hand the suggested stop to Google Maps (else Waze), like the D104 Go button. */
@@ -369,7 +386,7 @@ export class Copilot {
   private detect(now: number): void {
     const st = useApp.getState();
     const me = this.trail[this.trail.length - 1];
-    if (!st.driving || st.nav?.active || st.settings.ghost || !me || (me.spd ?? 0) < COPILOT.minKph / 3.6) {
+    if (!st.driving || st.nav?.active || st.freeDrive || st.settings.ghost || !me || (me.spd ?? 0) < COPILOT.minKph / 3.6) {
       if (Object.keys(this.same.matchSince).length) this.same = emptySameCar();
       return;
     }

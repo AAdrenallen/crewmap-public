@@ -4,6 +4,7 @@ import Constants from 'expo-constants';
 import { platform } from '@crewmap/platform';
 import { lang, t } from '@crewmap/shared/i18n';
 import { ACTION, CATEGORY, categoryFor, type NotifData } from './notifRoutes';
+import { isBackgroundQuietDriving } from './freeDrive';
 
 /** Local notifications for everything computed on-device (arrivals, emotes, crash, moments). */
 Notifications.setNotificationHandler({
@@ -112,7 +113,12 @@ export async function requestNotifications(): Promise<'granted' | 'denied' | 'un
   return r;
 }
 
+const SAFETY_NOTIF_TYPES = new Set(['sos', 'crash', 'checkIn', 'checkInAlert']);
+
 export async function notify(title: string, body: string, opts: { channel?: 'circle' | 'alerts' | 'sos'; data?: NotifData; silent?: boolean; identifier?: string } = {}): Promise<void> {
+  // Never pop non-safety notifications when the user is driving with CrewMap closed in the background.
+  const isSafety = opts.channel === 'sos' || (opts.data?.type !== undefined && SAFETY_NOTIF_TYPES.has(opts.data.type));
+  if (!isSafety && isBackgroundQuietDriving()) return;
   await syncNotificationLocale();
   const channel = opts.silent && (opts.channel ?? 'circle') === 'circle' ? 'circleQuiet' : (opts.channel ?? 'circle') === 'circle' ? 'crew' : opts.channel === 'sos' ? 'sosAlarm' : 'alerts';
   const data = opts.data ?? {};
@@ -144,7 +150,7 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
  * may deliver it a little late without the exact-alarm permission; callers schedule an earlier heads-up for that.
  */
 export async function notifyAt(identifier: string, at: number, title: string, body: string, opts: { data?: NotifData; silent?: boolean } = {}): Promise<void> {
-  if (at <= Date.now()) return;
+  if (at <= Date.now() || isBackgroundQuietDriving()) return;
   await syncNotificationLocale();
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
   await Notifications.scheduleNotificationAsync({
@@ -165,6 +171,7 @@ export async function notifyAt(identifier: string, at: number, title: string, bo
 
 /** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). */
 export async function postOngoing(identifier: string, title: string, body: string, data?: NotifData): Promise<void> {
+  if (isBackgroundQuietDriving()) return;
   await syncNotificationLocale();
   const categoryIdentifier = data ? categoryFor(data) : undefined;
   await Notifications.scheduleNotificationAsync({

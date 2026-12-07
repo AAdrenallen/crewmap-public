@@ -275,6 +275,8 @@ export interface NavOverlayService {
   show(): boolean;
   hide(): void;
   update(snapshot: NavOverlaySnapshot): void;
+  /** Fired when the user dismisses the native overlay or it fails to attach. */
+  onHide?(cb: () => void): () => void;
 }
 
 // --- Crewmate SOS alert (D80) ---------------------------------------------------------------------------------------

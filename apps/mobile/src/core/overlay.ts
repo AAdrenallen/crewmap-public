@@ -114,6 +114,11 @@ export function markExternalNavLaunched(): void {
 function startOverlay(): void {
   if (started || platform.os !== 'android') return;
   started = true;
+  platform.navOverlay.onHide?.(() => {
+    if (pending) clearTimeout(pending);
+    pending = null;
+    visible = false;
+  });
   AppState.addEventListener('change', onAppState);
   useApp.subscribe((s, prev) => {
     if (s.fix && s.fix !== prev.fix && s.driving) {

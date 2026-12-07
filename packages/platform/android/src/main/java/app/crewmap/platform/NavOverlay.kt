@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -35,6 +36,8 @@ internal object NavOverlay {
   private val main = Handler(Looper.getMainLooper())
   private var root: FrameLayout? = null
   private var expanded = false
+  private var touching = false
+  private var pendingRender = false
   private var last: JSONObject? = null
 
   fun canDraw(ctx: Context) = Settings.canDrawOverlays(ctx)
@@ -85,7 +88,23 @@ internal object NavOverlay {
       y = prefs.getInt("overlayY", dp(ctx, 160f))
       alpha = 1f
     }
-    val r = FrameLayout(ctx)
+    val r = object : FrameLayout(ctx) {
+      override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+          MotionEvent.ACTION_DOWN -> touching = true
+          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            val handled = super.dispatchTouchEvent(ev)
+            touching = false
+            if (pendingRender && root != null) {
+              pendingRender = false
+              render()
+            }
+            return handled
+          }
+        }
+        return super.dispatchTouchEvent(ev)
+      }
+    }
     val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     var downX = 0f
     var downY = 0f
@@ -127,8 +146,15 @@ internal object NavOverlay {
         else -> false
       }
     }
-    if (runCatching { wm(ctx).addView(r, p) }.isFailure) return
+    if (runCatching { wm(ctx).addView(r, p) }.isFailure) {
+      CrewmapBus.emit("onNavOverlayHidden", Bundle.EMPTY)
+      return
+    }
     root = r
+    // Show clearly expanded when first popping in so the user sees it immediately and can close/dismiss it in 1 tap.
+    expanded = true
+    touching = false
+    pendingRender = false
     render()
   }
 
@@ -137,6 +163,9 @@ internal object NavOverlay {
     runCatching { wm(r.context).removeViewImmediate(r) }
     root = null
     expanded = false
+    touching = false
+    pendingRender = false
+    CrewmapBus.emit("onNavOverlayHidden", Bundle.EMPTY)
   }
 
   private fun openApp(ctx: Context) {
@@ -149,6 +178,11 @@ internal object NavOverlay {
 
   private fun render() {
     val r = root ?: return
+    if (touching) {
+      pendingRender = true
+      return
+    }
+    pendingRender = false
     val ctx = r.context
     val s = last ?: JSONObject()
     val me = s.optJSONObject("me")
@@ -180,7 +214,24 @@ internal object NavOverlay {
     if (s.has("score") && !s.isNull("score")) {
       header.addView(text(ctx, "${ctx.getString(R.string.crewmap_overlay_score)} ${s.optInt("score")}", 13f, false))
     }
-    card.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(ctx, 28f)))
+    header.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+    val closeBtn = TextView(ctx).apply {
+      text = "✕"
+      textSize = 13f
+      setTextColor(Color.WHITE)
+      gravity = Gravity.CENTER
+      typeface = Typeface.DEFAULT_BOLD
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#E5484D"))
+      }
+      setOnClickListener { detach() }
+    }
+    val closeSize = dp(ctx, 28f)
+    header.addView(closeBtn, LinearLayout.LayoutParams(closeSize, closeSize).apply {
+      marginStart = dp(ctx, 10f)
+    })
+    card.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 30f)))
     s.optJSONObject("nav")?.let { n ->
       val parts = listOfNotNull(
         if (n.isNull("remainingMin")) null else ctx.getString(R.string.crewmap_overlay_min, n.optInt("remainingMin")),

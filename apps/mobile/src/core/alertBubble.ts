@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { platform } from '@crewmap/platform';
 import { AlertBubbleQueue, type BubbleAction, type BubbleKind } from '@crewmap/shared/alertBubble';
 import { recordError } from './errorLog';
+import { isBackgroundQuietDriving } from './freeDrive';
 import { useApp } from './store';
 
 /**
@@ -37,8 +38,10 @@ export interface BubbleAlert {
 
 const keyOf = (kind: BubbleKind, id: string) => `${kind}:${id}`;
 
-function eligible(): boolean {
+function eligible(kind: BubbleKind): boolean {
   if (platform.os !== 'android' || !platform.alertBubble.available()) return false;
+  // Never pop non-SOS bubbles over other apps when driving with CrewMap closed and no nav/Free-Drive requested.
+  if (kind !== 'sos' && isBackgroundQuietDriving()) return false;
   const s = useApp.getState();
   if (!s.settings.alertBubble || !s.driving || AppState.currentState === 'active') return false;
   // Overlays never draw over the lock screen: an alert there would time out unseen.
@@ -101,7 +104,7 @@ function start(): void {
 /** Queue an alert for the bubble; a no-op unless the bubble is eligible right now. */
 export function bubbleAlert(a: BubbleAlert): void {
   try {
-    if (!eligible()) return;
+    if (!eligible(a.kind)) return;
     start();
     apply(
       queue.push(

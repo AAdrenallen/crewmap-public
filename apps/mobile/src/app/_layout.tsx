@@ -121,7 +121,7 @@ export default function RootLayout() {
   const [engineFailed, setEngineFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const lang = useApp((s) => s.settings.lang);
-  const navActive = useApp((s) => s.nav?.active === true);
+  const navActive = useApp((s) => s.nav?.active === true || s.freeDrive === true);
 
   // Keep the display awake for the entire duration of active turn-by-turn navigation (both JS expo-keep-awake & native window flag).
   useEffect(() => {
