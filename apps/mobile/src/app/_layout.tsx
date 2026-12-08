@@ -27,6 +27,7 @@ import { CheckInCard } from '../ui/safety/CheckInCard';
 import { SosBanner } from '../ui/safety/SosBanner';
 import { CrashCountdown } from '../ui/safety/CrashCountdown';
 import { answerCheckIn } from '../core/checkIn';
+import { closeOverlay, turnOffOverlay } from '../core/overlay';
 import { commandFor, navigatePath, readData, type NotifCommand } from '../core/notifRoutes';
 import { syncNotificationLocale } from '../core/notify';
 import { useApp } from '../core/store';
@@ -70,6 +71,12 @@ async function execute(cmd: NotifCommand): Promise<void> {
       return;
     case 'sendBack':
       await engine.emotes.send(cmd.friendId, { preset: cmd.preset as EmotePreset });
+      return;
+    case 'overlayClose':
+      closeOverlay();
+      return;
+    case 'overlayOff':
+      turnOffOverlay();
       return;
     case 'checkInOk':
       answerCheckIn();

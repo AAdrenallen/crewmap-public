@@ -1,6 +1,6 @@
 /** Pure notification routing: what a notification (or one of its action buttons) opens or does. No platform imports. */
 
-export type NotifType = 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music' | 'copilot';
+export type NotifType = 'overlay' | 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music' | 'copilot';
 
 /** Safety check-in (D66): my own "are you OK?" ask, and a crewmate's unanswered one. */
 export type CheckInNotifType = 'checkIn' | 'checkInAlert';
@@ -30,12 +30,14 @@ export const ACTION = {
   copilotBrake: 'copilotBrake',
   copilotPothole: 'copilotPothole',
   copilotOpen: 'copilotOpen',
+  overlayClose: 'overlayClose',
+  overlayOff: 'overlayOff',
 } as const;
 /** Quick pings offered on every emote notification next to "Send back" (Android shows at most 3 buttons). */
 export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay' };
-export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot' } as const;
+export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot', overlay: 'overlay', overlayAsk: 'overlayAsk' } as const;
 
-const TYPES: readonly string[] = ['emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot'];
+const TYPES: readonly string[] = ['overlay', 'emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot'];
 const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName'] as const;
 
 /** Narrows an untyped notification payload to NotifData (string fields only). */
@@ -105,10 +107,14 @@ export type NotifCommand =
   | { kind: 'navigate'; friendId: string; placeName: string }
   | { kind: 'sendBack'; friendId: string; preset: string }
   | { kind: 'checkInOk' }
+  | { kind: 'overlayClose' }
+  | { kind: 'overlayOff' }
   | { kind: 'copilotFlag'; hazard: 'brake' | 'pothole' };
 
 /** Maps a notification response (tap or action button) to what the app should do. */
 export function commandFor(actionId: string, d: NotifData, userText?: string): NotifCommand | null {
+  if (actionId === ACTION.overlayClose) return { kind: 'overlayClose' };
+  if (actionId === ACTION.overlayOff) return { kind: 'overlayOff' };
   if (actionId === ACTION.copilotBrake && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'brake' };
   if (actionId === ACTION.copilotPothole && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'pothole' };
   if (actionId === ACTION.copilotOpen && d.type === 'copilot') return { kind: 'open', path: '/copilot' };

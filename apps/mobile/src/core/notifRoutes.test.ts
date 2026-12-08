@@ -72,3 +72,14 @@ describe('commandFor', () => {
 describe('navigatePath', () => {
   it('encodes the name', () => expect(navigatePath('A B', 1.5, -2)).toBe('/route?name=A%20B&lat=1.5&lng=-2'));
 });
+
+describe('nav overlay actions', () => {
+  it('maps Close and Always off to commands', () => {
+    expect(commandFor(ACTION.overlayClose, { type: 'overlay' })).toEqual({ kind: 'overlayClose' });
+    expect(commandFor(ACTION.overlayOff, { type: 'overlay' })).toEqual({ kind: 'overlayOff' });
+  });
+  it('keeps the overlay type through readData and has no route of its own', () => {
+    expect(readData({ type: 'overlay' }).type).toBe('overlay');
+    expect(routeFor({ type: 'overlay' })).toBeNull();
+  });
+});

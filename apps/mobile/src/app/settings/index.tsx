@@ -450,6 +450,7 @@ export default function Settings() {
                 last={!canOverlay && i === ROAD_WARN_KINDS.length - 1}
               />
             ))}
+          {canOverlay && <SwitchRow icon="eye" tint={palette.brand} label={t('set.navOverlay')} value={s.navOverlay} onChange={(v) => set({ navOverlay: v })} testID="set-nav-overlay" />}
           {canOverlay && (
             <ListRow
               testID="set-overlay"

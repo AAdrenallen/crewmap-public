@@ -4,6 +4,8 @@ import type { NavOverlayService, NavOverlaySnapshot } from '../contracts';
 /** iOS cannot draw over other apps: the overlay snapshot becomes one passive, in-place-updated notification. */
 export const IOS_OVERLAY = {
   identifier: 'nav:overlay',
+  /** Registered in the app (core/notify.ts): Close and Always off buttons. */
+  category: 'overlay',
   /** Re-posting faster than this only churns Notification Center. */
   minIntervalMs: 10_000,
 } as const;
@@ -24,7 +26,7 @@ function post(): void {
   lastAt = Date.now();
   void Notifications.scheduleNotificationAsync({
     identifier: IOS_OVERLAY.identifier,
-    content: { title: text.title, body: text.body, sound: false, interruptionLevel: 'passive' },
+    content: { title: text.title, body: text.body, data: { type: 'overlay' }, categoryIdentifier: IOS_OVERLAY.category, sound: false, interruptionLevel: 'passive' },
     trigger: null,
   }).catch(() => undefined);
 }

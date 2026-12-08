@@ -89,12 +89,12 @@ function apply(a: BubbleAction): void {
   }, durationMs + SAFETY_MS);
 }
 
-function reset(): void {
+function reset(restoreSticky = true): void {
   if (safety) clearTimeout(safety);
   safety = null;
   showingTransient = false;
   queue.clear();
-  if (!showStickyIfIdle()) platform.alertBubble.hide();
+  if (!restoreSticky || !showStickyIfIdle()) platform.alertBubble.hide();
 }
 
 function onAppState(st: AppStateStatus): void {
@@ -107,7 +107,7 @@ function start(): void {
   started = true;
   platform.alertBubble.onEnd((key, reason) => {
     // Tapped: CrewMap is coming to the front, so nothing more is shown. Failed without the grant: nothing can be.
-    if (reason === 'tap' || (reason === 'failed' && !platform.alertBubble.canDraw())) return reset();
+    if (reason === 'tap' || (reason === 'failed' && !platform.alertBubble.canDraw())) return reset(reason !== 'tap');
     if (stickySpec && key === stickySpec.key) {
       stickySpec = null;
       return;

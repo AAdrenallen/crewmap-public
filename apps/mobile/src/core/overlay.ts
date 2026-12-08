@@ -4,6 +4,7 @@ import { tripScore } from '@crewmap/shared/driving';
 import { haversineM } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
 import { overlayText } from './overlayText';
+import { postOverlayAsk } from './notify';
 import { useApp, type AppState as Store } from './store';
 
 /** Floating overlay over Waze / Google Maps: shown after a handoff once CrewMap is backgrounded. */
@@ -97,7 +98,7 @@ function onAppState(st: AppStateStatus): void {
   if (st === 'active') return hide();
   if (st !== 'background' || launchedAt === null) return;
   if (Date.now() - launchedAt > OVERLAY.maxDurationMs) return end();
-  if (!platform.navOverlay.canDraw()) return;
+  if (!useApp.getState().settings.navOverlay || !platform.navOverlay.canDraw()) return;
   visible = platform.navOverlay.show();
   push();
 }
@@ -117,6 +118,7 @@ function startOverlay(): void {
   if (started) return;
   started = true;
   platform.navOverlay.onHide?.((dismissed) => {
+    if (dismissed && useApp.getState().settings.navOverlay) void postOverlayAsk().catch(() => undefined);
     if (dismissed || AppState.currentState !== 'active') {
       launchedAt = null;
     }
@@ -139,4 +141,15 @@ function startOverlay(): void {
     if (launchedAt !== null && Date.now() - launchedAt > OVERLAY.maxDurationMs) return end();
     schedule();
   });
+}
+
+/** Closes the overlay for this trip only. */
+export function closeOverlay(): void {
+  end();
+}
+
+/** Closes it and keeps it off until it is switched back on in Settings. */
+export function turnOffOverlay(): void {
+  useApp.getState().patchSettings({ navOverlay: false });
+  end();
 }

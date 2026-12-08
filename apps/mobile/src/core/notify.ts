@@ -96,6 +96,12 @@ async function applyLocale(): Promise<void> {
     { identifier: ACTION.pingThink, buttonTitle: t('notif.pingThink'), options: bg },
     { identifier: ACTION.pingOmw, buttonTitle: t('notif.pingOmw'), options: bg },
   ]);
+  // Navigation overlay: close it, or switch it off for good (iOS notification buttons; Android only gets the ask).
+  await Notifications.setNotificationCategoryAsync(CATEGORY.overlay, [
+    { identifier: ACTION.overlayClose, buttonTitle: t('ovl.close'), options: bg },
+    { identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } },
+  ]);
+  await Notifications.setNotificationCategoryAsync(CATEGORY.overlayAsk, [{ identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } }]);
   // Safety check-in (D66): one big answer, from the lock screen too.
   await Notifications.setNotificationCategoryAsync(CATEGORY.checkIn, [{ identifier: ACTION.imOk, buttonTitle: t('checkIn.ok'), options: bg }]);
   // Passenger Co-Pilot quick-actions on iOS (replaces Android's floating bubble when backgrounded).
@@ -211,4 +217,23 @@ export async function clearOngoing(identifier: string): Promise<void> {
 export async function cancelNotif(identifier: string, dismiss = true): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
   if (dismiss) await Notifications.dismissNotificationAsync(identifier).catch(() => undefined);
+}
+
+/** After the overlay is closed by hand: a quiet prompt that can switch it off for good (ignoring it means "this time only"). */
+export async function postOverlayAsk(): Promise<void> {
+  await syncNotificationLocale();
+  await Notifications.scheduleNotificationAsync({
+    identifier: 'nav:overlay-ask',
+    content: {
+      title: t('ovl.closed'),
+      body: '',
+      data: { type: 'overlay' },
+      categoryIdentifier: CATEGORY.overlayAsk,
+      sound: false,
+      priority: Notifications.AndroidNotificationPriority.LOW,
+      ...(Platform.OS === 'ios' ? { interruptionLevel: 'passive' } : {}),
+    },
+    trigger: Platform.OS === 'android' ? ({ channelId: 'arrivals', seconds: 1 } as Notifications.NotificationTriggerInput) : null,
+  });
+  setTimeout(() => void Notifications.dismissNotificationAsync('nav:overlay-ask').catch(() => undefined), 12_000);
 }

@@ -122,6 +122,8 @@ export interface Settings {
   fuelL100: number;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
+  /** Floating overlay (Android) or lock-screen notification (iOS) after a handoff to Waze / Google Maps. */
+  navOverlay: boolean;
   /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
   exploreMap: boolean;
   /** Map lighting: follow local sun (adaptive), always light, always dark, or custom evening mood. */
@@ -299,6 +301,7 @@ export const useApp = create<AppState>((set) => ({
     mapEv: false,
     fuelL100: 0,
     mapPois: true,
+    navOverlay: true,
     exploreMap: false,
     mapTheme: 'adaptive',
     mapCustomLevel: 'dusk',

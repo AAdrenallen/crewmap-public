@@ -580,12 +580,22 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Unverified: the chip on the lock screen with a real ETA share from a second phone.
 
 ## iOS NavOverlay parity + map places cap + review fixes (2026-12-07)
-- iOS NavOverlay: one silent Lock Screen notification, updated in place (≤ every 10 s, only on text change); shared text builder `core/overlayText.ts` (+ tests); `core/overlay.ts` is now cross-platform. Gaps in `docs/IOS-PORT.md`: no 1-tap close, no crew pulse widget (needs WidgetKit target).
+- iOS NavOverlay: one silent Lock Screen notification, updated in place (≤ every 10 s, only on text change); shared text builder `core/overlayText.ts` (+ tests); `core/overlay.ts` is now cross-platform. Gaps in `docs/IOS-PORT.md`: no crew pulse widget (needs WidgetKit target).
 - Map places: `PoisLayer` draws at most 150 places, the nearest to the viewport centre first.
 - Review fixes: background-still heartbeat now refreshes (so minimal mode engages); Co-Pilot sticky bubble always cleared on role end; fixed `laneStrip` null crash in cached lanes, ios motion null-narrowing, explore layer typing.
 - Unverified: iOS notification on a real iPhone; Android preview and SideStore builds on devices; places cap look at wide zoom.
 
 ## Status 2026-12-07 (handoff)
 - Landed: iOS NavOverlay parity, places cap, adversarial-review fixes. `pnpm verify` green.
-- Open: D113 widget on iOS; bubble tap flicker; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
+- Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
 - Next: confirm preview APK + SideStore IPA installed and run full run-maestro on the phone.
+
+## Overlay exit + off switch, both platforms (2026-12-08)
+- iOS overlay notification has Close and Always off buttons (category `overlay`); Android's X tap posts a 12 s "Overlay closed" prompt with Always off; ignoring either means this trip only. Setting `navOverlay` (Settings, both platforms) gates the overlay. `closeOverlay`/`turnOffOverlay` in `core/overlay.ts`; routes + test in `notifRoutes`.
+- Fixed: tapping a bubble no longer redraws the sticky Co-Pilot bubble first.
+- Unverified: the buttons on a real iPhone lock screen; the Android prompt on a phone.
+
+## Status 2026-12-08 (handoff)
+- Landed: overlay exit/off switch (iOS + Android), bubble tap flicker fix. `pnpm verify` green.
+- Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
+- Next: install the new preview APK + SideStore IPA, check the overlay buttons, full run-maestro.
