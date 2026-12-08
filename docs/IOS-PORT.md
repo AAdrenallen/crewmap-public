@@ -54,7 +54,6 @@ background WebRTC drops when suspended (router falls back to Nostr); Activity co
   `walkie` kind are shared TS.
 - D115 converge, D122 arrival chip, Free-Drive, quiet background driving, Co-Pilot: parity in shared TS; iOS chip and
   Co-Pilot quick actions are passive sticky notifications (`postOngoing`) instead of Android ongoing/bubble surfaces.
-- NavOverlay: iOS shows a passive in-place notification (`navOverlay/ios.ts`). Gap: no draw-over-apps, no 1-tap close
-  button; Live Activity needs an Xcode Widget Extension target.
+- NavOverlay: Android only. iOS cannot draw over other apps, so the feature is removed there (inert service, setting hidden).
 - D113 crew pulse widget: gap. WidgetKit needs a Widget Extension target + App Group entitlement (Xcode, signing);
   `available()` stays false so the setting is hidden. Contract in `pulseWidget/ios/CONTRACT.md`.
