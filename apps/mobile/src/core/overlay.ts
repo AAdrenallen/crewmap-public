@@ -3,7 +3,6 @@ import { platform, type NavOverlaySnapshot } from '@crewmap/platform';
 import { tripScore } from '@crewmap/shared/driving';
 import { haversineM } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
-import { overlayText } from './overlayText';
 import { postOverlayAsk } from './notify';
 import { useApp, type AppState as Store } from './store';
 
@@ -65,7 +64,7 @@ function snapshot(s: Store): NavOverlaySnapshot {
     me: { initials: initials(s.me?.name ?? ''), color: s.me?.car.color ?? '#4F5BFF' },
     ...(extNav ? { nav: extNav } : {}),
   };
-  return { ...snap, text: overlayText(snap, t) };
+  return snap;
 }
 
 function push(): void {
@@ -143,10 +142,6 @@ function startOverlay(): void {
   });
 }
 
-/** Closes the overlay for this trip only. */
-export function closeOverlay(): void {
-  end();
-}
 
 /** Closes it and keeps it off until it is switched back on in Settings. */
 export function turnOffOverlay(): void {

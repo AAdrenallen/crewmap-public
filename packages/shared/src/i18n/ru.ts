@@ -657,7 +657,6 @@ export const ru: Record<I18nKey, string> = {
   'notif.markRead': 'Прочитано',
   'notif.navigate': 'Маршрут',
   'notif.sendBack': 'Ответить тем же',
-  'ovl.close': 'Закрыть',
   'ovl.always': 'Всегда выключить',
   'ovl.closed': 'Оверлей закрыт',
   'set.navOverlay': 'Оверлей при навигации',

@@ -96,11 +96,6 @@ async function applyLocale(): Promise<void> {
     { identifier: ACTION.pingThink, buttonTitle: t('notif.pingThink'), options: bg },
     { identifier: ACTION.pingOmw, buttonTitle: t('notif.pingOmw'), options: bg },
   ]);
-  // Navigation overlay: close it, or switch it off for good (iOS notification buttons; Android only gets the ask).
-  await Notifications.setNotificationCategoryAsync(CATEGORY.overlay, [
-    { identifier: ACTION.overlayClose, buttonTitle: t('ovl.close'), options: bg },
-    { identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } },
-  ]);
   await Notifications.setNotificationCategoryAsync(CATEGORY.overlayAsk, [{ identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } }]);
   // Safety check-in (D66): one big answer, from the lock screen too.
   await Notifications.setNotificationCategoryAsync(CATEGORY.checkIn, [{ identifier: ACTION.imOk, buttonTitle: t('checkIn.ok'), options: bg }]);

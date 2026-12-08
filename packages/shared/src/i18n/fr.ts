@@ -668,7 +668,6 @@ export const fr: Record<I18nKey, string> = {
   'notif.markRead': 'Marquer comme lu',
   'notif.navigate': 'Naviguer',
   'notif.sendBack': 'Renvoyer',
-  'ovl.close': 'Fermer',
   'ovl.always': 'Toujours désactiver',
   'ovl.closed': 'Surimpression fermée',
   'set.navOverlay': 'Surimpression en navigation',

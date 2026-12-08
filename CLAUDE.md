@@ -3,6 +3,7 @@
 Private friends' location, driving-stats and navigation app. Spec: `crewmap-prompt.md` (source of truth).
 **Resuming a session:** `git pull`, then `pnpm loop` (verify, ledger, doc checks, handoff, next gap, top device checks), then read the latest "Status … (handoff)" section at the end of `docs/PROGRESS.md`. Machine state (android/ variant, unpushed commits, ledger size) comes from scripts (`node tools/handoff.mjs`), not memory notes; memory notes hold owner preferences only.
 Status: `docs/PROGRESS.md`. Choices and their reasons: `docs/DECISIONS.md`. Research: `docs/RESEARCH.md`.
+iOS has no nav overlay on purpose (D123): iOS cannot draw over other apps. Do not build an iOS substitute.
 
 ## Architecture (short)
 - P2P-first, local-first, E2E-encrypted. No backend of ours. Phones exchange libsodium-encrypted messages over

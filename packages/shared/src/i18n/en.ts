@@ -666,7 +666,6 @@ export const en = {
   'notif.markRead': 'Mark read',
   'notif.navigate': 'Navigate',
   'notif.sendBack': 'Send back',
-  'ovl.close': 'Close',
   'ovl.always': 'Always off',
   'ovl.closed': 'Overlay closed',
   'set.navOverlay': 'Overlay while navigating',

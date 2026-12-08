@@ -74,8 +74,7 @@ describe('navigatePath', () => {
 });
 
 describe('nav overlay actions', () => {
-  it('maps Close and Always off to commands', () => {
-    expect(commandFor(ACTION.overlayClose, { type: 'overlay' })).toEqual({ kind: 'overlayClose' });
+  it('maps Always off to a command', () => {
     expect(commandFor(ACTION.overlayOff, { type: 'overlay' })).toEqual({ kind: 'overlayOff' });
   });
   it('keeps the overlay type through readData and has no route of its own', () => {

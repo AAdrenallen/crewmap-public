@@ -604,3 +604,9 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Removed the iOS nav overlay (no iOS equivalent); Android overlay with Close prompt and `navOverlay` setting stays. `pnpm verify` green.
 - Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
 - Next: install the new APK + IPA, check the Android overlay prompt, full run-maestro.
+
+## Status 2026-12-08 final (handoff)
+- iOS overlay leftovers removed (overlayText, Close action, overlay category, `text` field); D123 records the intentional Android-only overlay. SideStore not republished on purpose; the live IPA is from the earlier snapshot and still carries the iOS overlay notification until the next iOS build.
+- Interop: Android preview and the live IPA share protocol 15 and the same p2p/hazards/session code; sim run delivery 100% (drive) / 98.7% (idle).
+- Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
+- Next: next iOS build when ready (hold until later version); device checks.
