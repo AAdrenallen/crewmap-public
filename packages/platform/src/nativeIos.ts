@@ -9,8 +9,12 @@ export interface CrewmapPlatformIosNative {
   getLastActivity(): { activity: string; confidence: number; t: number } | null;
   getScreenState(): { interactive: boolean; locked: boolean };
   photoCompress(uri: string, maxEdge: number, maxBytes: number): Promise<{ uri: string; width: number; height: number; bytes: number } | null>;
+  imuSource?(): 'accel' | null;
+  imuStart?(hz: number): boolean;
+  imuStop?(): void;
   addListener(event: 'onActivity', cb: (e: { activity: string; confidence: number; t: number }) => void): EventSubscription;
   addListener(event: 'onScreen', cb: (e: { kind: 'screenOn' | 'screenOff' | 'unlocked'; t: number }) => void): EventSubscription;
+  addListener(event: 'onImu', cb: (e: { t: number[]; m: number[]; src: string }) => void): EventSubscription;
 }
 
 export const nativeIos = requireOptionalNativeModule<CrewmapPlatformIosNative>('CrewmapPlatform');

@@ -310,7 +310,6 @@ export const PosedSprite = memo(function PosedSprite({
 
 function PosedSpriteInner({
   avatar,
-  frame,
   action,
   heading,
   size,
@@ -322,12 +321,12 @@ function PosedSpriteInner({
   size: number;
 }) {
   const poseUri = usePoseSheet(avatar, action ?? null);
-  const walkUri = useAvatarSheet(avatar, !poseUri);
+  const idleUri = useIdleSheet(avatar, !poseUri);
   if (poseUri && action !== undefined) {
     return <Cell uri={poseUri} heading={heading} band={0} bands={1} size={Math.round(size * POSE_SCALE)} />;
   }
-  return walkUri ? (
-    <Cell uri={walkUri} heading={heading} band={Math.min(AVATAR_FRAMES - 1, frame)} bands={AVATAR_FRAMES} size={size} />
+  return idleUri ? (
+    <Cell uri={idleUri} heading={heading} band={0} bands={1} size={size} />
   ) : (
     <View style={{ width: size, height: size }} />
   );

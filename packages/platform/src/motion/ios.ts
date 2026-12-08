@@ -2,6 +2,7 @@ import { DeviceMotion } from 'expo-sensors';
 import type { Activity } from '@crewmap/shared/driving';
 import type { ActivityReading, MotionService } from '../contracts';
 import { nativeIos } from '../nativeIos';
+import { imuSamples, imuSourceKind } from '../nativeCaps';
 
 const VALID_ACTIVITIES = new Set<Activity>(['still', 'walking', 'running', 'cycling', 'automotive', 'unknown']);
 const toReading = (r: { activity: string; confidence: number; t: number } | null): ActivityReading | null => {
@@ -44,6 +45,31 @@ export const iosMotion: MotionService = {
     return () => sub.remove();
   },
   startImu: (hz, cb) => {
+    const attempt = <T>(f: () => T, fallback: T): T => {
+      try {
+        return f();
+      } catch {
+        return fallback;
+      }
+    };
+    // Prefer native accelerometer-only batched IMU (avoids 9-axis Gyro+Mag fusion and sends 4 batches/s instead of 20/s).
+    const mod = nativeIos;
+    if (mod && imuSourceKind(mod, attempt(() => mod.imuSource?.() ?? null, null)) === 'native') {
+      const sub = mod.addListener('onImu', (b) => {
+        for (const [t, m] of imuSamples(b)) cb(t, m);
+      });
+      if (attempt(() => mod.imuStart!(hz), false)) {
+        return () => {
+          sub.remove();
+          try {
+            mod.imuStop?.();
+          } catch {
+            // Module already torn down.
+          }
+        };
+      }
+      sub.remove();
+    }
     DeviceMotion.setUpdateInterval(Math.max(20, Math.round(1000 / Math.max(1, hz))));
     const sub = DeviceMotion.addListener((m) => {
       const a = m.acceleration;

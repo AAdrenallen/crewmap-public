@@ -56,12 +56,14 @@ import { Bouncy, ControlGroup, Icon, IconButton, Toast } from '../ui/kit';
 import { useLayoutMode } from '../ui/layout';
 import { SyncChip } from '../ui/shell/SyncChip';
 import { SilentSosIcon } from '../ui/safety/SosButton';
+import { useAppActive } from '../ui/useActiveInterval';
 import { elevation, radius, type, useTheme } from '../ui/theme';
 
 const EMPTY_ROUTE_PTS: { x: number; y: number }[] = [];
 
 const NavTopSlot = memo(function NavTopSlot({ compact, fallback }: { compact: boolean; fallback: ReactNode }) {
-  const progress = useApp((s) => (s.nav?.active ? s.nav.progress : null));
+  const active = useAppActive();
+  const progress = useApp((s) => (active && s.nav?.active ? s.nav.progress : null));
   return progress ? <NavBanners p={progress} compact={compact} /> : <>{fallback}</>;
 });
 
@@ -74,12 +76,15 @@ const NavFooterSlot = memo(function NavFooterSlot({
   dangerBg: string;
   onShare: () => void;
 }) {
-  const progress = useApp((s) => (s.nav?.active ? s.nav.progress : null));
-  if (progress) {
+  const active = useAppActive();
+  const hasProgress = useApp((s) => s.nav?.active === true && s.nav.progress !== null);
+  const remS = useApp((s) => (active && s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingS / 15) * 15 : 0));
+  const remM = useApp((s) => (active && s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingM / 50) * 50 : 0));
+  if (hasProgress) {
     return (
       <EtaPill
-        remainingS={progress.remainingS}
-        remainingM={progress.remainingM}
+        remainingS={remS}
+        remainingM={remM}
         endDp={endDp}
         onEnd={() => engine.nav.end()}
         onShare={onShare}

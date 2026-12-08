@@ -103,9 +103,15 @@ export function attachFriendLog(r: { on: (kind: 'arrival' | 'emote', h: (m: { se
       try {
         const e = fromWire(JSON.parse(fromUtf8(m.payload)));
         if (!e) return;
-        // Re-sent copies (same sender key) are logged once.
+        // Re-sent copies (same sender key) are logged once (bounded cache).
         if (e.k && seenLog.has(`${m.sender}:${e.k}`)) return;
-        if (e.k) seenLog.add(`${m.sender}:${e.k}`);
+        if (e.k) {
+          seenLog.add(`${m.sender}:${e.k}`);
+          if (seenLog.size > 2000) {
+            const oldest = seenLog.values().next().value;
+            if (oldest !== undefined) seenLog.delete(oldest);
+          }
+        }
         void logEmote(m.sender, { preset: e.preset, mine: false, t: Date.now(), ok: true }).catch(() => undefined);
       } catch {
         /* malformed payload: ignore */
@@ -126,6 +132,10 @@ export function cityFor(p: { lat: number; lng: number }): Promise<string | null>
   const run = reverseCity(p)
     .then((c) => {
       cities.set(k, c);
+      if (cities.size > 500) {
+        const oldest = cities.keys().next().value;
+        if (oldest !== undefined) cities.delete(oldest);
+      }
       return c;
     })
     .catch(() => null)

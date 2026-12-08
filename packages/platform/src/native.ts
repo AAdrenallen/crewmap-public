@@ -81,7 +81,7 @@ export interface CrewmapPlatformNative {
   addListener(event: 'onExternalNavEnded', cb: (e: { app: string; t: number }) => void): EventSubscription;
   addListener(event: 'onPushMessage', cb: (e: { t: number }) => void): EventSubscription;
   addListener(event: 'onAlertBubble', cb: (e: { key: string; reason: string }) => void): EventSubscription;
-  addListener(event: 'onNavOverlayHidden', cb: () => void): EventSubscription;
+  addListener(event: 'onNavOverlayHidden', cb: (e?: { dismissed?: boolean }) => void): EventSubscription;
   addListener(event: 'onImu', cb: (e: { t: number[]; m: number[]; src: string }) => void): EventSubscription;
   addListener(event: 'onNetwork', cb: (e: NativeNetEvent) => void): EventSubscription;
 }

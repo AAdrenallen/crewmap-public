@@ -30,6 +30,7 @@ import { isPiggyback, piggybackFix, useCopilot } from './copilotGate';
 import type { Crews } from './crews';
 import type { Hazards } from './hazards';
 import { markExternalNavLaunched } from './overlay';
+import { setStickyBubble } from './alertBubble';
 import { clearOngoing, postOngoing } from './notify';
 import { say, voiceLang } from './nav';
 import { useApp } from './store';
@@ -311,7 +312,7 @@ export class Copilot {
       return;
     }
     if (this.bubbleShown) return;
-    this.bubbleShown = platform.alertBubble.show({
+    this.bubbleShown = setStickyBubble({
       key: 'copilot:bar',
       kind: 'approach',
       title: t('cp.bubbleTitle', { name: c.peerName }),
@@ -323,6 +324,14 @@ export class Copilot {
     });
   }
 
+  /** Re-post the iOS Co-Pilot quick-action notification after an inline hazard tap dismisses it from Notification Center. */
+  refreshBubble(): void {
+    if (platform.os !== 'ios' || AppState.currentState === 'active') return;
+    if (useCopilot.getState().role !== 'passenger') return;
+    this.bubbleShown = false;
+    this.syncBubble();
+  }
+
   private hideBubble(): void {
     if (platform.os === 'ios') {
       const wasShown = this.bubbleShown;
@@ -332,9 +341,8 @@ export class Copilot {
       this.bubbleChain = this.bubbleChain.then(() => clearOngoing('copilot:bar')).catch(() => undefined);
       return;
     }
-    if (!this.bubbleShown) return;
     this.bubbleShown = false;
-    platform.alertBubble.hide();
+    setStickyBubble(null);
   }
 
   private tick(): void {

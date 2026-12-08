@@ -52,7 +52,7 @@ export interface PublishOptions {
  */
 export class NostrCarrier {
   private subs: { close(): void }[] = [];
-  private readonly seen = new Set<string>();
+  private readonly seen: Set<string>;
   private authorCache: { epoch: number; day: number; sk: Uint8Array } | null = null;
   private topicCache = new Map<string, string>();
   private topicCacheDay = -1;
@@ -61,7 +61,10 @@ export class NostrCarrier {
   constructor(
     private readonly pool: RelayPool,
     private readonly selfId: string,
-  ) {}
+    seen = new Set<string>(),
+  ) {
+    this.seen = seen;
+  }
 
   private cachedAuthor(st: CircleState, day: number): Uint8Array {
     if (this.authorCache && this.authorCache.epoch === st.epoch && this.authorCache.day === day) return this.authorCache.sk;
@@ -99,6 +102,8 @@ export class NostrCarrier {
   /** Publish to all relays; resolves true if at least one relay accepted. */
   async publish(relays: string[], ev: NostrEvent): Promise<boolean> {
     if (relays.length === 0) return false;
+    // Record our own event id first so relay echoes are dropped in alreadyHaveEvent before JSON.parse / Schnorr verify.
+    this.markSeen(ev.id);
     const results = await Promise.allSettled(this.pool.publish(relays, ev));
     return results.some((r) => r.status === 'fulfilled');
   }
@@ -121,6 +126,7 @@ export class NostrCarrier {
     const filter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topics, since: sinceS };
     this.subs.push(
       this.pool.subscribe(relays, filter, {
+        alreadyHaveEvent: (id) => this.seen.has(id),
         onevent: (e) => {
           if (this.markSeen(e.id)) return;
           try {

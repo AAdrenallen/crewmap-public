@@ -12,9 +12,23 @@ public class CrewmapPlatformModule: Module {
     q.qualityOfService = .utility
     return q
   }()
+  private let motionManager = CMMotionManager()
+  private let imuQueue: OperationQueue = {
+    let q = OperationQueue()
+    q.name = "app.crewmap.platform.imu"
+    q.maxConcurrentOperationCount = 1
+    q.qualityOfService = .utility
+    return q
+  }()
   private let lock = NSLock()
   private var lastActivityDict: [String: Any]?
   private var activityRunning = false
+  private var imuRunning = false
+  private var imuGravity: (Double, Double, Double) = (0, 0, 0)
+  private var imuSeeded = false
+  private var imuTs: [Double] = []
+  private var imuMs: [Double] = []
+  private var imuLastFlushUptimeMs: Double = 0
   private var cachedInteractive = true
   private var cachedLocked = false
   private var screenObserving = false
@@ -35,7 +49,7 @@ public class CrewmapPlatformModule: Module {
   public func definition() -> ModuleDefinition {
     Name("CrewmapPlatform")
 
-    Events("onActivity", "onScreen")
+    Events("onActivity", "onScreen", "onImu")
 
     OnCreate {
       DispatchQueue.main.async { [weak self] in
@@ -119,8 +133,8 @@ public class CrewmapPlatformModule: Module {
         let prevT = self.lastActivityDict?["t"] as? Int64 ?? 0
         self.lastActivityDict = payload
         self.lock.unlock()
-        // Deduplicate steady-state repeats so JS is not woken every second while stationary.
-        if kind != prevKind || nowMs - prevT >= 15_000 {
+        // Deduplicate steady-state repeats; stationary devices stay silent instead of waking JS every 15 s.
+        if kind != prevKind || (kind != "still" && nowMs - prevT >= 15_000) {
           self.sendEvent("onActivity", payload)
         }
       }
@@ -142,6 +156,70 @@ public class CrewmapPlatformModule: Module {
       self.lock.lock()
       defer { self.lock.unlock() }
       return self.lastActivityDict
+    }
+
+    // --- Hardware batched accelerometer-only IMU (avoids 9-axis Gyro+Mag fusion drain during drives) ---
+
+    Function("imuSource") { () -> String? in
+      return self.motionManager.isAccelerometerAvailable ? "accel" : nil
+    }
+
+    Function("imuStart") { (hz: Double) -> Bool in
+      guard self.motionManager.isAccelerometerAvailable else { return false }
+      let clampedHz = min(50.0, max(1.0, hz))
+      self.stopImuInternal()
+      self.lock.lock()
+      self.imuRunning = true
+      self.imuSeeded = false
+      self.imuTs.removeAll(keepingCapacity: true)
+      self.imuMs.removeAll(keepingCapacity: true)
+      self.imuLastFlushUptimeMs = ProcessInfo.processInfo.systemUptime * 1000.0
+      self.lock.unlock()
+      self.motionManager.accelerometerUpdateInterval = 1.0 / clampedHz
+      self.motionManager.startAccelerometerUpdates(to: self.imuQueue) { [weak self] data, _ in
+        guard let self = self, let acc = data?.acceleration else { return }
+        let g = 9.80665
+        var x = acc.x * g
+        var y = acc.y * g
+        var z = acc.z * g
+        let alpha = 0.9
+        let nowMs = Double(Date().timeIntervalSince1970 * 1000.0)
+        let uptimeMs = ProcessInfo.processInfo.systemUptime * 1000.0
+        var flush: [String: Any]?
+        self.lock.lock()
+        if !self.imuRunning {
+          self.lock.unlock()
+          return
+        }
+        if !self.imuSeeded {
+          self.imuGravity = (x, y, z)
+          self.imuSeeded = true
+        }
+        self.imuGravity.0 = alpha * self.imuGravity.0 + (1.0 - alpha) * x
+        self.imuGravity.1 = alpha * self.imuGravity.1 + (1.0 - alpha) * y
+        self.imuGravity.2 = alpha * self.imuGravity.2 + (1.0 - alpha) * z
+        x -= self.imuGravity.0
+        y -= self.imuGravity.1
+        z -= self.imuGravity.2
+        let mag = sqrt(x * x + y * y + z * z)
+        self.imuTs.append(nowMs)
+        self.imuMs.append(mag)
+        if uptimeMs - self.imuLastFlushUptimeMs >= 250.0 || self.imuTs.count >= 64 {
+          self.imuLastFlushUptimeMs = uptimeMs
+          flush = ["t": self.imuTs, "m": self.imuMs, "src": "accel"]
+          self.imuTs.removeAll(keepingCapacity: true)
+          self.imuMs.removeAll(keepingCapacity: true)
+        }
+        self.lock.unlock()
+        if let payload = flush {
+          self.sendEvent("onImu", payload)
+        }
+      }
+      return true
+    }
+
+    Function("imuStop") {
+      self.stopImuInternal()
     }
 
     // --- True iOS screen lock / unlock state (lock-cached, never DispatchQueue.main.sync) ---
@@ -174,7 +252,20 @@ public class CrewmapPlatformModule: Module {
 
     OnDestroy {
       self.activityManager.stopActivityUpdates()
+      self.stopImuInternal()
       NotificationCenter.default.removeObserver(self)
+    }
+  }
+
+  private func stopImuInternal() {
+    self.lock.lock()
+    let was = self.imuRunning
+    self.imuRunning = false
+    self.imuTs.removeAll(keepingCapacity: false)
+    self.imuMs.removeAll(keepingCapacity: false)
+    self.lock.unlock()
+    if was {
+      self.motionManager.stopAccelerometerUpdates()
     }
   }
 

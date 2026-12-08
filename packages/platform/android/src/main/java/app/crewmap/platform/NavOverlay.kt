@@ -56,7 +56,7 @@ internal object NavOverlay {
   }
 
   fun hide() {
-    main.post { detach() }
+    main.post { detach(userDismissed = false, notify = false) }
   }
 
   fun update(json: String) {
@@ -147,7 +147,7 @@ internal object NavOverlay {
       }
     }
     if (runCatching { wm(ctx).addView(r, p) }.isFailure) {
-      CrewmapBus.emit("onNavOverlayHidden", Bundle.EMPTY)
+      CrewmapBus.emit("onNavOverlayHidden", Bundle().apply { putBoolean("dismissed", false) })
       return
     }
     root = r
@@ -158,14 +158,14 @@ internal object NavOverlay {
     render()
   }
 
-  private fun detach() {
+  private fun detach(userDismissed: Boolean, notify: Boolean = true) {
     val r = root ?: return
     runCatching { wm(r.context).removeViewImmediate(r) }
     root = null
     expanded = false
     touching = false
     pendingRender = false
-    CrewmapBus.emit("onNavOverlayHidden", Bundle.EMPTY)
+    if (notify) CrewmapBus.emit("onNavOverlayHidden", Bundle().apply { putBoolean("dismissed", userDismissed) })
   }
 
   private fun openApp(ctx: Context) {
@@ -217,7 +217,7 @@ internal object NavOverlay {
     header.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
     val closeBtn = TextView(ctx).apply {
       text = "✕"
-      textSize = 13f
+      textSize = 14f
       setTextColor(Color.WHITE)
       gravity = Gravity.CENTER
       typeface = Typeface.DEFAULT_BOLD
@@ -225,13 +225,13 @@ internal object NavOverlay {
         shape = GradientDrawable.OVAL
         setColor(Color.parseColor("#E5484D"))
       }
-      setOnClickListener { detach() }
+      setOnClickListener { detach(userDismissed = true) }
     }
-    val closeSize = dp(ctx, 28f)
+    val closeSize = dp(ctx, 36f)
     header.addView(closeBtn, LinearLayout.LayoutParams(closeSize, closeSize).apply {
       marginStart = dp(ctx, 10f)
     })
-    card.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 30f)))
+    card.addView(header, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 38f)))
     s.optJSONObject("nav")?.let { n ->
       val parts = listOfNotNull(
         if (n.isNull("remainingMin")) null else ctx.getString(R.string.crewmap_overlay_min, n.optInt("remainingMin")),

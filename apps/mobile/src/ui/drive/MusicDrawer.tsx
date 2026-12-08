@@ -36,6 +36,12 @@ const QUICK_MIXES: { id: string; query: string; labelKey: 'music.liked' | 'music
  */
 export function MusicDrawer() {
   const open = useMusicUi((s) => s.drawerOpen);
+  if (!open || platform.os !== 'android') return null;
+  return <MusicDrawerBody />;
+}
+
+function MusicDrawerBody() {
+  const open = useMusicUi((s) => s.drawerOpen);
   const close = useMusicUi((s) => s.closeDrawer);
   const th = useTheme();
   const insets = useSafeAreaInsets();
@@ -106,8 +112,6 @@ export function MusicDrawer() {
       },
     }),
   ).current;
-
-  if (!open || platform.os !== 'android') return null;
 
   const chooseApp = (pkg: string) => {
     platform.media.setPreferred(pkg);

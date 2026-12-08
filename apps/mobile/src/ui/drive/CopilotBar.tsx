@@ -77,7 +77,8 @@ export function CopilotPrompt() {
             testID="copilot-stop-go"
             accessibilityLabel={t('bestStop.go')}
             onPress={() => {
-              if (useApp.getState().freeDrive) {
+              const st = useApp.getState();
+              if (st.freeDrive || st.nav?.active) {
                 engine.copilot.dismissStop();
                 router.push({ pathname: '/route', params: { name: stop.name, lat: String(stop.lat), lng: String(stop.lng) } });
               } else {

@@ -104,6 +104,9 @@ export interface RouterOptions {
   clock?: Clock;
   /** Retry delays for acked messages (ms). */
   retryMs?: number[];
+  /** Optional persistent deduplication sets preserved across radio stop/start sleep cycles. */
+  seenNostrIds?: Set<string>;
+  seenEnvelopeIds?: Set<string>;
 }
 
 export interface DeliveryReport {
@@ -161,7 +164,8 @@ export class Router {
   readonly stats = { sentDirect: 0, sentNostr: 0, sentRelay: 0, received: 0, rejected: 0, wakes: 0, bytesOut: 0 };
 
   constructor(private readonly o: RouterOptions) {
-    this.carrier = new NostrCarrier(o.pool, o.self.deviceId);
+    this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds);
+    this.seenIds = o.seenEnvelopeIds ?? new Set<string>();
     this.config = o.config ?? { ...DEFAULT_TRANSPORT_CONFIG };
     this.pcRelays = [...(o.pcRelays ?? [])];
     this.clock = o.clock ?? systemClock;

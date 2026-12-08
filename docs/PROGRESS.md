@@ -578,3 +578,14 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 ## D122 Lock-screen arrival chip (2026-12-05)
 - `packages/shared/src/companions/arrivalChip.ts` (+ `arrivalChip.test.ts`), `core/arrivalChip.ts` (started/stopped with the engine), `postOngoing`/`clearOngoing` + `arrivals` channel in `notify.ts`, setting `setting-arrival-chip`.
 - Unverified: the chip on the lock screen with a real ETA share from a second phone.
+
+## iOS NavOverlay parity + map places cap + review fixes (2026-12-07)
+- iOS NavOverlay: one silent Lock Screen notification, updated in place (≤ every 10 s, only on text change); shared text builder `core/overlayText.ts` (+ tests); `core/overlay.ts` is now cross-platform. Gaps in `docs/IOS-PORT.md`: no 1-tap close, no crew pulse widget (needs WidgetKit target).
+- Map places: `PoisLayer` draws at most 150 places, the nearest to the viewport centre first.
+- Review fixes: background-still heartbeat now refreshes (so minimal mode engages); Co-Pilot sticky bubble always cleared on role end; fixed `laneStrip` null crash in cached lanes, ios motion null-narrowing, explore layer typing.
+- Unverified: iOS notification on a real iPhone; Android preview and SideStore builds on devices; places cap look at wide zoom.
+
+## Status 2026-12-07 (handoff)
+- Landed: iOS NavOverlay parity, places cap, adversarial-review fixes. `pnpm verify` green.
+- Open: D113 widget on iOS; bubble tap flicker; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
+- Next: confirm preview APK + SideStore IPA installed and run full run-maestro on the phone.

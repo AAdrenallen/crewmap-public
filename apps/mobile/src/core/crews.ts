@@ -186,6 +186,7 @@ export class Crews {
   /** Called when the device mailbox auto-adopts a crew we were added to while offline/onboarding. */
   onMailboxAdopted: ((circleId: string) => void) | null = null;
   private lastResyncAt = 0;
+  private refreshQueued = false;
   private mailboxChain: Promise<void> = Promise.resolve();
   private joiningCount = 0;
 
@@ -249,8 +250,6 @@ export class Crews {
     this.running = true;
     void loadCrewBias();
     if (Object.keys(useApp.getState().friendAggs).length === 0) useApp.getState().set({ friendAggs: await kvGet<AppFriendAggs>(AGG_KEY, {}) });
-    this.mailbox?.stop();
-    this.mailbox = null;
     await this.startMailbox();
     for (const c of [...this.crews.values()]) await this.startCrew(c);
     // In foreground, periodically re-propagate full membership log for admin crews (at most once per 30 min) so any missed join recovers automatically.
@@ -317,12 +316,19 @@ export class Crews {
     for (const c of this.crews.values()) await c.circle.rotateIfStale();
   }
 
-  private makeCrew(): Crew {
-    const circle = new CircleManager(this.me, this.pool, () => this.mailbox, this.relays);
-    const net = new Network(this.me, circle, this.pool, () => this.policy(circle.state?.circleId ?? ''), () => this.overrides, () => {
+  private scheduleRefreshFriends(): void {
+    if (this.refreshQueued) return;
+    this.refreshQueued = true;
+    queueMicrotask(() => {
+      this.refreshQueued = false;
       this.refreshFriends();
       syncPulseWidget();
     });
+  }
+
+  private makeCrew(): Crew {
+    const circle = new CircleManager(this.me, this.pool, () => this.mailbox, this.relays);
+    const net = new Network(this.me, circle, this.pool, () => this.policy(circle.state?.circleId ?? ''), () => this.overrides, () => this.scheduleRefreshFriends());
     return { circle, net };
   }
 
@@ -587,7 +593,6 @@ export class Crews {
     for (const [fid, v] of Object.entries(all)) all[fid] = { ...v, etaS: prev[fid]?.etaS ?? null, routeM: prev[fid]?.routeM ?? null };
     all = withOnceShares(all, useAsks.getState().entries, Date.now());
     useApp.getState().set({ allFriends: all, friends: this.filtered(all) });
-    this.publishState();
   }
 
   private filtered(all: Record<string, FriendView>): Record<string, FriendView> {

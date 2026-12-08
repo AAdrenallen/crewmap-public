@@ -1,7 +1,6 @@
 import type {
   AlertBubbleService,
   ExternalNavStatusService,
-  NavOverlayService,
   Platform,
   PulseWidgetService,
   SosAlertService,
@@ -15,20 +14,13 @@ import { androidKeys } from './keys/android';
 import { iosLocation } from './location/ios';
 import { iosMedia } from './media/ios';
 import { iosMotion } from './motion/ios';
+import { iosNavOverlay } from './navOverlay/ios';
 import { iosNotifications } from './notifications/ios';
 import { iosPhotos } from './photos/ios';
 import { iosPower } from './power/ios';
 import { WebRtcLinks } from './rtc/android';
 import { iosScreen } from './screen/ios';
 import { iosWake } from './wake/ios';
-
-const unsupportedOverlay: NavOverlayService = {
-  canDraw: () => false,
-  requestPermission: () => false,
-  show: () => false,
-  hide: () => undefined,
-  update: () => undefined,
-};
 
 const unsupportedSosAlert: SosAlertService = {
   available: () => false,
@@ -75,7 +67,7 @@ export const platform: Platform = {
   screen: iosScreen,
   notifications: iosNotifications,
   externalNav: iosExternalNav,
-  navOverlay: unsupportedOverlay,
+  navOverlay: iosNavOverlay,
   sosAlert: unsupportedSosAlert,
   alertBubble: unsupportedAlertBubble,
   pulseWidget: unsupportedPulseWidget,

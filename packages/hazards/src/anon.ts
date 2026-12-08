@@ -1,4 +1,4 @@
-import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey, verifiedSymbol, verifyEvent } from 'nostr-tools/pure';
 import { getPow, minePow } from 'nostr-tools/nip13';
 import { haversineM, type LatLng } from '@crewmap/shared/geo';
 import { FRIEND_REPORT_TYPES, type FriendReportType } from './sources/friends';
@@ -118,6 +118,10 @@ export interface ParsedAnonVote {
 /** Verifies id + signature on a clean copy (nostr-tools caches a verified flag on the object, which copies carry). */
 const verifyFresh = (e: AnonEvent): boolean =>
   verifyEvent({ id: e.id, pubkey: e.pubkey, created_at: e.created_at, kind: e.kind, tags: e.tags, content: e.content, sig: e.sig });
+
+/** Skip a duplicate Schnorr verify when SimplePool already attached `verifiedSymbol` on this live subscription event. */
+export const trustVerified = (e: AnonEvent): boolean =>
+  (e as unknown as Record<symbol, unknown>)[verifiedSymbol] === true || verifyFresh(e);
 
 const tag = (ev: AnonEvent, k: string): string | undefined => ev.tags.find((t) => t[0] === k)?.[1];
 

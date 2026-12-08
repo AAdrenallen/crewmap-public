@@ -9,7 +9,7 @@ export const androidNavOverlay: NavOverlayService = {
   hide: () => native.overlayHide(),
   update: (s) => native.overlayUpdate(JSON.stringify(s)),
   onHide: (cb) => {
-    const sub = native.addListener('onNavOverlayHidden', cb);
+    const sub = native.addListener('onNavOverlayHidden', (e) => cb(e?.dismissed === true));
     return () => sub.remove();
   },
 };

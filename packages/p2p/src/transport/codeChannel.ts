@@ -1,6 +1,6 @@
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
 import {
-  deriveJoinCodeCandidates,
+  deriveJoinCodeCandidatesAsync,
   deriveJoinCodeForTtl,
   JOIN_CODE_TTL_MS,
   JOIN_CODE_WEEK_BUCKET_MS,
@@ -61,7 +61,7 @@ export async function retractJoinCode(pool: RelayPool, relays: string[], pub: Pu
 }
 
 /** Joiner: derive candidate buckets (10m, 24h, 7d), look for a sealed link and open it; null if nothing opens within `waitMs`. */
-export function resolveJoinCode(
+export async function resolveJoinCode(
   pool: RelayPool,
   relays: string[],
   code: string,
@@ -69,7 +69,7 @@ export function resolveJoinCode(
   waitMs = 8_000,
   cost?: PwhashCost,
 ): Promise<string | null> {
-  const keys = deriveJoinCodeCandidates(code, now, cost);
+  const keys = await deriveJoinCodeCandidatesAsync(code, now, cost);
   return new Promise((resolve) => {
     let done = false;
     const finish = (link: string | null) => {

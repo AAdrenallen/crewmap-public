@@ -542,17 +542,23 @@ export class Emotes {
     const item = this.comboItem(g, g.count);
     useApp.getState().set({ emotes: [item, ...useApp.getState().emotes] });
     const plan = comboPlan(g.count);
-    plan.offsetsMs.forEach((off, i) => setTimeout(() => platform.haptics.play(i === plan.bursts - 1 ? 'success' : 'bounce'), off));
+    plan.offsetsMs.forEach((off, i) => setTimeout(() => {
+      if (!isBackgroundQuietDriving()) platform.haptics.play(i === plan.bursts - 1 ? 'success' : 'bounce');
+    }, off));
     if (g.preset === 'custom' || !sound) return;
     // Announcer line first, then escalating stings under the cascade (same planner as the overlay), cheer finale.
     const screen = { w: 400, h: 800 };
     const layers = audioLayers(planEdgeBurst({ screen, count: g.count, driving: false, occupied: [], seed: seedOf(item.id) }), g.count);
     void this.playVoiceTiered(g.preset, g.count, { driving: false, volume: 0.9, rate: 1, chorusMs: 0 });
     const sting = await assetUri(STINGS[stingOf(g.preset)]);
-    for (const l of layers) setTimeout(() => void platform.audio.playClip(sting, { duckUnderVoice: false, volume: l.volume, rate: l.rate }), l.delayMs + 250);
+    for (const l of layers) setTimeout(() => {
+      if (!isBackgroundQuietDriving()) void platform.audio.playClip(sting, { duckUnderVoice: false, volume: l.volume, rate: l.rate });
+    }, l.delayMs + 250);
     if (g.count >= 3) {
       const cheer = await assetUri(STINGS.cheer);
-      setTimeout(() => void platform.audio.playClip(cheer, { duckUnderVoice: false, volume: 0.6 }), plan.durationMs - 600);
+      setTimeout(() => {
+        if (!isBackgroundQuietDriving()) void platform.audio.playClip(cheer, { duckUnderVoice: false, volume: 0.6 });
+      }, plan.durationMs - 600);
     }
   }
 
@@ -563,9 +569,11 @@ export class Emotes {
     if (this.finaleTimer) clearTimeout(this.finaleTimer);
     this.finaleTimer = setTimeout(() => {
       // Quiet again: finale for a streak worth celebrating.
-      if (this.streak?.id === st.id && st.count >= 3) {
+      if (!isBackgroundQuietDriving() && this.streak?.id === st.id && st.count >= 3) {
         platform.haptics.play('success');
-        void assetUri(STINGS.cheer).then((u) => platform.audio.playClip(u, { duckUnderVoice: false, volume: 0.6 }));
+        void assetUri(STINGS.cheer).then((u) => {
+          if (!isBackgroundQuietDriving()) return platform.audio.playClip(u, { duckUnderVoice: false, volume: 0.6 });
+        });
       }
       this.finaleTimer = null;
     }, EMOTE_COMBO.liveQuietMs);
@@ -608,6 +616,7 @@ export class Emotes {
       f.write(msg.clip, { encoding: 'base64' });
       clipUri = f.uri;
     }
+    const storedMsg = clipUri && msg.clip ? { ...msg, clip: undefined } : msg;
     const showPopup = emotePopup(fc.ctx, fc.next, s.settings.drivingEmotePopups);
     const playSound = !isBackgroundQuietDriving() && (!driving || (s.settings.drivingEmoteSound && s.settings.voice === 'on'));
     if (showPopup) {
@@ -616,7 +625,7 @@ export class Emotes {
         .set({
           emotes: [
             ...useApp.getState().emotes,
-            { id, from, msg, at: Date.now(), ...(clipUri ? { clipUri } : {}) },
+            { id, from, msg: storedMsg, at: Date.now(), ...(clipUri ? { clipUri } : {}) },
           ],
         });
     } else if (AppState.currentState === 'active' && (!driving || s.settings.drivingEmotePopups)) {

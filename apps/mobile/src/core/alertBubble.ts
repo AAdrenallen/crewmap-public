@@ -23,6 +23,8 @@ const SAFETY_MS = 15_000;
 const queue = new AlertBubbleQueue();
 let started = false;
 let safety: ReturnType<typeof setTimeout> | null = null;
+let stickySpec: Parameters<typeof platform.alertBubble.show>[0] | null = null;
+let showingTransient = false;
 
 export interface BubbleAlert {
   kind: BubbleKind;
@@ -49,12 +51,22 @@ function eligible(kind: BubbleKind): boolean {
   return screen.interactive && !screen.locked && platform.alertBubble.canDraw();
 }
 
+function showStickyIfIdle(): boolean {
+  if (!stickySpec || showingTransient || AppState.currentState === 'active') return false;
+  return platform.alertBubble.show(stickySpec);
+}
+
 function apply(a: BubbleAction): void {
   if (a.do === 'none') return;
   if (safety) clearTimeout(safety);
   safety = null;
-  if (a.do === 'hide') return platform.alertBubble.hide();
+  if (a.do === 'hide') {
+    showingTransient = false;
+    if (!showStickyIfIdle()) platform.alertBubble.hide();
+    return;
+  }
   const { item, durationMs } = a;
+  showingTransient = true;
   const shown = platform.alertBubble.show({
     key: item.key,
     kind: item.kind,
@@ -67,6 +79,7 @@ function apply(a: BubbleAction): void {
   });
   if (!shown) {
     // Permission revoked (or no window): nothing queued can be drawn either.
+    showingTransient = false;
     queue.clear();
     return;
   }
@@ -79,12 +92,14 @@ function apply(a: BubbleAction): void {
 function reset(): void {
   if (safety) clearTimeout(safety);
   safety = null;
+  showingTransient = false;
   queue.clear();
-  platform.alertBubble.hide();
+  if (!showStickyIfIdle()) platform.alertBubble.hide();
 }
 
 function onAppState(st: AppStateStatus): void {
   if (st === 'active') reset();
+  else showStickyIfIdle();
 }
 
 function start(): void {
@@ -93,12 +108,29 @@ function start(): void {
   platform.alertBubble.onEnd((key, reason) => {
     // Tapped: CrewMap is coming to the front, so nothing more is shown. Failed without the grant: nothing can be.
     if (reason === 'tap' || (reason === 'failed' && !platform.alertBubble.canDraw())) return reset();
+    if (stickySpec && key === stickySpec.key) {
+      stickySpec = null;
+      return;
+    }
     apply(queue.done(key, Date.now()));
   });
   AppState.addEventListener('change', onAppState);
   useApp.subscribe((s, prev) => {
     if ((prev.driving && !s.driving) || (prev.settings.alertBubble && !s.settings.alertBubble)) reset();
   });
+}
+
+/** Persistent Android passenger bubble fallback: stays underneath transient alerts and never dismisses active SOS/chat alerts. */
+export function setStickyBubble(spec: Parameters<typeof platform.alertBubble.show>[0] | null): boolean {
+  if (platform.os !== 'android' || !platform.alertBubble.available()) return false;
+  start();
+  stickySpec = spec;
+  if (!spec) {
+    if (!showingTransient) platform.alertBubble.hide();
+    return false;
+  }
+  if (!platform.alertBubble.canDraw()) return false;
+  return showingTransient ? true : showStickyIfIdle();
 }
 
 /** Queue an alert for the bubble; a no-op unless the bubble is eligible right now. */

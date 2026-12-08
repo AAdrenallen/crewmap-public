@@ -1,6 +1,8 @@
+import { AppState } from 'react-native';
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
 import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute } from '@crewmap/shared/navigation';
+import { haversineM } from '@crewmap/shared/geo';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
 import { tIn, withLang, type Lang } from '@crewmap/shared/i18n';
@@ -112,6 +114,8 @@ function hazardCost(route: NavRoute): number {
  * instructions (incl. "then…" for close turns), automatic reroute with backoff, hazard warnings ahead on the route.
  */
 export class Navigator {
+  /** Lifecycle hook called when navigation starts (e.g. exit Co-Pilot passenger mode cleanly). */
+  onStart?: () => void;
   private progress: RouteProgress | null = null;
   private offline: OfflineNav | null = null;
   /** Tunnel / GPS-loss position source (D94), kept across reroutes. */
@@ -134,6 +138,7 @@ export class Navigator {
   /** Personal ETA calibration factor for this navigation (1 until learned). */
   private etaCtx: EtaContext | null = null;
   private etaK = 1;
+  private rerouteInFlight = false;
   readonly confirmListeners = new Set<(hazardId: string | null) => void>();
 
   constructor(private readonly tracking: Tracking) {}
@@ -244,13 +249,14 @@ export class Navigator {
     });
     this.refreshHazards();
     useApp.getState().set({ freeDrive: false, nav: { ...nav, active: true, faster: null, autoSwitched: null } });
+    this.onStart?.();
     this.tracking.setNavigating(true);
     let lastFixT = 0;
     let lastFixWall = Date.now();
     // GPS silent: the position source estimates along the route (D94); 1 Hz keeps voice timing and the puck smooth.
     this.tick = setInterval(() => {
       if (Date.now() - lastFixWall >= 1500) void this.onFix();
-      ghostTick();
+      if (AppState.currentState === 'active') ghostTick();
     }, 1000);
     void ghostStart(useApp.getState().fix, dest);
     this.unsub = useApp.subscribe((s, prev) => {
@@ -468,13 +474,21 @@ export class Navigator {
     const at = est?.fix ?? fix;
     // Displayed ETA: the router's remaining time × the personal calibration (1 until ≥ 3 similar drives).
     const p = this.etaK === 1 ? raw : { ...raw, remainingS: raw.remainingS * this.etaK, eta: at.t + raw.remainingS * this.etaK * 1000 };
-    if (this.log && !est && this.log.samples.at(-1)?.t !== fix.t) {
-      this.log.samples.push({ t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, limitKph: p.limitKph });
+    if (this.log && !est) {
+      const prevSample = this.log.samples.at(-1);
+      const stationaryDup =
+        prevSample !== undefined &&
+        (fix.speed ?? 0) < 0.5 &&
+        fix.t - prevSample.t < 10_000 &&
+        haversineM(prevSample, fix) < 2;
+      if (prevSample?.t !== fix.t && !stationaryDup) {
+        this.log.samples.push({ t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, limitKph: p.limitKph });
+      }
       if (p.arrived) this.log.arrived = true;
     }
     useApp.getState().set({ nav: { ...nav, progress: p }, limitKph: p.limitKph });
     const steps = nav.route.steps;
-    const names = [0, 1, 2].flatMap((k) => namesFromStep(steps[p.stepIndex + k]));
+    const names = p.speak.length ? [0, 1, 2].flatMap((k) => namesFromStep(steps[p.stepIndex + k])) : undefined;
     // Mapbox's own arrival line (the last voice instruction before the arrive step) counts as the arrival announcement.
     const finalLine = steps.length >= 2 ? steps[steps.length - 2]!.voice.at(-1)?.announcement : undefined;
     if (off.notice) say(tIn(vl, 'nav.offRouteStored'), 'guidance');
@@ -544,7 +558,8 @@ export class Navigator {
       this.progress.markRerouted(fix.t);
       return;
     }
-    if (p.shouldReroute) {
+    if (p.shouldReroute && !this.rerouteInFlight) {
+      this.rerouteInFlight = true;
       this.progress.markRerouted(fix.t);
       useApp.getState().set({ nav: { ...useApp.getState().nav!, rerouting: true } });
       if (!this.rerouteSaid) {
@@ -553,6 +568,8 @@ export class Navigator {
       }
       try {
         const routes = await directions(fix, nav.destination, (fix.speed ?? 0) >= 1.5 ? fix.heading : null, voiceLang(), excludeList(getRouteOptions()));
+        const cur = useApp.getState().nav;
+        if (!cur?.active) return;
         // Same ranking as the preview and the re-evaluation (no extra calls): not just Directions' first answer.
         const label = { kind: 'letter', letter: '' } as const;
         const best = recommend(
@@ -567,6 +584,8 @@ export class Navigator {
         if (this.progress === progress) progress.markRerouteFailed(useApp.getState().fix?.t ?? fix.t);
         const cur = useApp.getState().nav;
         if (cur) useApp.getState().set({ nav: { ...cur, rerouting: false } });
+      } finally {
+        this.rerouteInFlight = false;
       }
       return;
     }

@@ -29,6 +29,11 @@ export function useSelfMotion(headingUp: boolean): void {
   const compass = useRef<{ filter: CompassFilter; onReading: (() => void) | null }>({ filter: new CompassFilter(), onReading: null });
   const activeRef = useRef(AppState.currentState === 'active');
   const [active, setActive] = useState(activeRef.current);
+  const [needCompass, setNeedCompass] = useState(true);
+  const onSourceRef = useRef<(src: 'compass' | 'course' | 'hold') => void>(() => undefined);
+  onSourceRef.current = (src) => {
+    if (src !== 'compass' && needCompass) setNeedCompass(false);
+  };
 
   useEffect(() => {
     const m = new MotionSmoother(SELF_MOTION);
@@ -53,6 +58,7 @@ export function useSelfMotion(headingUp: boolean): void {
       const est = st.nav?.active ? st.nav.progress?.estimate : undefined;
       const fix = est?.fix ?? st.fix;
       const bearing = sel.bearing(fix?.speed ?? null, pose?.heading ?? null, compass.current.filter.value, wall, est ? null : (fix?.accuracy ?? null));
+      onSourceRef.current(sel.source);
       const next = { pose, bearing };
       // Unchanged ticks (blending out, compass jitter filtered to the same bearing) re-render nothing.
       if (!samePoseState(useSelfPose.getState(), next)) useSelfPose.setState(next);
@@ -69,6 +75,7 @@ export function useSelfMotion(headingUp: boolean): void {
       kick();
     };
     const onFix = (s: ReturnType<typeof useApp.getState>) => {
+      if (!activeRef.current) return;
       m.setTrack(s.nav?.active ? s.nav.route : null);
       // GPS lost while navigating: the puck follows the estimate along the route and ignores coarse real fixes; the
       // first GPS fix after it glides in over GPS_LOSS.recoverBlendMs instead of jumping (D94).
@@ -99,6 +106,7 @@ export function useSelfMotion(headingUp: boolean): void {
       setActive(fg);
       if (!fg) stopTimer();
       else {
+        onFix(useApp.getState());
         publish();
         kick();
       }
@@ -111,14 +119,18 @@ export function useSelfMotion(headingUp: boolean): void {
     };
   }, []);
 
-  // Compass only while heading-up and in the foreground (it keeps the magnetometer on).
   useEffect(() => {
-    if (!headingUp || !active) return;
+    if (headingUp) setNeedCompass(true);
+  }, [headingUp]);
+
+  // Compass only while heading-up, foreground, and before first moving GPS course (drops magnetometer once moving).
+  useEffect(() => {
+    if (!headingUp || !active || !needCompass) return;
     const c = compass.current;
     return platform.location.watchHeading((r) => {
       if (c.filter.push(r.deg, r.t) !== null) c.onReading?.();
     });
-  }, [headingUp, active]);
+  }, [headingUp, active, needCompass]);
 }
 
 export interface FriendSample {

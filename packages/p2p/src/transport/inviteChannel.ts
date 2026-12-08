@@ -33,10 +33,11 @@ export function subscribeSealedMany(
 ): { close(): void } {
   const seen = new Set<string>();
   return pool.subscribe(relays, { kinds: [KIND_DURABLE], '#t': topics, since: sinceS }, {
+    alreadyHaveEvent: (id) => seen.has(id),
     onevent: (e) => {
       if (seen.has(e.id)) return;
       seen.add(e.id);
-      if (seen.size > 5000) {
+      if (seen.size > 2000) {
         const oldest = seen.values().next().value;
         if (oldest !== undefined) seen.delete(oldest);
       }

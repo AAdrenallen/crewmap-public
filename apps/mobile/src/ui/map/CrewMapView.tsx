@@ -54,7 +54,7 @@ import { useActiveInterval } from '../useActiveInterval';
 import { palette } from '../theme';
 import { MapSprite } from './Sprites';
 import { HAZARD_ICON } from './hazardIcons';
-import { ExploreLayers } from './ExploreLayers';
+import { ExploreLayers, ExploreStreetLayers } from './ExploreLayers';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
 import { POI_LABEL_FILTER } from './poiLabels';
@@ -563,7 +563,7 @@ const SelfLocation = memo(function SelfLocation() {
 const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean }) {
   const pose = useSelfPose((s) => s.pose);
   const camBearing = useSelfPose((s) => s.bearing);
-  const fixT = useApp((s) => s.fix?.t ?? 0);
+  const fixT = useApp((s) => (clustered || s.driving ? 0 : (s.fix?.t ?? 0)));
   const me = useApp((s) => s.me);
   const driving = useApp((s) => s.driving);
   const walking = useApp((s) => s.activity === 'walking');
@@ -932,6 +932,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   // A native observer reports at most every CAMERA_POLL_MS; viewport and sprite bearing are read then.
   const onSteady = useCallback((e: { nativeEvent: { lastGestureType?: string | null } }) => {
     if (e.nativeEvent.lastGestureType && followRef.current) setFollow(false);
+    if (AppState.currentState !== 'active') return;
     const m = mapRef.current;
     if (!m) return;
     const { width, height } = Dimensions.get('window');
@@ -944,10 +945,8 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       .then(([b, lo, hi, zoom]) => {
         setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
         setMapZoom(zoom);
-        if (exploreRef.current) {
-          setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
-          setExploreZoom(zoom);
-        }
+        setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
+        setExploreZoom(zoom);
         const [ne, sw] = b;
         cb.current.onViewport?.({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
       })
@@ -1064,10 +1063,11 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
           {/* Place dot + name above its 3D building; rank-by-zoom progression (poiLabels.ts). Hidden while driving. */}
           <CircleLayer id="poi-dot" sourceLayerID="poi_label" slot="top" minZoomLevel={12} filter={POI_LABEL_FILTER as unknown as Filter} style={poiDotStyle} />
           <SymbolLayer id="poi-name" sourceLayerID="poi_label" slot="top" minZoomLevel={12} filter={POI_LABEL_FILTER as unknown as Filter} style={poiNameStyle} />
+          {exploreOn ? <ExploreStreetLayers /> : <></>}
         </VectorSource>
 
         {exploreOn && <ExploreLayers viewport={exploreView} zoom={exploreZoom} />}
-        <PoisLayer />
+        <PoisLayer viewport={exploreView} />
         <PlacesLayer onPress={onPlacePress} darkMap={appearance.isDark} />
 
         {altShape.features.length > 0 && (

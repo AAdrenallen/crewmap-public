@@ -62,7 +62,12 @@ export function musicCollapsed(speedKmh: number, wasCollapsed: boolean): boolean
  */
 export function MusicCard({ speedKmh: speedProp, collapsed, style, testID = 'music-card' }: MusicCardProps) {
   const th = useTheme();
-  const liveSpeedKmh = useApp((s) => (speedProp === undefined ? Math.round((s.fix?.speed ?? 0) * 3.6) : 0));
+  // 3-state speed hysteresis band so 1 km/h jitter doesn't re-render MusicCard at 1 Hz.
+  const liveSpeedKmh = useApp((s) => {
+    if (speedProp !== undefined) return 0;
+    const v = (s.fix?.speed ?? 0) * 3.6;
+    return v > MUSIC_COLLAPSE_KMH ? 30 : v > MUSIC_COLLAPSE_KMH - MUSIC_EXPAND_HYSTERESIS_KMH ? 23 : 0;
+  });
   const speedKmh = speedProp ?? liveSpeedKmh;
   const np = useNowPlaying();
   const drawerOpen = useMusicUi((st) => st.drawerOpen);

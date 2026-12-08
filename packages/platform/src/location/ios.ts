@@ -62,18 +62,20 @@ export const IOS_PROFILES: Record<SamplingProfile, Location.LocationTaskOptions>
     timeInterval: 30_000,
     distanceInterval: 30,
     deferredUpdatesInterval: 60_000,
+    deferredUpdatesDistance: 50,
     pausesUpdatesAutomatically: true,
     activityType: Location.ActivityType.Fitness,
     showsBackgroundLocationIndicator: false,
   },
   still: {
-    // Low (~100 m Wi-Fi/cell, zero GNSS power) arms the 150 m HERE_FENCE reliably unlike Lowest (3 km).
+    // Fitness activityType enables CoreLocation stationary auto-pause; deferred distance/interval batches background wakes.
     accuracy: Location.LocationAccuracy.Low,
     timeInterval: 300_000,
     distanceInterval: 100,
     deferredUpdatesInterval: 900_000,
+    deferredUpdatesDistance: 100,
     pausesUpdatesAutomatically: true,
-    activityType: Location.ActivityType.Other,
+    activityType: Location.ActivityType.Fitness,
     showsBackgroundLocationIndicator: false,
   },
 };
@@ -146,7 +148,8 @@ export const iosLocation: LocationService = {
     let alive = true;
     let sub: Location.LocationSubscription | null = null;
     void Location.watchHeadingAsync((h) => {
-      if (!alive || h.accuracy < 1) return;
+      // CLHeading.headingAccuracy is degrees of error (<0 invalid, >35 uncalibrated).
+      if (!alive || h.accuracy < 0 || h.accuracy > 35) return;
       const isTrue = h.trueHeading >= 0;
       const deg = isTrue ? h.trueHeading : h.magHeading;
       if (deg >= 0) cb({ t: Date.now(), deg, isTrue });

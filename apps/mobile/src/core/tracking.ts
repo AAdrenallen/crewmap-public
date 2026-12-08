@@ -157,6 +157,8 @@ export class Tracking {
   private lastPresenceBat: { level: number | null; charging: boolean } | null = null;
   /** Phone-handling: unlocked + interactive while moving counts as touches every 2 s. */
   private unlockedSince: number | null = null;
+  private activityConfidence = 100;
+  private lastGeofenceSetAt = 0;
 
   constructor(
     private readonly net: Crews,
@@ -188,6 +190,7 @@ export class Tracking {
       platform.motion.onActivity((a) => {
         this.pipeline.activity(a);
         checkInActivity(a);
+        this.activityConfidence = a.confidence;
         useApp.getState().set({ activity: a.activity });
         void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
         void this.adaptProfile();
@@ -199,10 +202,10 @@ export class Tracking {
       }),
       platform.geofence.onEvent((e) => {
         // Registering fences fires an initial "enter" for every fence we're inside (INITIAL_TRIGGER_ENTER). For the
-        // "here" fence that is always the case, and answering it with a GNSS fix + re-arm looped every few seconds
-        // (status-bar location icon flicking). Only a real exit from "here" matters.
+        // "here" fence (or any fence within 5 s of registration), ignore initial enters to avoid indoor GNSS loops.
         if (e.id === HERE_FENCE.id && e.kind !== 'exit') return;
-        void platform.location.current().then(async (f) => {
+        if (e.kind === 'enter' && Date.now() - this.lastGeofenceSetAt < 5000) return;
+        void platform.location.current(this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined).then(async (f) => {
           if (f) await this.onFixes([f]);
           // Left the "here" fence but the classifier still says still: re-arm it where we are now.
           if (e.id === HERE_FENCE.id && this.profile === 'still') await this.armHere(true);
@@ -259,6 +262,7 @@ export class Tracking {
         lng: this.here.lng,
         radiusM: HERE_FENCE.radiusM,
       });
+    this.lastGeofenceSetAt = Date.now();
     await platform.geofence.set(fences).catch(() => undefined);
   }
 
@@ -318,7 +322,7 @@ export class Tracking {
           ? 'driving'
           : st.activity === 'walking' || st.activity === 'running' || st.activity === 'cycling'
             ? 'walking'
-            : st.activity === 'automotive'
+            : st.activity === 'automotive' && this.activityConfidence >= 60
               ? 'driving'
               : 'still';
     // Co-pilot passenger (D107): Android drops to 'still' (background ping stays alive); iOS keeps low-power 'walking'
@@ -473,6 +477,10 @@ export class Tracking {
   private tick(): void {
     for (const trip of this.pipeline.tick(Date.now())) void this.onTripEnded(trip);
     parkingTick(Date.now());
+    if (AppState.currentState !== 'active' && this.profile === 'still' && this.pipeline.state === 'idle' && !this.hb.minimal) {
+      void this.hb.refresh();
+      return;
+    }
     void this.hb.tick();
     const fix = useApp.getState().fix;
     if (fix && !this.hb.minimal) void this.maybePresence(fix);
@@ -549,6 +557,12 @@ export class Tracking {
     }
   }
 
+  /** Publish a fresh presence only if cadence or movement warrants it (used on stationary radio wakes). */
+  async maybePublishCurrent(): Promise<void> {
+    const fix = useApp.getState().fix;
+    if (fix) await this.maybePresence(fix);
+  }
+
   /** Publish a fresh presence now, outside the normal cadence (a friend asked for my location, D31). */
   async publishNow(): Promise<void> {
     const fix = useApp.getState().fix;
@@ -557,8 +571,6 @@ export class Tracking {
     this.lastPresencePos = null;
     await this.maybePresence(fix);
   }
-
-  private lastBatPollAt = 0;
 
   private async maybePresence(own: Fix): Promise<void> {
     if (!this.net.started) return;
@@ -569,12 +581,12 @@ export class Tracking {
       !this.lastPresencePos || haversineM(this.lastPresencePos, f) > Math.max(SIGNIFICANT_MOVE_M, f.accuracy);
     const every = (this.net.watched() ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile];
     const timeOrMoveDue = now - this.lastPresenceAt >= every || (moved && now - this.lastPresenceAt > 15_000);
-    // Avoid 1 Hz native battery IPC: only poll when a publish is due or once per BATTERY_PUBLISH_GAP_MS to catch charge/level shifts.
-    let batChanged = false;
-    if (timeOrMoveDue || now - this.lastBatPollAt >= BATTERY_PUBLISH_GAP_MS) {
-      this.lastBatPollAt = now;
+    // Use push-cached this.battery (updated by onBattery listener) instead of polling native battery/network IPC at 1 Hz.
+    if (this.battery.level === null) {
       this.battery = await platform.power.battery().catch(() => this.battery);
-      batChanged = batteryChanged(this.lastPresenceBat, this.battery);
+    }
+    const batChanged = batteryChanged(this.lastPresenceBat, this.battery);
+    if (timeOrMoveDue || batChanged) {
       void recordRiskingIt(this.battery, f, this.relevantPlaces(), now);
     }
     if (!timeOrMoveDue && !(batChanged && now - this.lastPresenceAt > BATTERY_PUBLISH_GAP_MS)) return;
@@ -597,8 +609,7 @@ export class Tracking {
       p.eta = ext.at;
       if (ext.app === 'waze' || ext.app === 'gmaps') p.etaSrc = ext.app;
     }
-    const online = (await platform.power.network()).online;
-    if (online !== st.online) useApp.getState().set({ online });
+    const online = st.online;
     if (!online) {
       this.offlineTrail.push([f.lat, f.lng, f.t]);
       if (this.offlineTrail.length > 60) this.offlineTrail.shift();

@@ -48,3 +48,13 @@ Each folder has `ios/CONTRACT.md` with the API and limits. Create `src/impl.ios.
 ## Known iOS limits (summary)
 20 geofences; silent pushes throttled; no UnifiedPush; Ed25519 keys in Keychain (Secure Enclave is P-256 only);
 background WebRTC drops when suspended (router falls back to Nostr); Activity confidence is coarse.
+
+## Feature parity, 2026-12-03 onward (Android vs iOS)
+- D110 walkie: parity. Same 24 kHz / 32 kbps AAC mono `.m4a`, `playClip({ once })` resolves on end; capability bit and
+  `walkie` kind are shared TS.
+- D115 converge, D122 arrival chip, Free-Drive, quiet background driving, Co-Pilot: parity in shared TS; iOS chip and
+  Co-Pilot quick actions are passive sticky notifications (`postOngoing`) instead of Android ongoing/bubble surfaces.
+- NavOverlay: iOS shows a passive in-place notification (`navOverlay/ios.ts`). Gap: no draw-over-apps, no 1-tap close
+  button; Live Activity needs an Xcode Widget Extension target.
+- D113 crew pulse widget: gap. WidgetKit needs a Widget Extension target + App Group entitlement (Xcode, signing);
+  `available()` stays false so the setting is hidden. Contract in `pulseWidget/ios/CONTRACT.md`.

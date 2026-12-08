@@ -53,7 +53,7 @@ export interface RelayPool {
   subscribe(
     relays: string[],
     filter: NostrFilter,
-    params: { onevent: (e: NostrEvent) => void; oneose?: () => void },
+    params: { onevent: (e: NostrEvent) => void; oneose?: () => void; alreadyHaveEvent?: (id: string) => boolean },
   ): { close(): void };
   /** Socket state per relay url (true = connected), when the pool exposes it. */
   listConnectionStatus?(): Map<string, boolean>;

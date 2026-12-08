@@ -72,19 +72,21 @@ export function CrewFilterMenu() {
           <Icon name="chevronDown" size={16} color={current ? th.onAccent : th.textSoft} />
         </Bouncy>
       </View>
-      <Modal visible={open} transparent animationType="none" onRequestClose={() => hide()} statusBarTranslucent>
-        <Pressable style={StyleSheet.absoluteFill} onPress={() => hide()} accessibilityLabel={t('common.close')} testID="crew-filter-scrim" />
-        <Animated.View style={[styles.menu, { top: anchor.y + anchor.h + 6, left, width, maxHeight: maxH, backgroundColor: th.card, borderColor: th.separator }, elevation.high, style]}>
-          <ScrollView bounces={false}>
-            <Option testID="crew-filter-option-0" label={t('crew.all')} count={new Set(crews.flatMap((c) => c.memberIds)).size} selected={!current} onPress={() => choose(null)} />
-            {crews.map((c, i) => (
-              <Option key={c.id} testID={`crew-filter-option-${i + 1}`} label={c.name} count={c.memberIds.length} color={crewColor(c.id)} initial={crewInitial(c.name)} selected={crewFilter === c.id} onPress={() => choose(c.id)} />
-            ))}
-            <View style={[styles.sep, { backgroundColor: th.separator }]} />
-            <Option testID="crew-filter-manage" label={t('crew.manage')} icon="settings" onPress={() => hide(() => router.push('/crew'))} />
-          </ScrollView>
-        </Animated.View>
-      </Modal>
+      {open && (
+        <Modal visible transparent animationType="none" onRequestClose={() => hide()} statusBarTranslucent>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => hide()} accessibilityLabel={t('common.close')} testID="crew-filter-scrim" />
+          <Animated.View style={[styles.menu, { top: anchor.y + anchor.h + 6, left, width, maxHeight: maxH, backgroundColor: th.card, borderColor: th.separator }, elevation.high, style]}>
+            <ScrollView bounces={false}>
+              <Option testID="crew-filter-option-0" label={t('crew.all')} count={new Set(crews.flatMap((c) => c.memberIds)).size} selected={!current} onPress={() => choose(null)} />
+              {crews.map((c, i) => (
+                <Option key={c.id} testID={`crew-filter-option-${i + 1}`} label={c.name} count={c.memberIds.length} color={crewColor(c.id)} initial={crewInitial(c.name)} selected={crewFilter === c.id} onPress={() => choose(c.id)} />
+              ))}
+              <View style={[styles.sep, { backgroundColor: th.separator }]} />
+              <Option testID="crew-filter-manage" label={t('crew.manage')} icon="settings" onPress={() => hide(() => router.push('/crew'))} />
+            </ScrollView>
+          </Animated.View>
+        </Modal>
+      )}
     </>
   );
 }

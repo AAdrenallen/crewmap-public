@@ -203,7 +203,8 @@ const InfoColumn = memo(function InfoColumn({ lanes, modifier, compact, dividers
 
 /** Fixed time-to-turn line along the banner's bottom edge: track + fill = approach, label at the right end. Space is always reserved. */
 function TimeLine({ distanceM, compact }: { distanceM: number; compact: boolean }) {
-  const speed = useApp((s) => s.fix?.speed ?? null);
+  // Quantize speed to 0.5 m/s so sub-m/s GPS jitter doesn't re-render the banner bottom strip at 1 Hz.
+  const speed = useApp((s) => (s.fix?.speed == null ? null : Math.round(s.fix.speed * 2) / 2));
   const start = useRef(distanceM);
   if (distanceM > start.current) start.current = distanceM;
   const secs = timeToTurnS(distanceM, speed);

@@ -30,9 +30,11 @@ export class CircleSync {
     private readonly persist: DocPersistence,
   ) {}
 
-  async start(): Promise<void> {
-    const saved = await this.persist.load();
-    if (saved) Y.applyUpdate(this.doc, saved, REMOTE);
+  async start(opts?: { skipInitialLoad?: boolean }): Promise<void> {
+    if (!opts?.skipInitialLoad) {
+      const saved = await this.persist.load();
+      if (saved) Y.applyUpdate(this.doc, saved, REMOTE);
+    }
     const onUpdate = (update: Uint8Array, origin: unknown) => {
       void this.persist.append(update).then(() => this.maybeCompact());
       if (origin === REMOTE) return;

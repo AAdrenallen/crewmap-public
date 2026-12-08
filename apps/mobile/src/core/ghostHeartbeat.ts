@@ -21,6 +21,7 @@ export class GhostHeartbeat {
   private plan = new HeartbeatPlan();
   private store: WifiStore | null = null;
   private busy = false;
+  private lastLearnCheck = new Map<string, number>();
 
   constructor(
     private readonly places: () => Place[],
@@ -69,11 +70,14 @@ export class GhostHeartbeat {
     const place = nearestPlaceWithin(f, this.places());
     if (!place) return;
     const s = await this.load();
+    const now = Date.now();
+    const prevList = s.h[place.id] ?? [];
+    if (prevList.length > 0 && now - (this.lastLearnCheck.get(place.id) ?? 0) < 30 * 60_000) return;
+    this.lastLearnCheck.set(place.id, now);
     const hash = await this.wifiHash(s);
     if (!hash) return;
-    const list = s.h[place.id] ?? [];
-    if (list.includes(hash)) return;
-    s.h[place.id] = [...list, hash].slice(-4);
+    if (prevList.includes(hash)) return;
+    s.h[place.id] = [...prevList, hash].slice(-4);
     await db.kvSet(KEY, s);
   }
 

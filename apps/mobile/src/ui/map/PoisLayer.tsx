@@ -1,3 +1,4 @@
+import { haversineM } from '@crewmap/shared/geo';
 import { memo, useCallback, useMemo, type ComponentProps } from 'react';
 import { CircleLayer, ShapeSource, SymbolLayer, type CircleLayerStyle, type SymbolLayerStyle } from '@rnmapbox/maps';
 import { useRouter } from 'expo-router';
@@ -62,7 +63,9 @@ const CHARGER: Filter = ['==', ['get', 'kind'], 'charging'];
 const CAMERA_POI: Filter = ['==', ['get', 'kind'], 'trafficCamera'];
 
 /** Gas stations with the chosen grade's price, or EV chargers when Electric is chosen, plus MTMD cameras. Labels sit above 3D buildings. */
-export const PoisLayer = memo(function PoisLayer() {
+/** Most places drawn at once; beyond this the ones nearest the map centre win, so a wide view stays fast. */
+const MAX_PLACES = 150;
+export const PoisLayer = memo(function PoisLayer({ viewport }: { viewport: { north: number; south: number; east: number; west: number } | null }) {
   const router = useRouter();
   const pois = useApp((s) => s.pois);
   const grade = useApp((s) => s.settings.fuelGrade);
@@ -73,7 +76,7 @@ export const PoisLayer = memo(function PoisLayer() {
     return {
       type: 'FeatureCollection' as const,
       // Only the chosen energy: gas stations with that grade's price, or chargers for Electric (never both).
-      features: (on ? pois.filter((p) => poiOnMap(p, ev ? 'electric' : grade)) : []).map((p) => {
+      features: nearest(on ? pois.filter((p) => poiOnMap(p, ev ? 'electric' : grade)) : [], viewport).map((p) => {
         const regPrice = fuelPinPrice(p, grade);
         const priceLabel = regPrice ? `⛽ ${formatC10(regPrice.c10)}¢` : '';
         const brandLabel = p.kind === 'fuel' && !regPrice ? `⛽ ${(p.brand ?? p.name ?? '').slice(0, 14)}`.trim() : '';
@@ -88,7 +91,7 @@ export const PoisLayer = memo(function PoisLayer() {
         };
       }),
     };
-  }, [pois, grade, on, ev]);
+  }, [pois, grade, on, ev, viewport]);
   const press = useCallback(
     (e: { features: GeoJSON.Feature[] }) => {
       const id = e.features[0]?.properties?.id as string | undefined;
@@ -107,3 +110,13 @@ export const PoisLayer = memo(function PoisLayer() {
     </ShapeSource>
   );
 });
+
+function nearest<T extends { lat: number; lng: number }>(list: T[], v: { north: number; south: number; east: number; west: number } | null): T[] {
+  if (!v || list.length <= MAX_PLACES) return list;
+  const c = { lat: (v.north + v.south) / 2, lng: (v.east + v.west) / 2 };
+  return list
+    .map((p) => ({ p, d: haversineM(c, p) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, MAX_PLACES)
+    .map((x) => x.p);
+}

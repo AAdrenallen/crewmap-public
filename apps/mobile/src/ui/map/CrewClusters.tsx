@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { AppState, FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarkerView } from '@rnmapbox/maps';
 import { create } from 'zustand';
@@ -90,10 +90,6 @@ const SameSpotClusterMarker = memo(function SameSpotClusterMarker({
   const seed = usePoseSeed((s) => s.seed);
   const bearing = useMapBearing((s) => s.bearing);
   const zoom = useMapBearing((s) => s.zoom);
-  useEffect(() => {
-    // Also pick a fresh freeze-frame when a new cluster mounts on the map.
-    usePoseSeed.getState().next();
-  }, []);
   const max = driving ? CLUSTER.sceneMaxDriving : CLUSTER.sceneMax;
   const scene = useMemo(() => pickGroupPose(c.ids.slice().sort().slice(0, max), seed), [c.ids, max, seed]);
   const layout = useMemo(
@@ -201,8 +197,9 @@ export function ClusterSheet({
 }) {
   const th = useTheme();
   const me = useApp((s) => s.me);
+  if (ids === null) return null;
   return (
-    <Modal visible={ids !== null} transparent animationType="slide" statusBarTranslucent supportedOrientations={['portrait', 'landscape']} onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" statusBarTranslucent supportedOrientations={['portrait', 'landscape']} onRequestClose={onClose}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('common.cancel')} style={styles.scrim} onPress={onClose} />
       <View style={styles.sheetWrap} pointerEvents="box-none">
         <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: th.card }]}>

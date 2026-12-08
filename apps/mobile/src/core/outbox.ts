@@ -44,11 +44,15 @@ export async function startDelayOutbox(c: Crews): Promise<void> {
     schedule();
   });
   platform.power.onNetwork((n) => {
+    if (n.online !== useApp.getState().online) useApp.getState().set({ online: n.online });
     if (edge.update(n.online)) void flush(true);
   });
   void platform.power
     .network()
-    .then((n) => edge.update(n.online))
+    .then((n) => {
+      if (n.online !== useApp.getState().online) useApp.getState().set({ online: n.online });
+      edge.update(n.online);
+    })
     .catch(() => undefined);
   AppState.addEventListener('change', (st) => {
     if (st !== 'active') return;

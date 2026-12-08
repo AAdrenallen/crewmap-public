@@ -3,6 +3,7 @@ import { t } from '@crewmap/shared/i18n';
 import { formatClock } from '@crewmap/shared/units';
 import { useDriveAlong } from './companions';
 import { clearOngoing, postOngoing } from './notify';
+import { isBackgroundQuietDriving } from './freeDrive';
 import { useApp } from './store';
 import { recordError } from './errorLog';
 
@@ -30,6 +31,17 @@ function apply(key: string | null, title: string, body: string): void {
 const line = (r: ChipRow) => (r.min > 0 ? t('chip.row', { name: r.name, time: formatClock(r.eta), min: String(r.min) }) : t('chip.rowNow', { name: r.name }));
 
 function sync(): void {
+  if (isBackgroundQuietDriving()) {
+    if (pending) {
+      clearTimeout(pending);
+      pending = null;
+    }
+    if (shownKey) {
+      shownKey = null;
+      apply(null, '', '');
+    }
+    return;
+  }
   const now = Date.now();
   const s = useApp.getState();
   const names: Record<string, string> = {};

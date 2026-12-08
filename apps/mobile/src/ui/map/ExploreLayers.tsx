@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { FillLayer, LineLayer, ShapeSource, VectorSource, type FillLayerStyle, type LineLayerStyle } from '@rnmapbox/maps';
+import { create } from 'zustand';
+import { FillLayer, LineLayer, ShapeSource, type FillLayerStyle, type LineLayerStyle } from '@rnmapbox/maps';
 import { boundsWithin, padBounds, unexploredPolygon, type Bounds, type PolygonGeometry } from '@crewmap/shared/explore';
 import { explored, loadExplore } from '../../core/explore';
 import { useApp } from '../../core/store';
@@ -40,24 +41,27 @@ const S = {
 const within = (poly: PolygonGeometry): Filter => ['within', poly] as unknown as Filter;
 const all = (a: Filter, b: Filter): Filter => ['all', a, b] as unknown as Filter;
 
+const useExplorePoly = create<{ poly: PolygonGeometry | null }>(() => ({ poly: null }));
+
 /**
- * Explore mode: a paper-coloured cover over the normal map with pencil-style outlines on top, both limited to
- * "world minus explored cells" for the current viewport (polygon holes; the line layers use a `within` filter). The
- * polygon is rebuilt only when the viewport leaves the last built area or new cells appeared (>= REBUILD_MS apart).
- * Mounted only while the setting is on; nothing runs otherwise.
+ * Explore controller + cover: computes the unexplored polygon when Explore is on and renders the paper cover right
+ * beneath `explore-major`. The 8 pencil LineLayers (`ExploreStreetLayers`) live inside CrewMapView's shared
+ * `<VectorSource id="streets">` so Explore never duplicates the Streets v8 vector tile cache & VRAM buffers.
  */
 export const ExploreLayers = memo(function ExploreLayers({ viewport, zoom }: { viewport: Bounds | null; zoom: number }) {
-  const [built, setBuilt] = useState<{ polygon: PolygonGeometry; bounds: Bounds; version: number } | null>(null);
-  const builtVersion = useRef(-1);
+  const poly = useExplorePoly((s) => s.poly);
+  const builtRef = useRef<{ bounds: Bounds; version: number } | null>(null);
   const last = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasFix = useApp((s) => s.fix !== null);
   const [tick, setTick] = useState(0);
 
+  useEffect(() => () => useExplorePoly.setState({ poly: null }), []);
+
   // Only wake while foregrounded AND only trigger a rebuild when explored cells actually changed.
   useActiveInterval(
     () => {
-      if (explored().version !== builtVersion.current) setTick((n) => n + 1);
+      if (explored().version !== (builtRef.current?.version ?? -1)) setTick((n) => n + 1);
     },
     REBUILD_MS,
     !!viewport && zoom >= MIN_ZOOM,
@@ -68,45 +72,50 @@ export const ExploreLayers = memo(function ExploreLayers({ viewport, zoom }: { v
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       void loadExplore().then((set) => {
-        const inside = built && boundsWithin(viewport, built.bounds);
-        const stale = built && built.version !== set.version && Date.now() - last.current > REBUILD_MS;
+        const cur = builtRef.current;
+        const inside = cur && boundsWithin(viewport, cur.bounds);
+        const stale = cur && cur.version !== set.version && Date.now() - last.current > REBUILD_MS;
         if (inside && !stale) return;
         const r = unexploredPolygon(set, padBounds(viewport, 0.5));
         last.current = Date.now();
-        builtVersion.current = set.version;
-        setBuilt({ polygon: r.polygon, bounds: r.bounds, version: set.version });
+        builtRef.current = { bounds: r.bounds, version: set.version };
+        useExplorePoly.setState({ poly: r.polygon });
       });
     }, 350);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-    // `built` is read, not a trigger: rebuilding on its own output would loop.
   }, [viewport, zoom, tick, hasFix]);
 
   const shape = useMemo<GeoJSON.Feature | null>(
-    () => (built ? { type: 'Feature', properties: {}, geometry: built.polygon } : null),
-    [built],
+    () => (poly ? { type: 'Feature', properties: {}, geometry: poly } : null),
+    [poly],
   );
-  const f = useMemo(() => (built ? within(built.polygon) : null), [built]);
+  if (!shape) return null;
+  return (
+    <ShapeSource id="explore-unexplored" shape={shape}>
+      <FillLayer id="explore-cover" slot="middle" belowLayerID="explore-major" minZoomLevel={MIN_ZOOM} style={COVER} />
+    </ShapeSource>
+  );
+});
+
+/** Rendered directly inside `<VectorSource id="streets">` in `CrewMapView` to share one Streets v8 tile cache. */
+export const ExploreStreetLayers = memo(function ExploreStreetLayers() {
+  const poly = useExplorePoly((s) => s.poly);
+  const f = useMemo(() => (poly ? within(poly) : null), [poly]);
   const majorFilter = useMemo(() => (f ? all(f, all(['has', 'class'] as unknown as Filter, MAJOR)) : null), [f]);
   const minorFilter = useMemo(() => (f ? all(f, all(['has', 'class'] as unknown as Filter, MINOR)) : null), [f]);
-  if (!shape || !f || !majorFilter || !minorFilter) return null;
+  if (!f || !majorFilter || !minorFilter) return null;
   return (
     <>
-      <ShapeSource id="explore-unexplored" shape={shape}>
-        <FillLayer id="explore-cover" slot="middle" minZoomLevel={MIN_ZOOM} style={COVER} />
-      </ShapeSource>
-      {/* Share ONE Streets VectorSource across all 8 pencil layers (avoids 8x native vector tile cache & VRAM). */}
-      <VectorSource id="explore-streets-src" url="mapbox://mapbox.mapbox-streets-v8">
-        <LineLayer id="explore-major" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={majorFilter} style={S.major} />
-        <LineLayer id="explore-major2" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={majorFilter} style={S.majorRedo} />
-        <LineLayer id="explore-minor" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={minorFilter} style={S.minor} />
-        <LineLayer id="explore-minor2" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={minorFilter} style={S.minorRedo} />
-        <LineLayer id="explore-building" sourceLayerID="building" slot="middle" minZoomLevel={14} filter={f} style={S.building} />
-        <LineLayer id="explore-water" sourceLayerID="water" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.water} />
-        <LineLayer id="explore-water2" sourceLayerID="water" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.waterRedo} />
-        <LineLayer id="explore-waterway" sourceLayerID="waterway" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.water} />
-      </VectorSource>
+      <LineLayer id="explore-major" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={majorFilter} style={S.major} />
+      <LineLayer id="explore-major2" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={majorFilter} style={S.majorRedo} />
+      <LineLayer id="explore-minor" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={minorFilter} style={S.minor} />
+      <LineLayer id="explore-minor2" sourceLayerID="road" slot="middle" minZoomLevel={MIN_ZOOM} filter={minorFilter} style={S.minorRedo} />
+      <LineLayer id="explore-building" sourceLayerID="building" slot="middle" minZoomLevel={14} filter={f} style={S.building} />
+      <LineLayer id="explore-water" sourceLayerID="water" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.water} />
+      <LineLayer id="explore-water2" sourceLayerID="water" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.waterRedo} />
+      <LineLayer id="explore-waterway" sourceLayerID="waterway" slot="middle" minZoomLevel={MIN_ZOOM} filter={f} style={S.water} />
     </>
   );
 });

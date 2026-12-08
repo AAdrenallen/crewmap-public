@@ -76,6 +76,7 @@ async function execute(cmd: NotifCommand): Promise<void> {
       return;
     case 'copilotFlag':
       await engine.copilot.flag(cmd.hazard);
+      engine.copilot.refreshBubble();
       return;
     case 'navigate': {
       const f = useApp.getState().allFriends[cmd.friendId];

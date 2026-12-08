@@ -122,11 +122,26 @@ export class RouteProgress {
   private readonly lateral = new LateralSmoother();
   /** Along of the last GPS fix before an estimate began; the first GPS fix after it searches around both. */
   private estAnchor: number | null = null;
+  private readonly stepCumDurAfter: number[];
+  private readonly rampSteps: NavStep[];
+  private cachedRamp: { index: number; line: LatLng[] } | null = null;
+  private cachedNextLanes: { key: string; lanes: Lane[] | null; dividers: LaneDivider[] | null } | null = null;
+  private cachedFollowLanes: { key: string; lanes: Lane[] | null } | null = null;
 
   constructor(
     readonly route: NavRoute,
     private readonly th: typeof NAV_THRESHOLDS = NAV_THRESHOLDS,
-  ) {}
+  ) {
+    const steps = route.steps;
+    const after = new Array<number>(steps.length);
+    let acc = 0;
+    for (let i = steps.length - 1; i >= 0; i--) {
+      after[i] = acc;
+      acc += steps[i]!.durationS;
+    }
+    this.stepCumDurAfter = after;
+    this.rampSteps = steps.filter((s) => s.isRamp);
+  }
 
   /** OSM lane tags matched to the approach of each lane maneuver (step index → tags), once the phone has them. */
   setLaneMarkings(m: ReadonlyMap<number, ApproachMarkings>): void {
@@ -220,10 +235,22 @@ export class RouteProgress {
       // Mapbox only attaches `sub` lanes to the banner closest to the turn; borrow them once within lane range.
       const showLanes = remainingInStep <= LANE_LIMITS.showWithinM;
       const bannerLanes = banner?.lanes ?? (showLanes ? curStep.banners.find((b) => b.lanes)?.lanes : undefined);
-      next = { step: nextStep, distanceM: Math.max(0, remainingInStep), banner, lanes: showLanes || banner?.lanes ? laneStrip(bannerLanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes) : null };
+      const hasLanes = !!(showLanes || banner?.lanes);
+      const mk = hasLanes ? (this.markings.get(nextStep.index) ?? null) : null;
+      let stableLanes: Lane[] | null = null;
+      let stableDividers: LaneDivider[] | null | undefined;
+      if (hasLanes) {
+        const lKey = `${nextStep.index}:${banner?.distanceAlongGeometry ?? -1}:${showLanes ? 1 : 0}:${mk ? mk.opposite + ":" + (mk.changes ?? []).map((c) => JSON.stringify(c)).join(",") : ''}`;
+        if (!this.cachedNextLanes || this.cachedNextLanes.key !== lKey) {
+          const lanes = laneStrip(bannerLanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes);
+          this.cachedNextLanes = { key: lKey, lanes, dividers: lanes ? stripDividers(mk, lanes.length) : null };
+        }
+        stableLanes = this.cachedNextLanes.lanes;
+        stableDividers = this.cachedNextLanes.dividers;
+      }
+      next = { step: nextStep, distanceM: Math.max(0, remainingInStep), banner, lanes: stableLanes };
       if (next.lanes) {
-        const mk = this.markings.get(nextStep.index) ?? null;
-        next.dividers = stripDividers(mk, next.lanes.length);
+        next.dividers = stableDividers;
         next.currentLane = offRoute || est ? null : this.currentLane(fix, proj.segmentIndex, curStep, nextStep, next.lanes.length, remainingInStep, mk);
       }
       const followStep = r.steps[stepIndex + 2] ?? null;
@@ -231,11 +258,18 @@ export class RouteProgress {
         const gapM = nextStep.endAlongM - nextStep.startAlongM;
         const gapS = nextStep.durationS;
         const fb = nextStep.banners[0] ?? null;
+        const fKey = `${followStep.index}:${fb?.primary.modifier ?? ''}`;
+        if (!this.cachedFollowLanes || this.cachedFollowLanes.key !== fKey) {
+          this.cachedFollowLanes = {
+            key: fKey,
+            lanes: laneStrip(fb?.lanes, fb?.primary.modifier ?? followStep.maneuver.modifier, followStep.maneuverLanes),
+          };
+        }
         following = {
           step: followStep,
           distanceM: Math.max(0, followStep.startAlongM - a),
           banner: fb,
-          lanes: laneStrip(fb?.lanes, fb?.primary.modifier ?? followStep.maneuver.modifier, followStep.maneuverLanes),
+          lanes: this.cachedFollowLanes.lanes,
           gapM,
           gapS,
           emphasized: gapM < this.th.closeTurnM || gapS < this.th.closeTurnS,
@@ -307,25 +341,31 @@ export class RouteProgress {
   }
 
   private upcomingRamp(a: number): ProgressState['upcomingRamp'] {
-    for (const s of this.route.steps) {
-      if (!s.isRamp || s.endAlongM < a) continue;
+    for (const s of this.rampSteps) {
+      if (s.endAlongM < a) continue;
       const distanceM = Math.max(0, s.startAlongM - a);
       if (distanceM > this.th.rampHighlightM) return null;
-      const line = slicePolyline(this.route.geometry, this.route.cum, Math.max(a, s.startAlongM), s.endAlongM);
+      if (a <= s.startAlongM) {
+        if (!this.cachedRamp || this.cachedRamp.index !== s.index) {
+          this.cachedRamp = { index: s.index, line: slicePolyline(this.route.geometry, this.route.cum, s.startAlongM, s.endAlongM) };
+        }
+        return { line: this.cachedRamp.line, distanceM };
+      }
+      const line = slicePolyline(this.route.geometry, this.route.cum, a, s.endAlongM);
       return { line, distanceM };
     }
     return null;
   }
 
   private remainingDuration(a: number): number {
-    let s = 0;
-    for (const st of this.route.steps) {
-      if (st.endAlongM <= a) continue;
-      const len = st.endAlongM - st.startAlongM;
-      const frac = len > 0 ? Math.min(1, (st.endAlongM - Math.max(a, st.startAlongM)) / len) : 0;
-      s += st.durationS * frac;
-    }
-    return s;
+    const steps = this.route.steps;
+    if (steps.length === 0) return 0;
+    const idx = this.stepIndexAt(a);
+    const st = steps[idx]!;
+    if (a >= st.endAlongM) return 0;
+    const len = st.endAlongM - st.startAlongM;
+    const frac = len > 0 ? Math.min(1, (st.endAlongM - Math.max(a, st.startAlongM)) / len) : 0;
+    return st.durationS * frac + (this.stepCumDurAfter[idx] ?? 0);
   }
 
   /**
@@ -347,8 +387,15 @@ export class RouteProgress {
 
   private stepIndexAt(a: number): number {
     const steps = this.route.steps;
-    for (let i = 0; i < steps.length; i++) if (a < steps[i]!.endAlongM) return i;
-    return steps.length - 1;
+    if (steps.length <= 1) return 0;
+    let lo = 0;
+    let hi = steps.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (a < steps[mid]!.endAlongM) hi = mid;
+      else lo = mid + 1;
+    }
+    return lo;
   }
 
   private segmentIndexAt(a: number): number {

@@ -265,6 +265,8 @@ export interface NavOverlaySnapshot {
   me: { initials: string; color: string };
   /** Read from the Waze / Google Maps navigation notification (externalNavStatus). */
   nav?: { remainingMin: number | null; arrival: string | null; nextInstruction: string | null };
+  /** Translated one-glance text (iOS shows it as a passive Lock Screen notification; Android draws its own card). */
+  text?: { title: string; body: string };
 }
 
 export interface NavOverlayService {
@@ -276,7 +278,7 @@ export interface NavOverlayService {
   hide(): void;
   update(snapshot: NavOverlaySnapshot): void;
   /** Fired when the user dismisses the native overlay or it fails to attach. */
-  onHide?(cb: () => void): () => void;
+  onHide?(cb: (dismissed?: boolean) => void): () => void;
 }
 
 // --- Crewmate SOS alert (D80) ---------------------------------------------------------------------------------------

@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { MergedHazard } from '@crewmap/hazards';
+import { platform } from '@crewmap/platform';
 import { lang, t, tIn } from '@crewmap/shared/i18n';
 import { formatDistance } from '@crewmap/shared/units';
+import { bubbleAlert } from '../../core/alertBubble';
 import { useCopilot } from '../../core/copilotGate';
 import { engine } from '../../core/engine';
 import { hazardAheadFreeDrive } from '../../core/freeDrive';
@@ -29,15 +31,22 @@ export function FreeDriveBar({ motion }: { motion: Motion }) {
   const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   const copilotRole = useCopilot((s) => s.role);
   const copilotPeerName = useCopilot((s) => s.peerName);
-  // Primitive selector: avoids 1 Hz re-renders while cruising with no hazard ahead or unchanged display distance.
-  const aheadKey = useApp((s) => {
-    if (!s.freeDrive) return null;
-    const a = hazardAheadFreeDrive(s.fix, s.hazards);
-    if (!a) return null;
-    return `${a.hazard.id}|${a.hazard.type}|${formatDistance(a.distanceM, lang())}|${formatDistance(a.distanceM, voiceLang())}`;
-  });
   const [dismissed, setDismissed] = useState(false);
   const announcedRef = useRef<Set<string>>(new Set());
+  const scanCacheRef = useRef<{ fix: ReturnType<typeof useApp.getState>['fix']; hazards: ReturnType<typeof useApp.getState>['hazards']; keys: string } | null>(null);
+  // Memoized primitive selector: skips O(hazards) scan on unrelated store writes and tracks visual + next unannounced hazard separately.
+  const aheadKeys = useApp((s) => {
+    if (!s.freeDrive) return '';
+    const cached = scanCacheRef.current;
+    if (cached && cached.fix === s.fix && cached.hazards === s.hazards) return cached.keys;
+    const vis = hazardAheadFreeDrive(s.fix, s.hazards);
+    const visKey = vis ? `${vis.hazard.id}|${vis.hazard.type}|${formatDistance(vis.distanceM, lang())}` : '';
+    const voc = s.settings.hazardAlerts ? hazardAheadFreeDrive(s.fix, s.hazards, announcedRef.current) : null;
+    const vocKey = voc ? `${voc.hazard.id}|${voc.hazard.type}|${formatDistance(voc.distanceM, voiceLang())}|${formatDistance(voc.distanceM, lang())}` : '';
+    const keys = `${visKey}::${vocKey}`;
+    scanCacheRef.current = { fix: s.fix, hazards: s.hazards, keys };
+    return keys;
+  });
   const stopped = motion === 'stopped';
   const bubbleScale = useRef(new Animated.Value(stopped ? 1 : 0.92)).current;
 
@@ -51,32 +60,47 @@ export function FreeDriveBar({ motion }: { motion: Motion }) {
     }).start();
   }, [freeDrive, stopped, bubbleScale]);
 
-  const ahead = aheadKey
+  const [visKeyRaw, vocKeyRaw] = aheadKeys ? aheadKeys.split('::') : ['', ''];
+  const ahead = visKeyRaw
     ? (() => {
-        const [id, hzType, uiDist, voiceDist] = aheadKey.split('|');
-        return { id: id!, type: hzType as MergedHazard['type'], uiDist: uiDist!, voiceDist: voiceDist! };
+        const [id, hzType, uiDist] = visKeyRaw.split('|');
+        return { id: id!, type: hzType as MergedHazard['type'], uiDist: uiDist! };
+      })()
+    : null;
+  const voiceAhead = vocKeyRaw
+    ? (() => {
+        const [id, hzType, voiceDist, uiDist] = vocKeyRaw.split('|');
+        return { id: id!, type: hzType as MergedHazard['type'], voiceDist: voiceDist!, uiDist: uiDist! };
       })()
     : null;
 
   useEffect(() => {
-    if (!driving) {
-      setDismissed(false);
+    if (!driving) setDismissed(false);
+    if (!driving || !freeDrive) {
       announcedRef.current.clear();
+      scanCacheRef.current = null;
     }
-  }, [driving]);
+  }, [driving, freeDrive]);
 
-  // Speak each newly spotted hazard ahead once while in Free-Drive mode.
+  // Speak each newly spotted hazard ahead once while in Free-Drive mode, matching active nav haptics/bubble parity.
   useEffect(() => {
-    if (!freeDrive || !hazardAlerts || !ahead) return;
-    if (announcedRef.current.has(ahead.id)) return;
-    announcedRef.current.add(ahead.id);
+    if (!freeDrive || !hazardAlerts || !voiceAhead) return;
+    if (announcedRef.current.has(voiceAhead.id)) return;
+    announcedRef.current.add(voiceAhead.id);
     if (announcedRef.current.size > 100) {
       const oldest = announcedRef.current.values().next().value;
       if (oldest) announcedRef.current.delete(oldest);
     }
+    scanCacheRef.current = null;
     const vl = voiceLang();
-    say(tIn(vl, 'hz.ahead', { type: tIn(vl, `hz.${ahead.type}`), dist: ahead.voiceDist }), 'alert');
-  }, [freeDrive, hazardAlerts, ahead?.id, ahead?.type, ahead?.voiceDist]);
+    say(tIn(vl, 'hz.ahead', { type: tIn(vl, `hz.${voiceAhead.type}`), dist: voiceAhead.voiceDist }), 'alert');
+    void platform.haptics.play('warning');
+    bubbleAlert({
+      kind: 'hazard',
+      id: voiceAhead.id,
+      title: t('hz.ahead', { type: t(`hz.${voiceAhead.type}`), dist: voiceAhead.uiDist }),
+    });
+  }, [freeDrive, hazardAlerts, voiceAhead?.id, voiceAhead?.type, voiceAhead?.voiceDist, voiceAhead?.uiDist]);
 
   if (navActive || !driving || copilotRole === 'passenger') return null;
 

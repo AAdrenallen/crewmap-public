@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { kvGet, kvSet } from './db';
 
 /**
@@ -25,7 +26,7 @@ export function getLastCenter(): LastCenter | null {
 
 export function rememberCenter(p: { lat: number; lng: number; t: number }, force = false): void {
   cached = { lat: p.lat, lng: p.lng, t: p.t };
-  if (!force && p.t - lastSave < SAVE_EVERY_MS) return;
+  if (!force && (AppState.currentState !== 'active' || p.t - lastSave < SAVE_EVERY_MS)) return;
   lastSave = p.t;
   void kvSet(KEY, cached);
 }

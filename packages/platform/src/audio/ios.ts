@@ -158,6 +158,15 @@ export const iosAudio: AudioService = {
         }).catch(() => {
           clipModeReady = false;
         });
+        // If TTS started while awaiting setAudioModeAsync, restore duckOthers so mixWithOthers never clobbers speech.
+        if (speaking > 0) {
+          clipModeReady = false;
+          await setAudioModeAsync({
+            interruptionMode: 'duckOthers',
+            shouldPlayInBackground: true,
+            playsInSilentMode: true,
+          }).catch(() => undefined);
+        }
       }
       const player = createAudioPlayer(uri);
       player.volume = vol;

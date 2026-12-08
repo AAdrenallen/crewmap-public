@@ -21,6 +21,7 @@ export class CircleDoc {
   readonly road = this.doc.getMap<[number, number]>('road');
   /** Shared editable places and place lists (D89): flat stamped keys, see shared/places/collab. */
   readonly collab = this.doc.getMap<unknown>('collab');
+  private profileCache = new Map<string, { raw: Profile; normalized: Profile }>();
 
   setProfile(p: Profile): void {
     const cur = this.profiles.get(p.deviceId);
@@ -31,7 +32,11 @@ export class CircleDoc {
   profile(id: string): Profile | null {
     const p = this.profiles.get(id);
     if (!p) return null;
-    return { ...p, avatar: normalizeAvatar(p.avatar), car: normalizeCar(p.car) };
+    const hit = this.profileCache.get(id);
+    if (hit && hit.raw === p) return hit.normalized;
+    const normalized = { ...p, avatar: normalizeAvatar(p.avatar), car: normalizeCar(p.car) };
+    this.profileCache.set(id, { raw: p, normalized });
+    return normalized;
   }
 
   /** Places in this crew doc (normalized: friends may run older versions). */

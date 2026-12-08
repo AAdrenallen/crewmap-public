@@ -3,6 +3,7 @@ import { platform, type NavOverlaySnapshot } from '@crewmap/platform';
 import { tripScore } from '@crewmap/shared/driving';
 import { haversineM } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
+import { overlayText } from './overlayText';
 import { useApp, type AppState as Store } from './store';
 
 /** Floating overlay over Waze / Google Maps: shown after a handoff once CrewMap is backgrounded. */
@@ -55,7 +56,7 @@ function snapshot(s: Store): NavOverlaySnapshot {
     .sort((a, b) => (a.etaMin ?? Infinity) - (b.etaMin ?? Infinity));
   const e = s.emotes[s.emotes.length - 1];
   const from = e ? (s.friends[e.from]?.profile.name ?? '') : '';
-  return {
+  const snap: NavOverlaySnapshot = {
     friends,
     ...(e ? { lastEmote: { from, label: e.msg.preset === 'custom' ? (e.msg.label ?? t('emote.custom')) : t(`emote.${e.msg.preset}`) } } : {}),
     speedKmh: Math.max(0, Math.round((s.fix?.speed ?? 0) * 3.6)),
@@ -63,6 +64,7 @@ function snapshot(s: Store): NavOverlaySnapshot {
     me: { initials: initials(s.me?.name ?? ''), color: s.me?.car.color ?? '#4F5BFF' },
     ...(extNav ? { nav: extNav } : {}),
   };
+  return { ...snap, text: overlayText(snap, t) };
 }
 
 function push(): void {
@@ -112,9 +114,12 @@ export function markExternalNavLaunched(): void {
 
 /** Wires the overlay to the store and app lifecycle. Idempotent. */
 function startOverlay(): void {
-  if (started || platform.os !== 'android') return;
+  if (started) return;
   started = true;
-  platform.navOverlay.onHide?.(() => {
+  platform.navOverlay.onHide?.((dismissed) => {
+    if (dismissed || AppState.currentState !== 'active') {
+      launchedAt = null;
+    }
     if (pending) clearTimeout(pending);
     pending = null;
     visible = false;

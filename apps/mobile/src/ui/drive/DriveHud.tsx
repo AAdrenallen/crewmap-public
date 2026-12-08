@@ -189,13 +189,17 @@ export function EtaPill({
     const timer = setTimeout(() => setOpen(false), DRIVE_UX.detailsAutoCloseMs);
     return () => clearTimeout(timer);
   }, [open]);
-  const swipe = Gesture.Pan()
-    .runOnJS(true)
-    .activeOffsetY([-16, 16])
-    .onEnd((e) => {
-      if (e.translationY < -24) setOpen(true);
-      else if (e.translationY > 24) setOpen(false);
-    });
+  const swipe = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .activeOffsetY([-16, 16])
+        .onEnd((e) => {
+          if (e.translationY < -24) setOpen(true);
+          else if (e.translationY > 24) setOpen(false);
+        }),
+    [],
+  );
   const arrival = new Date(Date.now() + remainingS * 1000).toLocaleTimeString(lang(), {
     hour: '2-digit',
     minute: '2-digit',

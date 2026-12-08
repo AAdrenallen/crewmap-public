@@ -6,14 +6,28 @@ import { lang, t } from '@crewmap/shared/i18n';
 import { ACTION, CATEGORY, categoryFor, type NotifData } from './notifRoutes';
 import { isBackgroundQuietDriving } from './freeDrive';
 
+const SAFETY_NOTIF_TYPES = new Set(['sos', 'crash', 'checkIn', 'checkInAlert']);
+
 /** Local notifications for everything computed on-device (arrivals, emotes, crash, moments). */
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
+  handleNotification: async (notification) => {
+    const rawType = (notification.request.content.data as { type?: unknown } | undefined)?.type;
+    const isSafety = typeof rawType === 'string' && SAFETY_NOTIF_TYPES.has(rawType);
+    if (!isSafety && isBackgroundQuietDriving()) {
+      return {
+        shouldShowBanner: false,
+        shouldShowList: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+      };
+    }
+    return {
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    };
+  },
 });
 
 let readyLang: string | null = null;
@@ -112,8 +126,6 @@ export async function requestNotifications(): Promise<'granted' | 'denied' | 'un
   void syncNotificationLocale().catch(() => undefined);
   return r;
 }
-
-const SAFETY_NOTIF_TYPES = new Set(['sos', 'crash', 'checkIn', 'checkInAlert']);
 
 export async function notify(title: string, body: string, opts: { channel?: 'circle' | 'alerts' | 'sos'; data?: NotifData; silent?: boolean; identifier?: string } = {}): Promise<void> {
   // Never pop non-safety notifications when the user is driving with CrewMap closed in the background.

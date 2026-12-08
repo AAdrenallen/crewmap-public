@@ -39,6 +39,7 @@ import { loadLastCenter } from './lastCenter';
 import { resetExplore } from './explore';
 import { startOfflineMaps, wipeOfflinePacks } from './offlineMaps';
 import { loadApiBudget } from './apiBudget';
+import { isCopilotPassenger } from './copilotGate';
 import { pullCollabEdits } from './placeCollab';
 import { resetSongLog, startSongLog } from './postcard';
 
@@ -76,6 +77,8 @@ class Engine {
   private pool!: RelayPool;
   /** Radio governor: relays + direct links close when backgrounded and still (docs/BATTERY.md). */
   private radioUntil = 0;
+  private windowClose = false;
+  private lastStillBgSyncAt = 0;
   private radioTimer: ReturnType<typeof setTimeout> | null = null;
   private radioOffs: (() => void)[] = [];
 
@@ -147,6 +150,10 @@ class Engine {
     );
     // Same-car co-pilot (D107): resuming my GPS applies the current nav / driving profile at once.
     this.copilot = new Copilot(this.crews, this.me, () => this.companions, () => this.hazards, () => this.tracking.setNavigating(!!useApp.getState().nav?.active));
+    // Starting own turn-by-turn navigation exits passenger piggyback mode cleanly so voice/GPS/hazards work.
+    this.nav.onStart = () => {
+      if (isCopilotPassenger()) void this.copilot.leave();
+    };
     // Walkie-horn (D110): horn emotes play through the existing emote voice path.
     this.walkie = new Walkie(this.crews, this.me, (p) => this.emotes.playSendPreview(p));
     this.crews.onMailboxAdopted = () => {
@@ -218,7 +225,13 @@ class Engine {
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     this.tracking.onBackgroundFix = () => {
-      if (platform.os === 'ios' && !this.crews.started) void this.radioWindow(12_000);
+      if (platform.os !== 'ios' || this.crews.started) return;
+      if (this.tracking.currentProfile === 'still') {
+        const now = Date.now();
+        if (now - this.lastStillBgSyncAt < 15 * 60_000) return;
+        this.lastStillBgSyncAt = now;
+      }
+      void this.radioWindow(12_000);
     };
     const sub = AppState.addEventListener('change', () => this.governRadio());
     this.radioOffs.push(
@@ -273,12 +286,12 @@ class Engine {
       this.radioUntil = 0;
     }
     if (!idle) {
+      this.windowClose = false;
       if (!this.crews.started) void this.reopenRadio();
       return;
     }
     if (!this.crews.started) return;
-    this.radioTimer = setTimeout(() => {
-      this.radioTimer = null;
+    const stopRelaysNow = () => {
       if (this.crews.connectivity().queued > 0) return this.governRadio();
       const safetyNow =
         Boolean(useSos.getState().mine) ||
@@ -294,9 +307,20 @@ class Engine {
       ) {
         return this.governRadio();
       }
+      this.windowClose = false;
       this.crews.stop();
       const urls = [...(this.pool.listConnectionStatus?.().keys() ?? [])];
       if (urls.length) this.pool.close?.(urls);
+    };
+    if (this.windowClose && this.crews.connectivity().queued === 0) {
+      this.windowClose = false;
+      stopRelaysNow();
+      return;
+    }
+    this.windowClose = false;
+    this.radioTimer = setTimeout(() => {
+      this.radioTimer = null;
+      stopRelaysNow();
     }, RADIO_LINGER_MS);
   }
 
@@ -305,8 +329,12 @@ class Engine {
     this.reopening ??= (async () => {
       await this.crews.start();
       this.crews.setForeground(AppState.currentState === 'active');
-      // Friends' views went stale while we were closed: one fresh position (normal policy path).
-      await this.tracking.publishNow().catch(() => undefined);
+      // Avoid forcing a 4-relay broadcast on every stationary iOS background wake; moving wakes still publish immediately.
+      if (AppState.currentState !== 'active' && this.tracking.currentProfile === 'still') {
+        await this.tracking.maybePublishCurrent().catch(() => undefined);
+      } else {
+        await this.tracking.publishNow().catch(() => undefined);
+      }
     })().finally(() => (this.reopening = null));
     return this.reopening;
   }
@@ -316,6 +344,7 @@ class Engine {
   /** Keep the radio open for a short window (push ping, periodic sync, an outgoing alert). */
   async radioWindow(ms = RADIO_WINDOW_MS): Promise<void> {
     this.radioUntil = Math.max(this.radioUntil, Date.now() + ms);
+    this.windowClose = true;
     if (this.radioTimer) {
       clearTimeout(this.radioTimer);
       this.radioTimer = null;

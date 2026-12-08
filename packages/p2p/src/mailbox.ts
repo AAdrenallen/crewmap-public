@@ -99,7 +99,14 @@ export class Mailbox {
       this.onLogRequest(m.circleId, m.from, m.fromSeq);
       return;
     }
-    const p = this.partial.get(m.batch) ?? { parts: m.parts, got: new Map<number, CircleOp[]>() };
+    let p = this.partial.get(m.batch);
+    if (!p) {
+      if (this.partial.size >= 16) {
+        const oldest = this.partial.keys().next().value;
+        if (oldest !== undefined) this.partial.delete(oldest);
+      }
+      p = { parts: m.parts, got: new Map<number, CircleOp[]>() };
+    }
     p.got.set(m.part, m.ops);
     this.partial.set(m.batch, p);
     if (p.got.size < p.parts) return;

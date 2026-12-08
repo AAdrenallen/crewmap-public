@@ -5,6 +5,7 @@ import {
   ANON,
   AnonHazardStore,
   AnonRateLimit,
+  trustVerified,
   anonFilter,
   applySignedConfig,
   buildAnonReport,
@@ -162,6 +163,7 @@ export class Hazards {
   private readonly anonLimit = new AnonRateLimit();
   private anonSub: { close(): void } | null = null;
   private anonKey = '';
+  private readonly seenAnon = new Set<string>();
   private lastIdleCycle = 0;
   private lastCellularChore = 0;
   private readonly mapboxFirstSeen = new Map<string, number>();
@@ -244,9 +246,7 @@ export class Hazards {
         void this.cycle();
       } else {
         const s = useApp.getState();
-        const now = Date.now();
-        const anyoneDriving = s.driving || Object.values(s.allFriends).some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
-        if (!anyoneDriving && !s.nav?.active) this.syncAnonSubscription(false);
+        if (!s.driving && !s.nav?.active) this.syncAnonSubscription(false);
       }
     });
     this.offs.push(
@@ -422,8 +422,15 @@ export class Hazards {
     if (want.length === 0) return;
     const filter = anonFilter(want, Math.floor(Date.now() / 1000) - 6 * 3600) as unknown as NostrFilter;
     this.anonSub = this.net.pool.subscribe(DEFAULT_PUBLIC_RELAYS, filter, {
+      alreadyHaveEvent: (id) => this.seenAnon.has(id),
       onevent: (e) => {
-        if (this.anon.ingest(e as AnonEvent, Date.now())) this.publish();
+        if (this.seenAnon.has(e.id)) return;
+        this.seenAnon.add(e.id);
+        if (this.seenAnon.size > 2500) {
+          const oldest = this.seenAnon.values().next().value;
+          if (oldest !== undefined) this.seenAnon.delete(oldest);
+        }
+        if (this.anon.ingest(e as AnonEvent, Date.now(), ANON.powBits, trustVerified)) this.publish();
       },
     });
   }
@@ -431,10 +438,9 @@ export class Hazards {
   /** Re-evaluates the anonymous subscription and hazard list right away when `anonReceive` changes in Settings. */
   syncAnonNow(): void {
     const s = useApp.getState();
-    const now = Date.now();
-    const anyoneDriving = s.driving || Object.values(s.allFriends).some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
     const mapOpen = this.viewport !== null && AppState.currentState === 'active';
-    this.syncAnonSubscription(anyoneDriving || mapOpen || !!s.nav?.active);
+    const selfActive = s.driving || mapOpen || !!s.nav?.active;
+    this.syncAnonSubscription(selfActive);
     this.publish();
   }
 
@@ -469,20 +475,22 @@ export class Hazards {
     const allFriends = Object.values(s.allFriends);
     const anyoneDriving = s.driving || allFriends.some((f) => f.presence?.act === 'automotive' && now - f.presence.t < 10 * 60_000);
     const mapOpen = this.viewport !== null && AppState.currentState === 'active';
-    const active = anyoneDriving || mapOpen || !!s.nav?.active;
-    // Nobody driving, map closed: nothing to fetch for Waze and the chore-peer check (two native calls) is rarely
-    // useful, so back off the timer to IDLE_CYCLE_MS instead of waking JS every 30 s.
-    if (!active && now - this.lastIdleCycle < IDLE_CYCLE_MS) {
-      this.scheduleNext(Math.max(1000, IDLE_CYCLE_MS - (now - this.lastIdleCycle)));
+    const selfActive = s.driving || mapOpen || !!s.nav?.active;
+    const active = selfActive || anyoneDriving;
+    // Neither we nor a friend need foreground-cadence work: keep 5-min idle cadence only when relevant.
+    if (!selfActive && now - this.lastIdleCycle < IDLE_CYCLE_MS) {
+      if (AppState.currentState === 'active' || anyoneDriving) {
+        this.scheduleNext(Math.max(1000, IDLE_CYCLE_MS - (now - this.lastIdleCycle)));
+      }
       return;
     }
-    if (!active) this.lastIdleCycle = now;
+    if (!selfActive) this.lastIdleCycle = now;
     try {
-    // Waze: only while someone in the circle drives or the map is open; ≤ 1 req / 2 min / area.
+    // Waze: only while THIS phone is driving, navigating, or viewing the map (never wake background stationary devices).
     // A co-pilot passenger (D107) skips the hazard fetches: the driver's phone broadcasts them to the crew.
     const passenger = isCopilotPassenger();
     const activeViewport = AppState.currentState === 'active' ? this.viewport : null;
-    if (!passenger && (anyoneDriving || mapOpen) && now - this.lastWaze >= WAZE_EVERY_MS) {
+    if (!passenger && selfActive && now - this.lastWaze >= WAZE_EVERY_MS) {
       const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : activeViewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
       if (bbox) {
         this.lastWaze = now;
@@ -494,10 +502,9 @@ export class Hazards {
     // Road-weather alerts for the route being navigated (D70): this phone only, it alone has the route.
     if (s.nav?.active && s.online) await roadWeather.refresh(s.nav.route, now);
     if (s.nav?.active && s.online && s.settings.weatherRoute) await routeWeather.refresh(s.nav.route, s.nav.progress?.alongM ?? 0, now);
-    this.syncAnonSubscription(anyoneDriving || mapOpen || !!s.nav?.active);
-    // Official feeds: preferred on charging+Wi-Fi chore peer, with a conservative cellular fallback when nobody in the
-    // crew is on Wi-Fi+charging (solo drivers / road trips still get closures, road conditions, cameras & fuel).
-    if (!passenger && (anyoneDriving || mapOpen) && (await this.isChorePeer(now))) {
+    this.syncAnonSubscription(selfActive);
+    // Official feeds: preferred on charging+Wi-Fi chore peer; cellular fallback only when selfActive (never drain stationary phones on battery).
+    if (!passenger && active && (await this.isChorePeer(now, selfActive))) {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
       if (pts.length) {
         const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : activeViewport ?? bboxOf(pts, 30_000);
@@ -514,7 +521,7 @@ export class Hazards {
       }
     }
     // Ensure local fuel prices & OSM stations are populated on THIS phone whenever mapPois is on (never starved by chore-peer election).
-    if (s.settings.mapPois && s.online && (anyoneDriving || mapOpen)) {
+    if (s.settings.mapPois && s.online && selfActive) {
       const localBox = poiArea(this.viewport) ? this.viewport : s.fix ? bboxOf([s.fix], 15_000) : null;
       if (localBox) await this.pois.ensureViewport(localBox, now);
     }
@@ -523,14 +530,16 @@ export class Hazards {
     } finally {
       const cur = useApp.getState();
       const tNow = Date.now();
-      const drivingNow = cur.driving || Object.values(cur.allFriends).some((f) => f.presence?.act === 'automotive' && tNow - f.presence.t < 10 * 60_000);
       const mapNow = this.viewport !== null && AppState.currentState === 'active';
-      this.scheduleNext(drivingNow || mapNow || cur.nav?.active ? 30_000 : IDLE_CYCLE_MS);
+      const selfNow = cur.driving || mapNow || !!cur.nav?.active;
+      const anyNow = selfNow || Object.values(cur.allFriends).some((f) => f.presence?.act === 'automotive' && tNow - f.presence.t < 10 * 60_000);
+      if (selfNow) this.scheduleNext(30_000);
+      else if (AppState.currentState === 'active' || anyNow) this.scheduleNext(IDLE_CYCLE_MS);
     }
   }
 
-  /** Chore peer: prefer charging + Wi-Fi; fall back to one elected active peer on cellular (≥ 10 min cadence) so solo drivers aren't starved. */
-  private async isChorePeer(now: number): Promise<boolean> {
+  /** Chore peer: prefer charging + Wi-Fi; fall back to one elected active peer on cellular (≥ 10 min cadence) only when selfActive. */
+  private async isChorePeer(now: number, allowCellularFallback: boolean): Promise<boolean> {
     const [bat, netw] = await Promise.all([platform.power.battery(), platform.power.network()]);
     if (!netw.online) return false;
     const s = useApp.getState();
@@ -542,6 +551,7 @@ export class Hazards {
       const candidates = [this.me.deviceId, ...chargingFriends];
       return candidates.sort((a, b) => score(a).localeCompare(score(b)))[0] === this.me.deviceId;
     }
+    if (!allowCellularFallback) return false;
     // Cellular fallback only when no crewmate appears to be home charging, and throttled to 10 min to protect battery/data.
     if (chargingFriends.length > 0 || now - this.lastCellularChore < CELLULAR_CHORE_EVERY_MS) return false;
     const candidates = [this.me.deviceId, ...activeFriends.map((f) => f.profile.deviceId)];
