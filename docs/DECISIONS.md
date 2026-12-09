@@ -1433,3 +1433,26 @@ Decided after a five-way debate (battery minimalist, freshness advocate, iOS, An
   the carrier from presences it already receives (`carriedBy`: charger first, then battery, then device id, all
   within 50 m, still, precise); receivers show a still friend fresh as of a still crewmate beside them
   (`togetherFreshAt`, only while the friend's own check-in is under 75 min old). A disagreement fails safe (both check in). Passenger in a car: D107 piggyback already does it.
+
+## D129 — Background profile switches (expo-location patch), iOS app refresh, glitch-proof road departure (2026-12-09)
+- **Problem**: expo-location (Android) throws `ForegroundServiceStartNotAllowedException` for any `startLocationUpdatesAsync`
+  with a foreground service while the app is backgrounded, even when the task and its service already run. A drive
+  that started with the screen off stayed on the still request (network, 5 min) until the user opened the app.
+- **Chosen**: a pnpm patch. A registered task changes its FLP request in place (no new service start is needed);
+  an unregistered one, or a dead service, is tried only with background location (Android 14 crashes a
+  location-type service started without it) and a refusal is caught. JS learns the outcome from
+  `foregroundServiceStateAsync`, which waits natively. expo ships a prebuilt AAR, so `buildFromSource` is required.
+- **Killed process**: an activity transition with no JS listening starts the headless task, which runs the engine;
+  Android 12+ exempts service starts on activity-transition broadcasts and for battery-optimization-exempt apps.
+- **iOS**: no patch needed for request changes (expo has no foreground check; Always permission). Added a
+  `BGAppRefreshTaskRequest` beside the `BGProcessingTaskRequest`: processing runs mostly overnight on a charger.
+  iOS wakes therefore: exit fence and significant change (both relaunch a killed app), refresh, processing. A
+  sideloaded app gets no APNs, so a friend asking cannot wake a suspended iPhone; Life360 can, rate-limited.
+- **Road departure**: each braking step must agree with the positions (upper and lower bound), the swerve-to-stop
+  stretch must be braking-short (≤ 0.8 × swerve speed × time), and 1 Hz fixes need a slowing fix in between: no single
+  bad fix can fire it at any speed. Cost: an impact stopping the car dead > ~1.5 s after the swerve is not a GPS
+  departure (the IMU crash detector covers impacts). Rejected: waiting for a second stopped fix (a car at rest sends
+  none on a 5 m distance filter).
+- **Not chosen**: our own location foreground service in `packages/platform` (larger, duplicates expo's task plumbing).
+- **Life360**: no public engineering detail found; nothing here claims to copy their internals.
+

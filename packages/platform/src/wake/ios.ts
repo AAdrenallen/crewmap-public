@@ -8,12 +8,18 @@ let headless: ((reason: string) => Promise<void>) | null = null;
 // Hard 20 s cap so iOS BGAppRefresh never burns CrewMap's system background budget.
 const PERIODIC_TIMEOUT_MS = 20_000;
 
+/** The refresh and processing requests (D129 patch) may launch together: one sync serves both. */
+let inFlight: Promise<void> | null = null;
+
 TaskManager.defineTask(PERIODIC_SYNC_TASK, async () => {
   try {
     if (headless) {
       let timer: ReturnType<typeof setTimeout> | null = null;
+      const run = (inFlight ??= headless('periodic').finally(() => {
+        inFlight = null;
+      }));
       await Promise.race([
-        headless('periodic'),
+        run,
         new Promise<void>((r) => {
           timer = setTimeout(r, PERIODIC_TIMEOUT_MS);
         }),

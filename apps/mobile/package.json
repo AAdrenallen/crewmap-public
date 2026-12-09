@@ -69,5 +69,14 @@
     "build:apk": "cd android && gradlew.bat assembleRelease",
     "build:aab": "cd android && gradlew.bat bundleRelease"
   },
-  "private": true
+  "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-location"
+        ]
+      }
+    }
+  }
 }

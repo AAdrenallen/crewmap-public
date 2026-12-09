@@ -99,5 +99,5 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
 ## Idle check-ins (D128, 2026-12-08)
 - Charger 5 min; home (own or a crewmate's) 30 min; away 10 / 20 / 30 min by battery; carried by a crewmate 60 min.
 - Android: the 15-min periodic sync applies the policy at each wake. JS timers do not run in the background (RN
-  pauses them) and expo-location refuses request changes while backgrounded, so no faster idle mode exists.
+  pauses them). Background request changes work since D129 (patched expo-location), but a faster still request is not re-added: unmeasured battery cost.
 - Road departure detection reuses driving fixes: no extra sensor or request.

@@ -427,7 +427,13 @@ class Engine {
   private async headlessSync(reason: string): Promise<void> {
     await this.boot();
     if (this.crews.count === 0) return;
-    if (reason === 'boot' && (await db.kvGet('onboarded', false))) {
+    // Boot, or movement reported while the process was dead (D129): bring sharing back, not just a sync.
+    // Also when the OS restored our location task in a fresh process (it may restart the service): never leave the
+    // request running with nothing reading its fixes.
+    if (
+      (await db.kvGet('onboarded', false)) &&
+      (reason === 'boot' || reason === 'activity' || (await platform.location.isBackgroundRunning().catch(() => false)))
+    ) {
       await this.run();
       return;
     }

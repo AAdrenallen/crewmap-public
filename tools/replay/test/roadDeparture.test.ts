@@ -93,6 +93,36 @@ describe('road departure: never on ordinary driving', () => {
   });
 });
 
+describe('road departure: one or two bad fixes after a real bend never fire (D129 review)', () => {
+  /** Index of the first fix whose course is off the eastbound cruise by ≥ 20° (where the swerve starts). */
+  const swerveAt = (l: LocationSample[]) => l.findIndex((f) => f.heading !== null && Math.abs(f.heading - 90) >= 20);
+  const back = (f: LocationSample, m: number): LocationSample => ({ ...f, lng: f.lng - m / (111_320 * Math.cos((f.lat * Math.PI) / 180)) });
+  it('speed 0 at the true position, or a few metres short, with 3 m jitter, at 55-100 km/h, 1 s and 2 s', () => {
+    for (const kph of [55, 60, 80, 100])
+      for (const everyS of [1, 2])
+        for (const shortM of [0, 3, 6]) {
+          const l = bend(kph, 25, [{ kind: 'cruise', seconds: 60, kph }], { jitterM: 3, everyS });
+          const i = swerveAt(l) + 1;
+          expect(run(l.map((f, k) => (k === i ? { ...back(f, shortM), speed: 0 } : f)))).toEqual([]);
+          expect(run(l.map((f, k) => (k === i ? { ...f, speed: kph / 7.2 } : k === i + 1 ? { ...back(f, shortM), speed: 0 } : f)))).toEqual([]);
+        }
+  });
+  it('a held position with a fresh timestamp and speed 0', () => {
+    for (const kph of [55, 80, 100])
+      for (const everyS of [1, 2]) {
+        const l = bend(kph, 25, [{ kind: 'cruise', seconds: 60, kph }], { everyS });
+        const i = swerveAt(l) + 1;
+        expect(run(l.map((f, k) => (k === i ? { ...l[i - 1]!, t: f.t, speed: 0 } : f)))).toEqual([]);
+      }
+  });
+  it('out-of-order and repeated fixes are ignored', () => {
+    const l = bend(80, 25, [{ kind: 'cruise', seconds: 60, kph: 80 }]);
+    const i = swerveAt(l) + 1;
+    const stale = { ...l[i - 3]!, speed: 0 };
+    expect(run([...l.slice(0, i), stale, { ...l[i - 1]!, speed: 0 }, ...l.slice(i)])).toEqual([]);
+  });
+});
+
 describe('road departure: fires on leaving the road', () => {
   it('veers 30° off at 80 km/h into the ditch and stays', () => {
     const out = run(bend(80, 30, [{ kind: 'ramp', toKph: 0, mps2: 6 }, { kind: 'stop', seconds: 60 }]));

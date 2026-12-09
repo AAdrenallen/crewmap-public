@@ -77,6 +77,14 @@ export class ProfileGovernor {
  * counts starts/stops so diagnostics can flag a restart loop.
  */
 export class LocationRequestGate {
+  /**
+   * D129: a start made while backgrounded counts only once the location foreground service runs. Unknown state (an
+   * unpatched module) or a foreground start counts as done: expo itself starts the service then.
+   */
+  static refused(s: { promoted: boolean; appForegrounded: boolean } | null | undefined): boolean {
+    return !!s && !s.appForegrounded && !s.promoted;
+  }
+
   private appliedKey: string | null = null;
   private events: { t: number; kind: 'start' | 'stop' }[] = [];
 
@@ -89,6 +97,11 @@ export class LocationRequestGate {
   started(options: unknown, now: number): void {
     this.appliedKey = stableKey(options);
     this.push('start', now);
+  }
+
+  /** A start that did not take (D129: refused in the background): the next call must re-apply, whatever it asks. */
+  forget(): void {
+    this.appliedKey = null;
   }
 
   stopped(now: number): void {

@@ -92,7 +92,8 @@ const config: ExpoConfig = {
       NSCameraUsageDescription: 'Scan a friend’s QR code to join their circle.',
       NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
       LSApplicationQueriesSchemes: ['waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic'],
-      BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing'],
+      // The refresh identifier is registered by patches/expo-background-task (D129): it must be listed, or iOS aborts at launch.
+      BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing', 'com.expo.modules.backgroundtask.refresh'],
       UIBackgroundModes: ['location', 'fetch', 'processing', 'remote-notification', 'audio'],
       ITSAppUsesNonExemptEncryption: true,
     },

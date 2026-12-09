@@ -1,10 +1,12 @@
-import { DrivingPipeline, type ImuSample } from '@crewmap/shared/driving';
+import { DrivingPipeline, RoadDepartureDetector, type ImuSample } from '@crewmap/shared/driving';
 import { assessStop, CheckInMonitor, type CheckInAction, type StopContext } from '@crewmap/shared/safety';
 import type { SynthDrive } from './synth';
 
 export interface CheckInRun {
   actions: (CheckInAction & { t: number })[];
   crashes: number[];
+  /** Road departures the GPS detector fired (D128), when `departure` is on. */
+  departures: number[];
 }
 
 /**
@@ -12,9 +14,11 @@ export interface CheckInRun {
  * event feeds the monitor, as `tracking.ts` does), the same fixes and walking activity to `CheckInMonitor`, ticked on
  * every fix in replay time like `apps/mobile/src/core/checkIn.ts`. `ctx` stands in for places / Overpass / hazards.
  */
-export function runCheckIn(d: SynthDrive, ctx: StopContext, opts: { waitMin?: number; imu?: ImuSample[]; answerAt?: number } = {}): CheckInRun {
+export function runCheckIn(d: SynthDrive, ctx: StopContext, opts: { waitMin?: number; imu?: ImuSample[]; answerAt?: number; departure?: boolean } = {}): CheckInRun {
   const mon = new CheckInMonitor(opts.waitMin ?? 5);
-  const out: CheckInRun = { actions: [], crashes: [] };
+  const out: CheckInRun = { actions: [], crashes: [], departures: [] };
+  // As tracking.ts: the driver's fixes feed the road-departure detector, a fire goes to the monitor.
+  const dep = opts.departure ? new RoadDepartureDetector() : null;
   const pipe = new DrivingPipeline(
     { newId: () => 'trip', localHour: () => 14 },
     {
@@ -48,6 +52,11 @@ export function runCheckIn(d: SynthDrive, ctx: StopContext, opts: { waitMin?: nu
     }
     const f = d.locations[it.i]!;
     pipe.location(f, d.limits[it.i] ?? null);
+    const fired = dep?.fix(f);
+    if (fired) {
+      out.departures.push(fired.t);
+      mon.departure(fired.t);
+    }
     push(mon.fix(f), f.t);
     if (!answered && opts.answerAt !== undefined && f.t >= opts.answerAt) {
       answered = true;

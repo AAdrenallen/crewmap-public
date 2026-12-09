@@ -2,6 +2,11 @@ name: iOS SideStore IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the IPA and SideStore source (off = compile check only)
+        type: boolean
+        default: true
   push:
     tags: ['v*']
 
@@ -75,6 +80,7 @@ jobs:
         run: node tools/release/check-embedded-config.mjs apps/mobile/ios/out/CrewMap-iOS.ipa --variant preview
 
       - name: Generate SideStore source feed
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         run: |
           REPO="${{ github.repository }}"
           node tools/release/generate-sidestore-source.mjs \
@@ -89,6 +95,7 @@ jobs:
             --out apps/mobile/ios/out/sidestore.json
 
       - name: Upload SideStore IPA + source JSON to ios-preview release
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -1,0 +1,121 @@
+diff --git a/android/src/main/java/expo/modules/location/LocationModule.kt b/android/src/main/java/expo/modules/location/LocationModule.kt
+index 8088ec6c731a4f07efbbe9724d19211e8c4b2ff6..987ddfac1e5f453766c672da5228b45d108f7207 100644
+--- a/android/src/main/java/expo/modules/location/LocationModule.kt
++++ b/android/src/main/java/expo/modules/location/LocationModule.kt
+@@ -1,5 +1,6 @@
+ package expo.modules.location
+ 
++import expo.modules.location.services.LocationTaskService
+ import android.Manifest
+ import android.app.Activity
+ import android.app.PendingIntent
+@@ -327,7 +328,14 @@ class LocationModule : Module(), SensorEventListener, ActivityEventListener {
+       if (!shouldUseForegroundService && isMissingBackgroundPermissions()) {
+         throw LocationBackgroundUnauthorizedException()
+       }
+-      if (!AppForegroundedSingleton.isForegrounded && options.foregroundService != null) {
++      // CrewMap patch: in the background, a task already registered only changes its request in place (no new
++      // foreground-service start), and with background location the consumer may try a start under an Android 12+
++      // exemption (battery-optimization exempt, activity-transition or geofence event), catching a refusal.
++      // `foregroundServiceStateAsync` tells JS whether the service really runs.
++      if (!AppForegroundedSingleton.isForegrounded && options.foregroundService != null &&
++        !mTaskManager.taskHasConsumerOfClass(taskName, LocationTaskConsumer::class.java) &&
++        isMissingBackgroundPermissions()
++      ) {
+         throw ForegroundServiceStartNotAllowedException()
+       }
+ 
+@@ -344,6 +352,19 @@ class LocationModule : Module(), SensorEventListener, ActivityEventListener {
+       return@AsyncFunction
+     }
+ 
++    // Waits natively (JS timers are paused in the background) up to waitMs for the service to bind and promote.
++    AsyncFunction("foregroundServiceStateAsync") Coroutine { waitMs: Int ->
++      var left = waitMs
++      while (left > 0 && !LocationTaskService.isAnyPromoted && !AppForegroundedSingleton.isForegrounded) {
++        kotlinx.coroutines.delay(100)
++        left -= 100
++      }
++      return@Coroutine mapOf(
++        "promoted" to LocationTaskService.isAnyPromoted,
++        "appForegrounded" to AppForegroundedSingleton.isForegrounded
++      )
++    }
++
+     AsyncFunction("hasStartedLocationUpdatesAsync") { taskName: String ->
+       return@AsyncFunction mTaskManager.taskHasConsumerOfClass(taskName, LocationTaskConsumer::class.java)
+     }
+diff --git a/android/src/main/java/expo/modules/location/services/LocationTaskService.kt b/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+index 8f1305480086c5cfe3464e3380ea7e7cbe83a08f..790b6a87a4f8ddf2e272d200aa97807b291957ab 100644
+--- a/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
++++ b/android/src/main/java/expo/modules/location/services/LocationTaskService.kt
+@@ -54,12 +54,14 @@ class LocationTaskService : Service() {
+   }
+ 
+   fun stop() {
++    isAnyPromoted = false
+     stopForeground(STOP_FOREGROUND_REMOVE)
+     stopSelf()
+   }
+ 
+   override fun onDestroy() {
+     isPromoted = false
++    isAnyPromoted = false
+     super.onDestroy()
+   }
+ 
+@@ -74,6 +76,7 @@ class LocationTaskService : Service() {
+     val notification = buildServiceNotification(serviceOptions)
+     startForeground(mServiceId, notification)
+     isPromoted = true
++    isAnyPromoted = true
+   }
+ 
+   //region private
+@@ -159,6 +162,11 @@ class LocationTaskService : Service() {
+ 
+   companion object {
+     private const val TAG = "LocationTaskService"
++
++    /** CrewMap patch: a location foreground service of this process is in the foreground. */
++    @Volatile
++    @JvmStatic
++    var isAnyPromoted: Boolean = false
+     private var sServiceId = 481756
+     const val META_DATA_FOREGROUND_SERVICE_ICON_KEY: String =
+       "expo.modules.location.foreground_service_icon"
+diff --git a/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt b/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
+index 8c129fc7605d217fd73c6648c0168a142857a1cc..bdd7f182a5b28ddb3c19960b744f2b1ac47a2d75 100644
+--- a/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
++++ b/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
+@@ -189,8 +189,16 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+       return
+     }
+     if (!isForegrounded) {
+-      Log.w(TAG, "Foreground location task cannot be started while the app is in the background!")
+-      return
++      // CrewMap patch: a running service keeps its notification; the request already changed in place.
++      if (mService?.isPromoted == true) return
++      // Without background location, Android 14 refuses a location-type service started from the background inside
++      // startForeground() (after startForegroundService succeeded), which crashes the app: never try then.
++      if (!hasBackgroundLocationPermission()) {
++        Log.w(TAG, "Foreground location task cannot be started while the app is in the background!")
++        return
++      }
++      // Otherwise try: Android 12+ allows it under an exemption and throws ForegroundServiceStartNotAllowedException
++      // (an IllegalStateException, caught below) without one.
+     }
+     val task = mTask ?: run {
+       Log.w(TAG, "Location task is null")
+@@ -276,6 +284,11 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+     mServiceConnection = null
+   }
+ 
++  private fun hasBackgroundLocationPermission(): Boolean {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return hasLocationPermission()
++    return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
++  }
++
+   private fun hasLocationPermission(): Boolean {
+     return listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any {
+       ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED

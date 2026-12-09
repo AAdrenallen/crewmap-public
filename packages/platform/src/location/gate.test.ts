@@ -75,3 +75,24 @@ describe('ProfileGovernor', () => {
     expect(g.propose('still', 4000).apply).toBeNull();
   });
 });
+
+describe('LocationRequestGate.refused (D129)', () => {
+  it('refused only when backgrounded and the service is not in the foreground', () => {
+    expect(LocationRequestGate.refused({ promoted: false, appForegrounded: false })).toBe(true);
+    expect(LocationRequestGate.refused({ promoted: true, appForegrounded: false })).toBe(false);
+    expect(LocationRequestGate.refused({ promoted: false, appForegrounded: true })).toBe(false);
+    expect(LocationRequestGate.refused(null)).toBe(false);
+    expect(LocationRequestGate.refused(undefined)).toBe(false);
+  });
+});
+
+
+describe('LocationRequestGate.forget (D129)', () => {
+  it('a refused start re-applies on the next call, even back to the previous options', () => {
+    const g = new LocationRequestGate();
+    g.started(opts(300_000), 0);
+    expect(g.needsStart(opts(300_000), true)).toBe(false);
+    g.forget();
+    expect(g.needsStart(opts(300_000), true)).toBe(true);
+  });
+});

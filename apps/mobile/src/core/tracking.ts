@@ -1,5 +1,5 @@
 import { AppState } from 'react-native';
-import { platform, ProfileGovernor, type Fix, type SamplingProfile } from '@crewmap/platform';
+import { platform, ProfileGovernor, type ActivityReading, type Fix, type SamplingProfile } from '@crewmap/platform';
 import {
   DrivingPipeline,
   RoadDepartureDetector,
@@ -204,16 +204,19 @@ export class Tracking {
 
   async start(): Promise<void> {
     platform.wake.setSharingEnabled(true);
+    let activitySeen = false;
+    const onActivity = (a: ActivityReading): void => {
+      activitySeen = true;
+      this.pipeline.activity(a);
+      checkInActivity(a);
+      this.activityConfidence = a.confidence;
+      useApp.getState().set({ activity: a.activity });
+      void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
+      void this.adaptProfile();
+    };
     this.offs.push(
       platform.location.onFixes((fixes) => void this.onFixes(fixes)),
-      platform.motion.onActivity((a) => {
-        this.pipeline.activity(a);
-        checkInActivity(a);
-        this.activityConfidence = a.confidence;
-        useApp.getState().set({ activity: a.activity });
-        void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
-        void this.adaptProfile();
-      }),
+      platform.motion.onActivity(onActivity),
       platform.screen.onChange((e) => {
         if (e.kind === 'unlocked' || (e.kind === 'screenOn' && !platform.screen.current().locked))
           this.unlockedSince ??= e.t;
@@ -269,6 +272,10 @@ export class Tracking {
     this.gov.set('still', Date.now());
     await this.applyProfile('still', true);
     await this.registerGeofences();
+    // Started by movement (D129: a transition woke a killed process) or just after it: act on it now, not at the next one.
+    const last = platform.motion.lastActivity();
+    if (!activitySeen && last && last.activity !== 'still' && last.activity !== 'unknown' && Date.now() - last.t < 120_000)
+      onActivity(last);
     // Show our own marker right away; a still phone can go minutes without a new fix.
     if (!useApp.getState().fix) {
       const f = await platform.location.current().catch(() => null);
@@ -398,9 +405,9 @@ export class Tracking {
     const prev = this.profile;
     this.profile = p;
     try {
-      // Already refused and still in the background: another attempt fails the same way (and costs a native
-      // round-trip); the AppState listener retries on the next foreground.
-      if (this.locationPending && AppState.currentState !== 'active') throw new Error('deferred');
+      // D129: no "already refused, wait for the foreground" short-cut any more. The patched expo-location changes a
+      // running request in place from the background and tries a service start under Android 12+ exemptions; the
+      // platform throws only when the service really isn't running.
       // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
       await syncNotificationLocale().catch(() => undefined);
       // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.

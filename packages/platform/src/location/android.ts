@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
+import { requireOptionalNativeModule } from 'expo';
 import type { Fix, HeadingReading, LocationService, PermissionState, SamplingProfile } from '../contracts';
 import { LocationRequestGate } from './gate';
 
@@ -53,6 +54,11 @@ export const PROFILES: Record<SamplingProfile, Location.LocationTaskOptions> = {
 const perm = (s: Location.PermissionStatus): PermissionState =>
   s === Location.PermissionStatus.GRANTED ? 'granted' : s === Location.PermissionStatus.DENIED ? 'denied' : 'undetermined';
 
+/** expo-location with patches/expo-location@58.0.22.patch (D129): whether the location foreground service runs. */
+const expoLocation = requireOptionalNativeModule<{
+  foregroundServiceStateAsync?: (waitMs: number) => Promise<{ promoted: boolean; appForegrounded: boolean }>;
+}>('ExpoLocation');
+
 /** Single owner of the OS request: re-requests only when the effective options change. */
 const gate = new LocationRequestGate();
 /** Serializes start/stop so overlapping calls can't interleave a stop+start. */
@@ -103,6 +109,14 @@ export const androidLocation: LocationService = {
       // Identical options: nothing to do (expo re-creates the request and foreground service on every call).
       if (!gate.needsStart(options, running)) return;
       await Location.startLocationUpdatesAsync(LOCATION_TASK, options);
+      // Backgrounded, a start only counts once the service really runs: the patched module changes a running request
+      // in place, or tries a start under an Android 12+ exemption that may be refused (the request then runs throttled
+      // until the next foreground). Not recorded as started: the foreground retry re-applies and starts the service.
+      const s = await expoLocation?.foregroundServiceStateAsync?.(3000).catch(() => null);
+      if (LocationRequestGate.refused(s)) {
+        gate.forget();
+        throw new Error('foreground service refused in the background');
+      }
       gate.started(options, Date.now());
     }),
   stopBackground: () =>

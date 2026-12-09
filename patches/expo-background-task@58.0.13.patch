@@ -1,0 +1,91 @@
+diff --git a/ios/BackgroundTaskAppDelegate.swift b/ios/BackgroundTaskAppDelegate.swift
+index 98d87f8305b0f451c33120a28783c83b0d056ba7..f6a4fda573caacc6b7b90d1d07c83d10e404f229 100644
+--- a/ios/BackgroundTaskAppDelegate.swift
++++ b/ios/BackgroundTaskAppDelegate.swift
+@@ -7,7 +7,8 @@ import ExpoModulesCore
+ public class BackgroundTaskAppDelegateSubscriber: ExpoAppDelegateSubscriber {
+   public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+     if BackgroundTaskScheduler.supportsBackgroundTasks() {
+-      BGTaskScheduler.shared.register(forTaskWithIdentifier: BackgroundTaskConstants.BackgroundWorkerIdentifier, using: nil) { task in
++      for identifier in [BackgroundTaskConstants.BackgroundWorkerIdentifier, BackgroundTaskConstants.RefreshWorkerIdentifier] {
++      BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+         log.debug("Expo Background Tasks - starting background work")
+ 
+         // Set up expiration handler
+@@ -31,6 +32,7 @@ public class BackgroundTaskAppDelegateSubscriber: ExpoAppDelegateSubscriber {
+           log.error("Expo Background Tasks: Could not find TaskService module")
+         }
+       }
++      }
+ 
+       // Signal to the scheduler that we're done.
+       BackgroundTaskScheduler.bgTaskSchedulerDidFinishRegister()
+diff --git a/ios/BackgroundTaskConstants.swift b/ios/BackgroundTaskConstants.swift
+index 39478bb55f0d96e4208b5d4047cb85b7a7410b29..7e9bf0db32e8e1f86b84872f16f21041fb08421c 100644
+--- a/ios/BackgroundTaskConstants.swift
++++ b/ios/BackgroundTaskConstants.swift
+@@ -3,6 +3,9 @@ import Foundation
+ 
+ public struct BackgroundTaskConstants {
+   public static let BackgroundWorkerIdentifier = "com.expo.modules.backgroundtask.processing"
++  // CrewMap patch (D129): an app-refresh request beside the processing one. iOS runs processing tasks mostly when the
++  // phone is idle and charging (overnight); app refresh runs through the day by usage. Both run the same tasks.
++  public static let RefreshWorkerIdentifier = "com.expo.modules.backgroundtask.refresh"
+   public static let EVENT_PERFORM_WORK = "onPerformWork"
+   public static let EVENT_WORK_DONE = "onWorkDone"
+ 
+diff --git a/ios/BackgroundTaskScheduler.swift b/ios/BackgroundTaskScheduler.swift
+index 906678bacad15d4fa23ad5b61c279b0b2d8d334a..d2090a727a1038b519c584e3ea284fa9950906ab 100644
+--- a/ios/BackgroundTaskScheduler.swift
++++ b/ios/BackgroundTaskScheduler.swift
+@@ -4,7 +4,7 @@ import Foundation
+ 
+ protocol BackgroundTaskScheduling: Sendable {
+   func cancel(taskRequestWithIdentifier identifier: String)
+-  func submit(_ request: BGProcessingTaskRequest) throws
++  func submit(_ request: BGTaskRequest) throws
+   func pendingTaskRequests() async -> [BGTaskRequest]
+ }
+ 
+@@ -13,7 +13,7 @@ private struct SystemBackgroundTaskScheduler: BackgroundTaskScheduling {
+     BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+   }
+ 
+-  func submit(_ request: BGProcessingTaskRequest) throws {
++  func submit(_ request: BGTaskRequest) throws {
+     try BGTaskScheduler.shared.submit(request)
+   }
+ 
+@@ -94,8 +94,13 @@ public class BackgroundTaskScheduler {
+       request.requiresExternalPower = false
+       request.earliestBeginDate = Date().addingTimeInterval(intervalSeconds)
+ 
++      let refresh = BGAppRefreshTaskRequest(identifier: BackgroundTaskConstants.RefreshWorkerIdentifier)
++      refresh.earliestBeginDate = request.earliestBeginDate
++
+       do {
+         try scheduler.submit(request)
++        // CrewMap patch: best effort; the processing request alone is the stock behaviour.
++        try? scheduler.submit(refresh)
+       } catch let error as BGTaskScheduler.Error {
+         switch error.code {
+         case .unavailable:
+@@ -118,7 +123,9 @@ public class BackgroundTaskScheduler {
+ 
+     func isWorkerRunning() async -> Bool {
+       let requests = await scheduler.pendingTaskRequests()
+-      return requests.contains(where: { $0.identifier == BackgroundTaskConstants.BackgroundWorkerIdentifier })
++      return requests.contains(where: {
++        $0.identifier == BackgroundTaskConstants.BackgroundWorkerIdentifier || $0.identifier == BackgroundTaskConstants.RefreshWorkerIdentifier
++      })
+     }
+ 
+     func setSchedulerForTesting(_ scheduler: BackgroundTaskScheduling) {
+@@ -133,6 +140,7 @@ public class BackgroundTaskScheduler {
+ 
+     private func stopWorkerOnce() {
+       scheduler.cancel(taskRequestWithIdentifier: BackgroundTaskConstants.BackgroundWorkerIdentifier)
++      scheduler.cancel(taskRequestWithIdentifier: BackgroundTaskConstants.RefreshWorkerIdentifier)
+     }
+   }
+ 

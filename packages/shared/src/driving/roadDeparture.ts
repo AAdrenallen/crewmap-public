@@ -6,7 +6,12 @@ import type { LocationSample } from './types';
  * a straight cruise at speed, then a swerve while still fast, then an abrupt stop (emergency-level deceleration)
  * within a few seconds and metres. Braking for a light after a bend is firm, not abrupt (≤ 4 m/s²), exits keep
  * rolling, and turns happen after slowing down, so none of those fire. Only good fixes with a reported speed count
- * (GPS jumps between towers can fake a swerve and a stop). It fires at the stop; whether the car stays put is the
+ * (GPS jumps between towers can fake a swerve and a stop). Every braking step must also agree with the positions
+ * (D129): the distance between two fixes is what their average speed covers (no more, no less: a held position with a
+ * fresh speed fails too). At the stop, the whole swerve-to-stop stretch must be short enough for braking (a car that
+ * kept going covers its cruise speed × time), and with fixes ≤ 1.5 s apart at least one slowing fix must lie between.
+ * A car at rest sends no more fixes (distance filter), so no fix after the stop is awaited. Trade-off: an impact that
+ * stops the car dead long after the swerve looks like a glitch and is left to the IMU crash detector. It fires at the stop; whether it stays put is the
  * check-in's job (it asks only after 90 s still stopped and ends the moment the car moves). Pure: the caller feeds fixes.
  */
 export const ROAD_DEPARTURE = {
@@ -27,6 +32,13 @@ export const ROAD_DEPARTURE = {
   stopWithinM: 80,
   /** ...with at least this deceleration between two consecutive good fixes on the way (≈ 0.6 g; firm braking is ≤ 4). */
   abruptMps2: 6,
+  /** Position check of each step after the swerve: distance ≤ average reported speed × time × this + slack. */
+  stepFactor: 1.3,
+  stepSlackM: 6,
+  /** Swerve-to-stop distance at most this share of the swerve speed × time (braking covers ≤ ~half; a glitch, all). */
+  stopShare: 0.8,
+  /** Fixes this close (s) need a slowing fix between the swerve and the stop. */
+  denseFixS: 1.5,
 } as const;
 
 export interface RoadDeparture {
@@ -50,7 +62,7 @@ function circularMean(hs: number[]): number {
 
 export class RoadDepartureDetector {
   private recent: Good[] = [];
-  private swerve: { t: number; at: LatLng; maxDecel: number } | null = null;
+  private swerve: { t: number; at: LatLng; v0: number; maxDecel: number; between: number } | null = null;
 
   constructor(private readonly th = ROAD_DEPARTURE) {}
 
@@ -58,18 +70,36 @@ export class RoadDepartureDetector {
     if (f.speed === null || f.accuracy > this.th.maxAccuracyM) return null;
     const g = f as Good;
     const prev = this.recent.length ? this.recent[this.recent.length - 1]! : null;
+    // Out of order or a repeat: ignore.
+    if (prev && g.t <= prev.t) return null;
     this.recent.push(g);
     while (this.recent.length && g.t - this.recent[0]!.t > (this.th.cruiseFromS + 1) * 1000) this.recent.shift();
 
     if (this.swerve) {
-      if (prev && g.t > prev.t) this.swerve.maxDecel = Math.max(this.swerve.maxDecel, (prev.speed - g.speed) / ((g.t - prev.t) / 1000));
+      if (prev) {
+        const dt = (g.t - prev.t) / 1000;
+        const d = haversineM(prev, g);
+        const avg = ((prev.speed + g.speed) / 2) * dt;
+        if (d > avg * this.th.stepFactor + this.th.stepSlackM || d < avg / this.th.stepFactor - this.th.stepSlackM) {
+          // The speeds and the positions disagree: a glitch, not a stop.
+          this.swerve = null;
+          return null;
+        }
+        this.swerve.maxDecel = Math.max(this.swerve.maxDecel, (prev.speed - g.speed) / dt);
+      }
       if (g.t - this.swerve.t > this.th.stopWithinS * 1000 || haversineM(this.swerve.at, g) > this.th.stopWithinM) {
         this.swerve = null;
       } else if (g.speed <= this.th.stopMps) {
         const s = this.swerve;
         this.swerve = null;
-        return s.maxDecel >= this.th.abruptMps2 ? { t: s.t, at: { lat: g.lat, lng: g.lng } } : null;
-      } else return null;
+        const T = (g.t - s.t) / 1000;
+        const short = haversineM(s.at, g) <= this.th.stopShare * s.v0 * T;
+        const dense = prev !== null && (g.t - prev.t) / 1000 <= this.th.denseFixS;
+        return s.maxDecel >= this.th.abruptMps2 && short && (!dense || s.between > 0) ? { t: s.t, at: { lat: g.lat, lng: g.lng } } : null;
+      } else {
+        if (prev && g.speed < prev.speed) this.swerve.between++;
+        return null;
+      }
     }
 
     if (g.heading === null || g.speed < this.th.swerveMinMps) return null;
@@ -82,7 +112,7 @@ export class RoadDepartureDetector {
     if (Math.abs(angleDiffDeg(course, g.heading)) >= this.th.swerveDeg) {
       // Braking that began on the fix before the swerve counts too.
       const d0 = prev && g.t > prev.t ? (prev.speed - g.speed) / ((g.t - prev.t) / 1000) : 0;
-      this.swerve = { t: g.t, at: { lat: g.lat, lng: g.lng }, maxDecel: d0 };
+      this.swerve = { t: g.t, at: { lat: g.lat, lng: g.lng }, v0: g.speed, maxDecel: d0, between: 0 };
     }
     return null;
   }
