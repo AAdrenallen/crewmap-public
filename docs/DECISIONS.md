@@ -1361,5 +1361,22 @@ A convoy is a group drive (D46) whose members follow one leader. Pure logic in `
 - **Why:** "where are they" is the most common reason to unlock the phone when waiting for friends; the data already arrives.
 - **Not chosen:** Android 16 Live Updates (`setRequestPromotedOngoing`, progress-style): needs a native module and a rebuild, and the owner's phone runs Android 13; the plain ongoing notification works on every version and can be promoted later behind the same `postOngoing`. iOS Live Activities: contract only, later.
 
-## D123 No iOS nav overlay (Android-only by design)
+## D123 — No iOS nav overlay (Android-only by design)
 iOS cannot draw over other apps, and a lock-screen notification stand-in was tried and removed (owner, 2026-12-08). The floating overlay after a handoff to Waze / Google Maps, its "Always off" prompt and the `navOverlay` setting exist on Android only; `impl.ios.ts` keeps the inert `unsupportedOverlay`. This is intentional feature non-parity: do not spend time on an iOS overlay, Live Activity or notification substitute unless the owner asks.
+
+## D124 — Presence cadence v2 (battery lines, stationary hold, free wake fixes, iOS resume)
+Decided after a five-way debate (battery minimalist, freshness advocate, iOS, Android, protocol designer; 2026-12-08).
+- **Battery** publishes on its own only on a charger flip or a fall through 20 / 10 / 5 % (was every 2 % step, ~50 extra
+  broadcasts per discharge and on every climb while charging). Those events open the radio briefly even when still in
+  the background; ordinary drain rides the normal presence (`batteryChanged`, packages/p2p/src/presence.ts).
+- **Stopped while driving** (< 1 m/s, within 15 m of the last publish): at most every 30 s instead of 5 / 15 s; moving
+  resumes the normal cadence at once (`stationaryHold`). Driving p95 staleness stays far below the 60 s rule.
+- **Still-phone wakes** publish the newer of the stored fix and the OS's free last-known fix (≤ 15 min); only when both
+  are over an hour old does a wake pay for one coarse fix (`pickWakeFix`). The minimal heartbeat ping does the same.
+  Rejected: a `seen` field + protocol bump (2 votes) — it would only reach upgraded friends and break the "both live
+  versions interoperate" rule for a display gain; an active fix on every wake (1 vote) — a scan per 15 min while still.
+- **iOS pause**: keep `pausesUpdatesAutomatically` (lets iOS suspend a still app), and re-apply the request (`resume`)
+  on the "here" fence exit, on a background fix 150 m+ from where we stopped, and on a wake whose fix is 30 min+ old
+  (≤ 1 per 10 min). Rejected: pausing off everywhere (1 vote) — keeps the app running while still.
+- **Offline**: trail points 30 s / 50 m apart (cap 60, all sent), and a publish on offline→online.
+- Not changed: Android still request (dropping the FGS needs headless restarts; unverified on OEMs).

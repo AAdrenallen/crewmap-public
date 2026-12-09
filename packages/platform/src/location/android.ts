@@ -115,6 +115,13 @@ export const androidLocation: LocationService = {
       }
       gate.stopped(Date.now());
     }),
+  // FLP's cached position: no GNSS, no scan (often refreshed by other apps for free).
+  lastKnown: async (maxAgeMs) => {
+    const l = await Location.getLastKnownPositionAsync({ maxAge: maxAgeMs }).catch(() => null);
+    return l ? toFix(l) : null;
+  },
+  // FLP never pauses a running request.
+  resume: async (_profile) => undefined,
   isBackgroundRunning: () => Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false),
   requestChurn: (windowMs) => gate.churn(Date.now(), windowMs),
   onFixes: (cb) => {

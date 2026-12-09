@@ -172,6 +172,8 @@ Each iteration of `IMPROVEMENT-LOOP.md` appends one line: date, item done or dem
 - 2026-12-03 re-rank: convoy topology + walkie-horn (D110, unverified): co-pilot pairings make a shared who-rides-with-whom map so walkie clips, horns, spot hazards and song adds go one per car; group voice chat beyond 4 s clips stays open.
 - 2026-12-03 re-rank: crew pulse widget (D113, unverified): an optional home/lock-screen widget shows up to four crewmates as icon, name and status word, fed only by presence the app already receives; iOS WidgetKit stays open.
 
+- 2026-12-08 re-rank: presence cadence v2 (D124, unverified on device): battery publishes only on charger flips and 20/10/5 % lines, stationary-while-driving holds to 30 s, still wakes use free last-known fixes, iOS resumes auto-paused location; next is the on-phone battery-window before/after.
+
 ## New candidates (search 2026-12-05)
 Not in Life360, Google Maps or Waze; each fits P2P, free tiers and existing modules. Sources checked 2026-12-05 unless marked (?).
 1. **Snow-removal tow alert for the parked car** (Montréal Planif-Neige API; free key by email to donneesouvertes@montreal.ca; street-side status). Extends D67 parking + D101 sign guard: "Snow clearing on this side from 19:00, move the car" + a nearby legal side. Needs the owner to request a key.

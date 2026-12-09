@@ -41,6 +41,13 @@ export interface LocationService {
   /** Starts/updates the background location service (Android: location-type foreground service + notification). */
   startBackground(profile: SamplingProfile, notification: { title: string; body: string }): Promise<void>;
   stopBackground(): Promise<void>;
+  /** The OS's cached position if it is younger than `maxAgeMs`: free (no GNSS, no network scan), null when too old. */
+  lastKnown(maxAgeMs: number): Promise<Fix | null>;
+  /**
+   * Re-applies the running request even when its options are unchanged. iOS: resumes updates CoreLocation paused
+   * automatically (it never resumes them itself). Android: FLP never pauses, so nothing to do.
+   */
+  resume(profile: SamplingProfile): Promise<void>;
   isBackgroundRunning(): Promise<boolean>;
   /** OS location request starts/stops in the last `windowMs` (diagnostics: a restart loop flicks the status-bar icon). */
   requestChurn(windowMs?: number): { starts: number; stops: number };

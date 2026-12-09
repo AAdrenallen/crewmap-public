@@ -151,6 +151,7 @@ const config: ExpoConfig = {
     './plugins/withExternalNav',
     './plugins/withExtraTrust',
     './plugins/withLibsodiumIosFix',
+    './plugins/withMapboxToken',
   ],
   experiments: { typedRoutes: false },
   extra: {

@@ -234,9 +234,13 @@ export class PresenceBook {
   }
 }
 
-/** A battery change (>= BATTERY_STEP_PCT or charger plugged/unplugged) publishes early, at most this often. */
+/**
+ * Battery rides every presence; it publishes on its own only when friends would act on it: the charger was plugged
+ * or unplugged, or the level fell through a low-battery line. Ordinary drain rides the normal cadence (a 2 % step
+ * used to republish ~50 times per discharge, and on every climb while charging). At most once per this gap.
+ */
 export const BATTERY_PUBLISH_GAP_MS = 60_000;
-export const BATTERY_STEP_PCT = 2;
+export const BATTERY_ALERT_PCT = [20, 10, 5] as const;
 
 export function batteryChanged(
   prev: { level: number | null; charging: boolean } | null,
@@ -244,6 +248,9 @@ export function batteryChanged(
 ): boolean {
   if (!prev) return false;
   if (prev.charging !== cur.charging) return true;
-  if (prev.level === null || cur.level === null) return prev.level !== cur.level;
-  return Math.abs(prev.level - cur.level) >= BATTERY_STEP_PCT;
+  if (cur.charging || cur.level === null) return false;
+  if (prev.level === null) return true;
+  const was = prev.level;
+  const now = cur.level;
+  return BATTERY_ALERT_PCT.some((line) => was > line && now <= line);
 }

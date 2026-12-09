@@ -84,6 +84,8 @@ const perm = (s: Location.PermissionStatus): PermissionState =>
   s === Location.PermissionStatus.GRANTED ? 'granted' : s === Location.PermissionStatus.DENIED ? 'denied' : 'undetermined';
 
 const gate = new LocationRequestGate();
+/** Options of the running request (for `resume`). */
+let activeOptions: Location.LocationTaskOptions | null = null;
 let chain: Promise<void> = Promise.resolve();
 const serial = (fn: () => Promise<void>): Promise<void> => {
   const run = chain.then(fn, fn);
@@ -125,6 +127,7 @@ export const iosLocation: LocationService = {
       if (!gate.needsStart(options, running)) return;
       await Location.startLocationUpdatesAsync(LOCATION_TASK, options);
       gate.started(options, Date.now());
+      activeOptions = options;
     }),
   stopBackground: () =>
     serial(async () => {
@@ -132,6 +135,23 @@ export const iosLocation: LocationService = {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK);
       }
       gate.stopped(Date.now());
+      activeOptions = null;
+    }),
+  lastKnown: async (maxAgeMs) => {
+    const l = await Location.getLastKnownPositionAsync({ maxAge: maxAgeMs }).catch(() => null);
+    return l ? toFix(l) : null;
+  },
+  // `pausesUpdatesAutomatically` (still / walking) lets CoreLocation pause a stationary phone, and it never resumes
+  // on its own. Re-applying the same options re-runs expo's setOptions → startUpdatingLocation, which resumes it;
+  // the gate would skip that as "unchanged", so this bypasses it.
+  resume: (profile) =>
+    serial(async () => {
+      if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false))) return;
+      // After a relaunch the native task is restored from its saved config before JS has started it: use the profile.
+      const options = activeOptions ?? IOS_PROFILES[profile];
+      await Location.startLocationUpdatesAsync(LOCATION_TASK, options);
+      gate.started(options, Date.now());
+      activeOptions = options;
     }),
   isBackgroundRunning: () => Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false),
   requestChurn: (windowMs) => gate.churn(Date.now(), windowMs),

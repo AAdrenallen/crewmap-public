@@ -82,3 +82,12 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
 - Bigger items not touched: `Sprites` keys built with `JSON.stringify(cfg)` per render (cheap, small objects);
   `engine.ts` logs installed TTS voices at start (one-off). Next: measure presence JSON encode per broadcast with
   device numbers before changing the wire format.
+
+## Presence cadence v2 (D124, 2026-12-08)
+- Battery: early publish only on charger plug/unplug or falling through 20/10/5 % (`batteryChanged`); otherwise it rides
+  the normal presence. Stationary-while-driving publishes at most every 30 s (`stationaryHold`).
+- Still wakes use the OS's free last-known fix (≤ 15 min) before any active request; an active coarse fix only when
+  everything is > 1 h old (`pickWakeFix`, `packages/shared/src/location/presenceCadence.ts`).
+- iOS: `platform.location.resume()` re-applies an auto-paused request on the here-fence exit, a far background fix or
+  an old-fix wake (≤ 1 per 10 min).
+- Offline trail: 30 s / 50 m spacing, cap 60, sent whole on reconnect; reconnect publishes at once.

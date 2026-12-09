@@ -615,4 +615,24 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Root cause: the iOS workflow passed `MAPBOX_PUBLIC_TOKEN`/`APP_VARIANT` to `expo prebuild` only; Expo regenerates `EXConstants.bundle/app.config` during `xcodebuild`, so 1.0.11 shipped an empty token (grey map, and search/ETAs/limits silently off) plus the dev identity (scheme `crewmapdev`, package `app.crewmap`, version 1.0.0). Local preview APKs had the token but also embedded the dev identity, so the quiet location-channel ids used the wrong package.
 - Fix: job-wide env in `ios-sidestore.yml` + an empty-secret check; token on the Android CI build step; `APP_VARIANT=preview` for the local Gradle build (RELEASE.md); `tools/release/check-embedded-config.mjs` fails a build whose artefact lacks the token or carries another variant's identity (iOS workflow before upload, `publish-preview.sh` before upload; 4 tests in `pnpm test:tools`, LEARNINGS L12). A missing token now logs an error in Diagnostics instead of failing silently.
 - Verified: the guard flags both old artefacts; `expo export --platform ios` (preview) bundles cleanly.
+- Emulator (Android 17 x86_64 test copy of the same preview release build): onboarding → full 3D map with labels, POI dots and avatar; Mapbox search returns results. The arm64 preview APK passes the guard and is published.
 - Unverified: the map on a real iPhone with the new IPA.
+
+## Status 2026-12-08 evening (handoff)
+- Grey iOS map fixed at the build level (see section above); Android preview republished with the preview identity; iOS run 48199620726 builds the fixed IPA, gated by `check-embedded-config.mjs`.
+- Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
+- Next: iPhone user confirms the map; device checks.
+
+## D124 Presence cadence v2: less battery, honest background presence (2026-12-08)
+- Five Haiku debaters (battery minimalist, freshness, iOS, Android, protocol) proposed and cross-examined fixes; decisions and rejected options in D124.
+- `packages/shared/src/location/presenceCadence.ts` (+ `test/presenceCadence.test.ts`): trail spacing, stationary hold, wake-fix choice. `batteryChanged` (+ rewritten `batteryChanged.test.ts`): charger flip and 20/10/5 % lines only.
+- `tracking.ts`: offline trail fixed (was every 1 Hz fix, cap 60, sent 30 → ~1 min of a dead zone); `recordRiskingIt` once per due publish (was per fix while a battery change was pending); battery-line/charger push opens the radio briefly; publish on reconnect; still wakes use free last-known fixes; iOS `resume()` triggers. `ghostHeartbeat.ts`: free last-known fix first.
+- Platform contract: `LocationService.lastKnown(maxAgeMs)` and `resume()` (Android no-op; iOS re-applies the request).
+- Adversarial review (2 reviewers): fixed a cached heartbeat fix stamped as now, a charger push swallowed by the 60 s gap, offline battery events reopening the radio, coarse wake fixes resetting stays, the iOS resume no-op after a relaunch, and reconnect flaps forcing publishes.
+- Unverified: iOS resume after an automatic pause on a real iPhone; battery drain before/after on the phone (battery-window); friends' view of the charger/20 % pushes on two phones.
+
+## Status 2026-12-08 night (handoff)
+- Landed D124 presence cadence v2 (battery lines, stationary hold, free wake fixes, iOS resume, offline trail, reconnect publish) after a five-way debate and two adversarial reviews. `pnpm verify` green.
+- Fixed a first-launch crash (MapboxConfigurationException: native MapView inflated before JS set the token): `plugins/withMapboxToken.js` embeds the public token as the Android `mapbox_access_token` resource and iOS `MBXAccessToken`. Emulator: 4 cold installs, 0 crashes (1 of 1 before).
+- Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; Android still-profile FGS (needs headless restarts).
+- Next: battery-window on the phone before/after D124; two-phone check of charger and 20 % pushes; iPhone check that location resumes after a stop.

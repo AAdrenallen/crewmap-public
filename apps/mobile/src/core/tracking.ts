@@ -28,6 +28,7 @@ import { cellKey, StayDetector, WalkTracker } from '@crewmap/shared/stats';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
 import { BATTERY_PUBLISH_GAP_MS, batteryChanged, utf8, type Presence } from '@crewmap/p2p';
+import { keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, stationaryHold } from '@crewmap/shared/location';
 import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
@@ -155,6 +156,10 @@ export class Tracking {
   private drivingHomeSent = false;
   private battery = { level: null as number | null, charging: false };
   private lastPresenceBat: { level: number | null; charging: boolean } | null = null;
+  private lastRiskAt = 0;
+  private lastBatteryPushAt = 0;
+  private lastResumeAt = 0;
+  private lastReconnectAt = 0;
   /** Phone-handling: unlocked + interactive while moving counts as touches every 2 s. */
   private unlockedSince: number | null = null;
   private activityConfidence = 100;
@@ -205,6 +210,8 @@ export class Tracking {
         // "here" fence (or any fence within 5 s of registration), ignore initial enters to avoid indoor GNSS loops.
         if (e.id === HERE_FENCE.id && e.kind !== 'exit') return;
         if (e.kind === 'enter' && Date.now() - this.lastGeofenceSetAt < 5000) return;
+        // Left where we stopped: a paused iOS request must come back now, not after ~500 m of significant change.
+        if (e.id === HERE_FENCE.id) this.resumeLocation();
         void platform.location.current(this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined).then(async (f) => {
           if (f) await this.onFixes([f]);
           // Left the "here" fence but the classifier still says still: re-arm it where we are now.
@@ -214,6 +221,32 @@ export class Tracking {
       platform.power.onBattery((b) => {
         this.battery = b;
         void this.hb.refresh();
+        // Charger plugged/unplugged or a low-battery line crossed: friends act on that, so it goes out now even
+        // while still in the background (opens the radio briefly); ordinary drain waits for the normal cadence.
+        const now = Date.now();
+        // Offline: nothing can go out, so never open the radio for it (it rides the reconnect publish).
+        if (useApp.getState().online && batteryChanged(this.lastPresenceBat, b) && now - this.lastBatteryPushAt > BATTERY_PUBLISH_GAP_MS) {
+          this.lastBatteryPushAt = now;
+          void this.beforeSend()
+            .then(() => {
+              const f = useApp.getState().fix;
+              return f ? this.maybePresence(f, { batteryPush: true }) : undefined;
+            })
+            .catch(() => undefined);
+        }
+      }),
+      // Back online: send the queued trail and a current position now, not at the next (up to 15 min) cadence.
+      useApp.subscribe((s, prev) => {
+        if (!s.online || prev.online || !this.net.started) return;
+        const now = Date.now();
+        if (now - this.lastReconnectAt < DEMAND_MIN_GAP_MS) return;
+        this.lastReconnectAt = now;
+        // A queued dead-zone trail goes out at once; a Wi-Fi↔cell flap with nothing queued only follows the cadence.
+        if (this.offlineTrail.length) void this.publishNow();
+        else {
+          const f = useApp.getState().fix;
+          if (f) void this.maybePresence(f);
+        }
       }),
       this.net.onDemand(() => this.onDemand()),
     );
@@ -463,6 +496,15 @@ export class Tracking {
       this.checkDrivingHome(f);
     }
     const last = fixes[fixes.length - 1]!;
+    // iOS: a fix while "still" in the background came from significant-change or a fence wake; if the phone has
+    // moved away from where it stopped, the paused request must resume.
+    if (
+      this.profile === 'still' &&
+      AppState.currentState !== 'active' &&
+      this.here &&
+      haversineM(this.here, last) > HERE_FENCE.radiusM + Math.min(last.accuracy, 1000)
+    )
+      this.resumeLocation();
     if (this.pipeline.state !== 'driving') parkingFix(last);
     rememberCenter(last);
     useApp.getState().set({ fix: last, driving: this.pipeline.state === 'driving' });
@@ -557,10 +599,39 @@ export class Tracking {
     }
   }
 
-  /** Publish a fresh presence only if cadence or movement warrants it (used on stationary radio wakes). */
+  /**
+   * Stationary radio wake (WorkManager / push / iOS background fix): publish if cadence or movement warrants it.
+   * The stored fix of a still phone can be hours old, so first take the OS's free last-known position; only when
+   * everything is over an hour old does the wake pay for one coarse (Wi-Fi/cell) fix. A newer position goes through
+   * the normal fix path (arrivals, visits, here fence).
+   */
   async maybePublishCurrent(): Promise<void> {
-    const fix = useApp.getState().fix;
-    if (fix) await this.maybePresence(fix);
+    const stored = useApp.getState().fix;
+    const now = Date.now();
+    const free = await platform.location.lastKnown(PRESENCE_CADENCE.wakeFreeAgeMs).catch(() => null);
+    const pick = pickWakeFix(stored, free, now);
+    let fix = pick.fix;
+    if (pick.active) {
+      const live = await platform.location.current({ coarse: true, timeoutMs: 8000 }).catch(() => null);
+      // current() can fall back to the OS cache of any age: keep whichever is newer.
+      if (live && (!fix || live.t > fix.t)) fix = live;
+    }
+    // iOS: an old fix on a wake means CoreLocation may have paused the request; resume it (rate-limited).
+    if (stored && now - stored.t > 30 * 60_000) this.resumeLocation(now);
+    if (!fix) return;
+    // Only a tight newer fix enters the full fix path (visits, arrivals, here fence); a coarse one is published only,
+    // so it can never reset a stay in progress or fake a visit.
+    if ((!stored || fix.t > stored.t) && fix.accuracy <= HERE_FENCE.radiusM) {
+      // A wake fix may come from another app's request: no speed or heading, so it cannot start a trip or a walk.
+      await this.onFixes([{ ...fix, speed: null, heading: null }]);
+    } else await this.maybePresence(fix);
+  }
+
+  /** iOS auto-paused updates never resume on their own; re-apply the request at most every 10 min. Android: no-op. */
+  private resumeLocation(now = Date.now()): void {
+    if (platform.os !== 'ios' || now - this.lastResumeAt < 10 * 60_000) return;
+    this.lastResumeAt = now;
+    void platform.location.resume(this.profile).catch(() => undefined);
   }
 
   /** Publish a fresh presence now, outside the normal cadence (a friend asked for my location, D31). */
@@ -572,7 +643,7 @@ export class Tracking {
     await this.maybePresence(fix);
   }
 
-  private async maybePresence(own: Fix): Promise<void> {
+  private async maybePresence(own: Fix, opts?: { batteryPush?: boolean }): Promise<void> {
     if (!this.net.started) return;
     const f = presenceFix(own);
     const now = Date.now();
@@ -580,16 +651,22 @@ export class Tracking {
     const moved =
       !this.lastPresencePos || haversineM(this.lastPresencePos, f) > Math.max(SIGNIFICANT_MOVE_M, f.accuracy);
     const every = (this.net.watched() ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile];
-    const timeOrMoveDue = now - this.lastPresenceAt >= every || (moved && now - this.lastPresenceAt > 15_000);
+    const since = now - this.lastPresenceAt;
+    // Stopped while driving (a light, a queue): the position has not changed, so the 5 / 15 s cadence would only repeat it.
+    const held = (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
+    const timeOrMoveDue = !held && (since >= every || (moved && since > 15_000));
     // Use push-cached this.battery (updated by onBattery listener) instead of polling native battery/network IPC at 1 Hz.
     if (this.battery.level === null) {
       this.battery = await platform.power.battery().catch(() => this.battery);
     }
-    const batChanged = batteryChanged(this.lastPresenceBat, this.battery);
-    if (timeOrMoveDue || batChanged) {
+    // The listener's own push (charger flip, low-battery line) is already rate-limited there, so it skips the gap.
+    const batDue = batteryChanged(this.lastPresenceBat, this.battery) && (opts?.batteryPush === true || since > BATTERY_PUBLISH_GAP_MS);
+    if (!timeOrMoveDue && !batDue) return;
+    // Low-battery-away-from-home log: once per due publish (it was re-run on every fix while a change was pending).
+    if (now - this.lastRiskAt >= BATTERY_PUBLISH_GAP_MS) {
+      this.lastRiskAt = now;
       void recordRiskingIt(this.battery, f, this.relevantPlaces(), now);
     }
-    if (!timeOrMoveDue && !(batChanged && now - this.lastPresenceAt > BATTERY_PUBLISH_GAP_MS)) return;
     const st = useApp.getState();
     const p: Presence = {
       lat: f.lat,
@@ -611,12 +688,16 @@ export class Tracking {
     }
     const online = st.online;
     if (!online) {
-      this.offlineTrail.push([f.lat, f.lng, f.t]);
-      if (this.offlineTrail.length > 60) this.offlineTrail.shift();
+      // Spaced points (30 s / 50 m), not every 1 Hz fix: a long dead zone keeps its whole shape within the cap.
+      const last = this.offlineTrail[this.offlineTrail.length - 1];
+      if (keepTrailPoint(last ? { lat: last[0], lng: last[1], t: last[2] } : null, f)) {
+        this.offlineTrail.push([f.lat, f.lng, f.t]);
+        if (this.offlineTrail.length > PRESENCE_CADENCE.trailCap) this.offlineTrail.shift();
+      }
       return;
     }
     if (this.offlineTrail.length) {
-      p.trail = this.offlineTrail.slice(-30);
+      p.trail = this.offlineTrail;
       this.offlineTrail = [];
     }
     this.lastPresenceAt = now;

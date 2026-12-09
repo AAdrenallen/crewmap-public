@@ -107,7 +107,11 @@ export class GhostHeartbeat {
     if (this.busy) return;
     this.busy = true;
     try {
-      const f = place ? null : await platform.location.current({ coarse: true, timeoutMs: HEARTBEAT.fixTimeoutMs });
+      // The OS's cached position (often refreshed by other apps) is free; a live coarse request only when it is stale.
+      const f = place
+        ? null
+        : ((await platform.location.lastKnown(10 * 60_000).catch(() => null)) ??
+          (await platform.location.current({ coarse: true, timeoutMs: HEARTBEAT.fixTimeoutMs })));
       const src = place ?? f;
       if (!src) return;
       const b = this.battery();
@@ -120,7 +124,8 @@ export class GhostHeartbeat {
         act: useApp.getState().activity,
         bat: b.level,
         chg: b.charging,
-        t: now,
+        // A cached fix keeps its own time: friends must not see a minutes-old position as current.
+        t: place ? now : f!.t,
         prec: 'p',
       };
       // Coarse by default; a place match keeps the place's own position so friends read "At <place>".
