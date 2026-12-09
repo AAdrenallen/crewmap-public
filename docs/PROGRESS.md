@@ -638,7 +638,15 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Adversarial review (2 reviewers): fixed approximate/precise copies resetting stays, stays chaining along a drive with speed hidden, unbounded derived friend speed (now ≤ 70 m/s, ≥ 1 s apart), burst re-pulling relay history on every hard brake, delayed crash publish, unwatched swerve bursts, double publish.
 - Unverified: a real crash burst on the phone (replay a hard-brake drive and watch a second phone); friend sprite smoothness on two phones; battery-window vs Life360 (needs Life360 on the test phone).
 
+## D128 Road departure from GPS; idle check-ins by battery and place (2026-12-08)
+- `RoadDepartureDetector` (swerve at speed → stop within 6 s / 80 m → 20 s held, good fixes only) → alert burst + 90 s check-in (`CHECK_IN.departure`, non-crash wording); 11 replay tests (7 negatives incl. exit ramp, parking turn-ins) + 4 check-in tests.
+- `IDLE_CADENCE` / `idleEveryMs` / `atHomePlace` / `carriedBy` / `togetherFreshAt` / `presenceFreshAt` with tests; `Presence.seen`; `LocationService.servicesEnabled`; friend card, live dot and locate read freshness.
+- Adversarial review (2 reviewers): fixed firm braking after a bend firing (now needs ≥ 6 m/s²), departure exclusions running too late, a background-paused hold timer firing hours later, background request changes refused by expo-location (Android 5/10-min check-in mode dropped), radio reopening on every still fix, pinned fixes carrying old speed, km-wide fixes stamping `seen`, "together" vouching for a dead phone, iOS `seen` without a registered fence, `seen` with location services off.
+- Open (pre-existing, found in review): expo-location refuses every `startLocationUpdatesAsync` with a foreground service while the app is backgrounded, so background profile switches (still → driving included) wait for the next foreground (`locationPending`); drives that start with the app backgrounded may keep the still request. Needs a device check and likely a native patch.
+- Unverified: a real road departure (only synthetic drives); idle check-in timing and battery on the phone (battery-window, charger vs away); expo-location FLP behaviour with distanceInterval 0 on the still request; two phones sitting together electing one carrier.
+
 ## Status 2026-12-08 night (handoff)
+- Landed D128 (GPS road departure; idle check-ins by battery and place; crewmates carry check-ins). Not published: owner to confirm publishing D126 + D128.
 - Landed D126 (alert burst, friend motion over real cadence, "since" for idle friends). Life360 comparison: unmeasured; no USB phone this session.
 - Landed D124 presence cadence v2 (battery lines, stationary hold, free wake fixes, iOS resume, offline trail, reconnect publish) after a five-way debate and two adversarial reviews. `pnpm verify` green.
 - Fixed a first-launch crash (MapboxConfigurationException: native MapView inflated before JS set the token): `plugins/withMapboxToken.js` embeds the public token as the Android `mapbox_access_token` resource and iOS `MBXAccessToken`. Emulator: 4 cold installs, 0 crashes (1 of 1 before).

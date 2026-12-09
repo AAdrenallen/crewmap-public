@@ -115,6 +115,7 @@ export const androidLocation: LocationService = {
       }
       gate.stopped(Date.now());
     }),
+  servicesEnabled: () => Location.hasServicesEnabledAsync().catch(() => true),
   // FLP's cached position: no GNSS, no scan (often refreshed by other apps for free).
   lastKnown: async (maxAgeMs) => {
     const l = await Location.getLastKnownPositionAsync({ maxAge: maxAgeMs }).catch(() => null);

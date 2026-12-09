@@ -49,6 +49,8 @@ export interface Stop extends LatLng {
   since: number;
   acc: number;
   crash: boolean;
+  /** Suspected road departure (D128): shorter wait, normal exclusions and wording. */
+  departure?: boolean;
   /** Fixes of the few minutes before the stop (jam test). */
   approach: readonly LocationSample[];
 }
@@ -126,6 +128,7 @@ export class CheckInMonitor {
   private askedAt: number | null = null;
   private lastTravelAt = -Infinity;
   private crashAt: number | null = null;
+  private departureAt: number | null = null;
   private recent: LocationSample[] = [];
 
   constructor(
@@ -144,12 +147,13 @@ export class CheckInMonitor {
   /** The current stop while it may still lead to an ask: the app looks up its surroundings once it is old enough. */
   candidate(now: number): Stop | null {
     if (this.phase !== 'stopped' || !this.stop) return null;
-    return now - this.stop.since >= this.th.contextAtS * 1000 || this.stop.crash ? this.stop : null;
+    // Crash and departure stops look up their surroundings at once: their ask comes before `contextAtS`.
+    return now - this.stop.since >= this.th.contextAtS * 1000 || this.stop.crash || this.stop.departure ? this.stop : null;
   }
 
   /** When `tick` should run next (epoch ms), null when nothing is pending. */
   dueAt(): number | null {
-    if (this.phase === 'stopped' && this.stop) return this.stop.since + checkInWaitS(this.waitMin, this.stop.crash, this.th) * 1000;
+    if (this.phase === 'stopped' && this.stop) return this.stop.since + checkInWaitS(this.waitMin, this.stop.crash, this.th, this.stop.departure === true) * 1000;
     if (this.phase === 'asked' && this.askedAt !== null && this.stop) return this.askedAt + this.graceS(this.stop) * 1000;
     return null;
   }
@@ -185,8 +189,10 @@ export class CheckInMonitor {
       return [];
     }
     const crash = this.crashAt !== null && Math.abs(f.t - this.crashAt) <= this.th.crash.linkS * 1000;
+    const departure = this.departureAt !== null && Math.abs(f.t - this.departureAt) <= this.th.departure.linkS * 1000;
     if (speed < this.th.stopSpeedMps && (crash || f.t - this.lastTravelAt <= this.th.travelWithinS * 1000)) {
       this.stop = { lat: f.lat, lng: f.lng, acc: f.accuracy, since: f.t, crash, approach: this.recent.slice() };
+      if (departure && !crash) this.stop.departure = true;
       this.phase = 'stopped';
       this.askedAt = null;
     }
@@ -198,6 +204,13 @@ export class CheckInMonitor {
     this.crashAt = t;
     if (this.stop && this.phase === 'stopped' && Math.abs(this.stop.since - t) <= this.th.crash.linkS * 1000)
       this.stop = { ...this.stop, crash: true };
+  }
+
+  /** Suspected road departure (GPS swerve-and-stop, D128): the stop it belongs to gets the shorter wait. */
+  departure(t: number): void {
+    this.departureAt = t;
+    if (this.stop && this.phase === 'stopped' && !this.stop.crash && Math.abs(this.stop.since - t) <= this.th.departure.linkS * 1000)
+      this.stop = { ...this.stop, departure: true };
   }
 
   /** On foot after a stop: they got out and walked off (trailhead, a call of nature), not stranded. */
@@ -245,6 +258,7 @@ export class CheckInMonitor {
     this.askedAt = null;
     this.phase = 'none';
     this.crashAt = null;
+    this.departureAt = null;
     if (was === 'asked') return [{ kind: 'dismiss', how }];
     if (was === 'alerted' && s) return [{ kind: 'resolve', how, stop: s }];
     return [];

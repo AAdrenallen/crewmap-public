@@ -34,7 +34,7 @@ export const PRESENCE_CADENCE = {
 /** Which risky events start an alert burst, and for how long (ms); 0 = none. */
 export function alertBurstMs(kind: string): number {
   if (kind === 'crash') return PRESENCE_CADENCE.crashBurstMs;
-  if (kind === 'hardBrake' || kind === 'cornering') return PRESENCE_CADENCE.swerveBurstMs;
+  if (kind === 'hardBrake' || kind === 'cornering' || kind === 'offRoad') return PRESENCE_CADENCE.swerveBurstMs;
   return 0;
 }
 
@@ -92,4 +92,98 @@ export function staySince(p: { t: number; spd: number | null; stayFrom?: number 
   if (p.stayFrom === undefined || (p.spd !== null && p.spd >= 1)) return null;
   if (now - p.stayFrom < STAY_SHOWN.minMs || now - p.t > STAY_SHOWN.maxAgeMs) return null;
   return p.stayFrom;
+}
+
+/**
+ * Idle (still) presence cadence by battery and place (D128). Direction: a still phone at its own or a crewmate's home
+ * is vouched for by its exit fence, so it checks in rarely; elsewhere it checks in more often, as battery allows;
+ * on a charger often anywhere; and a phone sitting with a crewmate whose phone carries the check-ins (more battery,
+ * or charging) checks in rarely. The low-battery heartbeat (D105, ≤ 18 %) keeps its own 12 min ping.
+ */
+export const IDLE_CADENCE = {
+  chargingMs: 5 * 60_000,
+  homeMs: 30 * 60_000,
+  carriedMs: 60 * 60_000,
+  awayHighMs: 10 * 60_000,
+  awayMidMs: 20 * 60_000,
+  awayLowMs: 30 * 60_000,
+  highPct: 50,
+  midPct: 25,
+  /** A home place counts within its radius plus this. */
+  homeMarginM: 100,
+  /** Together: both still, precise, within this and with fixes at least this good. */
+  togetherM: 50,
+  togetherAccM: 50,
+  /** The crewmate's check-in must be this recent to carry mine. */
+  togetherFreshMs: 20 * 60_000,
+  /** Battery lead (points) the other phone needs to carry mine; closer than that, the lower device id carries. */
+  electMarginPct: 5,
+} as const;
+
+export function idleEveryMs(i: { charging: boolean; batteryPct: number | null; atHome: boolean; carried: boolean }): number {
+  const c = IDLE_CADENCE;
+  if (i.charging) return c.chargingMs;
+  if (i.carried) return c.carriedMs;
+  if (i.atHome) return c.homeMs;
+  if (i.batteryPct === null) return c.awayMidMs;
+  return i.batteryPct >= c.highPct ? c.awayHighMs : i.batteryPct >= c.midPct ? c.awayMidMs : c.awayLowMs;
+}
+
+/** At one of the given home places (own or a crewmate's shared home). */
+export function atHomePlace(f: LatLng, places: readonly (LatLng & { type: string; radiusM: number })[]): boolean {
+  return places.some((p) => (p.type === 'home' || p.type === 'home2') && haversineM(p, f) <= p.radiusM + IDLE_CADENCE.homeMarginM);
+}
+
+export interface IdlePeer extends LatLng {
+  id: string;
+  acc: number;
+  /** Battery %, null = hidden or unknown (such a phone never carries). */
+  bat: number | null;
+  chg: boolean;
+}
+
+/**
+ * Still together with crewmates: which one's check-ins carry mine (null = none, I check in myself). Every phone runs
+ * the same rule on the same presences, so the pair agrees without messaging; a disagreement fails safe (both check in).
+ */
+export function carriedBy(me: IdlePeer, others: readonly (IdlePeer & { freshAt: number; still: boolean })[], now: number): string | null {
+  const c = IDLE_CADENCE;
+  if (me.acc > c.togetherAccM || me.bat === null) return null;
+  const score = (p: IdlePeer) => (p.chg ? 1000 : 0) + (p.bat ?? 0);
+  let best: (typeof others)[number] | null = null;
+  for (const o of others) {
+    if (!o.still || o.bat === null || o.acc > c.togetherAccM || now - o.freshAt > c.togetherFreshMs) continue;
+    if (haversineM(me, o) > c.togetherM) continue;
+    const lead = score(o) - score(me);
+    const wins = lead > c.electMarginPct || (Math.abs(lead) <= c.electMarginPct && o.id < me.id);
+    if (wins && (!best || score(o) > score(best))) best = o;
+  }
+  return best?.id ?? null;
+}
+
+/**
+ * Receiver side: a still friend sitting with a crewmate whose check-ins are newer is known to be there as recently
+ * as that crewmate (their own exit fence would have reported leaving alone). Returns the newest such time and who.
+ */
+export function togetherFreshAt(
+  p: LatLng & { acc: number; spd: number | null; freshAt: number },
+  others: readonly (LatLng & { id: string; acc: number; spd: number | null; freshAt: number })[],
+  now: number,
+): { freshAt: number; by: string | null } {
+  const c = IDLE_CADENCE;
+  let best = { freshAt: p.freshAt, by: null as string | null };
+  // A carried phone still checks in hourly; one silent longer (dead, force-stopped) is not vouched for by anyone.
+  if ((p.spd !== null && p.spd >= 1) || p.acc > c.togetherAccM || now - p.freshAt > c.carriedMs + 15 * 60_000) return best;
+  for (const o of others) {
+    if ((o.spd !== null && o.spd >= 1) || o.acc > c.togetherAccM || haversineM(p, o) > c.togetherM) continue;
+    if (o.freshAt > best.freshAt) best = { freshAt: o.freshAt, by: o.id };
+  }
+  return best;
+}
+
+/** When a friend was last known to be at their shown position: the fix time, or a later still check-in (`seen`). */
+export function presenceFreshAt(p: { t: number; seen?: number; receivedAt?: number }): number {
+  if (p.seen === undefined || !Number.isFinite(p.seen) || p.seen <= p.t) return p.t;
+  // The sender's clock: never later than when it reached us.
+  return p.receivedAt !== undefined ? Math.max(p.t, Math.min(p.seen, p.receivedAt)) : p.seen;
 }

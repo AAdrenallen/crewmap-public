@@ -12,6 +12,15 @@ export const CHECK_IN = {
     /** A stop beginning this long after the spike (or before it) still counts as that crash. */
     linkS: 60,
   },
+  /**
+   * Suspected road departure (D128, GPS swerve-and-stop): the stop's usual exclusions still apply (places, home,
+   * jam, rest stop, built-up area), only the wait is shorter; friends get the plain check-in wording, never "crash".
+   */
+  departure: {
+    waitS: 90,
+    /** A stop beginning this long after the swerve still counts as that departure. */
+    linkS: 30,
+  },
   /** Below this speed the vehicle is stopped (5.4 km/h, as the trip detector). */
   stopSpeedMps: 1.5,
   /** GPS drift around a parked car. */
@@ -51,8 +60,9 @@ export const CHECK_IN = {
 export type CheckInThresholds = typeof CHECK_IN;
 
 /** Wait for a stop (s): the crash wait, else the chosen minutes clamped to the offered range. */
-export function checkInWaitS(waitMin: number, crash: boolean, th: CheckInThresholds = CHECK_IN): number {
+export function checkInWaitS(waitMin: number, crash: boolean, th: CheckInThresholds = CHECK_IN, departure = false): number {
   if (crash) return th.crash.waitS;
+  if (departure) return th.departure.waitS;
   const lo = Math.min(...th.waitChoicesMin);
   const hi = Math.max(...th.waitChoicesMin);
   const m = Number.isFinite(waitMin) ? Math.min(hi, Math.max(lo, waitMin)) : th.defaultWaitMin;

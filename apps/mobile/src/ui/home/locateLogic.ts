@@ -1,3 +1,4 @@
+import { presenceFreshAt } from '@crewmap/shared/location';
 /**
  * Locate a crewmate (pure parts): fly to them, then a compact action pill. Tunables live here, with tests in
  * locateLogic.test.ts.
@@ -17,12 +18,12 @@ export type LocateTarget = { kind: 'live' | 'stale'; lat: number; lng: number; t
 
 /** Where to fly: a fresh exact position, a last-known one, or nothing (paused / no position / approximate only). */
 export function locateTarget(
-  f: { paused: boolean; presence: { lat: number; lng: number; t: number; prec?: string } | null | undefined },
+  f: { paused: boolean; presence: { lat: number; lng: number; t: number; seen?: number; receivedAt?: number; prec?: string } | null | undefined },
   now: number,
 ): LocateTarget {
   const p = f.presence;
   if (f.paused || !p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return { kind: 'hidden' };
-  return { kind: now - p.t < LOCATE_UX.staleMs ? 'live' : 'stale', lat: p.lat, lng: p.lng, t: p.t };
+  return { kind: now - presenceFreshAt(p) < LOCATE_UX.staleMs ? 'live' : 'stale', lat: p.lat, lng: p.lng, t: p.t };
 }
 
 export type LocateAction = 'directions' | 'along' | 'ask' | 'askOnce' | 'chat' | 'emote';

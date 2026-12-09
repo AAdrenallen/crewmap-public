@@ -174,6 +174,7 @@ Each iteration of `IMPROVEMENT-LOOP.md` appends one line: date, item done or dem
 
 - 2026-12-08 re-rank: presence cadence v2 (D124, unverified on device): battery publishes only on charger flips and 20/10/5 % lines, stationary-while-driving holds to 30 s, still wakes use free last-known fixes, iOS resumes auto-paused location; next is the on-phone battery-window before/after.
 - 2026-12-08 re-rank: tracking parity (D126, unverified on device): crash / hard-brake bursts reach friends within seconds, friends' cars glide through curves instead of freezing, idle friends read "since"; next is a measured battery-window side by side with Life360.
+- 2026-12-08 re-rank: road departure + idle check-ins (D128, unverified on device): GPS swerve-and-stop asks the driver after 90 s, friends hear only if unanswered; idle phones check in by charger, battery and place, and a crewmate beside you can carry your check-ins.
 
 ## New candidates (search 2026-12-05)
 Not in Life360, Google Maps or Waze; each fits P2P, free tiers and existing modules. Sources checked 2026-12-05 unless marked (?).

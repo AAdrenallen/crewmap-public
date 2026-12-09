@@ -2,6 +2,8 @@ import { AppState } from 'react-native';
 import { platform, ProfileGovernor, type Fix, type SamplingProfile } from '@crewmap/platform';
 import {
   DrivingPipeline,
+  RoadDepartureDetector,
+  type RoadDeparture,
   markPassenger,
   type Activity,
   type ImuSample,
@@ -27,8 +29,8 @@ import {
 import { cellKey, StayDetector, WalkTracker } from '@crewmap/shared/stats';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
-import { BATTERY_PUBLISH_GAP_MS, batteryChanged, utf8, type Presence } from '@crewmap/p2p';
-import { alertBurstMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
+import { BATTERY_PUBLISH_GAP_MS, batteryChanged, presenceFreshAt, utf8, type Presence } from '@crewmap/p2p';
+import { alertBurstMs, atHomePlace, carriedBy, idleEveryMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
 import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
@@ -46,7 +48,7 @@ import { recordError } from './errorLog';
 import { postRideCards } from './rideCard';
 import { headingToMe, type EtaView } from '@crewmap/shared/etaRefresh';
 import { exploreFix } from './explore';
-import { checkInActivity, checkInCrash, checkInFix, startCheckIn } from './checkIn';
+import { checkInActivity, checkInCrash, checkInDeparture, checkInFix, startCheckIn } from './checkIn';
 import { sosCrashSpike, sosFix } from './sos';
 import { forgetParkedFromTrip, parkingFix, parkingTick, parkingTripEnded, parkingTripStarted } from './parking';
 import { mergeDriveRoughness, recordTripInsights } from './tripInsights';
@@ -160,6 +162,13 @@ export class Tracking {
   private lastBatteryPushAt = 0;
   private lastResumeAt = 0;
   private lastReconnectAt = 0;
+  /** The last published fix (D128: a coarse still fix republishes it rather than replacing it). */
+  private lastPresenceFix: Fix | null = null;
+  /** The here exit fence is registered with the OS; location services are on (both refreshed on wakes). */
+  private hereArmed = false;
+  private servicesOn = true;
+  /** GPS swerve-and-abrupt-stop detector (D128). */
+  private readonly departure = new RoadDepartureDetector();
   /** Alert burst (D126): fast publishing until this time; a crash also holds the driving request until crashBurstUntil. */
   private burstUntil = 0;
   private crashBurstUntil = 0;
@@ -282,6 +291,7 @@ export class Tracking {
     this.govTimer = null;
     if (this.burstTimer) clearTimeout(this.burstTimer);
     this.burstTimer = null;
+    this.departure.reset();
     this.stopImu?.();
     this.stopImu = null;
     for (const trip of this.pipeline.flush()) await this.onTripEnded(trip);
@@ -303,7 +313,8 @@ export class Tracking {
         radiusM: HERE_FENCE.radiusM,
       });
     this.lastGeofenceSetAt = Date.now();
-    await platform.geofence.set(fences).catch(() => undefined);
+    // "Vouched for" (D128) needs the exit fence really registered, not just wanted.
+    this.hereArmed = (await platform.geofence.set(fences).then(() => true).catch(() => false)) && this.here !== null;
   }
 
   get currentProfile(): SamplingProfile {
@@ -394,7 +405,9 @@ export class Tracking {
       await syncNotificationLocale().catch(() => undefined);
       // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.
       if (this.hb.minimal) await platform.location.stopBackground();
-      else await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
+      else {
+        await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
+      }
       this.locationPending = false;
       this.deferLogged = false;
       this.checkLocationChurn();
@@ -465,6 +478,8 @@ export class Tracking {
       if (this.unlockedSince !== null && (f.speed ?? 0) >= 4.17 && !st.nav?.active && !externalEta() && !isCopilotPassenger())
         this.pipeline.interaction({ t: f.t, kind: 'touch' });
       for (const trip of this.pipeline.location(f, limit)) await this.onTripEnded(trip);
+      // Leaving the road (D128): only judged while a trip runs, and never for a passenger (the driver's phone judges).
+      if (this.pipeline.state === 'driving' && !isCopilotPassenger()) this.onDeparture(this.departure.fix(f));
       exploreFix(f);
       checkInFix(f);
       sosFix(f);
@@ -615,10 +630,12 @@ export class Tracking {
   async maybePublishCurrent(): Promise<void> {
     const stored = useApp.getState().fix;
     const now = Date.now();
+    this.servicesOn = await platform.location.servicesEnabled().catch(() => true);
     const free = await platform.location.lastKnown(PRESENCE_CADENCE.wakeFreeAgeMs).catch(() => null);
     const pick = pickWakeFix(stored, free, now);
     let fix = pick.fix;
-    if (pick.active) {
+    // A vouched-for still phone needs no fresh fix to be honest: its check-in says "still here" (seen).
+    if (pick.active && !(this.profile === 'still' && this.stillVouched())) {
       const live = await platform.location.current({ coarse: true, timeoutMs: 8000 }).catch(() => null);
       // current() can fall back to the OS cache of any age: keep whichever is newer.
       if (live && (!fix || live.t > fix.t)) fix = live;
@@ -632,6 +649,30 @@ export class Tracking {
       // A wake fix may come from another app's request: no speed or heading, so it cannot start a trip or a walk.
       await this.onFixes([{ ...fix, speed: null, heading: null }]);
     } else await this.maybePresence(fix);
+  }
+
+  /** Still, and a move would have been reported: the location request runs (Android) or the exit fence is armed (iOS). */
+  private stillVouched(): boolean {
+    return !this.hb.minimal && !this.locationPending && this.servicesOn && (platform.os === 'android' || this.hereArmed);
+  }
+
+  /**
+   * Idle check-in interval (D128): by charger, battery, being at a home (mine or a crewmate's), and whether a
+   * crewmate still beside me carries the check-ins (their presence shows where I am).
+   */
+  private idleEvery(f: Fix): number {
+    const st = useApp.getState();
+    const me = st.me;
+    const now = Date.now();
+    const others = Object.values(st.friends)
+      .filter((o) => o.presence && !o.paused && o.presence.prec === 'p')
+      .map((o) => {
+        const p = o.presence!;
+        return { id: p.deviceId, lat: p.lat, lng: p.lng, acc: p.acc, bat: p.bat, chg: p.chg, freshAt: presenceFreshAt(p), still: (p.spd ?? 0) < 1 && p.act !== 'automotive' };
+      });
+    const carried =
+      !!me && carriedBy({ id: me.deviceId, lat: f.lat, lng: f.lng, acc: f.accuracy, bat: this.battery.level, chg: this.battery.charging }, others, now) !== null;
+    return idleEveryMs({ charging: this.battery.charging, batteryPct: this.battery.level, atHome: atHomePlace(f, this.relevantPlaces()), carried });
   }
 
   /** iOS auto-paused updates never resume on their own; re-apply the request at most every 10 min. Android: no-op. */
@@ -652,7 +693,16 @@ export class Tracking {
 
   private async maybePresence(own: Fix, opts?: { batteryPush?: boolean }): Promise<void> {
     if (!this.net.started) return;
-    const f = presenceFix(own);
+    let f = presenceFix(own);
+    // Still (D128): a vague network fix within its accuracy of the last precise one does not replace the precise
+    // position (friends would see the marker jump by hundreds of metres); it is republished, motionless. Only a fix
+    // tighter than the exit fence may confirm "still here" (seen): a km-wide cell fix proves nothing.
+    const lp = this.lastPresenceFix;
+    let vagueEvidence = false;
+    if (this.profile === 'still' && lp && f.accuracy > Math.max(2 * lp.accuracy, 50) && haversineM(lp, f) <= Math.min(f.accuracy, 500)) {
+      vagueEvidence = f.accuracy > HERE_FENCE.radiusM;
+      f = { ...lp, speed: null, heading: null };
+    }
     const now = Date.now();
     // A coarse (Wi-Fi/cell) fix jitters by its accuracy: only a move beyond it counts.
     const moved =
@@ -661,7 +711,13 @@ export class Tracking {
     const watched = this.net.watched();
     const burstUntil = watched ? this.burstUntil : this.crashBurstUntil;
     const bursting = now < burstUntil;
-    const every = presenceEveryMs((watched ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile], now, burstUntil);
+    const normal =
+      this.profile === 'still'
+        ? watched
+          ? Math.min(PRESENCE_EVERY_MS.still, this.idleEvery(f))
+          : this.idleEvery(f)
+        : (watched ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile];
+    const every = presenceEveryMs(normal, now, burstUntil);
     const since = now - this.lastPresenceAt;
     // Stopped while driving (a light, a queue): the position has not changed, so the 5 / 15 s cadence would only repeat it.
     // Never during an alert burst: a car stopped after a crash is exactly what friends must see.
@@ -693,6 +749,9 @@ export class Tracking {
       t: f.t,
       prec: 'p',
     };
+    // Still and vouched for (D128): the location request (Android) or the exit fence (iOS) would have reported a
+    // move, so "still here" is confirmed now even though the fix itself is older.
+    if (this.profile === 'still' && now - f.t > 60_000 && !vagueEvidence && this.stillVouched()) p.seen = now;
     if (st.nav?.active && st.nav.progress) p.eta = st.nav.progress.eta;
     const ext = externalEta();
     if (ext) {
@@ -715,6 +774,7 @@ export class Tracking {
     }
     this.lastPresenceAt = now;
     this.lastPresencePos = f;
+    this.lastPresenceFix = f;
     this.lastPresenceBat = { ...this.battery };
     await this.net.publishPresence(p).catch(() => undefined);
   }
@@ -739,6 +799,16 @@ export class Tracking {
       checkInCrash(e.t);
       sosCrashSpike();
     }
+  }
+
+  /**
+   * Swerve + abrupt stop: friends get the position now (short burst) and the check-in shortens its wait; it asks only
+   * if the car is still there after 90 s, away from places, home, rest stops and built-up areas.
+   */
+  private onDeparture(d: RoadDeparture | null): void {
+    if (!d) return;
+    this.alertBurst('offRoad');
+    checkInDeparture(d.t);
   }
 
   /**
@@ -770,6 +840,7 @@ export class Tracking {
   }
 
   private async onTripEnded(trip: Trip): Promise<void> {
+    this.departure.reset();
     if (this.imuBuf.length > 0) {
       mergeDriveRoughness(this.driveRough, this.recent, this.imuBuf);
       this.imuBuf.length = 0;

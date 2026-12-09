@@ -4,13 +4,14 @@ import { useRouter } from 'expo-router';
 import Animated, { FadeInDown, FadeOutUp, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { platform } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
+import { presenceFreshAt } from '@crewmap/shared/location';
 import { Icon, type IconName } from './kitIcons';
 import { elevation, font, hit, motion, palette, radius, space, type as typo, useTheme } from './theme';
 
 /** Presence freshness for avatar dots: live < 5 min, stale after, off when paused or unknown. */
-export function presenceState(f: { paused: boolean; presence: { t: number } | null | undefined }): 'live' | 'stale' | 'off' {
+export function presenceState(f: { paused: boolean; presence: { t: number; seen?: number; receivedAt?: number } | null | undefined }): 'live' | 'stale' | 'off' {
   if (f.paused || !f.presence) return 'off';
-  return Date.now() - f.presence.t < 5 * 60_000 ? 'live' : 'stale';
+  return Date.now() - presenceFreshAt(f.presence) < 5 * 60_000 ? 'live' : 'stale';
 }
 
 export { Icon, BatteryIcon, PresenceDot, type IconName } from './kitIcons';

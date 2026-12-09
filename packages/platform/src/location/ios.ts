@@ -137,6 +137,7 @@ export const iosLocation: LocationService = {
       gate.stopped(Date.now());
       activeOptions = null;
     }),
+  servicesEnabled: () => Location.hasServicesEnabledAsync().catch(() => true),
   lastKnown: async (maxAgeMs) => {
     const l = await Location.getLastKnownPositionAsync({ maxAge: maxAgeMs }).catch(() => null);
     return l ? toFix(l) : null;

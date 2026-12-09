@@ -48,6 +48,8 @@ export interface LocationService {
    * automatically (it never resumes them itself). Android: FLP never pauses, so nothing to do.
    */
   resume(profile: SamplingProfile): Promise<void>;
+  /** Location services (the system switch) are on: a still phone is only vouched for while they are. */
+  servicesEnabled(): Promise<boolean>;
   isBackgroundRunning(): Promise<boolean>;
   /** OS location request starts/stops in the last `windowMs` (diagnostics: a restart loop flicks the status-bar icon). */
   requestChurn(windowMs?: number): { starts: number; stops: number };

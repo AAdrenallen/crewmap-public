@@ -23,6 +23,11 @@ export interface Presence extends PeerProtocol {
   chg: boolean;
   /** fix time */
   t: number;
+  /**
+   * Still phones (D128): when the phone last confirmed it is still at this fix (its location request or exit fence
+   * would have reported a move). Optional: older builds ignore it and show the fix age.
+   */
+  seen?: number;
   /** 'p' precise, 'a' approximate (≈ 1–2 km grid), 'c' city-level (≈ 20 km grid). */
   prec: 'p' | 'a' | 'c';
   /** Navigating: destination ETA (epoch ms). */
@@ -127,6 +132,8 @@ export interface FriendPresence extends Presence {
  * Same-stay tolerance per precision of the coarser of anchor and update: precise fixes within 100 m (or their accuracy,
  * capped at 500 m); approximate cells (~2 km grid) only the same cell; city cells the same ~20 km cell.
  */
+export { presenceFreshAt } from '@crewmap/shared/location';
+
 export const STAY_TOL_M = { p: 100, a: 1500, c: 15_000 } as const;
 const PREC_RANK = { p: 3, a: 2, c: 1 } as const;
 
@@ -221,6 +228,8 @@ export class PresenceBook {
     let fp: FriendPresence = { ...p, deviceId: m.sender, receivedAt: m.receivedAt, via: m.via };
     // Same fix through the broadcast and a tier: keep the fields either one carried.
     if (prev && prev.t === p.t && prev.prec === p.prec) fp = mergePresence<FriendPresence>(fp, prev)!;
+    // Same fix re-sent by a still phone: keep the latest check-in, whatever order the copies arrive in.
+    if (prev && prev.t === p.t && (prev.seen ?? 0) > (fp.seen ?? 0)) fp.seen = prev.seen;
     // The precise channel's payload has no protocol stamp: keep what the approximate one told us.
     if (fp.cp === undefined && prev?.cp !== undefined) {
       fp.cp = prev.cp;

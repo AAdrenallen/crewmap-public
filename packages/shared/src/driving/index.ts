@@ -6,3 +6,4 @@ export * from './score';
 export * from './tripBuilder';
 export * from './tripView';
 export * from './rideCard';
+export * from './roadDeparture';

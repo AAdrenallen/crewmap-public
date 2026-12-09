@@ -1402,3 +1402,34 @@ Decided after a five-way debate (battery minimalist, freshness advocate, iOS, An
 - **Rejected**: sender-side off-road detection (needs a road network on the phone or paid map matching; the brake /
   cornering burst covers the actionable case); tighter still cadence (where the battery win lives); Life360 install
   on the owner's phone for a side-by-side battery-window (outward-facing; offered instead).
+
+## D128 — Road departure from GPS; idle check-ins by battery and place; crewmates carry check-ins (2026-12-08)
+- **Road departure** (`RoadDepartureDetector`, packages/shared/src/driving/roadDeparture.ts; tests
+  tools/replay/test/roadDeparture.test.ts). No road network on the phone, so the signature is the car's own motion:
+  a straight cruise ≥ 50 km/h (3-10 s before, ±10°), a ≥ 20° swerve while still ≥ 35 km/h, then a stop (≤ 5 km/h)
+  within 6 s and 80 m with an abrupt deceleration (≥ 6 m/s² between two good fixes; firm braking for a light is
+  ≤ 4). Only fixes ≤ 20 m with a reported speed count (urban-canyon jumps). It fires at the stop, with no hold timer
+  (JS timers are paused in the background); whether the car stays is the check-in's job. Every replay drive, an exit
+  ramp, parking-lot turn-ins, an avoid-and-continue swerve and firm braking after a bend at 1 s and 2 s fix spacing
+  stay silent. On a fire: an immediate publish with a 30 s burst, and a check-in with a 90 s wait
+  (`CHECK_IN.departure`) whose surroundings lookup starts at once, so every ordinary-stop exclusion applies; plain
+  check-in wording: friends hear only if the driver doesn't answer, never "crash". Driver's phone only.
+  Not used: IMU roughness (would need calibration on real drives).
+- **Idle check-ins** (`IDLE_CADENCE`, `idleEveryMs`): direction chosen: on a charger every 5 min anywhere; at my own or
+  a crewmate's home (home / home2 place) every 30 min, the exit fence vouching for the position; elsewhere 10 / 20 /
+  30 min by battery (≥ 50 / ≥ 25 / below); with a crewmate beside me whose phone has more battery or a charger, 60 min.
+  The D105 low-battery heartbeat is unchanged.
+- **How phones wake for them**: JS timers are paused in the background (React Native JavaTimerManager pauses on
+  onHostPause without a headless task), and expo-location refuses any location-request change while backgrounded
+  (`ForegroundServiceStartNotAllowedException` when `!isForegrounded`), so neither a timer nor a faster still request
+  can drive them. Android: the 15-min periodic sync applies the policy at each wake (≤ 15 min → every wake, 20-30 →
+  every other, 60 → every fourth). iOS: the exit fence, significant change and background refresh. In the foreground
+  and while watched the policy applies directly. A vague network fix near the last precise one is republished
+  motionless and never stamps `seen` when wider than the exit fence.
+- **`seen`** (optional Presence field, reverses D124's rejection): a still, vouched-for phone (request running, location
+  services on, iOS exit fence registered, not the minimal heartbeat) stamps "still here as of"; receivers show freshness from max(t, seen), clamped to
+  the receive time. Older builds ignore it.
+- **Together**: no new wire field (a `with` would ride into approximate tiers and expose the carrier). Each phone elects
+  the carrier from presences it already receives (`carriedBy`: charger first, then battery, then device id, all
+  within 50 m, still, precise); receivers show a still friend fresh as of a still crewmate beside them
+  (`togetherFreshAt`, only while the friend's own check-in is under 75 min old). A disagreement fails safe (both check in). Passenger in a car: D107 piggyback already does it.

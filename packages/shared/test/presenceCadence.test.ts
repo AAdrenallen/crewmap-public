@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertBurstMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE as C, presenceEveryMs, stationaryHold, staySince } from '../src/location/presenceCadence';
+import { alertBurstMs, atHomePlace, carriedBy, IDLE_CADENCE as I, idleEveryMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE as C, presenceEveryMs, stationaryHold, staySince, togetherFreshAt } from '../src/location/presenceCadence';
 
 // Public landmark: Place des Arts, Montréal. 0.0001° latitude ≈ 11 m.
 const base = { lat: 45.5081, lng: -73.5664, t: 1_000_000 };
@@ -49,6 +49,7 @@ describe('stationaryHold', () => {
 describe('alert burst', () => {
   it('crash bursts for minutes, a hard brake or swerve briefly, routine events not at all', () => {
     expect(alertBurstMs('crash')).toBe(C.crashBurstMs);
+    expect(alertBurstMs('offRoad')).toBe(C.swerveBurstMs);
     expect(alertBurstMs('hardBrake')).toBe(C.swerveBurstMs);
     expect(alertBurstMs('cornering')).toBe(C.swerveBurstMs);
     expect(alertBurstMs('speeding')).toBe(0);
@@ -91,5 +92,65 @@ describe('staySince', () => {
     expect(staySince({ t: now, spd: 0, stayFrom: now - 5 * 60_000 }, now)).toBeNull();
     expect(staySince({ t: now, spd: 0 }, now)).toBeNull();
     expect(staySince({ t: now - 13 * 3600_000, spd: 0, stayFrom: now - 20 * 3600_000 }, now)).toBeNull();
+  });
+});
+
+describe('idle cadence (D128)', () => {
+  it('charging often, carried rarely, home rarely, away by battery', () => {
+    const at = (o: Partial<Parameters<typeof idleEveryMs>[0]>) => idleEveryMs({ charging: false, batteryPct: 80, atHome: false, carried: false, ...o });
+    expect(at({ charging: true, atHome: true })).toBe(I.chargingMs);
+    expect(at({ carried: true })).toBe(I.carriedMs);
+    expect(at({ atHome: true })).toBe(I.homeMs);
+    expect(at({})).toBe(I.awayHighMs);
+    expect(at({ batteryPct: 30 })).toBe(I.awayMidMs);
+    expect(at({ batteryPct: 20 })).toBe(I.awayLowMs);
+    expect(at({ batteryPct: null })).toBe(I.awayMidMs);
+    expect(I.awayHighMs).toBeLessThan(I.homeMs);
+  });
+  it('home places: own or a crewmate\'s home / home2 within radius + margin, never other types', () => {
+    const home = { ...base, type: 'home', radiusM: 80 };
+    expect(atHomePlace({ lat: north(150), lng: base.lng }, [home])).toBe(true);
+    expect(atHomePlace({ lat: north(250), lng: base.lng }, [home])).toBe(false);
+    expect(atHomePlace(base, [{ ...home, type: 'home2' }])).toBe(true);
+    expect(atHomePlace(base, [{ ...home, type: 'work' }])).toBe(false);
+  });
+});
+
+describe('carriedBy (still together)', () => {
+  const now = 10_000_000;
+  const me: { id: string; lat: number; lng: number; acc: number; bat: number | null; chg: boolean } = { id: 'b', lat: base.lat, lng: base.lng, acc: 15, bat: 40, chg: false };
+  const peer = (o: Partial<typeof me & { freshAt: number; still: boolean }>) => ({ ...me, id: 'a', bat: 80, freshAt: now - 60_000, still: true, ...o });
+  it('the phone with more battery (or a charger) carries; both agree', () => {
+    expect(carriedBy(me, [peer({})], now)).toBe('a');
+    const a = peer({});
+    expect(carriedBy(a, [{ ...me, freshAt: now, still: true }], now)).toBeNull();
+    expect(carriedBy({ ...me, bat: 90 }, [peer({ bat: 10, chg: true })], now)).toBe('a');
+  });
+  it('a near tie goes to the lower device id, the same answer on both phones', () => {
+    expect(carriedBy(me, [peer({ bat: 42 })], now)).toBe('a');
+    expect(carriedBy({ ...me, id: 'a', bat: 42 }, [{ ...me, id: 'b', freshAt: now, still: true }], now)).toBeNull();
+  });
+  it('never when apart, moving, stale, vague or with battery hidden', () => {
+    expect(carriedBy(me, [peer({ lat: north(80) })], now)).toBeNull();
+    expect(carriedBy(me, [peer({ still: false })], now)).toBeNull();
+    expect(carriedBy(me, [peer({ freshAt: now - I.togetherFreshMs - 1 })], now)).toBeNull();
+    expect(carriedBy(me, [peer({ acc: 120 })], now)).toBeNull();
+    expect(carriedBy(me, [peer({ bat: null })], now)).toBeNull();
+    expect(carriedBy({ ...me, bat: null }, [peer({})], now)).toBeNull();
+  });
+});
+
+describe('togetherFreshAt (receiver)', () => {
+  const p = { lat: base.lat, lng: base.lng, acc: 15, spd: 0, freshAt: 1000 };
+  it('takes the newer check-in of a still crewmate beside them', () => {
+    expect(togetherFreshAt(p, [{ ...p, id: 'x', freshAt: 9000 }], 10_000)).toEqual({ freshAt: 9000, by: 'x' });
+  });
+  it('ignores crewmates apart, moving, vague, or older; and a moving friend', () => {
+    expect(togetherFreshAt(p, [{ ...p, id: 'x', lat: north(80), freshAt: 9000 }], 10_000).by).toBeNull();
+    expect(togetherFreshAt(p, [{ ...p, id: 'x', spd: 5, freshAt: 9000 }], 10_000).by).toBeNull();
+    expect(togetherFreshAt(p, [{ ...p, id: 'x', acc: 200, freshAt: 9000 }], 10_000).by).toBeNull();
+    expect(togetherFreshAt(p, [{ ...p, id: 'x', freshAt: 500 }], 10_000).by).toBeNull();
+    expect(togetherFreshAt({ ...p, spd: 8 }, [{ ...p, id: 'x', freshAt: 9000 }], 10_000).by).toBeNull();
+    expect(togetherFreshAt({ ...p, freshAt: 0 }, [{ ...p, id: 'x', freshAt: 3 * 3600_000 }], 3 * 3600_000).by).toBeNull();
   });
 });

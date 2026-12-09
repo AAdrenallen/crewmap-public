@@ -8,7 +8,7 @@ import {
   todayTimeline,
   type FriendEvent,
 } from '@crewmap/shared/friend';
-import { isLowBattery, staySince } from '@crewmap/shared/location';
+import { isLowBattery, presenceFreshAt, staySince, togetherFreshAt } from '@crewmap/shared/location';
 import { formatClock, formatKm, formatSpeed, kph } from '@crewmap/shared/units';
 import { cityFor, loadFriendLogs, useFriendPrefs } from '../../core/friendPrefs';
 import { useApp, type FriendView } from '../../core/store';
@@ -58,6 +58,7 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
   const now = useNow();
   const places = useApp((s) => s.places);
   const fix = useApp((s) => s.fix);
+  const allFriends = useApp((s) => s.friends);
   const withFriend = useWithFriend(f);
   const events = useFriendPrefs((s) => s.events[id] ?? NO_EVENTS);
   const p = f.presence;
@@ -100,8 +101,18 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
 
   if (f.paused || !p) return null;
   const away = awayLabel(f, fix);
-  const stale = now - p.t > 5 * 60_000;
-  const ago = agoParts(p.t, now);
+  // Fresh as of the latest still check-in, theirs or a still crewmate's beside them (D128).
+  const fresh = togetherFreshAt(
+    { lat: p.lat, lng: p.lng, acc: p.acc, spd: p.spd, freshAt: presenceFreshAt(p) },
+    p.prec !== 'p'
+      ? []
+      : Object.values(allFriends)
+          .filter((o) => o.presence && !o.paused && o.presence.prec === 'p' && o.profile.deviceId !== f.profile.deviceId)
+          .map((o) => ({ id: o.profile.deviceId, lat: o.presence!.lat, lng: o.presence!.lng, acc: o.presence!.acc, spd: o.presence!.spd, freshAt: presenceFreshAt(o.presence!) })),
+    now,
+  ).freshAt;
+  const stale = now - fresh > 5 * 60_000;
+  const ago = agoParts(fresh, now);
   const speed = kph(p.spd);
   // Idle phones update rarely by design (they wake when they leave), so a stay reads "since", not just an age.
   const since = staySince(p, now);

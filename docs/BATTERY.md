@@ -95,3 +95,9 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
 ## Alert burst (D126, 2026-12-08)
 - Crash spike: publish now, then every 4 s for 3 min (driving request kept). Hard brake / harsh cornering: 30 s.
   Rare by nature; the radio is already on while driving. Friend smoothing changes cost the sender nothing.
+
+## Idle check-ins (D128, 2026-12-08)
+- Charger 5 min; home (own or a crewmate's) 30 min; away 10 / 20 / 30 min by battery; carried by a crewmate 60 min.
+- Android: the 15-min periodic sync applies the policy at each wake. JS timers do not run in the background (RN
+  pauses them) and expo-location refuses request changes while backgrounded, so no faster idle mode exists.
+- Road departure detection reuses driving fixes: no extra sensor or request.

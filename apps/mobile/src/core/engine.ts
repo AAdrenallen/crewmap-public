@@ -225,7 +225,8 @@ class Engine {
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     this.tracking.onBackgroundFix = () => {
-      if (platform.os !== 'ios' || this.crews.started) return;
+      if (this.crews.started) return;
+      if (platform.os !== 'ios') return;
       if (this.tracking.currentProfile === 'still') {
         const now = Date.now();
         if (now - this.lastStillBgSyncAt < 15 * 60_000) return;

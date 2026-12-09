@@ -114,6 +114,13 @@ export function checkInFix(f: Fix): void {
   pump();
 }
 
+/** Suspected road departure (D128): the stop gets the shorter wait; friends hear only if it goes unanswered. */
+export function checkInDeparture(t: number): void {
+  if (!started || !active()) return;
+  monitor.departure(t);
+  pump();
+}
+
 export function checkInCrash(t: number): void {
   if (!started || !active()) return;
   monitor.crash(t);

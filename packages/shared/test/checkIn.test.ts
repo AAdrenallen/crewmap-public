@@ -70,11 +70,12 @@ const ctxOf = (s: Scenario): StopContext => ({
 
 const sinceOf = (a: CheckInAction | undefined): number => (a && a.kind !== 'dismiss' ? a.stop.since : Number.NaN);
 
-function run(fixes: LocationSample[], ctx: StopContext, waitMin = 5, extra: { answerAt?: number; crashAt?: number } = {}) {
+function run(fixes: LocationSample[], ctx: StopContext, waitMin = 5, extra: { answerAt?: number; crashAt?: number; departureAt?: number } = {}) {
   const m = new CheckInMonitor(waitMin);
   const acts: (CheckInAction & { t: number })[] = [];
   for (const f of fixes) {
     if (extra.crashAt !== undefined && f.t === extra.crashAt) m.crash(f.t);
+    if (extra.departureAt !== undefined && f.t === extra.departureAt) m.departure(f.t);
     for (const a of m.fix(f)) acts.push({ ...a, t: f.t });
     if (extra.answerAt !== undefined && f.t === extra.answerAt) for (const a of m.answer(f.t)) acts.push({ ...a, t: f.t });
     for (const a of m.tick(f.t, (s) => assessStop(s, ctx))) acts.push({ ...a, t: f.t });
@@ -267,5 +268,46 @@ describe('surroundings lookup and tunables', () => {
       2,
     );
     expect(Object.keys(pruned)).toEqual(['newest', 'mid']);
+  });
+});
+
+describe('suspected road departure (D128)', () => {
+  const stopOf = (fixes: LocationSample[]) => fixes.find((f) => f.speed === 0)!.t;
+  it('a remote departure asks after 90 s and alerts without the crash flag', () => {
+    const fixes = drive(remote.at, 'cruise', 90, 8 * 60);
+    const { acts } = run(fixes, ctxOf(remote), 5, { departureAt: stopOf(fixes) - 4000 });
+    expect(acts.map((a) => a.kind)).toEqual(['ask', 'alert']);
+    expect(acts[0]!.t - sinceOf(acts[0])).toBe(CHECK_IN.departure.waitS * 1000);
+    expect(acts[1]!.kind === 'alert' && acts[1]!.stop.crash).toBe(false);
+  });
+  it('the usual exclusions still apply: home, rest stop and jam never ask', () => {
+    for (const s of FIX.scenarios.filter((x) => !x.expect.ask)) {
+      const fixes = drive(s.at, s.approach, s.kph, 8 * 60);
+      expect(run(fixes, ctxOf(s), 5, { departureAt: stopOf(fixes) - 4000 }).acts).toEqual([]);
+    }
+  });
+  it('a swerve long before the stop does not shorten the wait', () => {
+    const fixes = drive(remote.at, 'cruise', 90, 8 * 60);
+    const { acts } = run(fixes, ctxOf(remote), 5, { departureAt: stopOf(fixes) - 120_000 });
+    expect(acts[0]!.t - sinceOf(acts[0])).toBe(5 * 60_000);
+  });
+  it('walking away after the stop clears it', () => {
+    const fixes = drive(remote.at, 'cruise', 90, 60);
+    const { m } = run(fixes, ctxOf(remote), 5, { departureAt: stopOf(fixes) - 4000 });
+    expect(m.walking(fixes[fixes.length - 1]!.t)).toEqual([]);
+    expect(m.snapshot().phase).toBe('none');
+  });
+});
+
+describe('departure stop surroundings', () => {
+  it('looks up the surroundings at once, so the exclusions apply before the 90 s ask', () => {
+    const fixes = drive(remote.at, 'cruise', 90, 5);
+    const stopAt = fixes.find((f) => f.speed === 0)!.t;
+    const m = new CheckInMonitor(5);
+    for (const f of fixes) {
+      if (f.t === stopAt - 4000) m.departure(f.t);
+      m.fix(f);
+    }
+    expect(m.candidate(stopAt + 1000)?.departure).toBe(true);
   });
 });
