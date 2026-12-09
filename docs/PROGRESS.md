@@ -610,3 +610,9 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Interop: Android preview and the live IPA share protocol 15 and the same p2p/hazards/session code; sim run delivery 100% (drive) / 98.7% (idle).
 - Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; battery publish retry per tick.
 - Next: next iOS build when ready (hold until later version); device checks.
+
+## iOS grey map fixed: embedded config built without token/variant (2026-12-08)
+- Root cause: the iOS workflow passed `MAPBOX_PUBLIC_TOKEN`/`APP_VARIANT` to `expo prebuild` only; Expo regenerates `EXConstants.bundle/app.config` during `xcodebuild`, so 1.0.11 shipped an empty token (grey map, and search/ETAs/limits silently off) plus the dev identity (scheme `crewmapdev`, package `app.crewmap`, version 1.0.0). Local preview APKs had the token but also embedded the dev identity, so the quiet location-channel ids used the wrong package.
+- Fix: job-wide env in `ios-sidestore.yml` + an empty-secret check; token on the Android CI build step; `APP_VARIANT=preview` for the local Gradle build (RELEASE.md); `tools/release/check-embedded-config.mjs` fails a build whose artefact lacks the token or carries another variant's identity (iOS workflow before upload, `publish-preview.sh` before upload; 4 tests in `pnpm test:tools`, LEARNINGS L12). A missing token now logs an error in Diagnostics instead of failing silently.
+- Verified: the guard flags both old artefacts; `expo export --platform ios` (preview) bundles cleanly.
+- Unverified: the map on a real iPhone with the new IPA.

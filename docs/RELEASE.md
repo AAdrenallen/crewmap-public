@@ -15,7 +15,7 @@ and nothing reads it any more. Its password has been removed from `.env.example`
 
 ## Runbook
 1. `. tools/env.ps1`, then `cd apps/mobile; npx expo prebuild --platform android` (only after native/config changes).
-2. `cd android; ./gradlew :app:assembleRelease` gives `app/build/outputs/apk/release/app-release.apk`.
+2. `cd android; APP_VARIANT=preview ./gradlew :app:assembleRelease` (`$env:APP_VARIANT="preview"` in PowerShell; Gradle regenerates the embedded app.config, so the variant must be set here too) gives `app/build/outputs/apk/release/app-release.apk`.
 3. Check the signer: `apksigner verify --print-certs app-release.apk` shows the SHA-256 above.
 4. Commit, then `bash tools/publish-public.sh` (the public snapshot; release tags point at its main).
 5. `bash tools/release/publish-preview.sh [apk] [tag]` uploads `CrewMap-Preview.apk` to a dated prerelease

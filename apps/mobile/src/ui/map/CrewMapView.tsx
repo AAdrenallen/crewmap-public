@@ -48,7 +48,7 @@ import { bearingDeg, slicePolyline } from '@crewmap/shared/geo';
 import type { NavRoute } from '@crewmap/shared/navigation';
 import type { Place } from '@crewmap/shared/places';
 import type { BBox } from '@crewmap/shared/geo';
-import { MAPBOX_TOKEN } from '../../core/mapbox';
+import { hasMapboxToken, MAPBOX_TOKEN } from '../../core/mapbox';
 import { useApp, type AppState as StoreState } from '../../core/store';
 import { useActiveInterval } from '../useActiveInterval';
 import { palette } from '../theme';
@@ -72,9 +72,11 @@ import { CLUSTER, clusterCrew, clusterTap, isSameSpot, sameSpotForZoom } from '@
 import { ClusterMarker, ClusterSheet, type CrewCluster } from './CrewClusters';
 import { getLastCenter } from '../../core/lastCenter';
 import { finite } from '../../core/errorScrub';
-import { onMapboxImageMissing, onMapboxLoadingError } from '../../core/errorLog';
+import { onMapboxImageMissing, onMapboxLoadingError, recordError } from '../../core/errorLog';
 
 Mapbox.setAccessToken(MAPBOX_TOKEN);
+// A build without the token renders a grey map and skips search/ETAs; make it visible in Diagnostics, not silent.
+if (!hasMapboxToken()) recordError('js', new Error('Mapbox token missing from the build config (grey map)'));
 // No Mapbox telemetry: privacy, and no background event uploads (CPU, radio).
 Mapbox.setTelemetryEnabled(false);
 

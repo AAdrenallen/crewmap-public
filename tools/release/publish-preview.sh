@@ -20,6 +20,8 @@ ASSET=CrewMap-Preview.apk
 URL="https://github.com/$REPO/releases/download/$ROLLING/$ASSET"
 
 [ -f "$APK" ] || { echo "APK not found: $APK"; exit 1; }
+# Never publish an APK whose embedded config lacks the Mapbox token or carries another variant's identity.
+node "$ROOT/tools/release/check-embedded-config.mjs" "$APK" --variant preview
 [ "$TAG" != "$ROLLING" ] || { echo "The dated tag must differ from '$ROLLING'."; exit 1; }
 SHA="$(git rev-parse --short HEAD)"
 
