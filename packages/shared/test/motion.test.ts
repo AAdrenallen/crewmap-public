@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { angleDiffDeg, destination, haversineM, normalizeDeg } from '../src/geo';
-import { BearingSelector, CompassFilter, MotionSmoother, SELF_MOTION } from '../src/motion';
+import { BearingSelector, CompassFilter, FRIEND_MOTION, MotionSmoother, SELF_MOTION, type MotionConfig } from '../src/motion';
 
 const A = { lat: 45.65, lng: -74.33 };
 
@@ -167,5 +167,80 @@ describe('MotionSmoother track matching window', () => {
     m.push({ t: 2000, ...geometry[1500]!, speed: 20, heading: 90 });
     const p = m.predict(2000)!;
     expect(haversineM(p, geometry[1500]!)).toBeLessThan(15);
+  });
+});
+
+describe('FRIEND_MOTION over real friend cadence (presence every 5 s, arriving 3 s late)', () => {
+  // Ground truth at 10 Hz: straight, a 90° right turn (9°/s), straight, then a hard stop (crash-like).
+  type T = { t: number; lat: number; lng: number; speed: number; heading: number };
+  function drive(): T[] {
+    const out: T[] = [];
+    let p = { lat: 45.5081, lng: -73.5664 };
+    let h = 0;
+    let v = 15;
+    for (let i = 0; i <= 600; i++) {
+      const s = i / 10;
+      out.push({ t: i * 100, ...p, speed: v, heading: h });
+      if (s >= 20 && s < 30) h = normalizeDeg(h + 0.9);
+      if (s >= 50) v = Math.max(0, v - 1.2);
+      p = destination(p, h, v * 0.1);
+    }
+    return out;
+  }
+  function run(cfg: MotionConfig) {
+    const truth = drive();
+    const m = new MotionSmoother(cfg);
+    let next = 0;
+    let err = 0;
+    let n = 0;
+    let frozen = 0;
+    let prevShown: { lat: number; lng: number } | null = null;
+    for (let i = 0; i < truth.length; i++) {
+      const g = truth[i]!;
+      const now = g.t;
+      // Presence sent every 5 s, delivered 3 s later.
+      while (next * 50 < truth.length && next * 5000 + 3000 <= now) {
+        const sent = truth[next * 50]!;
+        m.push({ t: sent.t, lat: sent.lat, lng: sent.lng, speed: sent.speed, heading: sent.heading }, now);
+        next++;
+      }
+      const shown = m.sample(now);
+      if (!shown || now < 8000) continue;
+      // The smoother aims at where the car is now (it predicts across the delivery delay).
+      const ref = g;
+      if (g.t <= 48_000) {
+        err += haversineM(shown, ref);
+        n++;
+        if (prevShown && haversineM(prevShown, shown) < 0.05 && g.speed > 5) frozen++;
+      }
+      prevShown = shown;
+    }
+    const stop = truth[truth.length - 1]!;
+    const end = m.sample(stop.t + 15_000)!;
+    return { meanErr: err / n, frozen, overshootM: haversineM(end, stop) };
+  }
+  const OLD: MotionConfig = { ...SELF_MOTION, maxExtrapolateMs: 6000, blendMs: 900, snapAboveM: 400 };
+
+  it('tracks a curving drive closer than the old straight-line, 6 s prediction, with no frozen frames', () => {
+    const before = run(OLD);
+    const after = run(FRIEND_MOTION);
+    expect(after.frozen).toBe(0);
+    expect(before.frozen).toBeGreaterThan(50);
+    // Measured: 15.0 m → 10.1 m mean error, 160 → 0 frozen frames (of 400).
+    expect(after.meanErr).toBeLessThan(before.meanErr * 0.8);
+  });
+
+  it('settles where a stopped car really stopped', () => {
+    expect(run(FRIEND_MOTION).overshootM).toBeLessThan(5);
+  });
+});
+
+describe('derived friend speed', () => {
+  it('caps speed derived from two positions delivered ms apart (relay batch)', () => {
+    const m = new MotionSmoother(FRIEND_MOTION);
+    m.push({ t: 1000, lat: 45.5081, lng: -73.5664, speed: null, heading: null }, 1000);
+    m.push({ t: 1050, lat: 45.5091, lng: -73.5664, speed: null, heading: null }, 1050);
+    const p = m.predict(1050 + 12_000)!;
+    expect(haversineM(p, { lat: 45.5091, lng: -73.5664 })).toBeLessThan(70 * 12 + 1);
   });
 });

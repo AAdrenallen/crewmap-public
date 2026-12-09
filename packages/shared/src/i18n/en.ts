@@ -362,6 +362,8 @@ export const en = {
   'friend.lastAt': 'Last at {place}',
   'friend.inCity': 'In {city}',
   'friend.lastCity': 'Last in {city}',
+  'friend.atSince': 'At {place} since {time}',
+  'friend.inCitySince': 'In {city} since {time}',
   'friend.today': 'Today',
   'friend.arrivedAt': 'Arrived at {place}',
   'friend.leftPlace': 'Left {place}',

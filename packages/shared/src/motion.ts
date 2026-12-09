@@ -20,11 +20,31 @@ export interface MotionConfig {
   routeSnapM: number;
   /** A correction larger than this (teleport, first fix after a gap) snaps instead of blending. */
   snapAboveM: number;
+  /** Turn rate and acceleration are estimated from two fixes at most this far apart. */
+  rateWindowMs?: number;
+  /**
+   * > 0: turn rate and acceleration fade out with this time constant (s) while predicting, since a turn or a braking
+   * ends; needed when predicting many seconds ahead. 0 / absent: constant (short horizons).
+   */
+  rateDecayS?: number;
 }
 
 export const SELF_MOTION: MotionConfig = { maxExtrapolateMs: 1500, minSpeedMps: 1, blendMs: 450, maxTurnDegPerS: 35, maxAccelMps2: 4, routeSnapM: 30, snapAboveM: 150 };
-/** Friends report every few seconds: extrapolate across the whole gap and blend slower. */
-export const FRIEND_MOTION: MotionConfig = { ...SELF_MOTION, maxExtrapolateMs: 6000, blendMs: 900, snapAboveM: 400 };
+/**
+ * Friends report every 4-5 s and each presence is already ~3-5 s old on arrival, so the prediction must span ~10 s
+ * (it stopped at 6 s: the car froze between updates). Their updates are > 3 s apart, so the turn rate and acceleration
+ * use a wider window (they were always 0: straight lines cut every corner), fading out as turns and braking end.
+ */
+export const FRIEND_MOTION: MotionConfig = {
+  ...SELF_MOTION,
+  maxExtrapolateMs: 12_000,
+  blendMs: 900,
+  snapAboveM: 400,
+  maxTurnDegPerS: 25,
+  maxAccelMps2: 3,
+  rateWindowMs: 12_000,
+  rateDecayS: 2,
+};
 
 export interface MotionFix {
   t: number;
@@ -62,6 +82,8 @@ const RAD = Math.PI / 180;
 const MATCH_BACK_SEGS = 20;
 const MATCH_AHEAD_SEGS = 200;
 const CTRV_STEP_S = 0.25;
+/** Speed derived from two positions (none reported) is capped here: 250 km/h. */
+const MAX_DERIVED_SPEED_MPS = 70;
 
 function shift(p: LatLng, dx: number, dy: number): LatLng {
   return { lat: p.lat + dy / EARTH_RADIUS_M / RAD, lng: p.lng + dx / (EARTH_RADIUS_M * Math.cos(p.lat * RAD)) / RAD };
@@ -75,6 +97,7 @@ function predictState(s: State, atMs: number, cfg: MotionConfig, track: MotionTr
   const here = { lat: s.fix.lat, lng: s.fix.lng };
   const matched = track !== null && s.alongM !== null;
   if (dtS === 0 || s.speed < cfg.minSpeedMps || (s.heading === null && !matched)) return { ...here, heading: s.heading };
+  if (cfg.rateDecayS && !matched) return predictDecaying(s, here, dtS, cfg.rateDecayS);
   // Distance with clamped acceleration, never backwards (a car braking to a stop stays stopped).
   const tStop = s.accel < 0 ? -s.speed / s.accel : Infinity;
   const tt = Math.min(dtS, tStop);
@@ -103,6 +126,30 @@ function predictState(s: State, atMs: number, cfg: MotionConfig, track: MotionTr
     p = destination(p, h, d);
     h = normalizeDeg(h + s.turnRate * dtStep * 0.5);
     left -= d;
+  }
+  return { ...p, heading: h };
+}
+
+/**
+ * Long-horizon prediction (friends): turn rate and acceleration fade as e^(-t/τ), so a car mid-turn finishes about
+ * τ·rate degrees more and then drives straight, and a braking car slows toward a stop without reversing.
+ */
+function predictDecaying(s: State, here: LatLng, dtS: number, tauS: number): Pose {
+  let p = here;
+  let h = s.heading!;
+  let v = s.speed;
+  let t = 0;
+  while (t < dtS - 1e-6) {
+    const dt = Math.min(CTRV_STEP_S, dtS - t);
+    const fade = Math.exp(-(t + dt / 2) / tauS);
+    const vNext = Math.max(0, v + s.accel * fade * dt);
+    const d = ((v + vNext) / 2) * dt;
+    h = normalizeDeg(h + s.turnRate * fade * dt * 0.5);
+    if (d > 1e-6) p = destination(p, h, d);
+    h = normalizeDeg(h + s.turnRate * fade * dt * 0.5);
+    v = vNext;
+    t += dt;
+    if (v === 0) break;
   }
   return { ...p, heading: h };
 }
@@ -168,13 +215,15 @@ export class MotionSmoother {
       const dt = (f.t - old.fix.t) / 1000;
       const moved = haversineM(old.fix, f);
       if (heading === null && moved > 2) heading = bearingDeg(old.fix, f);
-      if (speed === null && dt > 0) speed = moved / dt;
+      // Derived only over a real interval (a relay batch can deliver two updates ms apart), and capped at a car's pace.
+      if (speed === null && dt >= 1) speed = Math.min(moved / dt, MAX_DERIVED_SPEED_MPS);
+      if (speed === null) speed = old.speed;
       if (heading === null) heading = old.heading;
     }
     const v = speed ?? 0;
     let accel = 0;
     let turnRate = 0;
-    if (old && f.t > old.fix.t && f.t - old.fix.t <= 3000) {
+    if (old && f.t > old.fix.t && f.t - old.fix.t <= (this.cfg.rateWindowMs ?? 3000)) {
       const dt = (f.t - old.fix.t) / 1000;
       accel = Math.max(-this.cfg.maxAccelMps2, Math.min(this.cfg.maxAccelMps2, (v - old.speed) / dt));
       if (heading !== null && old.heading !== null && v > 2 && old.speed > 2) {

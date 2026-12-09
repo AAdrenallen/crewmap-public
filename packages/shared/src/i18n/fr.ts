@@ -364,6 +364,8 @@ export const fr: Record<I18nKey, string> = {
   'friend.lastAt': 'Dernièrement à {place}',
   'friend.inCity': 'À {city}',
   'friend.lastCity': 'Dernièrement à {city}',
+  'friend.atSince': 'À {place} depuis {time}',
+  'friend.inCitySince': 'À {city} depuis {time}',
   'friend.today': 'Aujourd’hui',
   'friend.arrivedAt': 'Arrivé à {place}',
   'friend.leftPlace': 'Parti de {place}',

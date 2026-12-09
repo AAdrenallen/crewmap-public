@@ -1,4 +1,5 @@
 import type { Activity } from '@crewmap/shared/driving';
+import { haversineM } from '@crewmap/shared/geo';
 import type { Router, Incoming } from './router';
 import type { DeviceIdentity } from './crypto/identity';
 import { b64, concat, fromUtf8, sodium, unb64, utf8 } from './crypto/sodium';
@@ -116,6 +117,38 @@ export interface FriendPresence extends Presence {
   deviceId: string;
   receivedAt: number;
   via: Incoming['via'];
+  /** Receiver-side, never sent: since when this friend has been reported at about this spot (fix time)... */
+  stayFrom?: number;
+  /** ...and the stay's anchor: its most precise position so far. */
+  stayAt?: { lat: number; lng: number; prec: Presence['prec'] };
+}
+
+/**
+ * Same-stay tolerance per precision of the coarser of anchor and update: precise fixes within 100 m (or their accuracy,
+ * capped at 500 m); approximate cells (~2 km grid) only the same cell; city cells the same ~20 km cell.
+ */
+export const STAY_TOL_M = { p: 100, a: 1500, c: 15_000 } as const;
+const PREC_RANK = { p: 3, a: 2, c: 1 } as const;
+
+/**
+ * Start and anchor of the friend's current stay. Distances are measured from the anchor, not the previous update, so
+ * slow movement (speed hidden by their sharing policy) cannot chain a stay along a drive. The approximate broadcast
+ * and the precise tier of one fix never reset each other: the anchor keeps the more precise of the two.
+ */
+export function nextStay(
+  prev: Pick<FriendPresence, 't' | 'stayFrom' | 'stayAt'> & { lat: number; lng: number; prec: Presence['prec'] } | undefined,
+  p: Pick<Presence, 'lat' | 'lng' | 'acc' | 'spd' | 't' | 'prec'>,
+): { stayFrom: number; stayAt: NonNullable<FriendPresence['stayAt']> } {
+  const fresh = { stayFrom: p.t, stayAt: { lat: p.lat, lng: p.lng, prec: p.prec } };
+  if (!prev) return fresh;
+  const anchor = prev.stayAt ?? { lat: prev.lat, lng: prev.lng, prec: prev.prec };
+  const from = prev.stayFrom ?? prev.t;
+  if (p.spd !== null && p.spd >= 1) return fresh;
+  const coarser = PREC_RANK[p.prec] < PREC_RANK[anchor.prec] ? p.prec : anchor.prec;
+  const tol = coarser === 'p' ? Math.min(Math.max(STAY_TOL_M.p, p.acc), 500) : STAY_TOL_M[coarser];
+  if (haversineM(anchor, p) > tol) return fresh;
+  const finer = PREC_RANK[p.prec] > PREC_RANK[anchor.prec];
+  return { stayFrom: Math.min(from, p.t), stayAt: finer ? fresh.stayAt : anchor };
 }
 
 /**
@@ -193,6 +226,7 @@ export class PresenceBook {
       fp.cp = prev.cp;
       if (prev.pv !== undefined) fp.pv = prev.pv;
     }
+    Object.assign(fp, nextStay(prev, fp));
     this.latest.set(m.sender, fp);
     for (const l of this.listeners) l(fp);
   }

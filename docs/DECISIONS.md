@@ -1380,3 +1380,25 @@ Decided after a five-way debate (battery minimalist, freshness advocate, iOS, An
   (≤ 1 per 10 min). Rejected: pausing off everywhere (1 vote) — keeps the app running while still.
 - **Offline**: trail points 30 s / 50 m apart (cap 60, all sent), and a publish on offline→online.
 - Not changed: Android still request (dropping the FGS needs headless restarts; unverified on OEMs).
+
+## D126 — Tracking parity: alert burst, friend motion over real cadence, "since" for idle friends (2026-12-08)
+- **Why.** Owner asked whether CrewMap beats Life360 on tracking, sharing and battery. Not claimable: no side-by-side
+  measurement exists, and a sideloaded iPhone has no APNs push, so nobody can wake an idle iPhone on demand the way a
+  server-backed app can (its wakes are the 150 m fence exit, significant change and opportunistic BGAppRefresh).
+- **Alert burst** (`alertBurstMs`, `presenceEveryMs` in packages/shared/src/location/presenceCadence.ts): a crash
+  spike publishes at once (directly: driving keeps the radio open), then any movement (≥ 5 m) within 4 s for 3 min
+  with the stationary hold off and the driving request kept though the trip ends after 180 s stopped; a car at rest
+  repeats nothing. A hard brake or harsh cornering (how leaving the road usually starts) does the same for 30 s while
+  a friend is watching. Before, a crash only notified the phone's owner; friends heard nothing until the D66 check-in (45 s
+  ask + 2 min). Those timings are unchanged (false-positive trade-off). Rare events: negligible battery.
+- **Friend motion** (`FRIEND_MOTION`, packages/shared/src/motion.ts): turn rate and acceleration were only estimated
+  from fixes ≤ 3 s apart, and friends report every 4-5 s, so friends were always dead-reckoned in straight lines; the
+  6 s horizon also ran out before the next update (each arrives ~3-5 s old), freezing the car. Now a 12 s window and
+  horizon, with turn rate and acceleration fading (τ = 2 s). Test drive (5 s cadence, 3 s delivery): mean error
+  15.0 → 10.1 m, frozen frames 160 → 0 of 400. Receiver-only: no sender battery, no protocol change.
+- **Idle friends**: the receiver keeps `stayFrom` + an anchor (never sent) per friend, measured from the anchor (so a
+  drive with speed hidden cannot chain a stay) and keeping the more precise of the approximate / precise copies; the card reads "At Home since 14:02" with the
+  age, instead of "Last at Home", while the last update is under 12 h old.
+- **Rejected**: sender-side off-road detection (needs a road network on the phone or paid map matching; the brake /
+  cornering burst covers the actionable case); tighter still cadence (where the battery win lives); Life360 install
+  on the owner's phone for a side-by-side battery-window (outward-facing; offered instead).

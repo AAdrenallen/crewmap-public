@@ -28,7 +28,7 @@ import { cellKey, StayDetector, WalkTracker } from '@crewmap/shared/stats';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
 import { BATTERY_PUBLISH_GAP_MS, batteryChanged, utf8, type Presence } from '@crewmap/p2p';
-import { keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, stationaryHold } from '@crewmap/shared/location';
+import { alertBurstMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
 import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
@@ -160,6 +160,11 @@ export class Tracking {
   private lastBatteryPushAt = 0;
   private lastResumeAt = 0;
   private lastReconnectAt = 0;
+  /** Alert burst (D126): fast publishing until this time; a crash also holds the driving request until crashBurstUntil. */
+  private burstUntil = 0;
+  private crashBurstUntil = 0;
+  private lastBurstPublishAt = 0;
+  private burstTimer: ReturnType<typeof setTimeout> | null = null;
   /** Phone-handling: unlocked + interactive while moving counts as touches every 2 s. */
   private unlockedSince: number | null = null;
   private activityConfidence = 100;
@@ -275,6 +280,8 @@ export class Tracking {
     if (this.tickTimer) clearInterval(this.tickTimer);
     if (this.govTimer) clearTimeout(this.govTimer);
     this.govTimer = null;
+    if (this.burstTimer) clearTimeout(this.burstTimer);
+    this.burstTimer = null;
     this.stopImu?.();
     this.stopImu = null;
     for (const trip of this.pipeline.flush()) await this.onTripEnded(trip);
@@ -351,7 +358,7 @@ export class Tracking {
     const want: SamplingProfile =
       st.nav?.active || st.freeDrive
         ? 'navigating'
-        : this.pipeline.state !== 'idle'
+        : this.pipeline.state !== 'idle' || Date.now() < this.crashBurstUntil
           ? 'driving'
           : st.activity === 'walking' || st.activity === 'running' || st.activity === 'cycling'
             ? 'walking'
@@ -650,10 +657,16 @@ export class Tracking {
     // A coarse (Wi-Fi/cell) fix jitters by its accuracy: only a move beyond it counts.
     const moved =
       !this.lastPresencePos || haversineM(this.lastPresencePos, f) > Math.max(SIGNIFICANT_MOVE_M, f.accuracy);
-    const every = (this.net.watched() ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile];
+    // A brake / cornering burst only matters to someone looking; a crash burst always runs.
+    const watched = this.net.watched();
+    const burstUntil = watched ? this.burstUntil : this.crashBurstUntil;
+    const bursting = now < burstUntil;
+    const every = presenceEveryMs((watched ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile], now, burstUntil);
     const since = now - this.lastPresenceAt;
     // Stopped while driving (a light, a queue): the position has not changed, so the 5 / 15 s cadence would only repeat it.
-    const held = (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
+    // Never during an alert burst: a car stopped after a crash is exactly what friends must see.
+    const held =
+      !bursting && (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
     const timeOrMoveDue = !held && (since >= every || (moved && since > 15_000));
     // Use push-cached this.battery (updated by onBattery listener) instead of polling native battery/network IPC at 1 Hz.
     if (this.battery.level === null) {
@@ -718,6 +731,7 @@ export class Tracking {
 
   private onEvent(e: RiskyEvent): void {
     useApp.getState().set({ liveEvents: [...useApp.getState().liveEvents, e] });
+    this.alertBurst(e.kind);
     if (e.kind === 'crash') {
       // Crash-like spikes alert only the owner of the phone; no auto-calling (F1). Same id as the check-in ask (D66),
       // which replaces it and tells the opted-in crew only if this stays unanswered.
@@ -725,6 +739,34 @@ export class Tracking {
       checkInCrash(e.t);
       sosCrashSpike();
     }
+  }
+
+  /**
+   * Crash spike, hard brake or harsh cornering: friends get the car's position now, then any movement within 4 s
+   * (no stationary hold) for a while (D126). A crash also keeps the driving request (1 Hz, 5 m) through the burst,
+   * though the trip ends after 180 s stopped; a car at rest yields no new fix, so nothing is repeated.
+   */
+  private alertBurst(kind: string): void {
+    const ms = alertBurstMs(kind);
+    if (!ms) return;
+    const now = Date.now();
+    this.burstUntil = Math.max(this.burstUntil, now + ms);
+    if (kind === 'crash') {
+      this.crashBurstUntil = this.burstUntil;
+      if (this.burstTimer) clearTimeout(this.burstTimer);
+      // Re-evaluate the profile when the burst ends (the trip may have ended meanwhile).
+      this.burstTimer = setTimeout(() => {
+        this.burstTimer = null;
+        void this.adaptProfile();
+      }, ms + 1000);
+    }
+    // Already re-triggered, or this very fix just went out: nothing new to send now.
+    if (now - this.lastBurstPublishAt < PRESENCE_CADENCE.burstPublishGapMs || now - this.lastPresenceAt < 1000) return;
+    this.lastBurstPublishAt = now;
+    // Driving keeps the radio open: publish directly (beforeSend would re-pull relay history on every hard brake).
+    // Only a phone whose network is not running yet goes through the radio window first.
+    const send = this.net.started ? this.publishNow() : this.beforeSend().then(() => this.publishNow());
+    void send.catch(() => undefined);
   }
 
   private async onTripEnded(trip: Trip): Promise<void> {

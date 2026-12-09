@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keepTrailPoint, pickWakeFix, PRESENCE_CADENCE as C, stationaryHold } from '../src/location/presenceCadence';
+import { alertBurstMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE as C, presenceEveryMs, stationaryHold, staySince } from '../src/location/presenceCadence';
 
 // Public landmark: Place des Arts, Montréal. 0.0001° latitude ≈ 11 m.
 const base = { lat: 45.5081, lng: -73.5664, t: 1_000_000 };
@@ -46,6 +46,21 @@ describe('stationaryHold', () => {
   });
 });
 
+describe('alert burst', () => {
+  it('crash bursts for minutes, a hard brake or swerve briefly, routine events not at all', () => {
+    expect(alertBurstMs('crash')).toBe(C.crashBurstMs);
+    expect(alertBurstMs('hardBrake')).toBe(C.swerveBurstMs);
+    expect(alertBurstMs('cornering')).toBe(C.swerveBurstMs);
+    expect(alertBurstMs('speeding')).toBe(0);
+    expect(alertBurstMs('rapidAccel')).toBe(0);
+  });
+  it('uses the fast interval only while the burst runs', () => {
+    expect(presenceEveryMs(15_000, 1000, 5000)).toBe(C.burstEveryMs);
+    expect(presenceEveryMs(15_000, 5000, 5000)).toBe(15_000);
+    expect(presenceEveryMs(2_000, 1000, 5000)).toBe(2_000);
+  });
+});
+
 describe('pickWakeFix', () => {
   const now = base.t + 10 * 3600_000;
   const at = (agoMs: number, accuracy = 20) => ({ ...base, t: now - agoMs, accuracy });
@@ -62,5 +77,19 @@ describe('pickWakeFix', () => {
     expect(pickWakeFix(at(2 * 3600_000), at(90 * 60_000), now).active).toBe(true);
     expect(pickWakeFix(at(2 * 3600_000), at(59 * 60_000), now).active).toBe(false);
     expect(pickWakeFix(null, null, now)).toEqual({ fix: null, active: true });
+  });
+});
+
+describe('staySince', () => {
+  const now = 50 * 3600_000;
+  it('shows a stay of 10 min or more while updates are under 12 h old', () => {
+    expect(staySince({ t: now - 3 * 3600_000, spd: 0, stayFrom: now - 5 * 3600_000 }, now)).toBe(now - 5 * 3600_000);
+    expect(staySince({ t: now - 60_000, spd: null, stayFrom: now - 11 * 60_000 }, now)).toBe(now - 11 * 60_000);
+  });
+  it('hides it when moving, short, unknown or too old to be honest', () => {
+    expect(staySince({ t: now, spd: 3, stayFrom: now - 3600_000 }, now)).toBeNull();
+    expect(staySince({ t: now, spd: 0, stayFrom: now - 5 * 60_000 }, now)).toBeNull();
+    expect(staySince({ t: now, spd: 0 }, now)).toBeNull();
+    expect(staySince({ t: now - 13 * 3600_000, spd: 0, stayFrom: now - 20 * 3600_000 }, now)).toBeNull();
   });
 });

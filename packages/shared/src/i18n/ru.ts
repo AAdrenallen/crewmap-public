@@ -353,6 +353,8 @@ export const ru: Record<I18nKey, string> = {
   'friend.lastAt': 'Последнее место: {place}',
   'friend.inCity': 'В городе {city}',
   'friend.lastCity': 'Последний город: {city}',
+  'friend.atSince': '{place}, с {time}',
+  'friend.inCitySince': 'В городе {city} с {time}',
   'friend.today': 'Сегодня',
   'friend.arrivedAt': 'Прибыл: {place}',
   'friend.leftPlace': 'Ушёл из: {place}',

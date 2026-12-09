@@ -18,7 +18,30 @@ export const PRESENCE_CADENCE = {
   wakeActiveAgeMs: 60 * 60_000,
   /** A cached fix vaguer than this (or than the stored one, if worse) is not used. */
   wakeMaxAccM: 200,
+  /**
+   * Alert burst: a crash-like spike publishes at once, then any movement every `burstEveryMs` (no stationary hold,
+   * driving request kept) for `crashBurstMs`, so friends see where the car stopped within seconds, not at the next
+   * 15 s-5 min beat. A hard brake or harsh cornering (how leaving the road usually starts) gets the same for
+   * `swerveBurstMs`, while a friend is watching.
+   */
+  burstEveryMs: 4_000,
+  crashBurstMs: 180_000,
+  swerveBurstMs: 30_000,
+  /** Re-triggers inside this gap only extend the burst; they do not force another immediate publish. */
+  burstPublishGapMs: 4_000,
 } as const;
+
+/** Which risky events start an alert burst, and for how long (ms); 0 = none. */
+export function alertBurstMs(kind: string): number {
+  if (kind === 'crash') return PRESENCE_CADENCE.crashBurstMs;
+  if (kind === 'hardBrake' || kind === 'cornering') return PRESENCE_CADENCE.swerveBurstMs;
+  return 0;
+}
+
+/** Publish interval: the normal one, or the alert-burst one while a burst runs. */
+export function presenceEveryMs(normalMs: number, now: number, burstUntil: number): number {
+  return now < burstUntil ? Math.min(normalMs, PRESENCE_CADENCE.burstEveryMs) : normalMs;
+}
 
 export interface TimedPoint extends LatLng {
   t: number;
@@ -55,4 +78,18 @@ export function pickWakeFix<F extends TimedPoint & { accuracy: number }>(
   const best = !stored ? lk : !lk ? stored : lk.t > stored.t ? lk : stored;
   if (!best) return { fix: null, active: true };
   return { fix: best, active: now - best.t > PRESENCE_CADENCE.wakeActiveAgeMs };
+}
+
+/** "At X since 14:02": shown once a stay lasts this long, and while the last update is younger than `maxAgeMs`. */
+export const STAY_SHOWN = { minMs: 10 * 60_000, maxAgeMs: 12 * 3600_000 } as const;
+
+/**
+ * When a friend's stay began, for display; null when they are moving, the stay is short, or the last update is so
+ * old (phone off, app closed) that "since" would no longer be honest. Idle phones update rarely by design (the
+ * OS wakes them when they leave), so a still friend reads "at home since 14:02" rather than only "3 h ago".
+ */
+export function staySince(p: { t: number; spd: number | null; stayFrom?: number }, now: number): number | null {
+  if (p.stayFrom === undefined || (p.spd !== null && p.spd >= 1)) return null;
+  if (now - p.stayFrom < STAY_SHOWN.minMs || now - p.t > STAY_SHOWN.maxAgeMs) return null;
+  return p.stayFrom;
 }

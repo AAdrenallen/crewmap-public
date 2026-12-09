@@ -631,7 +631,15 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Adversarial review (2 reviewers): fixed a cached heartbeat fix stamped as now, a charger push swallowed by the 60 s gap, offline battery events reopening the radio, coarse wake fixes resetting stays, the iOS resume no-op after a relaunch, and reconnect flaps forcing publishes.
 - Unverified: iOS resume after an automatic pause on a real iPhone; battery drain before/after on the phone (battery-window); friends' view of the charger/20 % pushes on two phones.
 
+## D126 Tracking parity: alert burst, friend motion, "since" for idle friends (2026-12-08)
+- Crash spike → immediate publish + 4 s cadence for 3 min (driving request kept, stationary hold off); hard brake / harsh cornering → same for 30 s (`tracking.ts` alertBurst; `presenceCadence.ts` alertBurstMs/presenceEveryMs).
+- `FRIEND_MOTION`: 12 s rate window and horizon with fading turn rate/acceleration (`predictDecaying`); test drive mean error 15.0 → 10.1 m, frozen frames 160 → 0 (`shared/test/motion.test.ts`).
+- Receiver-local `stayFrom` (`nextStayFrom`, p2p) + `staySince` → friend card "At {place} since {time}" (en/fr/ru).
+- Adversarial review (2 reviewers): fixed approximate/precise copies resetting stays, stays chaining along a drive with speed hidden, unbounded derived friend speed (now ≤ 70 m/s, ≥ 1 s apart), burst re-pulling relay history on every hard brake, delayed crash publish, unwatched swerve bursts, double publish.
+- Unverified: a real crash burst on the phone (replay a hard-brake drive and watch a second phone); friend sprite smoothness on two phones; battery-window vs Life360 (needs Life360 on the test phone).
+
 ## Status 2026-12-08 night (handoff)
+- Landed D126 (alert burst, friend motion over real cadence, "since" for idle friends). Life360 comparison: unmeasured; no USB phone this session.
 - Landed D124 presence cadence v2 (battery lines, stationary hold, free wake fixes, iOS resume, offline trail, reconnect publish) after a five-way debate and two adversarial reviews. `pnpm verify` green.
 - Fixed a first-launch crash (MapboxConfigurationException: native MapView inflated before JS set the token): `plugins/withMapboxToken.js` embeds the public token as the Android `mapbox_access_token` resource and iOS `MBXAccessToken`. Emulator: 4 cold installs, 0 crashes (1 of 1 before).
 - Open: D113 widget on iOS; emote .m4a cache cleanup; mailbox partial-batch FIFO eviction; Android still-profile FGS (needs headless restarts).

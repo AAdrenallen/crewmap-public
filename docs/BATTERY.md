@@ -91,3 +91,7 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
 - iOS: `platform.location.resume()` re-applies an auto-paused request on the here-fence exit, a far background fix or
   an old-fix wake (≤ 1 per 10 min).
 - Offline trail: 30 s / 50 m spacing, cap 60, sent whole on reconnect; reconnect publishes at once.
+
+## Alert burst (D126, 2026-12-08)
+- Crash spike: publish now, then every 4 s for 3 min (driving request kept). Hard brake / harsh cornering: 30 s.
+  Rare by nature; the radio is already on while driving. Friend smoothing changes cost the sender nothing.

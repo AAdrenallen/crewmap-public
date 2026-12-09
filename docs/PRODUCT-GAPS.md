@@ -173,6 +173,7 @@ Each iteration of `IMPROVEMENT-LOOP.md` appends one line: date, item done or dem
 - 2026-12-03 re-rank: crew pulse widget (D113, unverified): an optional home/lock-screen widget shows up to four crewmates as icon, name and status word, fed only by presence the app already receives; iOS WidgetKit stays open.
 
 - 2026-12-08 re-rank: presence cadence v2 (D124, unverified on device): battery publishes only on charger flips and 20/10/5 % lines, stationary-while-driving holds to 30 s, still wakes use free last-known fixes, iOS resumes auto-paused location; next is the on-phone battery-window before/after.
+- 2026-12-08 re-rank: tracking parity (D126, unverified on device): crash / hard-brake bursts reach friends within seconds, friends' cars glide through curves instead of freezing, idle friends read "since"; next is a measured battery-window side by side with Life360.
 
 ## New candidates (search 2026-12-05)
 Not in Life360, Google Maps or Waze; each fits P2P, free tiers and existing modules. Sources checked 2026-12-05 unless marked (?).
