@@ -96,3 +96,12 @@ describe('LocationRequestGate.forget (D129)', () => {
     expect(g.needsStart(opts(300_000), true)).toBe(true);
   });
 });
+
+describe('LocationRequestGate.retryDue (D131)', () => {
+  it('retries a pending start at most every 20 s, never over one in flight, never when nothing is pending', () => {
+    expect(LocationRequestGate.retryDue(true, false, 0, 20_000)).toBe(true);
+    expect(LocationRequestGate.retryDue(true, false, 1_000, 20_999)).toBe(false);
+    expect(LocationRequestGate.retryDue(true, true, 0, 60_000)).toBe(false);
+    expect(LocationRequestGate.retryDue(false, false, 0, 60_000)).toBe(false);
+  });
+});

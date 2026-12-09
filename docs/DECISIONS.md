@@ -1456,3 +1456,23 @@ Decided after a five-way debate (battery minimalist, freshness advocate, iOS, An
 - **Not chosen**: our own location foreground service in `packages/platform` (larger, duplicates expo's task plumbing).
 - **Life360**: no public engineering detail found; nothing here claims to copy their internals.
 
+## D131 — Background hardening for OEM phones: Mapbox follow request off when hidden, pending-start retry, background health row (2026-12-09)
+- **Problem 1 (battery)**: the map's follow camera runs Mapbox's own `@1s HIGH_ACCURACY` FLP request. JS already
+  turned follow off on `AppState` background, but Fabric applies prop changes on the next frame, and a hidden
+  activity draws none: the request stayed on for as long as the app sat in the background (emulator dumpsys:
+  still there after 2.5 min; it went away as soon as the map was panned in the foreground).
+- **Chosen**: a pnpm patch to `@rnmapbox/maps` (Android): `LocationComponentManager` observes its Activity's
+  lifecycle, turns location off natively on stop (keeps the state JS asked for) and re-applies it on start; a map
+  created while hidden starts off. Stop, not pause: a paused Activity can still be visible (dialogs, multi-window).
+  Rejected: unmounting the map in the background (slow resume, style reload); a patch in `LocationManager.pause()`
+  (the request is owned by the map's location component, so that patch did not remove it).
+  A ReactContext lifecycle listener was tried first: the map is created with the Activity, so it never registered.
+  iOS: Mapbox's Apple location provider leaves `allowsBackgroundLocationUpdates` off, so iOS suspends it when hidden.
+- **Problem 2 (reliability)**: a refused background start (a cold JS start that outlived an activity-transition
+  window) waited for the next foreground. Now a fix or transition delivery retries only the location request
+  (`LocationRequestGate.retryDue`: pending, none in flight, a gap of 20 s doubling per refusal up to 10 min, reset on success; never after stop()); timers, activity
+  recognition and geofences are not re-registered.
+- **Problem 3 (OEM killers)**: onboarding asks for "Allow all the time" and the battery-optimization exemption once;
+  a user who declined had no way back. Settings → Sharing shows "Background sharing limited" with a one-tap fix only
+  while one of them is missing (the exemption also exempts service starts from Android 12+ background limits).
+

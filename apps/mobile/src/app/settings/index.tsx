@@ -3,6 +3,7 @@ import { pageX, useLayoutMode } from '../../ui/layout';
 import {
   Alert,
   AppState,
+  Linking,
   Pressable,
   Share,
   StyleSheet,
@@ -99,6 +100,41 @@ export default function Settings() {
     });
     return () => sub.remove();
   }, [canOverlay]);
+
+  // Background tracking health: "always" location, then (Android) the battery-optimization exemption that keeps OEM
+  // killers (OnePlus, Xiaomi, Samsung) from stopping location with the screen off. The row only shows when one is missing.
+  const [bgIssue, setBgIssue] = useState<'location' | 'battery' | null>(null);
+  useEffect(() => {
+    let live = true;
+    const check = async () => {
+      const bg = await platform.location.backgroundPermission().catch(() => 'granted' as const);
+      const issue = bg !== 'granted' ? 'location' : platform.power.isIgnoringBatteryOptimizations() ? null : 'battery';
+      if (live) setBgIssue(issue);
+    };
+    const cancel = afterTransition(() => void check());
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && void check());
+    return () => {
+      live = false;
+      cancel();
+      sub.remove();
+    };
+  }, []);
+  const fixBackground = async () => {
+    if (bgIssue === 'battery') {
+      platform.power.requestIgnoreBatteryOptimizations();
+      return;
+    }
+    const cur = await platform.location.backgroundPermission().catch(() => 'denied' as const);
+    // iOS shows the "Always" prompt once; after that only Settings can change it (a second request may never resolve).
+    if (platform.os === 'ios' && cur !== 'undetermined') {
+      await Linking.openSettings().catch(() => undefined);
+      return;
+    }
+    // Android 11+ opens the system page itself; an instant denial means nothing was shown (denied for good).
+    const asked = Date.now();
+    const r = await platform.location.requestBackground().catch(() => 'denied' as const);
+    if (r !== 'granted' && Date.now() - asked < 700) await Linking.openSettings().catch(() => undefined);
+  };
 
   const voiceLang = s.voiceLang ?? s.lang;
   const [voiceMissing, setVoiceMissing] = useState(false);
@@ -201,6 +237,16 @@ export default function Settings() {
         </Group>
 
         <Group title={t('set.sharing')} index={1}>
+          {bgIssue && (
+            <ListRow
+              testID="set-bg-fix"
+              icon="warning"
+              tint="#E5484D"
+              label={t('set.bgLimited')}
+              value={t(bgIssue === 'battery' ? 'set.bgFixBattery' : 'set.bgFixLocation')}
+              onPress={() => void fixBackground()}
+            />
+          )}
           <SwitchRow
             testID="set-ghost"
             icon="ghost"

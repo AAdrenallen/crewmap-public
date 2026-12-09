@@ -85,6 +85,14 @@ export class LocationRequestGate {
     return !!s && !s.appForegrounded && !s.promoted;
   }
 
+  /**
+   * A refused background start is retried when a fix or activity transition arrives (each comes with a short
+   * background-start allowance), at most once per `minGapMs` since the last attempt, and never over one in flight.
+   */
+  static retryDue(pending: boolean, busy: boolean, lastAttemptAt: number, now: number, minGapMs = 20_000): boolean {
+    return pending && !busy && now - lastAttemptAt >= minGapMs;
+  }
+
   private appliedKey: string | null = null;
   private events: { t: number; kind: 'start' | 'stop' }[] = [];
 

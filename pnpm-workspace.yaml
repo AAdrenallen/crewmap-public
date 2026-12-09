@@ -25,6 +25,7 @@ permissions:
   react-native-libsodium:
     build: true
 patchedDependencies:
+  '@rnmapbox/maps@10.3.19': patches/@rnmapbox__maps@10.3.19.patch
   expo-background-task@58.0.13: patches/expo-background-task@58.0.13.patch
   expo-location@58.0.22: patches/expo-location@58.0.22.patch
   react-native-libsodium@1.7.0: patches/react-native-libsodium@1.7.0.patch

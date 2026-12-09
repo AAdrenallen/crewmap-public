@@ -1,5 +1,5 @@
 import { AppState } from 'react-native';
-import { platform, ProfileGovernor, type ActivityReading, type Fix, type SamplingProfile } from '@crewmap/platform';
+import { platform, LocationRequestGate, ProfileGovernor, type ActivityReading, type Fix, type SamplingProfile } from '@crewmap/platform';
 import {
   DrivingPipeline,
   RoadDepartureDetector,
@@ -101,6 +101,10 @@ const CHURN_LOG_GAP_MS = 10 * 60_000;
  * Background pipeline: fixes + activity + IMU + screen → trips with risky events, walks, visits, arrivals, proximity
  * moments, speed limit, and presence publishing with adaptive sampling.
  */
+/** Pending-start retry gap (D131): 20 s, doubling per refusal up to 10 min. */
+const RETRY_GAP_MIN_MS = 20_000;
+const RETRY_GAP_MAX_MS = 600_000;
+
 export class Tracking {
   private pipeline: DrivingPipeline;
   /** D105 battery-saver ghost heartbeat. */
@@ -154,6 +158,23 @@ export class Tracking {
       void this.applyProfile(this.profile, true);
     });
   }
+  private lastStartAt = 0;
+  private starting = false;
+  /** Between start() and stop(): late retries (in-flight fixes, transitions) never restart location after a stop. */
+  private running = false;
+  /** Doubles on each refusal (an OEM that always refuses is asked ever less often), reset on success. */
+  private retryGapMs = RETRY_GAP_MIN_MS;
+  /**
+   * A fix or activity transition just arrived (on the emulator a fix delivery let the backgrounded service start, D129),
+   * so a refused switch, e.g. a cold JS start that outlived the transition's window, is retried now rather than only
+   * at the next foreground. Only the location request: timers, activity and geofences stay as they are.
+   */
+  private retryPendingOnDelivery(): void {
+    if (!this.running) return;
+    if (!LocationRequestGate.retryDue(this.locationPending, this.starting, this.lastStartAt, Date.now(), this.retryGapMs))
+      return;
+    void this.startLocation(this.profile);
+  }
   private tripStartFix: Fix | null = null;
   private drivingHomeSent = false;
   private battery = { level: null as number | null, charging: false };
@@ -203,6 +224,7 @@ export class Tracking {
   }
 
   async start(): Promise<void> {
+    this.running = true;
     platform.wake.setSharingEnabled(true);
     let activitySeen = false;
     const onActivity = (a: ActivityReading): void => {
@@ -212,7 +234,7 @@ export class Tracking {
       this.activityConfidence = a.confidence;
       useApp.getState().set({ activity: a.activity });
       void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
-      void this.adaptProfile();
+      void this.adaptProfile().then(() => this.retryPendingOnDelivery());
     };
     this.offs.push(
       platform.location.onFixes((fixes) => void this.onFixes(fixes)),
@@ -289,6 +311,9 @@ export class Tracking {
   }
 
   async stop(): Promise<void> {
+    this.running = false;
+    this.locationPending = false;
+    this.retryGapMs = RETRY_GAP_MIN_MS;
     for (const o of this.offs) o();
     this.offs = [];
     this.retrySub?.remove();
@@ -404,30 +429,7 @@ export class Tracking {
     if (p === this.profile && !force) return;
     const prev = this.profile;
     this.profile = p;
-    try {
-      // D129: no "already refused, wait for the foreground" short-cut any more. The patched expo-location changes a
-      // running request in place from the background and tries a service start under Android 12+ exemptions; the
-      // platform throws only when the service really isn't running.
-      // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
-      await syncNotificationLocale().catch(() => undefined);
-      // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.
-      if (this.hb.minimal) await platform.location.stopBackground();
-      else {
-        await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
-      }
-      this.locationPending = false;
-      this.deferLogged = false;
-      this.checkLocationChurn();
-    } catch (e) {
-      // Android 12+ refuses to start a location foreground service while the app is in the background (cold start
-      // with the screen off, boot, headless wake). Not fatal: keep going and retry as soon as we're in the foreground.
-      this.locationPending = true;
-      this.retryLocationWhenActive();
-      if (!this.deferLogged) {
-        this.deferLogged = true;
-        recordError('info', `location start deferred until foreground: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
+    await this.startLocation(p);
     if (force || TICK_MS[p] !== TICK_MS[prev] || !this.tickTimer) {
       if (this.tickTimer) clearInterval(this.tickTimer);
       this.tickTimer = setInterval(() => this.tick(), TICK_MS[p]);
@@ -455,6 +457,43 @@ export class Tracking {
     }
   }
 
+  /** The OS location request for `p` (or none in minimal heartbeat mode); a refusal leaves it pending for a retry. */
+  private async startLocation(p: SamplingProfile): Promise<void> {
+    this.starting = true;
+    this.lastStartAt = Date.now();
+    try {
+      // D129: no "already refused, wait for the foreground" short-cut any more. The patched expo-location changes a
+      // running request in place from the background and tries a service start under Android 12+ exemptions; the
+      // platform throws only when the service really isn't running.
+      // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
+      await syncNotificationLocale().catch(() => undefined);
+      // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.
+      if (this.hb.minimal) await platform.location.stopBackground();
+      else {
+        await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
+      }
+      this.locationPending = false;
+      this.deferLogged = false;
+      this.retryGapMs = RETRY_GAP_MIN_MS;
+      this.checkLocationChurn();
+      // stop() ran while this start was in flight: sharing is off, so the request must not outlive it.
+      if (!this.running) await platform.location.stopBackground().catch(() => undefined);
+    } catch (e) {
+      // Android 12+ refuses to start a location foreground service while the app is in the background (cold start
+      // with the screen off, boot, headless wake). Not fatal: retried on the next fix or transition, and at the foreground.
+      if (!this.running) return;
+      this.locationPending = true;
+      this.retryGapMs = Math.min(RETRY_GAP_MAX_MS, this.retryGapMs * 2);
+      this.retryLocationWhenActive();
+      if (!this.deferLogged) {
+        this.deferLogged = true;
+        recordError('info', `location start deferred until foreground: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    } finally {
+      this.starting = false;
+    }
+  }
+
   /** Replay harness entry (dev builds): same path as OS fixes. */
   async injectFixes(fixes: Fix[]): Promise<void> {
     await this.onFixes(fixes);
@@ -474,6 +513,7 @@ export class Tracking {
 
   private async onFixes(fixes: Fix[]): Promise<void> {
     if (fixes.length === 0) return;
+    this.retryPendingOnDelivery();
     const st = useApp.getState();
     // Read the crew docs once per batch, not per fix.
     let shared: Place[] | null = null;

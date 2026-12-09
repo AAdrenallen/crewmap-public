@@ -101,3 +101,9 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
 - Android: the 15-min periodic sync applies the policy at each wake. JS timers do not run in the background (RN
   pauses them). Background request changes work since D129 (patched expo-location), but a faster still request is not re-added: unmeasured battery cost.
 - Road departure detection reuses driving fixes: no extra sensor or request.
+
+## Map follow request off in the background (D131, 2026-12-09)
+- The map's follow camera ran Mapbox's own 1 Hz HIGH_ACCURACY request (GPS on, 1 fix/s) for as long as the app sat
+  in the background after the map screen: JS turned follow off, but Fabric never applied it to a hidden activity.
+  The patched `@rnmapbox/maps` turns it off natively on host pause and back on at resume. Only our own sampling
+  request (still / walking / driving profile) runs when CrewMap is hidden.

@@ -1,0 +1,68 @@
+diff --git a/android/src/main/java/com/rnmapbox/rnmbx/components/location/LocationComponentManager.kt b/android/src/main/java/com/rnmapbox/rnmbx/components/location/LocationComponentManager.kt
+index 1711ed3289ace7c800c77b6fa041af522ad3672e..eafcf236b74b0d9321b06a7010a2522b94e9e8fa 100644
+--- a/android/src/main/java/com/rnmapbox/rnmbx/components/location/LocationComponentManager.kt
++++ b/android/src/main/java/com/rnmapbox/rnmbx/components/location/LocationComponentManager.kt
+@@ -54,6 +54,45 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
+     private var mLocationManagerStarted = false
+ 
+     private val mHandler = Handler(Looper.getMainLooper())
++
++    // CrewMap: follow mode and the user puck run Mapbox's 1 Hz HIGH_ACCURACY location request. JS cannot switch them
++    // off while the app is hidden (Fabric mounts wait for the next frame), so the Activity's stop turns location off
++    // natively; state changes made meanwhile are kept, and its start re-applies the state JS last asked for. Stop, not
++    // pause: a paused Activity can still be visible (dialogs, multi-window).
++    private var mHostPaused = false
++    private val mReapply = Runnable {
++        if (!mHostPaused && mState.enabled) {
++            mNeedsFullUpdate = true
++            applyStateChanges(mState.copy(showUserLocation = false, followUserLocation = false), mState)
++        }
++    }
++    private val mHostListener = object : androidx.lifecycle.DefaultLifecycleObserver {
++        override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
++            mHandler.removeCallbacks(mReapply)
++            if (mHostPaused) return
++            mHostPaused = true
++            if (mState.enabled) applyStateChanges(mState, mState.copy(showUserLocation = false, followUserLocation = false))
++        }
++        override fun onStart(owner: androidx.lifecycle.LifecycleOwner) {
++            if (!mHostPaused) return
++            mHostPaused = false
++            // After the map's own lifecycle has restarted (it gates updateSettings on STARTED).
++            mHandler.post(mReapply)
++        }
++    }
++    // The map is created with its Activity (a LifecycleOwner); fall back to the React context's current Activity.
++    private val mHostLifecycle: androidx.lifecycle.Lifecycle? =
++        ((context as? androidx.lifecycle.LifecycleOwner)
++            ?: ((context as? com.facebook.react.bridge.ReactContext)?.currentActivity as? androidx.lifecycle.LifecycleOwner))
++            ?.lifecycle
++
++    init {
++        mHostLifecycle?.let {
++            // Created while hidden: addObserver replays only up to the current state, so no onStop would arrive.
++            mHostPaused = !it.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
++            it.addObserver(mHostListener)
++        }
++    }
+     private var mHeldProvider: LocationProvider? = null
+     private val mHoldConsumer = object : LocationConsumer {
+         override fun onLocationUpdated(vararg location: Point, options: (ValueAnimator.() -> Unit)?) {}
+@@ -91,7 +130,7 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
+     fun update(newStateCallback: (currentState: State) -> State) {
+         val newState = newStateCallback(mState);
+         if (newState != mState) {
+-            applyStateChanges(mState, newState)
++            if (!mHostPaused) applyStateChanges(mState, newState)
+             mState = newState
+         }
+     }
+@@ -242,6 +281,8 @@ class LocationComponentManager(mapView: RNMBXMapView, context: Context) {
+     }
+ 
+     fun onDestroy() {
++        mHandler.removeCallbacks(mReapply)
++        mHostLifecycle?.removeObserver(mHostListener)
+         if (mState.enabled) {
+             holdLocationProviderBriefly()
+         }
