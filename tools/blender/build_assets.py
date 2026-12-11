@@ -1836,12 +1836,11 @@ def build_avatar():
         elif name == "backCap":
             wear_cap(pre, grp, back=True)
         elif name == "beanie":
-            # Smooth ribbed dome + folded knit cuff (rotate around HEAD_C, not world origin!) + fluffy pompom
+            # Smooth ribbed dome + thick folded knit cuff (rotate around HEAD_C, not world origin!) — NO pompom (that is the tuque's mark)
             lathe(f"{pre}_dome", [(0.04, 0.24, 0.23), (0.13, 0.23, 0.22), (0.205, 0.188, 0.178), (0.252, 0.105, 0.1), (0.27, 0.0)], HAT, grp, seg=26,
                   M=T((0, 0.014, hz)) @ R((-0.08, 0, 0)), wave=lambda a, z: 1 + 0.014 * math.cos(24 * a), caps=(False, False))
-            lathe(f"{pre}_cuff", [(hz - 0.004, 0.244, 0.234), (hz + 0.01, 0.254, 0.244), (hz + 0.056, 0.256, 0.246), (hz + 0.068, 0.242, 0.232)], HAT, grp, seg=26,
+            lathe(f"{pre}_cuff", [(hz - 0.004, 0.244, 0.234), (hz + 0.01, 0.254, 0.244), (hz + 0.056, 0.256, 0.246), (hz + 0.068, 0.242, 0.232)], HAT2W, grp, seg=26,
                   M=T((0, 0.012, 0)), wave=lambda a, z: 1 + 0.018 * math.cos(24 * a), caps=(True, False))
-            wear_pompom(f"{pre}_pompom", (0, 0.036, hz + 0.278), 0.048, HAT2W, grp)
         elif name == "bucket":
             # Sloped bucket crown clearing the skull/hair top cleanly + stitched band + angled brim
             lathe(f"{pre}_crown", [(hz + 0.04, 0.224, 0.214), (hz + 0.155, 0.205, 0.195), (hz + 0.228, 0.176, 0.168), (hz + 0.242, 0.155, 0.148), (hz + 0.245, 0.0)], HAT, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
@@ -2093,18 +2092,19 @@ def build_avatar():
                 rbox(f"{pre}_pod{side}", (0.018, 0.042, 0.036), (side * 0.218, -0.005, HEAD_C.z + gz + 0.012), FRAME, grp, b=0.35, seg=1)
             continue
         if name == "goggles":
-            # Deep cushioned ski/flight goggles with dual-curve mirrored shield, thick gasket frame, nose notch, and strap
-            ang_m = 0.88
-            rx, ry = 0.236, 0.226
-            wear_wrap_shield(f"{pre}_lens", lambda u: -0.045 + 0.028 * math.exp(-(u / 0.22) ** 2),
-                             lambda u: 0.046 - 0.008 * u * u, rx, ry, ang_m, 0.005, MIRROR, grp, seg=22)
-            for sign, fn in ((1, lambda u: 0.048 - 0.008 * u * u), (-1, lambda u: -0.047 + 0.028 * math.exp(-(u / 0.22) ** 2))):
-                pts_e = [Vector((0.235 * math.cos(-math.pi / 2 + u * ang_m), 0.225 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + fn(u))) for u in [(-1 + 2 * i / 14) for i in range(15)]]
-                wear_ribbon(f"{pre}_rim{sign}", pts_e, 0.015, 0.012, FRAME, grp, up=(0, 0, 1))
-            lathe(f"{pre}_strap", [(gz - 0.014, 0.218, 0.208), (gz + 0.014, 0.218, 0.208)], INK, grp, seg=22, M=T(HEAD_C), caps=(False, False))
+            # Flight goggles: TWO ROUND lenses in a chunky padded band, a vent valve on the top of each, and a head strap
+            g_pts = superellipse(0.047, 0.047, 2.0, 20)
+            for side in (-1, 1):
+                M = gM(side)
+                wear_rim_band(f"{pre}_rim{side}", g_pts, 0.012, 0.009, FRAME, grp, M=M, smooth=False)
+                lens(f"{pre}_lens{side}", g_pts, M, MIRROR, grp, k=1.0, thick=0.004)
+                ellip(f"{pre}_valve{side}", (0.009, 0.009, 0.011), M @ Vector((0, 0.046, 0)), METAL, grp, seg=8, rings=4)
+            # padded band joining the two lenses across the nose
+            for bx in (-0.012, 0.012):
+                rbox(f"{pre}_band{bx}", (0.014, 0.012, 0.052), face_pt(bx, gz, GO), FRAME, grp, b=0.4, seg=1)
+            lathe(f"{pre}_strap", [(gz - 0.016, 0.218, 0.208), (gz + 0.016, 0.218, 0.208)], INK, grp, seg=22, M=T(HEAD_C), caps=(False, False))
             for sx in (-1, 1):
-                end_a = -math.pi / 2 + sx * ang_m
-                rbox(f"{pre}_end{sx}", (0.018, 0.032, 0.095), (0.234 * math.cos(end_a), 0.224 * math.sin(end_a), HEAD_C.z + gz), FRAME, grp, b=0.35, seg=1, rot=(0, 0, sx * 0.7))
+                rbox(f"{pre}_end{sx}", (0.018, 0.032, 0.095), (0.234 * math.cos(-math.pi / 2 + sx * 0.9), 0.224 * math.sin(-math.pi / 2 + sx * 0.9), HEAD_C.z + gz), FRAME, grp, b=0.35, seg=1, rot=(0, 0, sx * 0.7))
             continue
         if name == "paper3d":
             # Folded flat cardboard frames with notched nose cutout, red (left) & cyan (right) lenses, folded cardstock arms
