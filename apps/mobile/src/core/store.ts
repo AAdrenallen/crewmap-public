@@ -147,6 +147,10 @@ export interface Settings {
   /** Dead-zone SMS fallback (D106): opt-in; local only, never shared. */
   smsFallback: boolean;
   emergencyPhone: string;
+  /** Backup destination for profile data: 'google-drive', 'icloud', or null for none */
+  backupDestination: 'google-drive' | 'icloud' | null;
+  /** Whether to encrypt API keys in backups */
+  encryptApiKeys: boolean;
 }
 
 export type VoiceMode = 'on' | 'alerts' | 'off';
@@ -314,6 +318,8 @@ export const useApp = create<AppState>((set) => ({
     sosDndAsked: false,
     smsFallback: false,
     emergencyPhone: '',
+    backupDestination: null,
+    encryptApiKeys: false,
   },
   online: true,
   set: (p) => set(p),
