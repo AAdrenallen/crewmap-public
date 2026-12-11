@@ -76,11 +76,11 @@ curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-ge
 sudo corepack enable && corepack prepare pnpm@12.23.0 --activate
 # Blender 4.2 LTS or newer (the scripts use BLENDER_EEVEE_NEXT)
 curl -fsSL https://download.blender.org/release/Blender4.2/blender-4.2.9-linux-x64.tar.xz | tar -xJ -C /opt && ln -sf /opt/blender-4.2.9-linux-x64/blender /usr/local/bin/blender
-# GitHub CLI, authenticated from the Colab secret GH_TOKEN (Contents, Workflows: read/write; Actions: read).
+# GitHub CLI, authenticated from the Colab secret GITHUB_TOKEN (Contents, Workflows: read/write; Actions: read).
 # Colab secrets are not environment variables: in a Python cell first run
-#   import os; from google.colab import userdata; os.environ['GH_TOKEN'] = userdata.get('GH_TOKEN')
-# (from a terminal, export GH_TOKEN yourself). Never print it.
-sudo apt-get install -y gh && gh auth setup-git && gh auth status   # gh reads GH_TOKEN from the environment
+#   import os; from google.colab import userdata; os.environ['GH_TOKEN'] = userdata.get('GITHUB_TOKEN')
+# (from a terminal, export GH_TOKEN=$GITHUB_TOKEN yourself). Never print it.
+export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"; sudo apt-get install -y gh && gh auth setup-git && gh auth status   # gh reads GH_TOKEN from the environment
 # Repo
 cd /content && { [ -d crewmap-public ] || git clone https://github.com/AAdrenallen/crewmap-public; } && cd crewmap-public
 git config user.name "AAdrenallen" && git config user.email "AAdrenallen@users.noreply.github.com"
