@@ -18,31 +18,13 @@ import {
 } from '@crewmap/shared/navigation';
 import { meetCategoryUrl, meetMatrixUrl, parseMeetCategory, parseMeetMatrix, type MbMatrixResponse, type MeetPoi } from '@crewmap/shared/meetup';
 import { countRequest, countSaved } from './apiBudget';
-import { ApiKeys } from './apiKeys';
 
-export let MAPBOX_TOKEN: string = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
+export const MAPBOX_TOKEN: string = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
 export const hasMapboxToken = (): boolean => MAPBOX_TOKEN.startsWith('pk.');
 
 const API = 'https://api.mapbox.com';
 
 const HTTP_TIMEOUT_MS = 12_000;
-
-/**
- * Initialize Mapbox token from BYOK or fallback to default
- */
-export async function initMapboxToken(): Promise<void> {
-  // Try to get token from BYOK storage first
-  const byokToken = await ApiKeys.getMapboxToken();
-  if (byokToken && byokToken.startsWith('pk.')) {
-    MAPBOX_TOKEN = byokToken;
-  } else {
-    // Fallback to the default token from app config
-    const defaultToken = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
-    if (defaultToken.startsWith('pk.')) {
-      MAPBOX_TOKEN = defaultToken;
-    }
-  }
-}
 
 /** Every Mapbox request goes through here: one daily counter per API (D60, Settings → Help → Diagnostics). */
 async function getJson<T>(url: string): Promise<T> {

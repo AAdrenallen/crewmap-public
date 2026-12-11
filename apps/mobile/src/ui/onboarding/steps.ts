@@ -1,8 +1,8 @@
 /** Pure onboarding step list and progression (the screen is apps/mobile/src/app/onboarding.tsx). */
 import { extractInviteLink } from '@crewmap/shared/links';
 
-export type Step = 'name' | 'perms' | 'look' | 'ride' | 'crew' | 'funFeatures';
-export const STEPS: readonly Step[] = ['name', 'perms', 'look', 'ride', 'crew', 'funFeatures'];
+export type Step = 'name' | 'perms' | 'look' | 'ride' | 'crew';
+export const STEPS: readonly Step[] = ['name', 'perms', 'look', 'ride', 'crew'];
 
 /** Steps that show the shared 3D stage (kept mounted across them, so the GL context is not recreated). */
 export const STAGE_STEPS: readonly Step[] = ['look', 'ride'];
@@ -29,7 +29,6 @@ export function canAdvance(step: Step, s: StepInput): boolean {
       return s.locationGranted;
     case 'look':
     case 'ride':
-    case 'funFeatures':
       return true;
     case 'crew':
       // The crew step finishes through its own create / join actions.
@@ -43,12 +42,6 @@ export type Advance = { kind: 'step'; step: Step } | { kind: 'join' };
 export function advance(step: Step, s: StepInput): Advance | null {
   if (!canAdvance(step, s)) return null;
   if (step === 'ride' && isInviteLink(s.link) && !s.linkFromClipboard) return { kind: 'join' };
-  
-  // Skip funFeatures step when there's an invite link
-  if (step === 'crew' && isInviteLink(s.link) && !s.linkFromClipboard) {
-    return { kind: 'join' };
-  }
-  
   const next = STEPS[STEPS.indexOf(step) + 1];
   return next ? { kind: 'step', step: next } : null;
 }

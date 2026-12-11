@@ -615,27 +615,6 @@ export default function Settings() {
             onPress={busy ? undefined : () => void backup()}
           />
           <View style={styles.inset}>
-            <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.backupDestination')}</Text>
-            <Segmented
-              value={s.backupDestination ?? 'none'}
-              onChange={(v) => set({ backupDestination: v === 'none' ? null : v as 'google-drive' | 'icloud' })}
-              options={[
-                { key: 'none', label: t('set.backupNone') },
-                { key: 'google-drive', label: t('set.backupGoogleDrive') },
-                { key: 'icloud', label: t('set.backupiCloud') },
-              ]}
-            />
-          </View>
-          <View style={styles.inset}>
-            <SwitchRow
-              icon="lock"
-              tint={palette.brand}
-              label={t('set.encryptApiKeys')}
-              value={s.encryptApiKeys}
-              onChange={(v) => set({ encryptApiKeys: v })}
-            />
-          </View>
-          <View style={styles.inset}>
             <Field
               label={t('set.recoveryKey')}
               value={restoreKey}

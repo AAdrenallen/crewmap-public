@@ -13,7 +13,6 @@ import { Button, Card, Chip, Field, KeyboardScroll, H, ScreenHeader, Segmented, 
 import { useTheme } from '../../ui/theme';
 import { useActiveInterval } from '../../ui/useActiveInterval';
 import { useDeveloperVisible } from '../../ui/shell/devGate';
-import { useApiKeyManager } from '../../core/apiKeyManager';
 
 type DemoModule = typeof import('../../dev/demo');
 
@@ -70,11 +69,6 @@ export default function Developer() {
   const isOwner = circle?.ownerId === me?.deviceId;
   const cfg = engine.hazards?.config;
   const relayNeeded = FNS.some((fn) => s.transport[fn] === 'relay') && s.pcRelayUrl === '';
-  
-  // API Key Management
-  const { keys, statuses, addApiKey, removeApiKey } = useApiKeyManager();
-  const [wazeKey, setWazeKey] = useState('');
-  const [ocmKey, setOcmKey] = useState('');
 
   useEffect(() => {
     void benchmark.lastReport().then(setReport);
@@ -90,14 +84,6 @@ export default function Developer() {
       </View>
     );
   }
-
-  const handleAddApiKey = async (keyName: string, apiKey: string) => {
-    if (await addApiKey(keyName, apiKey)) {
-      // Clear input field on success
-      if (keyName === 'waze') setWazeKey('');
-      else if (keyName === 'ocm') setOcmKey('');
-    }
-  };
 
   return (
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 12, gap: 14, paddingBottom: insets.bottom + 30 }}>
@@ -197,75 +183,6 @@ export default function Developer() {
             </T>
             <Button kind="ghost" label={t('circle.share')} onPress={() => void Share.share({ message: report.markdown })} />
           </>
-        )}
-      </Card>
-
-      {/* API Key Management Section */}
-      <Card style={{ gap: 8 }}>
-        <T style={{ fontWeight: '900' }}>{t('set.apiKeys')}</T>
-        
-        <View style={{ gap: 12 }}>
-          <View>
-            <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{t('set.wazeApiKey')}</Text>
-            <Field
-              label={t('set.apiKey')}
-              value={wazeKey}
-              onChangeText={setWazeKey}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry={true}
-            />
-            <Button 
-              label={t('set.addApiKey')} 
-              onPress={() => handleAddApiKey('waze', wazeKey)} 
-              disabled={!wazeKey.trim()} 
-              style={{ marginTop: 8 }}
-            />
-          </View>
-
-          <View>
-            <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{t('set.ocmApiKey')}</Text>
-            <Field
-              label={t('set.apiKey')}
-              value={ocmKey}
-              onChangeText={setOcmKey}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry={true}
-            />
-            <Button 
-              label={t('set.addApiKey')} 
-              onPress={() => handleAddApiKey('ocm', ocmKey)} 
-              disabled={!ocmKey.trim()} 
-              style={{ marginTop: 8 }}
-            />
-          </View>
-        </View>
-
-        {/* Display current keys */}
-        {Object.keys(keys).length > 0 && (
-          <View style={{ marginTop: 12 }}>
-            <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 4 }}>{t('set.currentKeys')}</Text>
-            {Object.entries(keys).map(([keyName, key]) => {
-              const status = statuses[keyName];
-              return (
-                <View key={keyName} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 }}>
-                  <Text style={{ fontSize: 12 }}>{t(`set.${keyName}Key`)}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Text style={{ fontSize: 10, color: status?.valid ? '#4CAF50' : '#F44336' }}>
-                      {status?.valid ? t('set.valid') : t('set.invalid')}
-                    </Text>
-                    <Button 
-                      label={t('set.remove')} 
-                      onPress={() => removeApiKey(keyName)} 
-                      kind="ghost" 
-                      size="small"
-                    />
-                  </View>
-                </View>
-              );
-            })}
-          </View>
         )}
       </Card>
     </KeyboardScroll>
