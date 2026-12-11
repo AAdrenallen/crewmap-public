@@ -3,7 +3,7 @@
 This file lives at `tools/colab/PROMPT.md` on the `colab-a100-upgrade` branch. The agent follows everything below the line. It is self-contained.
 
 **Before pasting:** start the coding agent (OpenHands, Aider, opencode, whichever you use) on the Ollama model
-`qwen3.8:27b`, with a context of 64K on an A100 (32K on an L4). The agent cannot switch its own model mid-run. The prompt calls the
+`qwen3.8:27b`, with a context of 64K. Run it on an A100 only: Setup stops on any other GPU. The agent cannot switch its own model mid-run. The prompt calls the
 other two models itself through Ollama's API.
 
 ---
@@ -69,6 +69,8 @@ Run them one after another without stopping to ask: finish a task, prove it, pus
 
 ```bash
 set -euo pipefail
+# A100 only: stop here on any other GPU (the owner reconnects until Colab gives an A100)
+nvidia-smi --query-gpu=name --format=csv,noheader | grep -q A100 || { echo 'Not an A100: stop, do nothing else'; exit 1; }
 # Toolchain
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-get install -y nodejs xz-utils
 sudo corepack enable && corepack prepare pnpm@12.23.0 --activate
@@ -88,7 +90,7 @@ pnpm install --frozen-lockfile
 
 ## Models (one job each, three different families)
 
-| role | model (A100 40 GB; also fits an L4 24 GB, one model at a time, slower) | if the GPU has ≥ 80 GB | why this one |
+| role | model (A100 40 GB) | if the GPU has ≥ 80 GB | why this one |
 |---|---|---|---|
 | **Builder**: all code, the Blender `bpy` modelling, i18n, tests | `qwen3.8:27b` (dense, tools, vision, 256K context, ~18 GB) | the same, at the `q8_0` tag if `ollama pull qwen3.8:27b-q8_0` exists | the strongest open agentic coder that fits: vendor-reported Terminal-Bench 2.1 73.0 and SWE-bench Pro 61.7. A 30B mixture-of-experts like qwen3-coder:30b runs only 3.3B active parameters per token, so it is weaker at long multi-file work. It can also see images, so it can open its own renders. |
 | **3D judge**: scores the renders in T2/T3 | `gemma4:31b` (Google, vision, ~20 GB) | the same | a different family from the builder, so the builder is never grading its own work. 2026 Blender-code benchmarks (3DCodeBench, CodeGen-3D) find that models write runnable `bpy` easily but judge their own shapes poorly. An independent vision judge closes that gap. |
@@ -101,9 +103,7 @@ command -v ollama >/dev/null || curl -fsSL https://ollama.com/install.sh | sh
 VRAM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
 # Colab shell cells do not share variables: keep them in a file and `source /content/env.sh` at the start of every command.
 cat > /content/env.sh <<EOF2
-export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=10m OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0
-# Under 40 GB (an L4 has 24 GB) a 64K context does not fit beside a 27B model: use 32K there.
-export CTX=$([ "$VRAM" -ge 40000 ] && echo 65536 || echo 32768)
+export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=10m CTX=65536
 export BUILDER=qwen3.8:27b JUDGE=gemma4:31b ADVERSARY=$([ "$VRAM" -ge 80000 ] && echo gpt-oss:120b || echo gpt-oss:20b)
 EOF2
 source /content/env.sh
@@ -366,7 +366,7 @@ git add -N .   # so new files show in the diff
 git diff -- . ':!*.glb' ':!*.png' > /tmp/review.diff   # T7: git diff origin/main...HEAD instead
 ```
 
-Feed `/tmp/review.diff` to `$ADVERSARY` through `ask.py`, in chunks of at most 60 KB (30 KB when `CTX` is 32768), one file per chunk where possible. Put this instruction before each chunk:
+Feed `/tmp/review.diff` to `$ADVERSARY` through `ask.py`, in chunks of at most 60 KB, one file per chunk where possible. Put this instruction before each chunk:
 
 > Red-team this diff. Report only confirmed defects, each with file:line and a concrete failing input:
 > - code that does not compile
