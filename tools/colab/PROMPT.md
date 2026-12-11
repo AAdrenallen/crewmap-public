@@ -28,7 +28,7 @@ Run them one after another without stopping to ask: finish a task, prove it, pus
    ```
    Push with `git push origin colab-a100-upgrade`: a normal push, never amend or force.
 6. **Native check.** From T1 on, every push runs `verify-native.yml` (iOS and Android builds on GitHub). Wait for it to be green (G4) before the next task. If it fails, fix it, push again and wait again.
-7. **Blocked.** If a task cannot be done for real (a tool missing, a limit hit after three honest attempts), do not fake it. Revert that task's uncommitted changes (`git checkout -- . && git clean -fd` inside the paths you touched), push nothing for it, note the blocker, and go on to the next task.
+7. **Blocked.** If a task cannot be done for real (a tool missing, a limit hit after three honest attempts), do not fake it. Revert that task's uncommitted changes with the paths named, never the whole tree (`git checkout -- <paths> && git clean -fd -- <paths>`), push nothing for it, note the blocker, and go on to the next task.
 8. **End.** After T7, print the final report (section F).
 
 "No mistakes" means every gate is green before every push. "No placeholders" means every function does what its name says, with a test proving it.
@@ -55,7 +55,7 @@ Run them one after another without stopping to ask: finish a task, prove it, pus
   - Never add a key that already exists; duplicates are a compile error.
   - Minimal UI copy. Metric units. 24 h time.
 - **Dependencies, crypto and secrets:**
-  - Do not add runtime dependencies to `apps/mobile`, except the two T5 names (`onnxruntime-react-native`, `jpeg-js`). No other native modules, no gzip libraries. Dev-only tooling dependencies in the root `package.json` are allowed if a script needs them.
+  - Do not add runtime dependencies to `apps/mobile`, except the two T5 names (`onnxruntime-react-native`, `jpeg-js`). `expo-camera` and `expo-keep-awake` are already installed: use them, add nothing else. No other native modules, no gzip libraries. Dev-only tooling dependencies in the root `package.json` are allowed if a script needs them.
   - Never hand-roll crypto.
   - Never commit secrets, tokens, `.env` files, datasets, model weights (the one exception: T4's `pothole.onnx`, ≤ 5 MB), `.pmtiles`, or anything over 5 MB.
 - **Privacy:**
@@ -63,24 +63,26 @@ Run them one after another without stopping to ask: finish a task, prove it, pus
   - Never use a real home or work address.
 - **Do not edit:**
   - `apps/mobile/src/core/tracking.ts`, `packages/p2p/**` or any location/motion/sharing code. A newer private copy of those files exists and would conflict.
-  - Battery work in this pass is limited to asset weight and bake cost (T2, T3).
+  - Battery work in this pass is limited to asset weight and bake cost (T2, T3), plus T5's thermal API, gate and settings.
 
 ## Setup (run once per Colab session, also when resuming)
 
 ```bash
 set -euo pipefail
+command -v sudo >/dev/null || sudo() { "$@"; }   # Colab runs as root; some images have no sudo
 # A100 only: stop here on any other GPU (the owner reconnects until Colab gives an A100)
 nvidia-smi --query-gpu=name --format=csv,noheader | grep -q A100 || { echo 'Not an A100: stop, do nothing else'; exit 1; }
 # Toolchain
 curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash - && sudo apt-get install -y nodejs xz-utils
 sudo corepack enable && corepack prepare pnpm@12.23.0 --activate
-# Blender 4.2 LTS or newer (the scripts use BLENDER_EEVEE_NEXT)
+# Blender 4.2 LTS or newer (the scripts use BLENDER_EEVEE_NEXT, which needs a GL context: run every render under xvfb-run -a)
+sudo apt-get install -y xvfb libxi6 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 libxxf86vm1
 curl -fsSL https://download.blender.org/release/Blender4.2/blender-4.2.9-linux-x64.tar.xz | tar -xJ -C /opt && ln -sf /opt/blender-4.2.9-linux-x64/blender /usr/local/bin/blender
 # GitHub CLI, authenticated from the Colab secret GITHUB_TOKEN (Contents, Workflows: read/write; Actions: read).
 # Colab secrets are not environment variables: in a Python cell first run
 #   import os; from google.colab import userdata; os.environ['GH_TOKEN'] = userdata.get('GITHUB_TOKEN')
 # (from a terminal, export GH_TOKEN=$GITHUB_TOKEN yourself). Never print it.
-export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"; sudo apt-get install -y gh && gh auth setup-git && gh auth status   # gh reads GH_TOKEN from the environment
+export GH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"; sudo mkdir -p -m755 /etc/apt/keyrings && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo tee /etc/apt/keyrings/gh.gpg >/dev/null && echo "deb [signed-by=/etc/apt/keyrings/gh.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/gh.list >/dev/null && sudo apt-get update -qq && sudo apt-get install -y gh && gh auth setup-git && gh auth status   # gh reads GH_TOKEN from the environment
 # Repo
 cd /content && { [ -d crewmap-public ] || git clone https://github.com/AAdrenallen/crewmap-public; } && cd crewmap-public
 git config user.name "AAdrenallen" && git config user.email "AAdrenallen@users.noreply.github.com"
@@ -246,7 +248,7 @@ Enforce these by adding assertions to `packages/shared/test/avatar-assets.test.t
 
 ### Visual judge loop (T2 and T3)
 
-After each slot builds (hair, then tops, then bottoms, …), render one close-up per part id. Use `tools/blender/preview.py`: read its modes, add a single-part mode if there is none, 3/4 front view, 512 px, plain background. Then ask the judge, one image per call:
+After each slot builds (hair, then tops, then bottoms, …), render one close-up per part id. Use `tools/blender/preview.py` (its modes are `lineup|closeup|cars`, the 3rd argument). Add a mode `part:<slot>:<id>` so `xvfb-run -a blender -b -P tools/blender/preview.py -- apps/mobile/assets/models /tmp/parts/$ID.png part:<slot>:<id>` renders one part, 3/4 front view, 512 px, plain background. Then ask the judge, one image per call:
 
 ```bash
 printf 'This is a stylised 3D game asset. Its id is "%s" and it should read as: %s.\nAnswer in JSON only: {"reads_as_id": true|false, "score": 1-10, "looks_like": "<what you actually see>", "fix": "<the single most important shape change>"}' \
@@ -267,8 +269,8 @@ Keep the scores in `/tmp/judge-scores.tsv` (id, round, score); they go into the 
 ```bash
 blender -b -P tools/blender/build_assets.py -- apps/mobile/assets/models
 node tools/blender/optimize.mjs apps/mobile/assets/models
-blender -b -P tools/blender/preview.py -- apps/mobile/assets/models docs/previews/kit.png          # see preview.py for its args
-blender -b -P tools/blender/preview_rides.py -- apps/mobile/assets/models docs/previews/rides.png
+xvfb-run -a blender -b -P tools/blender/preview.py -- apps/mobile/assets/models docs/previews/kit.png          # see preview.py for its args
+xvfb-run -a blender -b -P tools/blender/preview_rides.py -- apps/mobile/assets/models docs/previews/rides.png
 ```
 
 Commit the contact sheets (`docs/previews/*.png`, each ≤ 400 KB) so the owner can judge the look on GitHub.
@@ -298,7 +300,7 @@ This is the GPU work the dashcam feature needs. Without a trained model there is
    - Hard limit: 2 hours of training.
    - VRAM: batch size so training stays under 16 GB, because the builder model stays loaded. Do not `ollama stop` anything.
 3. Export to ONNX (opset 17, static 1×3×416×416), simplify, then dynamically quantize it to int8.
-4. Write `tools/dashcam/out/metrics.json`: mAP50 for the pothole class, precision and recall at the chosen threshold, and the false-positive rate on the negative validation images.
+4. Write `tools/dashcam/metrics.json` (committed; outside the ignored `out/` folder): mAP50 for the pothole class, precision and recall at the chosen threshold, and the false-positive rate on the negative validation images.
 - Outputs go to `tools/dashcam/out/`; add that folder to `.gitignore`.
 
 **Ship gate (all must hold, or the task is blocked and T5 is skipped):**
@@ -313,7 +315,7 @@ If it passes:
 - Copy 3 validation images (with their license noted) plus the expected boxes to `apps/mobile/src/dashcam/fixtures/`.
 - Write the chosen threshold, input size and strides to `packages/shared/src/dashcam/thresholds.ts`.
 
-Commit `train_colab.py`, the model, the fixtures and the metrics, with the metrics in the commit message.
+Commit `train_colab.py`, `tools/dashcam/metrics.json`, `apps/mobile/assets/models/pothole.onnx` (the only copy of the model in git) and the fixtures, with the metrics in the commit message.
 
 ## T5. Dashcam auto-hazard in the app (iOS and Android)
 
@@ -367,7 +369,7 @@ Only if T4 shipped a model. The feature, from the owner's spec:
 - Metro must bundle the model: add `onnx` to the asset extensions in `apps/mobile/metro.config.js` and load it with `require` + `expo-asset`, the way `kit.ts` loads the `.glb` files.
 - `apps/mobile/src/dashcam/detector.ts` loads `pothole.onnx` once with the CPU execution provider and 2 threads, and releases the session when the dashcam stops.
 - **Frames:** take them with expo-camera's `takePictureAsync({ quality: 0.3, skipProcessing: true, shutterSound: false })`. Rate-limit with `nextFrameDelay`.
-  - Resize with the existing native `photoCompress` (both modules have it) to a 416 px long edge.
+  - Resize with `platform.photos.compress(uri, 416, 200_000)` (from `@crewmap/platform`; never import `native.ts` directly, ESLint forbids it).
   - Decode with `jpeg-js` and letterbox into a Float32 tensor.
   - Never write a frame to storage, the gallery or the network. Delete each temp file right after decoding.
 - **Detections:** each confirmed pothole goes to `engine.hazards.report('pothole', { lat, lng, heading })` from the current fix. That is the path a hand report takes, so the crew sees it the same way.
@@ -379,7 +381,7 @@ Only if T4 shipped a model. The feature, from the owner's spec:
 - **Copy and permissions:**
   - All new strings in en, fr and ru, with minimal copy.
   - Ask for camera permission the way `apps/mobile/src/app/scan.tsx` does.
-  - Add `NSCameraUsageDescription` text in `app.config.ts` if the existing one does not cover the dashcam.
+  - `app.config.ts` has two camera permission texts: `NSCameraUsageDescription` and the `expo-camera` plugin's `cameraPermission`. Update both so they also cover the dashcam.
 
 **Tests:**
 - **Golden test:** `apps/mobile/src/dashcam/detector.test.ts` runs the shipped `pothole.onnx` with `onnxruntime-node` (root devDependency) on the 3 committed fixture images through the same decode code. It asserts that each expected pothole is found (IoU ≥ 0.5) and that nothing is found on one negative image.
@@ -394,7 +396,7 @@ Only if T4 shipped a model. The feature, from the owner's spec:
   - bold glyph
   - a 2 px dark outer halo so it reads in sun glare and at night
   - contrast of at least 4.5:1 between the glyph and its fill
-- Rasterise with `@resvg/resvg-js` (root devDependency) to `@1x`, `@2x` and `@3x` PNG, keeping the existing file names and the `@3x` set the app requires.
+- Rasterise with `@resvg/resvg-js` (root devDependency) to `@1x`, `@2x` and `@3x` PNG, keeping the existing `@3x` file names; `@1x` and `@2x` are new files (today `generate.mjs` writes only `@3x`).
 - Keep the pins multicolour. Mapbox SDF tinting flattens an icon to one colour, which would erase the pin and glyph contrast. Use `sdf: true` only for any single-colour glyph you add, and say so in the code comment.
 - Add a test asserting that every `HazardType` has an SVG and all three PNG densities.
 
