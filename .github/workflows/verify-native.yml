@@ -1,0 +1,106 @@
+name: Verify native builds
+
+# Compile-only gate for the colab-a100-upgrade branch. iOS cannot compile on Linux, so this is
+# the only iOS compile check; Android is proven too. It publishes nothing: no ipa, no artifact
+# upload, no release.
+
+on:
+  push:
+    branches: [colab-a100-upgrade]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    name: iOS compile (unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    # Job-wide: Expo regenerates the embedded app.config during xcodebuild, not only at prebuild (an empty token there
+    # shipped a grey map in 1.0.11).
+    env:
+      APP_VARIANT: preview
+      CI: 1
+      MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+      - name: Mapbox token present
+        run: test -n "$MAPBOX_PUBLIC_TOKEN" || { echo "secrets.MAPBOX_PUBLIC_TOKEN is empty"; exit 1; }
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Expo prebuild (iOS preview)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: CocoaPods install
+        working-directory: apps/mobile/ios
+        run: pod install
+
+      - name: Build unsigned .app (stop here, no ipa)
+        working-directory: apps/mobile/ios
+        run: |
+          set -euo pipefail
+          WS="$(ls -d *.xcworkspace | head -1)"
+          SCHEME="${WS%.xcworkspace}"
+          echo "Building workspace=$WS scheme=$SCHEME"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1
+
+  android:
+    name: Android assembleDebug
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Free disk and add swap (runner has 7 GB RAM)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 > /dev/null && sudo swapon /swapfile2
+          free -h; df -h / | tail -1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: corepack enable && corepack prepare pnpm@12.23.0 --activate
+      - run: pnpm install --frozen-lockfile
+      - name: CMake 3.31.6 (long-path-capable ninja, same as local)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.31.6" > /dev/null
+      - name: Prebuild
+        working-directory: apps/mobile
+        env:
+          MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+        run: CI=1 npx expo prebuild --platform android
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build
+        working-directory: apps/mobile/android
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+          # Gradle regenerates the embedded app.config; without the token the map renders grey.
+          MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+        run: ./gradlew assembleDebug --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" -Pkotlin.compiler.execution.strategy=in-process
