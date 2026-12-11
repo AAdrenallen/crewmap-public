@@ -120,7 +120,7 @@ import base64, json, os, sys, urllib.request
 model, prompt = sys.argv[1], open(sys.argv[2]).read()
 imgs = [base64.b64encode(open(p, 'rb').read()).decode() for p in sys.argv[3:]]
 msg = {"role": "user", "content": prompt, **({"images": imgs} if imgs else {})}
-body = {"model": model, "messages": [msg], "stream": False, "options": {"num_ctx": int(os.environ.get("CTX", "32768")), "temperature": 0.2}}
+body = {"model": model, "messages": [msg], "stream": False, "options": {"num_ctx": int(os.environ.get("CTX", "65536")), "temperature": 0.2}}
 if model.startswith("gpt-oss"): body["think"] = "high"
 req = urllib.request.Request("http://localhost:11434/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
 print(json.loads(urllib.request.urlopen(req, timeout=1800).read())["message"]["content"])
