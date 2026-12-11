@@ -1,0 +1,42 @@
+{
+  "format": "m4a-aac-64k",
+  "engine": "espeak-ng",
+  "languages": {
+    "en": {
+      "hazard_black_ice": "assets/voice-pack/en/hazard_black_ice.m4a",
+      "hazard_pothole": "assets/voice-pack/en/hazard_pothole.m4a",
+      "hazard_stalled": "assets/voice-pack/en/hazard_stalled.m4a",
+      "hazard_emergency": "assets/voice-pack/en/hazard_emergency.m4a",
+      "hazard_weather": "assets/voice-pack/en/hazard_weather.m4a",
+      "hazard_border": "assets/voice-pack/en/hazard_border.m4a",
+      "hazard_speed_trap": "assets/voice-pack/en/hazard_speed_trap.m4a",
+      "convoy_lead_stopped": "assets/voice-pack/en/convoy_lead_stopped.m4a",
+      "convoy_member_behind": "assets/voice-pack/en/convoy_member_behind.m4a",
+      "convoy_rejoined": "assets/voice-pack/en/convoy_rejoined.m4a",
+      "convoy_pitstop": "assets/voice-pack/en/convoy_pitstop.m4a",
+      "convoy_ghost_on": "assets/voice-pack/en/convoy_ghost_on.m4a",
+      "offline_mode": "assets/voice-pack/en/offline_mode.m4a",
+      "dashcam_paused_thermal": "assets/voice-pack/en/dashcam_paused_thermal.m4a",
+      "place_arrived": "assets/voice-pack/en/place_arrived.m4a",
+      "nav_next_light": "assets/voice-pack/en/nav_next_light.m4a"
+    },
+    "fr": {
+      "hazard_black_ice": "assets/voice-pack/fr/hazard_black_ice.m4a",
+      "hazard_pothole": "assets/voice-pack/fr/hazard_pothole.m4a",
+      "hazard_stalled": "assets/voice-pack/fr/hazard_stalled.m4a",
+      "hazard_emergency": "assets/voice-pack/fr/hazard_emergency.m4a",
+      "hazard_weather": "assets/voice-pack/fr/hazard_weather.m4a",
+      "hazard_border": "assets/voice-pack/fr/hazard_border.m4a",
+      "hazard_speed_trap": "assets/voice-pack/fr/hazard_speed_trap.m4a",
+      "convoy_lead_stopped": "assets/voice-pack/fr/convoy_lead_stopped.m4a",
+      "convoy_member_behind": "assets/voice-pack/fr/convoy_member_behind.m4a",
+      "convoy_rejoined": "assets/voice-pack/fr/convoy_rejoined.m4a",
+      "convoy_pitstop": "assets/voice-pack/fr/convoy_pitstop.m4a",
+      "convoy_ghost_on": "assets/voice-pack/fr/convoy_ghost_on.m4a",
+      "offline_mode": "assets/voice-pack/fr/offline_mode.m4a",
+      "dashcam_paused_thermal": "assets/voice-pack/fr/dashcam_paused_thermal.m4a",
+      "place_arrived": "assets/voice-pack/fr/place_arrived.m4a",
+      "nav_next_light": "assets/voice-pack/fr/nav_next_light.m4a"
+    }
+  }
+}

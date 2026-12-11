@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "license": "MIT",
+  "coordinateSystem": {
+    "up": "+Z",
+    "forward": "+Y",
+    "groundPlaneZ": 0
+  },
+  "cdnBaseUrls": [
+    "https://aadrenallen.github.io/crewmap-public/assets/map-3d-kit/",
+    "https://raw.githubusercontent.com/AAdrenallen/crewmap-public/colab-a100-upgrade/assets/map-3d-kit/"
+  ],
+  "models": {
+    "vehicle_coupe": {
+      "localPath": "assets/map-3d-kit/vehicle_coupe.glb",
+      "triangles": 284,
+      "bytes": 7008,
+      "tintable": true
+    },
+    "vehicle_suv": {
+      "localPath": "assets/map-3d-kit/vehicle_suv.glb",
+      "triangles": 284,
+      "bytes": 6996,
+      "tintable": true
+    },
+    "vehicle_pickup": {
+      "localPath": "assets/map-3d-kit/vehicle_pickup.glb",
+      "triangles": 284,
+      "bytes": 7004,
+      "tintable": true
+    },
+    "tree_conifer": {
+      "localPath": "assets/map-3d-kit/tree_conifer.glb",
+      "triangles": 72,
+      "bytes": 2516,
+      "tintable": false
+    },
+    "tree_deciduous": {
+      "localPath": "assets/map-3d-kit/tree_deciduous.glb",
+      "triangles": 112,
+      "bytes": 3288,
+      "tintable": false
+    },
+    "hazard_beacon": {
+      "localPath": "assets/map-3d-kit/hazard_beacon.glb",
+      "triangles": 136,
+      "bytes": 3812,
+      "tintable": false
+    },
+    "landmark_pin": {
+      "localPath": "assets/map-3d-kit/landmark_pin.glb",
+      "triangles": 104,
+      "bytes": 3124,
+      "tintable": true
+    }
+  }
+}

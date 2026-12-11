@@ -691,3 +691,49 @@ async function currentBattery(): Promise<{ bat: number | null; chg: boolean }> {
   const b = await platform.power.battery().catch(() => ({ level: null, charging: false }));
   return { bat: b.level, chg: b.charging };
 }
+
+  private async doBoot(): Promise<void> {
+    await db.openDb();
+    this.me = await loadOrCreateIdentity();
+    await loadLastCenter();
+    void loadApiBudget();
+    // D52: the old global stats visibility / per-friend precision move into the crews (crews.load), then leave settings.
+    const { settings, legacy: legacySharing } = splitLegacySharing(await db.kvGet<Partial<Settings> & LegacySharingSettings>('settings', {}));
+    useApp.getState().patchSettings(settings);
+    setLang(useApp.getState().settings.lang);
+    if (__DEV__) {
+      void platform.audio.voices().then((v) => console.log('[tts] installed voices', v.map((x) => `${x.name} ${x.locale} q${x.quality} ${x.network ? 'network' : 'local'}`)));
+    }
+    const profile = await db.kvGet<Profile | null>('profile', null);
+    const pool = createRelayPool();
+    this.pool = pool;
+    this.crews = new Crews(this.me, pool);
+    roadKnowledge.attach(this.crews, this.me.deviceId);
+    this.crews.onPolicyChange = () => void this.reapplySharing();
+    await this.crews.load(legacySharing);
+    if (legacySharing) await db.kvSet('settings', useApp.getState().settings);
+    this.places = await this.migratePlaces((await db.myPlaces()) as RawPlace[]);
+    this.tracking = new Tracking(this.net, () => this.places);
+    this.nav = new Navigator(this.tracking);
+    startWazeNotices();
+    startOfflineMaps();
+    this.hazards = new Hazards(this.net, this.me);
+    this.emotes = new Emotes(this.net);
+    this.chat = new Chat(this.crews, this.me);
+    registerRideCards((th, tx) => this.chat.send(th, tx), () => this.crews.rideCardTargets());
+    this.asks = new Asks(this.crews, this.me);
+    this.regroups = new Regroups(this.net, this.me);
+    this.musicQueues = new MusicQueues(this.net);
+    this.memories = new Memories(this.net, this.me);
+    this.companions = new Companions(this.net);
+    this.copilot = new Copilot(this.net, this.me);
+    this.walkie = new Walkie(this.net);
+    this.crews.onCrewChange = () => void this.reapplySharing();
+    // Initialize BYOK keys after engine is booted
+    try {
+      await initCore();
+    } catch (error) {
+      console.warn('Failed to initialize BYOK keys:', error);
+    }
+    this.start();
+  }
