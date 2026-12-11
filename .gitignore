@@ -21,3 +21,8 @@ benchmark-reports/
 tools/blender/out/
 tools/voice/recordings/
 .claude/worktrees/
+
+# Colab push hygiene
+.pnpm-store/
+.turbo/
+*.zip

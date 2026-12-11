@@ -18,7 +18,35 @@
       "offline_mode": "assets/voice-pack/en/offline_mode.m4a",
       "dashcam_paused_thermal": "assets/voice-pack/en/dashcam_paused_thermal.m4a",
       "place_arrived": "assets/voice-pack/en/place_arrived.m4a",
-      "nav_next_light": "assets/voice-pack/en/nav_next_light.m4a"
+      "app_route_winter_safe": "assets/voice-pack/en/app_route_winter_safe.m4a",
+      "app_battery_saver_on": "assets/voice-pack/en/app_battery_saver_on.m4a",
+      "app_backup_restored": "assets/voice-pack/en/app_backup_restored.m4a",
+      "dist_now": "assets/voice-pack/en/dist_now.m4a",
+      "dist_50m": "assets/voice-pack/en/dist_50m.m4a",
+      "dist_100m": "assets/voice-pack/en/dist_100m.m4a",
+      "dist_200m": "assets/voice-pack/en/dist_200m.m4a",
+      "dist_500m": "assets/voice-pack/en/dist_500m.m4a",
+      "dist_1km": "assets/voice-pack/en/dist_1km.m4a",
+      "dist_2km": "assets/voice-pack/en/dist_2km.m4a",
+      "nav_turn_left": "assets/voice-pack/en/nav_turn_left.m4a",
+      "nav_turn_right": "assets/voice-pack/en/nav_turn_right.m4a",
+      "nav_turn_left_onto": "assets/voice-pack/en/nav_turn_left_onto.m4a",
+      "nav_turn_right_onto": "assets/voice-pack/en/nav_turn_right_onto.m4a",
+      "nav_slight_left": "assets/voice-pack/en/nav_slight_left.m4a",
+      "nav_slight_right": "assets/voice-pack/en/nav_slight_right.m4a",
+      "nav_keep_left": "assets/voice-pack/en/nav_keep_left.m4a",
+      "nav_keep_right": "assets/voice-pack/en/nav_keep_right.m4a",
+      "nav_merge_onto": "assets/voice-pack/en/nav_merge_onto.m4a",
+      "nav_take_exit": "assets/voice-pack/en/nav_take_exit.m4a",
+      "nav_take_exit_onto": "assets/voice-pack/en/nav_take_exit_onto.m4a",
+      "nav_roundabout_1": "assets/voice-pack/en/nav_roundabout_1.m4a",
+      "nav_roundabout_2": "assets/voice-pack/en/nav_roundabout_2.m4a",
+      "nav_roundabout_3": "assets/voice-pack/en/nav_roundabout_3.m4a",
+      "nav_u_turn": "assets/voice-pack/en/nav_u_turn.m4a",
+      "nav_straight": "assets/voice-pack/en/nav_straight.m4a",
+      "nav_next_light": "assets/voice-pack/en/nav_next_light.m4a",
+      "nav_recalculating": "assets/voice-pack/en/nav_recalculating.m4a",
+      "nav_arrived": "assets/voice-pack/en/nav_arrived.m4a"
     },
     "fr": {
       "hazard_black_ice": "assets/voice-pack/fr/hazard_black_ice.m4a",
@@ -38,5 +66,20 @@
       "place_arrived": "assets/voice-pack/fr/place_arrived.m4a",
       "nav_next_light": "assets/voice-pack/fr/nav_next_light.m4a"
     }
+  },
+  "enVoiceSource": [
+    "apps/mobile/assets/emotes/voice/ru/areWeThereYet-0.m4a",
+    "apps/mobile/assets/emotes/voice/ru/areWeThereYet-1.m4a",
+    "apps/mobile/assets/emotes/voice/ru/callMe-0.m4a",
+    "apps/mobile/assets/emotes/voice/ru/callMe-1.m4a",
+    "apps/mobile/assets/emotes/voice/ru/getMeFood-0.m4a"
+  ],
+  "enCloneEngine": "huggingface-SWivid/F5-TTS",
+  "crossfadeMs": 35,
+  "targetLufs": -16,
+  "enVoiceProfile": {
+    "estimatedPitchHz": 285.7,
+    "fallbackTtsPitchRatio": 1.28,
+    "fallbackTtsRate": 1.03
   }
 }

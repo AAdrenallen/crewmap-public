@@ -23,8 +23,9 @@ import { pageX, useLayoutMode } from '../ui/layout';
 import { advance, back, celebrateMs, isInviteLink, progress, STAGE_STEPS, STEPS, type Step } from '../ui/onboarding/steps';
 import { elevation, font, palette, radius, space, type, useTheme } from '../ui/theme';
 import { useReduceMotion } from '../ui/useReduceMotion';
+import { FunFeaturesModal } from '../ui/onboarding/FunFeaturesModal';
 
-type Screen = Step | 'done';
+type Screen = Step | 'done' | 'funFeatures';
 
 /** Onboarding column: one readable width on tablets and landscape. */
 const COL_MAX = 640;
@@ -191,6 +192,16 @@ export default function Onboarding() {
     dir.current = d;
     setStepRaw(to);
   }, []);
+  
+  // Handle fun features modal completion
+  const handleFunFeaturesComplete = useCallback(() => {
+    const next = advance('done', { name, locationGranted: perms.fg === 'granted', link, linkFromClipboard: fromClip });
+    if (next && next.kind === 'step') {
+      go(next.step, 1);
+    } else {
+      go('done', 1);
+    }
+  }, [go, name, perms, link, fromClip]);
 
   const refresh = useCallback(async () => {
     setPerms({
@@ -285,6 +296,13 @@ export default function Onboarding() {
       else await engine.crews.join(codeLink ?? extractInviteLink(link) ?? link.trim(), name.trim(), { checkIn });
       await engine.finishOnboarding();
       await inviteStash.clear();
+      
+      // Show fun features modal after crew creation/join
+      if (mode === 'create' || mode === 'join') {
+        go('funFeatures', 1);
+        return;
+      }
+      
       const hold = celebrateMs(reduceMotion);
       if (hold === 0) {
         enterMap();
@@ -302,6 +320,11 @@ export default function Onboarding() {
 
   const next = () => {
     if (step === 'done') return;
+    if (step === 'funFeatures') {
+      handleFunFeaturesComplete();
+      return;
+    }
+    
     const a = advance(step, { name, locationGranted: perms.fg === 'granted', link, linkFromClipboard: fromClip });
     if (!a) return;
     if (a.kind === 'join') void finish('join');
