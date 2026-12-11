@@ -55,9 +55,9 @@ Run them one after another without stopping to ask: finish a task, prove it, pus
   - Never add a key that already exists; duplicates are a compile error.
   - Minimal UI copy. Metric units. 24 h time.
 - **Dependencies, crypto and secrets:**
-  - Do not add runtime dependencies to `apps/mobile`. No native modules, no ONNX runtime, no gzip libraries. Dev-only tooling dependencies in the root `package.json` are allowed if a script needs them.
+  - Do not add runtime dependencies to `apps/mobile`, except the two T5 names (`onnxruntime-react-native`, `jpeg-js`). No other native modules, no gzip libraries. Dev-only tooling dependencies in the root `package.json` are allowed if a script needs them.
   - Never hand-roll crypto.
-  - Never commit secrets, tokens, `.env` files, datasets, model weights, `.pmtiles`, or anything over 5 MB.
+  - Never commit secrets, tokens, `.env` files, datasets, model weights (the one exception: T4's `pothole.onnx`, ≤ 5 MB), `.pmtiles`, or anything over 5 MB.
 - **Privacy:**
   - Use public landmarks only in fixtures, tests and docs (e.g. Eiffel Tower 48.8584, 2.2945; Times Square 40.7580, -73.9855).
   - Never use a real home or work address.
@@ -273,40 +273,120 @@ blender -b -P tools/blender/preview_rides.py -- apps/mobile/assets/models docs/p
 
 Commit the contact sheets (`docs/previews/*.png`, each ≤ 400 KB) so the owner can judge the look on GitHub.
 
-## T4. Dashcam auto-hazard: safety gate only
+## T4. Dashcam pothole detector: train it on the A100
 
-No camera pipeline ships in this pass, because it needs a native ONNX/CoreML runtime, which is out of scope. Build the parts that are real and testable.
+This is the GPU work the dashcam feature needs. Without a trained model there is no feature, so T5 depends on it.
 
-**`packages/shared/src/dashcam/`**
+**Scope: potholes only.** The public road-damage datasets label potholes well. Accidents, closures and debris have no open dataset good enough to ship, so they are out of scope; say so in the final report.
 
+**Detector: YOLOX-Nano** (Megvii, Apache-2.0, ~0.9 M parameters, 416×416 input).
+- It is small enough to run at 2 FPS on a phone CPU and to ship in the app (≤ 5 MB).
+- Never use Ultralytics YOLO (AGPL-3.0).
+- Check the LICENSE of the exact repository and checkpoint you download, and stop the task as blocked if it is not Apache-2.0 or MIT.
+
+**Data: RDD2022** (Crowdsensing-based Road Damage Detection, class `D40` = pothole).
+- Read its license where you download it. It must allow commercial use and redistributing a model trained on it. If it does not, stop as blocked.
+- Download it to `/content/data/`, never into the repo.
+- Keep every image with a D40 box, plus an equal number of images with none (negatives, so the model learns that cracks and patches are not potholes).
+- Split 85/15 by image into train and validation, with a fixed seed.
+
+**Training: `tools/dashcam/train_colab.py`**, one committed script that does all of the steps below, so the run can be repeated:
+1. Download and filter the data.
+2. Fine-tune YOLOX-Nano from its COCO checkpoint at 416 px.
+   - Mosaic + HSV + flip augmentation, with extra low-light/glare HSV jitter for windshield footage.
+   - Stop early on validation mAP50.
+   - Hard limit: 2 hours of training.
+   - VRAM: batch size so training stays under 16 GB, because the builder model stays loaded. Do not `ollama stop` anything.
+3. Export to ONNX (opset 17, static 1×3×416×416), simplify, then dynamically quantize it to int8.
+4. Write `tools/dashcam/out/metrics.json`: mAP50 for the pothole class, precision and recall at the chosen threshold, and the false-positive rate on the negative validation images.
+- Outputs go to `tools/dashcam/out/`; add that folder to `.gitignore`.
+
+**Ship gate (all must hold, or the task is blocked and T5 is skipped):**
+- pothole mAP50 ≥ 0.45
+- precision ≥ 0.80 at the chosen confidence threshold
+- false positives on negative images ≤ 2 %
+- int8 model ≤ 5 MB
+- int8 mAP50 within 0.03 of the fp32 mAP50
+
+If it passes:
+- Copy the int8 model to `apps/mobile/assets/models/pothole.onnx`.
+- Copy 3 validation images (with their license noted) plus the expected boxes to `apps/mobile/src/dashcam/fixtures/`.
+- Write the chosen threshold, input size and strides to `packages/shared/src/dashcam/thresholds.ts`.
+
+Commit `train_colab.py`, the model, the fixtures and the metrics, with the metrics in the commit message.
+
+## T5. Dashcam auto-hazard in the app (iOS and Android)
+
+Only if T4 shipped a model. The feature, from the owner's spec:
+
+- **Opt-in, off by default.**
+- **Charging-only by default.**
+- **At most 2 FPS.**
+- **Shuts off** when the phone is hot (thermal state serious or critical) or below 20 % battery.
+- **A pothole is reported only after 3 matching frames in a row**, and once per spot.
+
+**Shared logic: `packages/shared/src/dashcam/`** (pure, tested)
 - **`thresholds.ts`:**
   - `fpsMax` 2
   - `minBatteryPct` 20
   - `chargingOnlyDefault` true
-  - `confirmFrames` 3 (consecutive frames, same class, IoU ≥ 0.3)
-  - per-class `cooldownMs` 120 000
+  - `confirmFrames` 3 (consecutive frames, IoU ≥ 0.3)
+  - `cooldownMs` 120 000 and `spotRadiusM` 30 (no second report within 30 m of the last one)
+  - `minSpeedKmh` 15 (only while driving)
   - `shutoffThermal: ['serious', 'critical']`
-  - minimum confidence per class
-- **`gate.ts`:** pure functions.
-  - `mayRun({ optIn, charging, chargingOnly, batteryPct, thermal })` returns `{ ok, reason }`.
+  - the confidence threshold, input size and strides from T4
+- **`gate.ts`:**
+  - `mayRun({ optIn, charging, chargingOnly, batteryPct, thermal, speedKmh })` returns `{ ok, reason }`.
   - `nextFrameDelay(lastMs, now)` enforces the FPS cap.
-  - A `Debouncer` takes per-frame detections and emits a hazard only after `confirmFrames` matching frames, then applies the per-class cooldown so one pothole never becomes a burst of alerts.
-  - Map detector classes to the existing `HazardType` values in `packages/hazards` (pothole, accident, hazard, closure, construction). Drop classes that have no match.
-- **`packages/shared/test/dashcam.test.ts`:** cover every gate reason, the FPS cap, a one-frame glitch that is never emitted, 3 frames that emit exactly once, the cooldown, and the battery and thermal shutoff.
+  - A `Debouncer` takes one frame's boxes and returns a confirmed pothole only after `confirmFrames` matching frames, then applies the cooldown and the spot radius.
+- **`decode.ts`:**
+  - Turns the YOLOX output tensor into boxes: grid + stride decode, objectness × class score, confidence threshold, NMS at IoU 0.45.
+  - Includes letterbox helpers: map a frame into 416×416 and the boxes back.
+- **`packages/shared/test/dashcam.test.ts`:**
+  - every gate reason
+  - the FPS cap
+  - a one-frame glitch that is never reported
+  - 3 frames that report exactly once
+  - the cooldown and the spot radius
+  - decode + NMS on a small hand-built tensor with known boxes
 
-**`packages/platform/src/contracts`**
+**Thermal state:** a new platform API, real on both systems.
+- Add `thermal(): Promise<'nominal' | 'fair' | 'serious' | 'critical' | null>` to the power section of `packages/platform/src/contracts.ts`.
+- **Android:** `PowerManager.getCurrentThermalStatus()` (API 29+; `null` below), mapped as:
+  - NONE/LIGHT → nominal
+  - MODERATE → fair
+  - SEVERE → serious
+  - CRITICAL/EMERGENCY/SHUTDOWN → critical
 
-- Add a `HazardDetector` interface (`start(onFrame)`, `stop()`, `thermalState()`) to the contracts only, documented like the existing iOS contracts. No implementation, no UI and no setting in this pass: a toggle with nothing behind it is a stub.
+  Add it in `packages/platform/android/.../CrewmapPlatformModule.kt` and `native.ts`, then `power/android.ts`.
+- **iOS:** `ProcessInfo.processInfo.thermalState` in `ios/CrewmapPlatformModule.swift` and `nativeIos.ts`, then `power/ios.ts`. It returns `null` when the module is missing (older IPA).
+- Treat `null` as unknown, not as cool. The gate then falls back to charging-only, whatever the setting says.
 
-**`tools/dashcam/train_colab.py`**
+**Inference in the app:**
+- Add `onnxruntime-react-native` (MIT) with its Expo config plugin in `app.config.ts`, and `jpeg-js` (MIT, pure JS). Install them with `pnpm --filter mobile add` and commit the updated `pnpm-lock.yaml`: CI installs with `--frozen-lockfile`.
+- Metro must bundle the model: add `onnx` to the asset extensions in `apps/mobile/metro.config.js` and load it with `require` + `expo-asset`, the way `kit.ts` loads the `.glb` files.
+- `apps/mobile/src/dashcam/detector.ts` loads `pothole.onnx` once with the CPU execution provider and 2 threads, and releases the session when the dashcam stops.
+- **Frames:** take them with expo-camera's `takePictureAsync({ quality: 0.3, skipProcessing: true, shutterSound: false })`. Rate-limit with `nextFrameDelay`.
+  - Resize with the existing native `photoCompress` (both modules have it) to a 416 px long edge.
+  - Decode with `jpeg-js` and letterbox into a Float32 tensor.
+  - Never write a frame to storage, the gallery or the network. Delete each temp file right after decoding.
+- **Detections:** each confirmed pothole goes to `engine.hazards.report('pothole', { lat, lng, heading })` from the current fix. That is the path a hand report takes, so the crew sees it the same way.
 
-- A standalone trainer for an Apache-2.0 detector: YOLOX (Megvii, Apache-2.0) or RF-DETR (Roboflow, Apache-2.0). Never Ultralytics YOLO (AGPL-3.0).
-- It streams a dataset only when it runs. Do not download any dataset now. Use RDD2022 for road damage and check its license in the script header.
-- Fine-tunes, then exports ONNX (and CoreML via coremltools).
-- Writes outputs to `tools/dashcam/out/`; add that folder to `.gitignore`.
-- Lint it with `python -m py_compile`.
+**Screen and settings:**
+- **Setting:** in Settings, under the driving section, add an opt-in switch for dashcam detection (off) and a switch for charging only (on). Persist them like the other settings in `store.ts`.
+- **Screen:** `apps/mobile/src/app/dashcam.tsx` shows the camera preview, a status line from `mayRun`'s reason and a count of potholes reported this drive. Keep the screen awake with `expo-keep-awake` while it runs.
+- **Entry point:** open it from the drive screen's existing tools/menu only when the setting is on. The camera must be visible: iOS gives no camera in the background, and that is fine.
+- **Copy and permissions:**
+  - All new strings in en, fr and ru, with minimal copy.
+  - Ask for camera permission the way `apps/mobile/src/app/scan.tsx` does.
+  - Add `NSCameraUsageDescription` text in `app.config.ts` if the existing one does not cover the dashcam.
 
-## T5. Glare-proof hazard icon atlas
+**Tests:**
+- **Golden test:** `apps/mobile/src/dashcam/detector.test.ts` runs the shipped `pothole.onnx` with `onnxruntime-node` (root devDependency) on the 3 committed fixture images through the same decode code. It asserts that each expected pothole is found (IoU ≥ 0.5) and that nothing is found on one negative image.
+- The gate and debouncer tests above.
+- G4 proves that the native runtime compiles on both systems. If `onnxruntime-react-native` cannot build with this Expo/React Native version after three honest attempts, the task is blocked: revert all of T5, including the dependencies.
+
+## T6. Glare-proof hazard icon atlas
 
 `apps/mobile/assets/hazards/generate.mjs` renders the hazard pins. They reach the map through one Mapbox `<Images>` atlas (`CrewMapView.tsx`, `hazardIcons.ts`), so they already cost one symbol layer. Rework the source, not the wiring:
 
@@ -318,27 +398,9 @@ No camera pipeline ships in this pass, because it needs a native ONNX/CoreML run
 - Keep the pins multicolour. Mapbox SDF tinting flattens an icon to one colour, which would erase the pin and glyph contrast. Use `sdf: true` only for any single-colour glyph you add, and say so in the code comment.
 - Add a test asserting that every `HazardType` has an SVG and all three PNG densities.
 
-## T6. Salvage from the old run: replay scenarios
-
-The old commit `86ac9c1` had six replay fixtures in `tools/replay/src/fixtures/`:
-- tunnelDropout
-- deviceClockSkew
-- packetReordering
-- urbanCanyonTeleport
-- freezingRain
-- splitConvoy
-
-Read them with `git show 86ac9c1:<path>`. Port only the ones that exercise existing code, in the fixture format the other fixtures in that folder use. The assertions must be on real outputs: the trip is not split by a 45 s tunnel gap, a 300 m teleport is rejected, reordered packets keep the newest position.
-
-Fix or drop the two that failed:
-- **tunnel:** it expected one trip and got none.
-- **splitConvoy:** it had a null target.
-
-Tests go in `tools/replay/test/`.
-
 ## T7. Whole-branch review and licences
 
-- Update `apps/mobile/src/ui/shell/licenses.generated.ts` for anything T2–T6 changed (asset descriptions, any new devDependency). "8 incl. hot-dog car" is already wrong: there are 15 rides.
+- Update `apps/mobile/src/ui/shell/licenses.generated.ts` for anything T2–T6 changed: asset descriptions, the YOLOX code and checkpoint (Apache-2.0), the RDD2022 data credit, `onnxruntime-react-native`, `jpeg-js`, any new devDependency. "8 incl. hot-dog car" is already wrong: there are 15 rides.
 - Run R on the whole branch (`git diff origin/main...HEAD`) instead of one task, fix confirmed findings, then G.
 - Push `[T7 done]`, wait for G4, then print F.
 
@@ -376,7 +438,8 @@ Feed `/tmp/review.diff` to `$ADVERSARY` through `ask.py`, in chunks of at most 6
 > - a part id or node name that changed against packages/shared/src/avatar.ts
 > - a budget not enforced by a test
 > - a debounce that can emit on one frame
-> - a gate that runs on low battery or high temperature
+> - a gate that runs on low battery, high or unknown temperature, or without opt-in
+> - a camera frame written to storage or sent anywhere
 > - a workflow that can publish a release
 > - any secret or real address
 
@@ -391,4 +454,5 @@ Ollama swaps back to the builder by itself on the agent's next turn.
 - Links to `docs/previews/kit.png` and `rides.png` on the branch.
 - Every reviewer finding and what you did about it.
 - The three models actually used, and the judge's score per part id (lowest first).
+- The detector's metrics from T4 and whether T5 shipped.
 - Anything you left out and why. Nothing may be faked to fill a gap.
