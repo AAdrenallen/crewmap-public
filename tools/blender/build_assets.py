@@ -2295,256 +2295,517 @@ def build_avatar():
             # Crisp layered white tape wrap around the center bridge
             rbox(f"{pre}_tape", (0.024, 0.018, 0.016), face_pt(0, gz + 0.012, GO + 0.004), WHITE, grp, b=0.25, seg=1)
 
-    # --- extras (accessory slot; `extra` colour). Face/head ones hang off the head pivot, body ones are fitted per
-    # body where they sit on clothes
+    # --- extras (accessory slot; `extra` colour, `extra2_*` trims). Face/head pieces hang off the head pivot; body
+    # pieces are fitted per body group (`_B<group>`) and sit ≈2 mm proud of the thickest top. Every mesh carries a baked
+    # greyscale "Color" shade (0.4–1.0) that the app multiplies into the chosen colour: folds, knit ribs, stripes, borders.
     accessories = ["none", "backpack", "scarf", "headphones", "chain", "cape", "earrings", "bandana", "mask", "facePaint",
                    "freckles", "beard", "goatee", "moustache", "handlebar", "scar", "bowTie", "tie", "pearls", "wings",
                    "halo", "antennae", "tail", "eyePatch", "blush", "horns"]
     back = max(b[1] for b in BODIES.values()) + 0.02
+    PROUD = 0.026  # thickest top shell (jacket, t = 0.024) + 2 mm, so body pieces also clear per-body fitted tops
+    acc_tube = globals()["tube"]  # round section even when thin (the avatar override squares thin tubes off)
 
-    def beard_top(c):
-        """Upper edge of the beard in unit head space: under the lip in front, up to the sideburns at the sides, gone
-        behind the ears."""
-        lv = -0.58 + 0.62 * smooth(0.28, 0.68, abs(c.x))
-        return lv - 2.0 * max(0.0, c.y - 0.05)
+    def acc_ss(e0, e1, x):
+        k = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+        return k * k * (3 - 2 * k)
 
-    def beard_shape(c):
-        lv = max(-0.98, beard_top(c))
-        if c.z > lv:
-            h = Vector((c.x, c.y, 0))
-            h = h.normalized() if h.length > 1e-6 else Vector((0, -1, 0))
-            c = Vector((h.x * math.sqrt(1 - lv * lv), h.y * math.sqrt(1 - lv * lv), lv))
-        depth = min(1.0, max(0.0, (lv - c.z) / 0.24))
-        v = jaw(c.copy()) * (1.02 + 0.075 * depth + 0.07 * max(0.0, -c.z - 0.62))
-        if c.y < 0.2:
-            v.z -= 0.08 * max(0.0, -c.z - 0.58) / 0.42
-        return v
+    def acc_vc(o, ks=None, fn=None):
+        """Bake the greyscale shade: a per-vertex list `ks`, or fn(co, normal), or a soft top light."""
+        me = o.data
+        if "Color" in me.color_attributes:
+            return o
+        at = me.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+        me.color_attributes.active_color = at
+        for v in me.vertices:
+            k = ks[v.index] if ks is not None else fn(v.co, v.normal) if fn else 0.86 + 0.14 * v.normal.z
+            k = min(1.0, max(0.4, k))
+            at.data[v.index].color = (k, k, k, 1.0)
+        return o
+
+    def acc_sheet(name, nu, nv, fn, material, parent, inside, closed_u=False, kf=None):
+        """Smooth grid surface fn(u, v) over [0, 1]², faces turned away from `inside`; kf(u, v) bakes the shade."""
+        bm = bmesh.new()
+        cols = nu if closed_u else nu + 1
+        uv = [(i / nu, j / nv) for j in range(nv + 1) for i in range(cols)]
+        vs = [bm.verts.new(fn(u, v)) for u, v in uv]
+        for j in range(nv):
+            for i in range(nu):
+                i2 = (i + 1) % cols
+                bm.faces.new((vs[j * cols + i], vs[j * cols + i2], vs[(j + 1) * cols + i2], vs[(j + 1) * cols + i]))
+        bm.normal_update()
+        if sum(f.normal.dot(f.calc_center_median() - Vector(inside)) * f.calc_area() for f in bm.faces) < 0:
+            for f in bm.faces:
+                f.normal_flip()
+        o = from_bm(name, bm, material, parent)
+        return acc_vc(o, ks=[kf(u, v) for u, v in uv] if kf else None)
+
+    def acc_strip(name, centre, width, n, out, material, parent, across=2, kf=None):
+        """Decal laid on the face along centre(t) -> head-relative (x, z), full width(t); out(u) lifts it off the skin."""
+        def fn(u, v):
+            x, z = centre(v)
+            x1, z1 = centre(min(1.0, v + 0.01))
+            x0, z0 = centre(max(0.0, v - 0.01))
+            L = math.hypot(x1 - x0, z1 - z0) or 1.0
+            w = width(v) * (u - 0.5)
+            return face_on(x - (z1 - z0) / L * w, z + (x1 - x0) / L * w, out(u) if callable(out) else out)
+        return acc_sheet(name, across, n, fn, material, parent, HEAD_C, kf=kf)
+
+    def acc_dot(name, x, z, rx, rz, out, material, parent, n=8, rings=1, rot=0.0, kf=None):
+        """Flat oval decal on the face."""
+        def fn(u, v):
+            a = 2 * math.pi * u
+            ex, ez = rx * v * math.cos(a), rz * v * math.sin(a)
+            return face_on(x + ex * math.cos(rot) - ez * math.sin(rot), z + ex * math.sin(rot) + ez * math.cos(rot), out)
+        return acc_sheet(name, n, rings, fn, material, parent, HEAD_C, closed_u=True, kf=kf)
+
+    def acc_skull(th, ph, out=0.0):
+        """Point on the jaw-shaped skull at azimuth th (0 = front, + toward +x) and elevation ph, `out` along the normal."""
+        p = jaw(Vector((math.cos(ph) * math.sin(th), -math.cos(ph) * math.cos(th), math.sin(ph))))
+        nrm = Vector((p.x / HR[0], p.y / HR[1], p.z / HR[2])).normalized()
+        return HEAD_C + Vector((p.x * HR[0], p.y * HR[1], p.z * HR[2])) + nrm * out
+
+    def face_on(x, z, out=0.0):
+        """Point exactly on the skull mesh (same jaw shaping) at head-relative (x, z), `out` along its normal: decals
+        neither sink into the skin nor float."""
+        ph = math.asin(max(-1.0, min(1.0, z / HR[2])))
+        k = 1.0
+        for _ in range(4):
+            th = math.asin(max(-1.0, min(1.0, x / (HR[0] * max(0.05, math.cos(ph)) * k))))
+            c = Vector((math.cos(ph) * math.sin(th), -math.cos(ph) * math.cos(th), math.sin(ph)))
+            k = jaw(c.copy()).x / c.x if abs(c.x) > 1e-6 else 1.0
+        return acc_skull(th, ph, out)
+
+    def acc_body(fit, x, z, out, sgn=-1):
+        """Point on a fitted torso shell `out` off the skin at lateral x and height z; sgn -1 front, +1 back."""
+        _, rx, ry = prof_at(torso_prof(*fit[:4], t=out), z)
+        a = math.acos(max(-1.0, min(1.0, x / rx)))
+        return Vector((rx * math.cos(a), sgn * ry * math.sin(a), z))
+
+    def acc_spline(pts, sub=3):
+        """Catmull-Rom resample through pts."""
+        P = [Vector(p) for p in pts]
+        P = [2 * P[0] - P[1]] + P + [2 * P[-1] - P[-2]]
+        out = []
+        for i in range(1, len(P) - 2):
+            p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+            for k in range(sub):
+                t = k / sub
+                out.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3))
+        return out + [P[-2]]
+
+    def acc_band(name, pts, nrms, width, thick, material, parent, kf=None):
+        """Padded strap through pts lying on a surface with normals nrms: rounded six-sided section."""
+        sec = ((-0.5, 0.0), (-0.38, 0.5), (0.38, 0.5), (0.5, 0.0), (0.38, -0.5), (-0.38, -0.5))
+        bm = bmesh.new()
+        rings, ks = [], []
+        n = len(pts)
+        for i, (p, nr) in enumerate(zip(pts, nrms)):
+            p = Vector(p)
+            t = (Vector(pts[min(n - 1, i + 1)]) - Vector(pts[max(0, i - 1)])).normalized()
+            s = t.cross(Vector(nr)).normalized()
+            nr = s.cross(t).normalized()
+            w = width(i / (n - 1)) if callable(width) else width
+            rings.append([bm.verts.new(p + s * (a * w) + nr * (b * thick)) for a, b in sec])
+            ks += [kf(i / (n - 1), b) if kf else 0.84 + 0.3 * b for a, b in sec]
+        for r0, r1 in zip(rings, rings[1:]):
+            for j in range(6):
+                bm.faces.new((r0[j], r0[(j + 1) % 6], r1[(j + 1) % 6], r1[j]))
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        return acc_vc(from_bm(name, bm, material, parent), ks=ks)
+
+    def acc_frame(o, tng, up):
+        """4x4 frame at o: local y along tng, local x across, local z = x × y (out of the piece)."""
+        yv = Vector(tng).normalized()
+        xv = yv.cross(Vector(up)).normalized()
+        zv = xv.cross(yv)
+        return Matrix(((xv.x, yv.x, zv.x, o[0]), (xv.y, yv.y, zv.y, o[1]), (xv.z, yv.z, zv.z, o[2]), (0, 0, 0, 1)))
+
+    def beard_sheet(name, th_max, top, bot, thick, nu, nv, parent, kf=None):
+        """Facial hair as one sheet over the skull: azimuth ±th_max, elevation top(th) down to bot(th), lifted off the
+        skin by thick(th, v); thickness 0 at the edges so it grows out of the skin with no gaps."""
+        def fn(u, v):
+            th = (2 * u - 1) * th_max
+            return acc_skull(th, top(th) + (bot(th) - top(th)) * v, thick(th, v))
+        return acc_sheet(name, nu, nv, fn, EXTRA, parent, HEAD_C, kf=kf)
+
+    def stache(pre, parent, r, half, radii):
+        """Bushy two-lobed moustache: each side tapers from the parting to a drooping tip."""
+        for side in (-1, 1):
+            acc_tube(f"{pre}_stache{side}", [face_pt(side * x, z, -0.002) for x, z in half], r, EXTRA, parent, radii=radii, res=3, bev=2)
+
+    def zlip(z):
+        return math.asin(max(-1.0, min(1.0, z / HR[2])))
 
     for name in accessories:
         manifest["accessory"].append(name)
         pre = f"acc_{name}"
+        before = set(bpy.data.objects)
         grp = empty(pre, (0, 0, 0), root)
         hg = empty(f"{pre}_head", (0, 0, 0), head) if name not in ("none", "backpack", "scarf", "chain", "cape", "bandana", "bowTie", "tie", "pearls", "wings", "tail") else None
         if name == "backpack":
-            # Sculpted pack: rounded top flap dome, front zipped pouch, side bottle pockets, top grab handle, fitted straps
-            rbox(f"{pre}_bag", (0.2, 0.095, 0.22), (0, back + 0.052, 0.43), EXTRA, grp, b=0.38, taper=(0.88, 0.82))
-            ellip(f"{pre}_flap", (0.095, 0.052, 0.045), (0, back + 0.054, 0.515), EXTRA, grp, seg=14, rings=8, keep=lambda c: c.z > -0.25)
-            rbox(f"{pre}_pocket", (0.145, 0.036, 0.092), (0, back + 0.104, 0.375), EXTRA, grp, b=0.4)
-            tube(f"{pre}_zip", [(-0.062, back + 0.122, 0.415), (0, back + 0.125, 0.418), (0.062, back + 0.122, 0.415)], 0.004, METAL, grp)
-            tube(f"{pre}_handle", [(-0.032, back + 0.03, 0.55), (0, back + 0.03, 0.576), (0.032, back + 0.03, 0.55)], 0.0065, EXT2I, grp, res=2)
-            for side in (-1, 1):
-                lathe(f"{pre}_sidepk{side}", [(0.33, 0.028), (0.41, 0.03), (0.415, 0.0)], EXT2I, grp, seg=10, M=T((side * 0.106, back + 0.05, 0.0)), caps=(True, False))
-            for bn, (sw, d, ww, hw, swa) in FITS.items():
-                tg = f"{pre}_B{bn}"
+            # Puffy school pack wider than the torso and peeking over the shoulders: a lighter top flap, a zipped front
+            # pocket, a grab loop; dark padded straps hug each fitted torso over the shoulders and under the arms
+            by, bz = back + 0.004, 0.44
+            M = T((0, by, bz)) @ R((math.pi / 2, 0, 0))
+            acc_vc(loft(f"{pre}_bag", superellipse(0.135, 0.145, 3.2, 24), [(0.0, 0.84), (-0.016, 0.96), (-0.045, 1.0), (-0.075, 0.96), (-0.092, 0.82)], EXTRA, grp, M=M),
+                   fn=lambda c, n: 0.8 + 0.12 * n.z)
+            acc_vc(loft(f"{pre}_flap", superellipse(0.118, 0.058, 2.6, 16), [(0.0, 0.92), (-0.012, 1.0), (-0.02, 0.86)], EXTRA, grp,
+                        M=T((0, by + 0.07, bz + 0.098)) @ R((math.pi / 2 - 0.22, 0, 0))), fn=lambda c, n: 0.98 + 0.1 * n.z)
+            acc_vc(loft(f"{pre}_pocket", superellipse(0.085, 0.05, 3.0, 14), [(0.0, 0.9), (-0.018, 1.0), (-0.03, 0.84)], EXTRA, grp,
+                        M=T((0, by + 0.076, bz - 0.06)) @ R((math.pi / 2, 0, 0))), fn=lambda c, n: 0.92 + 0.08 * n.z)
+            acc_tube(f"{pre}_zip", [(-0.062, by + 0.103, bz - 0.022), (0, by + 0.107, bz - 0.019), (0.062, by + 0.103, bz - 0.022)], 0.003, EXT2G, grp, res=2, bev=0)
+            acc_tube(f"{pre}_handle", [(-0.034, by + 0.04, bz + 0.13), (0, by + 0.04, bz + 0.166), (0.034, by + 0.04, bz + 0.13)], 0.0065, EXT2I, grp, res=3, bev=1)
+            for bn, fit in FITS.items():
+                sw, tg, out = fit[0], f"{pre}_B{bn}", PROUD + 0.007
                 for side in (-1, 1):
-                    # Smooth untwisted strap (up=(1,0,0) over shoulder) riding outside hoodie/jacket chest
-                    pts = [(side * 0.068, back + 0.015, 0.53), (side * (sw * 0.72), 0.01, 0.585),
-                           (side * (sw * 0.78), -(d + 0.035), 0.505), (side * (sw * 0.86), -(d + 0.032), 0.42),
-                           (side * (sw * 0.9), 0.02, 0.365), (side * 0.082, back + 0.018, 0.355)]
-                    wear_ribbon(f"{tg}_strap{side}", pts, 0.022, 0.008, EXT2I, grp, up=(1, 0, 0))
+                    x0 = side * sw * 0.6
+                    keys = [acc_body(fit, side * sw * 0.9, 0.36, out), acc_body(fit, side * sw * 0.68, 0.42, out), acc_body(fit, x0, 0.5, out),
+                            acc_body(fit, x0, 0.565, out), Vector((x0, 0.0, 0.618)), acc_body(fit, x0, 0.565, out, 1), Vector((x0 * 0.9, by + 0.012, 0.53))]
+                    pts = acc_spline(keys, 2)
+                    nrms = [Vector((p.x, p.y, 0)).normalized() + Vector((0, 0, 2.0 * acc_ss(0.57, 0.615, p.z))) for p in pts]
+                    acc_band(f"{tg}_strap{side}", pts, nrms, 0.03, 0.011, EXT2I, grp)
         elif name == "scarf":
-            # Plush wrapped cowl + crossed front overlap + sculpted flat tasseled tail (fitted per body)
-            for bn, (sw, d, ww, hw, swa) in FITS.items():
-                tg = f"{pre}_B{bn}"
-                nx, ny = sw * 0.68 + 0.034, d * 0.74 + 0.034
-                lathe(f"{tg}_wrap", [(0.542, nx, ny), (0.568, nx + 0.01, ny + 0.01), (0.595, nx - 0.005, ny - 0.005), (0.606, nx - 0.018, ny - 0.018)], EXTRA, grp, seg=24, wave=lambda a, z: 1 + 0.035 * math.sin(4 * a + 35 * z), caps=(True, False))
-                tail_pts = [(0.02, -ny - 0.006, 0.575), (0.045, -(d + 0.038), 0.52), (0.052, -(d + 0.036), 0.45), (0.048, -(d + 0.032), 0.38)]
-                wear_ribbon(f"{tg}_tail", tail_pts, 0.048, 0.014, EXTRA, grp, up=(0, -1, 0), taper=[0.85, 1.0, 1.05, 1.1])
-                wear_ribbon(f"{tg}_knot", [(-0.025, -ny - 0.01, 0.565), (0.018, -ny - 0.012, 0.57), (0.045, -ny - 0.007, 0.56)], 0.034, 0.016, EXTRA, grp, up=(0, 0, 1))
-                for k in range(4):
-                    fx = 0.03 + k * 0.012
-                    tube(f"{tg}_fringe{k}", [(fx, -(d + 0.032), 0.382), (fx + 0.002, -(d + 0.032), 0.354)], 0.0035, EXTRA, grp, res=1)
+            # Chunky knit wrap: two stacked ribbed rolls round the neck and two hanging ends of unequal length, each with
+            # two darker bands and a fringe
+            for bn, fit in FITS.items():
+                sw, d, tg = fit[0], fit[1], f"{pre}_B{bn}"
+                nx, ny = sw * 0.68 + PROUD + 0.006, d * 0.74 + PROUD + 0.006
+                prof = [(0.532, nx - 0.012, ny - 0.012), (0.546, nx + 0.012, ny + 0.012), (0.563, nx + 0.017, ny + 0.017), (0.579, nx + 0.006, ny + 0.006),
+                        (0.594, nx + 0.013, ny + 0.013), (0.609, nx + 0.003, ny + 0.003), (0.618, nx - 0.022, ny - 0.022)]
+                acc_vc(lathe(f"{tg}_wrap", prof, EXTRA, grp, seg=24, wave=lambda a, z: 1 + 0.035 * math.cos(12 * a), caps=(False, False)),
+                       fn=lambda c, n, nx=nx, ny=ny: 0.84 + 0.13 * math.cos(12 * math.atan2(c.y * nx, c.x * ny)) + 0.05 * n.z)
+                for k, (x0, x1, z1, lift) in enumerate(((-0.03, -0.045, 0.355, 0.0), (0.0, 0.034, 0.425, 0.013))):
+                    keys = [Vector((x0, -ny - 0.012 - lift, 0.57))] + [acc_body(fit, x0 + (x1 - x0) * f, 0.57 - (0.57 - z1) * f, PROUD + 0.012 + lift) for f in (0.3, 0.65, 1.0)]
+                    pts = acc_spline(keys, 4)
+                    acc_band(f"{tg}_end{k}", pts, [Vector((0, -1, 0))] * len(pts), lambda t: 0.046 + 0.01 * t, 0.014, EXTRA, grp,
+                             kf=lambda t, b: (0.62 if 0.66 < t < 0.76 or 0.84 < t < 0.93 else 0.92) + 0.08 * b)
+                    for j in range(5):
+                        fx = pts[-1].x + (j - 2) * 0.011
+                        acc_tube(f"{tg}_fringe{k}{j}", [(fx, pts[-1].y, pts[-1].z), (fx + 0.002, pts[-1].y - 0.002, pts[-1].z - 0.026)], 0.0032, EXTRA, grp, res=1, bev=0)
         elif name == "headphones":
-            # Cushioned studio headband + metal yokes + sculpted oval earcups with thick plush earpads
-            wear_ribbon(f"{pre}_band", [(-0.214, 0.005, hz + 0.045), (-0.185, 0.005, hz + 0.165), (0, 0.005, hz + 0.242), (0.185, 0.005, hz + 0.165), (0.214, 0.005, hz + 0.045)], 0.034, 0.014, EXT2I, hg, up=(0, 1, 0))
+            # Over-ear studio cans: a padded arched band with a dark cushion under its crown, metal sliders, big round
+            # cups with plush dark pads
+            arc = [Vector((0.238 * math.sin(t), 0.008, hz + 0.045 + 0.192 * math.cos(t))) for t in [(-1 + 2 * k / 12) * math.pi / 2 for k in range(13)]]
+            nr = [Vector((p.x, 0, p.z - hz - 0.045)) for p in arc]
+            acc_band(f"{pre}_band", arc, nr, 0.038, 0.014, EXTRA, hg, kf=lambda t, b: 0.82 + 0.3 * b)
+            acc_band(f"{pre}_cushion", [p - n.normalized() * 0.013 for p, n in zip(arc[4:9], nr[4:9])], nr[4:9], 0.03, 0.012, EXT2I, hg)
             for side in (-1, 1):
-                rbox(f"{pre}_yoke{side}", (0.012, 0.016, 0.055), (side * 0.212, 0.005, hz + 0.035), METAL, hg, b=0.3, seg=1)
-                lathe(f"{pre}_cup{side}", [(0, 0.054), (0.022, 0.062), (0.038, 0.052), (0.044, 0.0)], EXTRA, hg, seg=20, M=T((side * 0.194, 0.005, hz - 0.006)) @ R((0, side * math.pi / 2, 0)), caps=(True, False))
-                ring(f"{pre}_trim{side}", 0.054, 0.005, (side * 0.222, 0.005, hz - 0.006), METAL, hg, rot=(0, side * math.pi / 2, 0), n=18, minor=4)
-                lathe(f"{pre}_pad{side}", [(0, 0.048), (0.014, 0.058), (0.024, 0.042)], EXT2I, hg, seg=20, M=T((side * 0.194, 0.005, hz - 0.006)) @ R((0, -side * math.pi / 2, 0)), caps=(False, True))
+                c = Vector((side * 0.214, 0.008, hz - 0.012))
+                M = T(c) @ R((0, side * math.pi / 2, 0))
+                acc_vc(lathe(f"{pre}_cup{side}", [(0.0, 0.053), (0.012, 0.061), (0.03, 0.058), (0.04, 0.045), (0.044, 0.0)], EXTRA, hg, seg=18, M=M, caps=(False, False)),
+                       fn=lambda c_, n, c=c, side=side: 0.8 + 0.2 * acc_ss(0.0, 0.035, (c_.x - c.x) * side))
+                pad = [(-0.009 + 0.011 * math.sin(math.radians(a)), 0.044 + 0.014 * math.cos(math.radians(a))) for a in (120, 205, 270, 335, 420)]
+                lathe(f"{pre}_pad{side}", pad, EXT2I, hg, seg=18, M=M, caps=(False, False))
+                rbox(f"{pre}_slider{side}", (0.014, 0.03, 0.03), (side * 0.236, 0.008, hz + 0.058), METAL, hg, b=0.35, seg=1)
         elif name == "chain":
-            # Continuous interlocking Cuban-link gold chain around collar + bold beveled octagonal medallion pendant
-            for bn, (sw, d, ww, hw, swa) in FITS.items():
-                tg = f"{pre}_B{bn}"
-                nx, ny = sw * 0.68 + 0.026, d * 0.74 + 0.026
-                n_links = 22
-                for k in range(n_links):
-                    t = -math.pi / 2 + 2 * math.pi * k / n_links
-                    dip = 0.048 * max(0.0, -math.sin(t)) ** 1.6
-                    px = math.cos(t) * nx
-                    py = math.sin(t) * ny - dip * 0.35
-                    pz = 0.568 - dip
-                    ring(f"{tg}_lnk{k}", 0.0155, 0.0052, (px, py, pz), EXT2G, grp, rot=(0.45 if k % 2 else -0.45, 0.0, t + math.pi / 2), n=6, minor=3, scale=(1.18, 0.88))
-                med = [(0.027 * math.cos(a), 0.027 * math.sin(a)) for a in [k * math.pi / 4 + math.pi / 8 for k in range(8)]]
-                M_med = T((0, -(d + 0.036), 0.495)) @ R((math.pi / 2 - 0.18, 0, 0))
-                wear_poly(f"{tg}_med", med, -0.005, 0.005, EXT2G, grp, M=M_med, smooth=False)
-                ring(f"{tg}_bail", 0.008, 0.003, (0, -(d + 0.032), 0.522), EXT2G, grp, rot=(0, math.pi / 2, 0), n=8, minor=3)
-        elif name == "cape":
-            # Heroic cape: tailored shoulder mantle + sculpted deep pleated drape + twin gold clasps
-            for bn, (sw, d, ww, hw, swa) in FITS.items():
-                tg = f"{pre}_B{bn}"
+            # Chunky gold curb chain: big interlocking links alternating flat and upright, dipping to a domed medallion
+            for bn, fit in FITS.items():
+                sw, d, tg = fit[0], fit[1], f"{pre}_B{bn}"
+                nx, ny = sw * 0.68 + PROUD + 0.012, d * 0.74 + PROUD + 0.012
+
+                def cpt(t, fit=fit, nx=nx, ny=ny):
+                    dip = 0.062 * max(0.0, -math.sin(t)) ** 1.5
+                    p = Vector((math.cos(t) * nx, math.sin(t) * ny, 0.572 - dip))
+                    if p.y < 0 and abs(p.x) < 0.1:
+                        p.y = min(p.y, acc_body(fit, p.x, p.z, PROUD + 0.008).y)
+                    return p
                 bm = bmesh.new()
-                nx, nz = 14, 10
-                vs = []
-                for j in range(nz + 1):
-                    row = []
-                    v = j / nz
-                    w = (sw * 0.92) + 0.14 * v
-                    for i in range(nx + 1):
-                        u = i / nx
-                        a = (u - 0.5) * 2.5
-                        pleat = 0.018 * math.cos(u * 6 * math.pi) * (0.25 + 0.75 * v)
-                        y = (d + 0.026) - (1 - math.cos(a)) * 0.095 + v * 0.08 + pleat
-                        z = 0.585 - v * 0.45
-                        row.append(bm.verts.new((math.sin(a) * w * 1.12, y, z)))
-                    vs.append(row)
-                for j in range(nz):
-                    for i in range(nx):
-                        bm.faces.new((vs[j][i], vs[j + 1][i], vs[j + 1][i + 1], vs[j][i + 1]))
-                bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=0.007)
+                n_links = 15
+                for k in range(n_links):
+                    t = -math.pi / 2 + 2 * math.pi * (k + 0.5) / n_links
+                    c, tng = cpt(t), cpt(t + 0.01) - cpt(t - 0.01)
+                    outw = Vector((c.x, c.y, 0.25 * c.length)).normalized()
+                    axis = outw if k % 2 else tng.normalized().cross(outw)
+                    X = tng.normalized()
+                    Z = (axis - X * axis.dot(X)).normalized()
+                    Y = Z.cross(X)
+                    grid = []
+                    for i in range(8):
+                        a = 2 * math.pi * i / 8
+                        rad = Vector((0.8 * math.cos(a), 1.35 * math.sin(a))).normalized()
+                        grid.append([bm.verts.new(c + X * (0.0235 * math.cos(a) + rad.x * 0.0058 * math.cos(b)) + Y * (0.014 * math.sin(a) + rad.y * 0.0058 * math.cos(b)) + Z * (0.0058 * math.sin(b)))
+                                     for b in (2 * math.pi * j / 3 + math.pi / 3 for j in range(3))])
+                    for i in range(8):
+                        for j in range(3):
+                            bm.faces.new((grid[i][j], grid[(i + 1) % 8][j], grid[(i + 1) % 8][(j + 1) % 3], grid[i][(j + 1) % 3]))
                 bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-                from_bm(f"{tg}_cloth", bm, EXTRA, grp)
+                acc_vc(from_bm(f"{tg}_links", bm, EXT2G, grp))
+                mz = 0.572 - 0.062 - 0.036
+                mc = acc_body(fit, 0, mz, PROUD + 0.006)
+                acc_vc(lathe(f"{tg}_med", [(0.0, 0.0), (0.0, 0.027), (0.004, 0.029), (0.007, 0.025), (0.006, 0.016), (0.009, 0.0)], EXT2G, grp, seg=14,
+                             M=T(mc) @ R((math.pi / 2 - 0.12, 0, 0))), fn=lambda c, n, mc=mc: 0.7 + 0.3 * acc_ss(0.012, 0.024, (c - mc).length))
+        elif name == "cape":
+            # Hero cape: a tall flared collar standing behind the head, a full drape wrapping the shoulders and flaring to
+            # the calves with deep folds and a waved hem, gold clasps tied to its corners
+            for bn, fit in FITS.items():
+                sw, d, tg = fit[0], fit[1], f"{pre}_B{bn}"
+                y0 = d + PROUD + 0.006
+
+                def cfn(u, v, sw=sw, y0=y0):
+                    a = (u - 0.5) * 2 * (1.75 - 0.5 * acc_ss(0.0, 0.35, v) - 0.15 * v)
+                    w = sw * 0.92 + 0.17 * v
+                    fold = 0.02 * math.cos(u * 6 * math.pi) * (0.2 + 0.8 * v)
+                    return Vector((math.sin(a) * w * 1.08, y0 - (1 - math.cos(a)) * 0.1 * (1 - 0.3 * v) + 0.09 * v + fold, 0.588 - 0.47 * v + 0.016 * v * v * math.sin(u * 6 * math.pi)))
+                acc_sheet(f"{tg}_cloth", 16, 10, cfn, EXTRA, grp, (0, 0, 0.35), kf=lambda u, v: 0.9 - (0.26 * v + 0.06) * (0.5 - 0.5 * math.cos(u * 6 * math.pi)))
+                ry0 = d * 0.74 + PROUD + 0.006
+                acc_sheet(f"{tg}_collar", 12, 3, lambda u, v, ry0=ry0: Vector((math.sin((u - 0.5) * 2.3) * (ry0 + 0.1 * v) * 1.3, math.cos((u - 0.5) * 2.3) * (ry0 + 0.1 * v) + 0.06 * v, 0.565 + 0.17 * v)),
+                          EXTRA, grp, (0, 0, 0.62), kf=lambda u, v: 0.74 + 0.26 * v)
                 for side in (-1, 1):
-                    ellip(f"{tg}_clasp{side}", (0.015, 0.008, 0.015), (side * sw * 0.52, -(d * 0.72 + 0.026), 0.562), EXT2G, grp, seg=10, rings=6)
-                tube(f"{tg}_cord", [(-sw * 0.52, -(d * 0.72 + 0.028), 0.56), (0, -(d * 0.78 + 0.032), 0.542), (sw * 0.52, -(d * 0.72 + 0.028), 0.56)], 0.004, EXT2G, grp, res=2)
+                    cl = acc_body(fit, side * sw * 0.55, 0.56, PROUD + 0.006)
+                    lathe(f"{tg}_clasp{side}", [(0.0, 0.0), (0.0, 0.016), (0.004, 0.015), (0.007, 0.0)], EXT2G, grp, seg=12, M=T(cl) @ R((math.pi / 2, 0, 0)))
+                    corner = cfn(0.0 if side < 0 else 1.0, 0.0)
+                    acc_tube(f"{tg}_tie{side}", [corner, corner.lerp(cl, 0.5) + Vector((0, 0, 0.012)), cl], 0.0035, EXT2G, grp, res=3, bev=0)
+                acc_tube(f"{tg}_cord", [acc_body(fit, -sw * 0.55, 0.555, PROUD + 0.01), acc_body(fit, 0, 0.535, PROUD + 0.01), acc_body(fit, sw * 0.55, 0.555, PROUD + 0.01)], 0.003, EXT2G, grp, res=3, bev=0)
         elif name == "earrings":
-            # Bold sculpted double-hoop + dangling gem drop earrings visible at map scale and closeup
+            # Big gold hoops hanging from a gem stud at each lobe, a small gem drop swinging inside each hoop
             for side in (-1, 1):
-                ellip(f"{pre}_stud{side}", (0.008,) * 3, (side * 0.205, 0.008, hz - 0.064), EXT2G, hg, seg=8, rings=6)
-                ring(f"{pre}_hoop{side}", 0.021, 0.0045, (side * 0.208, 0.008, hz - 0.088), EXTRA, hg, rot=(0, math.pi / 2, 0), n=16, minor=4)
-                ellip(f"{pre}_drop{side}", (0.009, 0.009, 0.013), (side * 0.208, 0.008, hz - 0.114), EXT2G, hg, seg=8, rings=6)
+                lobe = Vector((side * 0.204, 0.012, hz - 0.064))
+                ellip(f"{pre}_stud{side}", (0.0075,) * 3, lobe, EXTRA, hg, seg=10, rings=6)
+                ring(f"{pre}_hoop{side}", 0.032, 0.0045, lobe + Vector((side * 0.006, 0, -0.034)), EXT2G, hg, rot=(0, math.pi / 2, 0), n=24, minor=5)
+                ellip(f"{pre}_drop{side}", (0.006, 0.006, 0.0095), lobe + Vector((side * 0.006, 0, -0.056)), EXTRA, hg, seg=8, rings=6)
         elif name == "mask":
-            # Tailored pleated streetwear/KN95 mask with central contour ridge, nose-clip curve, and behind-ear loops
-            def mask_def(c):
-                v = jaw(c.copy()) * 1.09
-                # Subtle central vertical seam ridge
-                ridge = 0.035 * math.exp(-(c.x / 0.12) ** 2) * max(0.0, -c.y)
-                v.y -= ridge
-                return v
-            ellip(f"{pre}_cloth", HR, HEAD_C, EXTRA, hg, seg=26, rings=16, keep=lambda c: c.y < -0.18 and -0.85 < c.z < -0.06, deform=mask_def)
+            # Pleated cloth face mask: a taut panel from the nose bridge to under the chin, three pleats, a hem and ear loops
+            def mtop(th):
+                return zlip(-0.036 - 0.024 * acc_ss(0.0, 0.42, abs(th)) + 0.012 * acc_ss(0.55, 1.08, abs(th)))
+
+            def mbot(th):
+                return zlip(-0.178 + 0.05 * acc_ss(0.3, 1.08, abs(th)))
+
+            def mfn(u, v):
+                # taut panel: an ellipsoid in front of the nose and chin, blended onto the skin at the sides and cheeks
+                th = (2 * u - 1) * 1.08
+                sk = acc_skull(th, mtop(th) + (mbot(th) - mtop(th)) * v, 0.003)
+                z = sk.z - HEAD_C.z + 0.06
+                sp = max(-1.0, min(1.0, z / 0.17))
+                cp = math.sqrt(1 - sp * sp)
+                el = HEAD_C + Vector((0.19 * cp * math.sin(th), 0.01 - 0.222 * cp * math.cos(th), z - 0.06))
+                w = max(acc_ss(0.6, 1.0, abs(th) / 1.08), acc_ss(0.22, 0.0, v) * acc_ss(0.12, 0.4, abs(th)))
+                p = el.lerp(sk, w)
+                return p if (p - HEAD_C).length > (sk - HEAD_C).length else sk
+            acc_sheet(f"{pre}_cloth", 16, 12, mfn, EXTRA, hg, HEAD_C,
+                      kf=lambda u, v: 0.8 if v < 0.09 or v > 0.91 else 0.72 + 0.28 * ((v * 3.0) % 1.0))
             for side in (-1, 1):
-                tube(f"{pre}_loop{side}", [face_pt(side * 0.145, -0.045, 0.01), Vector((side * 0.202, -0.04, hz - 0.03)), Vector((side * 0.214, 0.012, hz - 0.015)), Vector((side * 0.204, 0.038, hz - 0.04))], 0.0035, EXTRA, hg, res=2)
+                pts = [acc_skull(side * 1.06, mtop(1.06), 0.004), acc_skull(side * 1.48, zlip(0.006), 0.008), acc_skull(side * 1.86, zlip(0.012), 0.004),
+                       acc_skull(side * 1.86, zlip(-0.05), 0.004), acc_skull(side * 1.06, mbot(1.06) + 0.06, 0.004)]
+                acc_tube(f"{pre}_loop{side}", pts, 0.0028, EXTRA, hg, res=3, bev=0)
         elif name == "facePaint":
-            # Crisp stylized double athletic/tribal war-paint cheek wedges contoured to cheeks
+            # Bold war paint: a tapered double stripe under each eye and a stripe down the nose bridge
             for side in (-1, 1):
-                for k in range(2):
-                    z = -0.034 - 0.024 * k
-                    pts = [face_pt(side * 0.054, z + 0.004, 0.002), face_pt(side * 0.088, z, 0.002), face_pt(side * 0.122, z - 0.008, 0.001)]
-                    wear_ribbon(f"{pre}_stripe{side}{k}", pts, 0.014, 0.003, EXTRA, hg, up=(0, 0, 1), taper=[0.6, 1.0, 0.45])
+                for k, (z0, z1) in enumerate(((-0.064, -0.058), (-0.086, -0.08))):
+                    acc_strip(f"{pre}_stripe{side}{k}", lambda t, z0=z0, z1=z1, side=side: (side * (0.052 + 0.082 * t), z0 + (z1 - z0) * t - 0.006 * math.sin(math.pi * t)),
+                              lambda t: 0.016 * math.sin(math.pi * (0.12 + 0.82 * t)) ** 0.5 * (1.0 - 0.35 * t), 10, 0.0025, EXTRA, hg)
+            acc_strip(f"{pre}_bridge", lambda t: (0.0, 0.056 - 0.076 * t), lambda t: 0.013 * math.sin(math.pi * (0.06 + 0.88 * t)) ** 0.3, 8, 0.0025, EXTRA, hg)
         elif name == "freckles":
-            # Clean low-poly warm freckle dots hugged tightly to cheeks & nose bridge
-            for k, (x, z) in enumerate(((0.06, -0.036), (0.082, -0.045), (0.068, -0.058), (0.098, -0.034), (0.052, -0.052), (0.092, -0.058))):
-                for side in (-1, 1):
-                    p, r = surf(side * x, z, 0.001)
-                    ellip(f"{pre}_dot{side}{k}", (0.0055, 0.002, 0.0055), p, EXTRA, hg, seg=4, rings=3, rot=r)
-            for k, x in enumerate((-0.012, 0.012)):
-                p, r = surf(x, -0.03, 0.007)
-                ellip(f"{pre}_nose{k}", (0.0045, 0.002, 0.0045), p, EXTRA, hg, seg=4, rings=3, rot=r)
+            # A dusting of darker dots: a loose cluster on each cheek and three across the nose bridge
+            spots = ((-0.03, 0.004, 1.0), (-0.015, 0.0, 0.85), (0.0, 0.007, 1.1), (0.016, 0.002, 0.9), (0.031, -0.004, 1.0),
+                     (-0.022, -0.014, 0.8), (-0.006, -0.012, 1.05), (0.01, -0.016, 0.85), (0.025, -0.018, 0.95))
+            for side in (-1, 1):
+                for k, (dx, dz, s) in enumerate(spots):
+                    acc_dot(f"{pre}_dot{side}{k}", side * (0.086 + dx), -0.07 + dz, 0.0062 * s, 0.0056 * s, 0.002, EXTRA, hg, kf=lambda u, v: 0.58)
+            for k, x in enumerate((-0.012, 0.0, 0.012)):
+                acc_dot(f"{pre}_nose{k}", x, -0.018 - 0.004 * abs(x) / 0.012, 0.0045, 0.0042, 0.002, EXTRA, hg, kf=lambda u, v: 0.58)
         elif name == "beard":
-            ellip(f"{pre}_beard", HR, HEAD_C, EXTRA, hg, seg=28, rings=18, keep=lambda c: c.z < beard_top(c) + 0.25, deform=beard_shape)
-            tube(f"{pre}_stache", [face_pt(x, z, -0.001) for x, z in ((-0.054, -0.086), (-0.028, -0.066), (0.0, -0.069), (0.028, -0.066), (0.054, -0.086))], 0.012, EXTRA, hg, radii=[0.45, 1.0, 0.85, 1.0, 0.45], res=3)
+            # Full beard: one volume from sideburn to sideburn, clean cheek line, thickest and rounded under the chin,
+            # joined to a bushy moustache
+            beard_sheet(f"{pre}_beard", 1.45, lambda th: zlip(-0.113) + 0.75 * acc_ss(0.22, 1.32, abs(th)), lambda th: math.radians(-80),
+                        lambda th, v: (0.011 + 0.026 * math.cos(th / 1.45 * math.pi / 2) ** 1.5) * acc_ss(1.45, 1.3, abs(th)) * math.sin(math.pi * v) ** 0.45 * (0.7 + 0.5 * v),
+                        22, 10, hg, kf=lambda u, v: 0.74 + 0.26 * acc_ss(0.0, 0.5, v) - 0.1 * acc_ss(0.7, 1.0, v))
+            stache(pre, hg, 0.0135, ((0.0, -0.067), (0.024, -0.068), (0.046, -0.08), (0.06, -0.1)), [0.8, 1.0, 0.85, 0.45])
         elif name == "goatee":
-            # Connected Van-Dyke chin beard + soul patch + crisp shaped moustache
-            p, r = surf(0, -0.145, -0.002)
-            ellip(f"{pre}_chin", (0.032, 0.016, 0.04), p, EXTRA, hg, seg=12, rings=8, rot=r, deform=lambda c: Vector((c.x * (1 - 0.35 * max(0.0, -c.z)), c.y, c.z)))
-            p_sp, r_sp = surf(0, -0.112, 0.0)
-            ellip(f"{pre}_soul", (0.01, 0.006, 0.014), p_sp, EXTRA, hg, seg=8, rings=4, rot=r_sp)
-            tube(f"{pre}_stache", [face_pt(x, z, -0.001) for x, z in ((-0.042, -0.084), (-0.022, -0.068), (0.0, -0.071), (0.022, -0.068), (0.042, -0.084))], 0.009, EXTRA, hg, radii=[0.4, 1.0, 0.85, 1.0, 0.4], res=3)
+            # Circle beard: a pointed chin tuft joined round the mouth by a thin moustache that drops at the corners
+            beard_sheet(f"{pre}_chin", 0.62, lambda th: zlip(-0.11 - 0.014 * abs(th) / 0.62), lambda th: math.radians(-82),
+                        lambda th, v: 0.034 * math.cos(th / 0.62 * math.pi / 2) ** 1.3 * math.sin(math.pi * v ** 1.6) ** 0.55, 12, 9, hg,
+                        kf=lambda u, v: 0.78 + 0.22 * acc_ss(0.0, 0.6, v))
+            ring_pts = ((-0.043, -0.122), (-0.05, -0.096), (-0.034, -0.073), (0.0, -0.07), (0.034, -0.073), (0.05, -0.096), (0.043, -0.122))
+            acc_tube(f"{pre}_stache", [face_pt(x, z, -0.001) for x, z in ring_pts], 0.009, EXTRA, hg, radii=[0.45, 0.7, 0.95, 0.85, 0.95, 0.7, 0.45], res=3, bev=1)
         elif name == "moustache":
-            tube(f"{pre}_stache", [face_pt(x, z, -0.001) for x, z in ((-0.058, -0.085), (-0.032, -0.066), (0.0, -0.07), (0.032, -0.066), (0.058, -0.085))], 0.013, EXTRA, hg, radii=[0.35, 1.05, 0.8, 1.05, 0.35], res=3)
+            # Thick chevron moustache: two bushy lobes parted at the centre, drooping past the mouth corners
+            stache(pre, hg, 0.0155, ((0.0, -0.066), (0.025, -0.067), (0.048, -0.079), (0.062, -0.097)), [0.75, 1.0, 0.85, 0.4])
         elif name == "handlebar":
-            pts_hb = [face_pt(x, z, -0.001) for x, z in ((-0.078, -0.042), (-0.085, -0.064), (-0.068, -0.078), (-0.04, -0.074), (-0.018, -0.067), (0.0, -0.07), (0.018, -0.067), (0.04, -0.074), (0.068, -0.078), (0.085, -0.064), (0.078, -0.042))]
-            tube(f"{pre}_stache", pts_hb, 0.01, EXTRA, hg, radii=[0.25, 0.45, 0.7, 0.95, 1.0, 0.82, 1.0, 0.95, 0.7, 0.45, 0.25], res=3)
+            # Waxed handlebar: thick at the centre, thin arms sweeping out past the cheeks and curling up into loops
+            half = ((0.0, -0.069), (0.014, -0.066), (0.035, -0.071), (0.062, -0.076), (0.085, -0.075), (0.097, -0.064), (0.096, -0.052), (0.087, -0.049), (0.083, -0.058))
+            pts = [(-x, z) for x, z in half[::-1]] + list(half[1:])
+            radh = [1.0, 0.95, 0.8, 0.6, 0.45, 0.36, 0.3, 0.26, 0.22]
+            acc_tube(f"{pre}_stache", [face_pt(x, z, -0.001) for x, z in pts], 0.0125, EXTRA, hg, radii=radh[::-1] + radh[1:], res=3, bev=1)
         elif name == "scar":
-            # Angled sculpted scar ridge + 3 neat cross-stitches
-            wear_ribbon(f"{pre}_slash", [face_pt(-0.118, 0.058, 0.003), face_pt(-0.092, 0.002, 0.003), face_pt(-0.068, -0.054, 0.002)], 0.008, 0.004, EXTRA, hg, up=(0, -1, 0), taper=[0.4, 1.0, 0.4])
-            for k, (x, z) in enumerate(((-0.106, 0.036), (-0.092, 0.002), (-0.079, -0.03))):
-                tube(f"{pre}_stitch{k}", [face_pt(x - 0.012, z - 0.004, 0.004), face_pt(x + 0.012, z + 0.004, 0.004)], 0.0028, EXT2I, hg, res=1)
+            # A raised slash straight down through the brow and eye to the cheek, crossed by dark stitches
+            ctr = lambda t: (0.099 - 0.042 * t + 0.008 * math.sin(math.pi * t), 0.105 - 0.18 * t)
+            acc_strip(f"{pre}_slash", ctr, lambda t: 0.012 * math.sin(math.pi * (0.06 + 0.88 * t)) ** 0.5, 14, lambda u: 0.002 + 0.003 * math.sin(math.pi * u), EXTRA, hg,
+                      kf=lambda u, v: 0.85 + 0.15 * math.sin(math.pi * u))
+            for k, t in enumerate((0.12, 0.3, 0.84, 0.96)):
+                (x0, z0), (x1, z1) = ctr(t - 0.01), ctr(t + 0.01)
+                L = math.hypot(x1 - x0, z1 - z0)
+                cx, cz = ctr(t)
+                nx_, nz_ = -(z1 - z0) / L, (x1 - x0) / L
+                acc_strip(f"{pre}_stitch{k}", lambda s, cx=cx, cz=cz, nx_=nx_, nz_=nz_: (cx + nx_ * 0.013 * (2 * s - 1), cz + nz_ * 0.013 * (2 * s - 1)), lambda s: 0.0036, 2, 0.0055, EXT2I, hg, across=1)
         elif name == "eyePatch":
-            # Anatomical beveled eyepatch cup + wide diagonal strap with brass buckle
-            p, r = surf(EYE_X, EYE_Z, 0.009)
-            patch_pts = superellipse(0.046, 0.04, 3.0, 16)
-            M_p = T(p) @ R((0, 0, r[2])) @ R((math.pi / 2, 0, 0))
-            loft(f"{pre}_patch", patch_pts, [(-0.004, 0.92), (0.003, 1.0), (0.006, 0.85)], EXTRA, hg, M=M_p)
-            wear_ribbon(f"{pre}_strap", [face_pt(0.03, 0.025, 0.008), face_pt(-0.05, 0.105, 0.007), Vector((-0.175, -0.02, hz + 0.11)), Vector((-0.205, 0.09, hz + 0.06))], 0.012, 0.004, EXT2I, hg, up=(0, 0, 1))
-            wear_ribbon(f"{pre}_strap2", [face_pt(0.115, 0.0, 0.007), Vector((0.208, -0.01, hz - 0.008)), Vector((0.195, 0.1, hz + 0.02))], 0.012, 0.004, EXT2I, hg, up=(0, 0, 1))
-            rbox(f"{pre}_buckle", (0.014, 0.008, 0.018), face_pt(-0.05, 0.105, 0.009), EXT2G, hg, b=0.3, seg=1, rot=surf(-0.05, 0.105, 0.009)[1])
+            # Pirate patch: a domed shield over one eye, two dark straps round the head meeting at the back
+            def pfn(u, v):
+                a = 2 * math.pi * u
+                ex = 0.05 * sgnpow(math.cos(a), 0.85) * v
+                ez = (0.058 if math.sin(a) > 0 else 0.054) * sgnpow(math.sin(a), 0.85) * v
+                return face_on(EYE_X + ex, EYE_Z + 0.006 + ez, 0.003 + 0.017 * acc_ss(1.0, 0.72, v))
+            acc_sheet(f"{pre}_patch", 20, 4, pfn, EXTRA, hg, HEAD_C, closed_u=True, kf=lambda u, v: 0.4 if v > 0.9 else 0.52)
+            for k, keys in enumerate((((0.26, 0.2), (0.0, 0.42), (-0.6, 0.62), (-1.6, 0.6), (-2.4, 0.45), (-math.pi, 0.3)),
+                                      ((0.66, 0.06), (1.2, 0.2), (1.62, 0.4), (2.2, 0.4), (2.75, 0.33), (math.pi, 0.3)))):
+                pts = [acc_skull(p.x, p.y, 0.006) for p in acc_spline([(a, b, 0) for a, b in keys], 3)]
+                acc_band(f"{pre}_strap{k}", pts, [p - HEAD_C for p in pts], 0.011, 0.004, EXT2I, hg)
         elif name == "blush":
+            # Rosy anime blush: a soft oval on each cheek with three darker hatch strokes
             for side in (-1, 1):
-                p, r = surf(side * 0.096, -0.048, 0.001)
-                ellip(f"{pre}_cheek{side}", (0.028, 0.003, 0.016), p, EXTRA, hg, seg=12, rings=6, rot=r)
-                for h in (-0.008, 0.008):
-                    tube(f"{pre}_dash{side}{int(h * 1000)}", [face_pt(side * 0.096 + h - 0.004, -0.054, 0.003), face_pt(side * 0.096 + h + 0.004, -0.042, 0.003)], 0.0022, WHITE, hg, res=1)
+                acc_dot(f"{pre}_cheek{side}", side * 0.098, -0.071, 0.031, 0.019, 0.002, EXTRA, hg, n=16, rings=2, kf=lambda u, v: 1.0 - 0.12 * v)
+                for k, dx in enumerate((-0.014, 0.0, 0.014)):
+                    cx = side * 0.098 + dx
+                    acc_strip(f"{pre}_hatch{side}{k}", lambda t, cx=cx: (cx - 0.004 + 0.008 * t, -0.078 + 0.014 * t), lambda t: 0.0036, 2, 0.0034, EXTRA, hg, across=1, kf=lambda u, v: 0.5)
         elif name == "halo":
-            # Radiant twin-band halo with crisp outer ring + floating accent stars
-            ring(f"{pre}_ring", 0.132, 0.014, (0, 0.015, hz + 0.325), EXTRA, hg, rot=(0.12, 0, 0), n=28, minor=6)
-            ring(f"{pre}_inner", 0.114, 0.005, (0, 0.015, hz + 0.325), EXT2G, hg, rot=(0.12, 0, 0), n=24, minor=4)
+            # Floating halo: a thick tilted ring with a thin golden inner glow band
+            ring(f"{pre}_ring", 0.132, 0.016, (0, 0.015, hz + 0.325), EXTRA, hg, rot=(0.14, 0, 0), n=32, minor=6)
+            ring(f"{pre}_inner", 0.11, 0.005, (0, 0.015, hz + 0.325), EXT2G, hg, rot=(0.14, 0, 0), n=28, minor=4)
         elif name == "antennae":
-            # Gracefully curved segmented alien feelers with glowing/faceted tips
+            # Bouncy alien feelers: two tapering stalks arching out and forward from the crown, big glossy bobbles
             for side in (-1, 1):
-                spine = [(side * 0.055, -0.015, hz + 0.18), (side * 0.085, -0.04, hz + 0.27), (side * 0.135, -0.065, hz + 0.34), (side * 0.155, -0.085, hz + 0.325)]
-                wear_curved_lathe(f"{pre}_stalk{side}", spine, [0.009, 0.0065, 0.005, 0.006], EXTRA, hg, seg=8)
-                ellip(f"{pre}_ball{side}", (0.024, 0.024, 0.024), (side * 0.158, -0.088, hz + 0.32), EXT2G, hg, seg=10, rings=8)
-        elif name == "horns":
-            # Bold curved swept-back demon/ram horns emerging cleanly from brow/temples
-            for side in (-1, 1):
-                p, _ = on(side * math.radians(32), math.radians(46), 0.96)
-                spine = [p, p + Vector((side * 0.045, -0.015, 0.04)), p + Vector((side * 0.085, 0.015, 0.095)), p + Vector((side * 0.075, 0.055, 0.145))]
-                wear_curved_lathe(f"{pre}_horn{side}", spine, [0.032, 0.024, 0.014, 0.0], EXTRA, hg, seg=12, wave=lambda a, u: 1 + 0.07 * math.sin(16 * u))
+                spine = acc_spline([(side * 0.05, 0.0, hz + 0.17), (side * 0.07, -0.012, hz + 0.25), (side * 0.1, -0.032, hz + 0.31), (side * 0.135, -0.056, hz + 0.345), (side * 0.158, -0.072, hz + 0.34)], 3)
+                wear_curved_lathe(f"{pre}_stalk{side}", spine, [0.0105 - 0.005 * k / (len(spine) - 1) for k in range(len(spine))], EXTRA, hg, seg=8)
+                ellip(f"{pre}_ball{side}", (0.028,) * 3, (side * 0.163, -0.076, hz + 0.345), EXT2G, hg, seg=12, rings=8)
         elif name == "tail":
-            # Expressive S-curved tail with crisp heart/spade tip
-            spine = [(0, 0.075, 0.275), (0, 0.165, 0.235), (0.03, 0.255, 0.285), (0.055, 0.285, 0.385), (0.04, 0.265, 0.455)]
-            wear_curved_lathe(f"{pre}_tail", spine, [0.02, 0.018, 0.016, 0.013, 0.008], EXTRA, grp, seg=10)
-            spade = [(0, -0.01), (0.028, 0.015), (0.022, 0.04), (0, 0.068), (-0.022, 0.04), (-0.028, 0.015)]
-            loft(f"{pre}_tip", spade, [(-0.007, 0.8), (0.0, 1.0), (0.007, 0.8)], EXTRA, grp, M=T((0.04, 0.265, 0.455)) @ R((-0.4, 0, 0.4)))
+            # Devil tail: a thick S-curve from the small of the back swinging out past the hip, a spade tip
+            keys = [(0.0, back - 0.03, 0.31), (0.02, back + 0.05, 0.27), (0.07, back + 0.12, 0.26), (0.13, back + 0.15, 0.31), (0.165, back + 0.13, 0.39), (0.16, back + 0.09, 0.46), (0.142, back + 0.062, 0.5)]
+            spine = acc_spline(keys, 3)
+            wear_curved_lathe(f"{pre}_tail", spine, [0.021 - 0.013 * k / (len(spine) - 1) for k in range(len(spine))], EXTRA, grp, seg=10, caps=(True, False))
+            spade = [(0.0, -0.01), (0.016, -0.002), (0.03, 0.016), (0.034, 0.03), (0.022, 0.042), (0.008, 0.054), (0.0, 0.07),
+                     (-0.008, 0.054), (-0.022, 0.042), (-0.034, 0.03), (-0.03, 0.016), (-0.016, -0.002)]
+            acc_vc(loft(f"{pre}_tip", spade, [(-0.007, 0.8), (0.0, 1.0), (0.007, 0.8)], EXTRA, grp, M=acc_frame(spine[-1], spine[-1] - spine[-3], (1, 0, 0))), fn=lambda c, n: 0.95)
         elif name == "wings":
-            # Sculpted lush feathered angel wings: arched wing-arm + wide overlapping primary & secondary feathers
+            # Feathered angel wings swept out behind the shoulders and cupped backwards: an arched leading edge, six long
+            # round-tipped primaries, a lighter row of round coverts on the back face
+            def wing_outline(sc, tips, top):
+                piv = Vector((0.05, 0.06))
+                pts = [Vector(p) for p in top]
+                for k, tp in enumerate(tips):
+                    tp = Vector(tp)
+                    dr = (tp - piv).normalized()
+                    pr = Vector((-dr.y, dr.x))
+                    pts += [tp - dr * 0.03 + pr * 0.019, tp - dr * 0.006 + pr * 0.014, tp, tp - dr * 0.006 - pr * 0.014, tp - dr * 0.03 - pr * 0.019]
+                    if k + 1 < len(tips):
+                        pts.append(piv + ((tp + Vector(tips[k + 1])) / 2 - piv) * 0.78)
+                pts.append(Vector((0.0, -0.03)))
+                return [(p.x * sc, p.y * sc) for p in pts]
+
+            def wing_mesh(oname, outline, layers, M, kf):
+                o = loft(oname, outline, layers, EXTRA, grp)
+                for v in o.data.vertices:
+                    c = v.co.copy()
+                    c.z -= 0.05 * (max(0.0, c.x) / 0.36) ** 2  # cup the tips backwards
+                    v.co = M @ c
+                o.data.update()
+                return acc_vc(o, fn=kf)
+            primaries = ((0.34, 0.07), (0.31, -0.03), (0.26, -0.11), (0.19, -0.16), (0.12, -0.17), (0.055, -0.13))
+            arch = ((0.0, 0.03), (0.05, 0.1), (0.11, 0.15), (0.18, 0.18), (0.25, 0.175), (0.3, 0.145))
+            coverts = ((0.27, 0.07), (0.21, 0.0), (0.14, -0.04), (0.07, -0.04))
             for side in (-1, 1):
-                arm_pts = [(side * 0.028, back - 0.005, 0.475), (side * 0.11, back + 0.045, 0.545), (side * 0.21, back + 0.095, 0.545), (side * 0.295, back + 0.135, 0.505)]
-                wear_curved_lathe(f"{pre}_arm{side}", arm_pts, [0.016, 0.014, 0.011, 0.005], EXTRA, grp, seg=8)
-                feather = [(0.0, -0.028), (0.115, -0.032), (0.155, 0.0), (0.115, 0.032), (0.0, 0.028)]
-                for k, (fx, fy, fz, sc, ang_z) in enumerate((
-                    (0.22, 0.10, 0.525, 1.05, -0.22),
-                    (0.18, 0.085, 0.49, 1.0, -0.38),
-                    (0.14, 0.068, 0.455, 0.92, -0.55),
-                    (0.105, 0.05, 0.422, 0.82, -0.74),
-                    (0.07, 0.032, 0.392, 0.72, -0.95),
-                    (0.04, 0.015, 0.37, 0.62, -1.15),
-                )):
-                    M = T((side * fx, back + fy, fz)) @ R((0, 0, side * (-0.35 + ang_z * 0.18))) @ R((math.pi / 2, 0, 0)) @ R((0, 0, ang_z if side > 0 else math.pi - ang_z))
-                    loft(f"{pre}_f{side}{k}", feather, [(-0.006, 0.75 * sc), (0.0, 1.0 * sc), (0.006, 0.75 * sc)], EXTRA, grp, M=M)
-        else:
-            # pieces that sit on clothes: fitted per body
-            for bn, (sw, d, ww, hw, swa) in FITS.items():
-                tg = f"{pre}_B{bn}"
-                nx, ny = sw * 0.68 + 0.028, d * 0.74 + 0.028
+                s_ax = Vector((side * math.cos(0.2), math.sin(0.2), 0))
+                h_ax = Vector((0, 0.18, 1)).normalized()
+                n_ax = s_ax.cross(h_ax).normalized()
+                org = Vector((side * 0.03, back - 0.01, 0.5))
+                M = Matrix(((s_ax.x, h_ax.x, n_ax.x, org.x), (s_ax.y, h_ax.y, n_ax.y, org.y), (s_ax.z, h_ax.z, n_ax.z, org.z), (0, 0, 0, 1)))
+                wing_mesh(f"{pre}_wing{side}", wing_outline(1.15, primaries, arch), [(-0.008, 0.96), (0.0, 1.0), (0.008, 0.96)], M,
+                          lambda c, n, org=org: 0.6 + 0.26 * acc_ss(0.05, 0.3, (c - org).length))
+                wing_mesh(f"{pre}_covert{side}", wing_outline(1.15, coverts, arch[:5]), [(-0.006, 1.0), (-0.016, 0.97)], M, lambda c, n: 1.0)
+        elif name == "horns":
+            # Devil horns: thick ridged bases on the brow corners sweeping out, up and back to sharp tips
+            for side in (-1, 1):
+                p0 = acc_skull(side * 0.62, 0.85, -0.012)
+                n0 = (acc_skull(side * 0.62, 0.85, 0.01) - p0).normalized()
+                p1 = p0 + n0 * 0.042
+                p2 = p1 + Vector((side * 0.035, 0.008, 0.045))
+                p3 = p2 + Vector((side * 0.028, 0.034, 0.034))
+                p4 = p3 + Vector((side * 0.012, 0.03, 0.016))
+                spine = acc_spline([p0, p1, p2, p3, p4], 3)
+                N = len(spine) - 1
+                o = wear_curved_lathe(f"{pre}_horn{side}", spine, [0.034 * (1 - k / N) ** 0.85 for k in range(N + 1)], EXTRA, hg, seg=12, caps=(True, False))
+                acc_vc(o, fn=lambda c, n, spine=spine, N=N: (lambda k: 0.84 + 0.16 * (k / N) + 0.12 * math.cos(2 * math.pi * 3 * k / N) * (1 - k / N))(min(range(N + 1), key=lambda i: (spine[i] - c).length)))
+        elif name in ("bandana", "bowTie", "tie", "pearls"):
+            # pieces that sit on the collar: fitted per body
+            for bn, fit in FITS.items():
+                sw, d, tg = fit[0], fit[1], f"{pre}_B{bn}"
                 if name == "bandana":
-                    # Folded cowboy neckerchief with central knot and softly draped triangle
-                    lathe(f"{tg}_wrap", [(0.545, nx, ny), (0.568, nx + 0.008, ny + 0.008), (0.588, nx - 0.01, ny - 0.01)], EXTRA, grp, seg=24, wave=lambda a, z: 1 + 0.04 * math.sin(4 * a + 35 * z), caps=(False, False))
-                    M = T((0, -ny - 0.005, 0.556)) @ R((-0.24, 0, 0)) @ R((math.pi / 2, 0, 0))
-                    loft(f"{tg}_flap", [(-0.075, 0.0), (0.075, 0.0), (0.025, -0.06), (0.0, -0.1), (-0.025, -0.06)], [(-0.004, 1.0), (0.004, 1.0)], EXTRA, grp, M=M)
-                    ellip(f"{tg}_knot", (0.016, 0.012, 0.015), (0, -ny - 0.01, 0.558), EXTRA, grp, seg=8, rings=6)
+                    # Cowboy neckerchief: a big draped triangle with a darker border, a band round the back of the neck and a
+                    # knot with two short tails at the front
+                    nx, ny = sw * 0.68 + PROUD + 0.008, d * 0.74 + PROUD + 0.008
+                    tip = acc_body(fit, 0.0, 0.43, PROUD + 0.01)
+
+                    def bfn(u, v, fit=fit, nx=nx, ny=ny, tip=tip):
+                        a = math.radians(-170 + 160 * u)
+                        q = Vector((math.cos(a) * nx, math.sin(a) * ny, 0.565)).lerp(tip, v ** 0.9)
+                        if abs(q.x) < 0.14:
+                            q.y = min(q.y, acc_body(fit, q.x, q.z, PROUD + 0.01).y)
+                        q.y -= 0.007 * math.sin(u * math.pi * 5) * math.sin(math.pi * v)
+                        return q
+                    acc_sheet(f"{tg}_cloth", 12, 8, bfn, EXTRA, grp, (0, 0, 0.5), kf=lambda u, v: 0.6 if min(u, 1 - u) < 0.1 or v > 0.86 else 0.95)
+                    ring_pts = [Vector((math.cos(a) * nx, math.sin(a) * ny, 0.567)) for a in [math.radians(-12 + 204 * k / 10) for k in range(11)]]
+                    acc_band(f"{tg}_band", ring_pts, [Vector((p.x, p.y, 0)) for p in ring_pts], 0.022, 0.008, EXTRA, grp)
+                    kc = Vector((-0.03, -ny - 0.012, 0.566))
+                    ellip(f"{tg}_knot", (0.017, 0.013, 0.015), kc, EXTRA, grp, seg=10, rings=6)
+                    for k, dx in enumerate((-0.022, 0.006)):
+                        tp = [kc + Vector((0, -0.004, -0.008)), kc + Vector((dx * 0.6, -0.008, -0.03)), kc + Vector((dx, -0.006, -0.05))]
+                        acc_band(f"{tg}_tail{k}", tp, [Vector((0, -1, 0))] * 3, lambda t: 0.02 * (1 - 0.5 * t), 0.007, EXTRA, grp)
                 elif name == "bowTie":
-                    # Bold pleated 3D butterfly bow tie + wrapped center knot
-                    c = Vector((0, -ny - 0.008, 0.556))
-                    wing_pts = [(0.0, -0.009), (0.048, -0.03), (0.056, 0.0), (0.048, 0.03), (0.0, 0.009)]
+                    # Puffy bow tie: two big pinched loops either side of a wrapped knot, folds darker towards the knot
+                    c = acc_body(fit, 0.0, 0.553, PROUD + 0.014)
+                    loop = [(0.0, -0.011), (0.022, -0.024), (0.045, -0.034), (0.064, -0.033), (0.073, -0.018), (0.075, 0.0),
+                            (0.073, 0.018), (0.064, 0.033), (0.045, 0.034), (0.022, 0.024), (0.0, 0.011), (-0.004, 0.0)]
                     for side in (-1, 1):
-                        M_bt = T(c + Vector((side * 0.005, 0, 0))) @ R((0, 0, -side * 0.16)) @ R((math.pi / 2, 0, 0))
-                        loft(f"{tg}_lobe{side}", mirror(wing_pts, side), [(-0.008, 0.8), (0.0, 1.0), (0.008, 0.8)], EXTRA, grp, M=M_bt)
-                    rbox(f"{tg}_knot", (0.02, 0.018, 0.022), c + Vector((0, -0.005, 0)), EXTRA, grp, b=0.4, seg=1)
+                        M = T(c + Vector((side * 0.006, 0, 0))) @ R((0, 0, -side * 0.1)) @ R((math.pi / 2, 0, 0))
+                        acc_vc(loft(f"{tg}_lobe{side}", [(side * u, v) for u, v in loop], [(-0.009, 0.72), (-0.004, 0.95), (0.0, 1.0), (0.005, 0.95), (0.01, 0.72)], EXTRA, grp, M=M),
+                               fn=lambda c_, n, c=c: 0.6 + 0.4 * acc_ss(0.006, 0.045, abs(c_.x - c.x)))
+                    acc_vc(ellip(f"{tg}_knot", (0.015, 0.012, 0.018), c + Vector((0, -0.009, 0)), EXTRA, grp, seg=10, rings=6), fn=lambda c_, n: 0.82)
                 elif name == "tie":
-                    # Collar neck-loop + 3D beveled Windsor knot + tapered faceted blade
-                    ring(f"{tg}_loop", 1.0, 0.005, (0, 0, 0.562), EXTRA, grp, n=18, minor=4, scale=(nx - 0.008, ny - 0.008))
-                    rbox(f"{tg}_knot", (0.026, 0.016, 0.024), (0, -(d * 0.82 + 0.026), 0.554), EXTRA, grp, b=0.35, seg=1, taper=(1.2, 1.0))
-                    M = T((0, -(d * 0.86 + 0.028), 0.545)) @ R((-0.09, 0, 0)) @ R((math.pi / 2, 0, 0))
-                    loft(f"{tg}_blade", [(-0.012, 0.0), (0.012, 0.0), (0.024, -0.155), (0.0, -0.195), (-0.024, -0.155)], [(-0.004, 0.8), (0.0, 1.0), (0.004, 0.8)], EXTRA, grp, M=M)
-                elif name == "pearls":
-                    # Contiguous 17-pearl strand hugging collar + larger central drop pearl
-                    for k in range(17):
-                        a = -math.pi / 2 + (k - 8) * 0.28
-                        dip = 0.028 * max(0.0, -math.sin(a)) ** 1.8
-                        r_p = 0.0115 if k == 8 else 0.0095
-                        ellip(f"{tg}_pearl{k}", (r_p,) * 3, (math.cos(a) * nx, math.sin(a) * ny - dip * 0.55, 0.566 - dip), EXTRA, grp, seg=6, rings=4)
+                    # Striped necktie: a tapered Windsor knot and a long blade that widens down the chest to a pointed tip
+                    zk = 0.553
+                    kc = acc_body(fit, 0.0, zk, PROUD + 0.012)
+                    ellip(f"{tg}_knot", (0.017, 0.012, 0.016), kc, EXTRA, grp, seg=10, rings=6, deform=lambda c: Vector((c.x * (1 + 0.25 * c.z), c.y, c.z)))
+
+                    def tw(v):
+                        return 0.011 + 0.017 * acc_ss(0.0, 0.75, v)
+
+                    def tfn(u, v, fit=fit):
+                        x = (u - 0.5) * 2 * tw(v)
+                        z = zk - 0.012 - 0.2 * v - 0.024 * (1 - abs(2 * u - 1)) * acc_ss(0.86, 1.0, v)
+                        p = acc_body(fit, x, z, PROUD + 0.004)
+                        p.y -= 0.003 * (1 - (2 * u - 1) ** 2)
+                        return p
+                    acc_sheet(f"{tg}_blade", 4, 24, tfn, EXTRA, grp, (0, 0, 0.45),
+                              kf=lambda u, v: 0.64 + 0.36 * acc_ss(-0.25, 0.25, math.sin(2 * math.pi * (((u - 0.5) * 2 * tw(v)) * 0.7 - 0.2 * v) / 0.038)))
+                else:
+                    # Graduated pearl strand: nineteen pearls, biggest at the front, and a drop pearl at the centre
+                    nx, ny = sw * 0.68 + PROUD + 0.012, d * 0.74 + PROUD + 0.012
+
+                    def ppt(t, fit=fit, nx=nx, ny=ny):
+                        dip = 0.036 * max(0.0, -math.sin(t)) ** 1.8
+                        p = Vector((math.cos(t) * nx, math.sin(t) * ny, 0.568 - dip))
+                        if p.y < 0 and abs(p.x) < 0.1:
+                            p.y = min(p.y, acc_body(fit, p.x, p.z, PROUD + 0.01).y)
+                        return p
+                    ts = [-math.pi / 2 + 1.75 * (k / 400 * 2 - 1) for k in range(401)]
+                    path = [ppt(t) for t in ts]
+                    cum = [0.0]
+                    for a_, b_ in zip(path, path[1:]):
+                        cum.append(cum[-1] + (b_ - a_).length)
+                    mid = cum[200]
+                    rads = [0.0115 - 0.0035 * (abs(k - 9) / 9) ** 1.2 for k in range(19)]
+                    offs = [0.0]
+                    for k in range(1, 10):
+                        offs.append(offs[-1] + rads[9 + k - 1] + rads[9 + k])
+                    for k in range(19):
+                        s = mid + (offs[k - 9] if k >= 9 else -offs[9 - k])
+                        i = min(range(401), key=lambda j: abs(cum[j] - s))
+                        ellip(f"{tg}_pearl{k}", (rads[k],) * 3, path[i], EXTRA, grp, seg=6, rings=4)
+                    ellip(f"{tg}_drop", (0.009, 0.009, 0.012), path[200] + Vector((0, -0.004, -0.024)), EXTRA, grp, seg=8, rings=6)
+        for o in bpy.data.objects:
+            if o not in before and o.type == "MESH":
+                acc_vc(o)
 
     # triangle budget: shared parts + the heaviest variant of every slot (a per-body fit counts once: one body shows)
     prefixes = {"body": "body", "face": "face", "hair": "hair", "top": "top", "bottom": "bottom", "shoes": "shoes", "hat": "hat", "glasses": "glasses", "accessory": "acc"}
