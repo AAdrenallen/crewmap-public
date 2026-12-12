@@ -109,6 +109,39 @@ def from_bm(name, bm, material, parent=None, smooth=True, sharp=None):
     return o
 
 
+def blob(name, elems, material, parent=None, res=0.003, tris=None, stiff=2.0):
+    """One smooth surface melted from ellipsoids [(loc, (sx, sy, sz))] (metaballs): soft creases where they meet.
+    sx/sy/sz are the semi-axes of a lone element's surface; `tris` decimates to about that many triangles."""
+    mb = bpy.data.metaballs.new(name + "_mb")
+    mb.resolution = mb.render_resolution = res
+    mb.threshold = 0.6
+    for loc, (sx, sy, sz) in elems:
+        e = mb.elements.new(type="ELLIPSOID")
+        e.co, e.stiffness = loc, stiff
+        e.radius = 1.0
+        k = 1.17 / math.sqrt(1 - (0.6 / stiff) ** 0.5)  # measured: a lone element then has about the given semi-axes
+        e.size_x, e.size_y, e.size_z = sx * k, sy * k, sz * k
+    tmp = bpy.data.objects.new(name + "_mbo", mb)
+    bpy.context.collection.objects.link(tmp)
+    if tris:
+        dg = bpy.context.evaluated_depsgraph_get()
+        me0 = bpy.data.meshes.new_from_object(tmp.evaluated_get(dg))
+        n0 = sum(len(p.vertices) - 2 for p in me0.polygons)
+        tmp2 = bpy.data.objects.new(name + "_dec", me0)
+        bpy.context.collection.objects.link(tmp2)
+        d = tmp2.modifiers.new("d", "DECIMATE"); d.ratio = min(1.0, tris / max(1, n0))
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = bpy.data.meshes.new_from_object(tmp2.evaluated_get(dg))
+        bpy.data.objects.remove(tmp2); bpy.data.meshes.remove(me0)
+    else:
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = bpy.data.meshes.new_from_object(tmp.evaluated_get(dg))
+    bpy.data.objects.remove(tmp); bpy.data.metaballs.remove(mb)
+    bm = bmesh.new(); bm.from_mesh(me); bpy.data.meshes.remove(me)
+    bmesh.ops.triangulate(bm, faces=bm.faces[:])
+    return from_bm(name, bm, material, parent)
+
+
 def xform(bm, M):
     bmesh.ops.transform(bm, matrix=M, verts=bm.verts[:])
 
@@ -2001,11 +2034,11 @@ def build_avatar():
                 # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
-                # chibi bare foot (MapleStory-like): a soft flat paddle; the front splits into a rounded big-toe lobe on the
-                # inside, slightly ahead, and one rounded lobe for the other toes, leaving a small notch between them
-                ellip(f"{pre}_foot{s}", (0.03, 0.054, 0.018), (x, FY + 0.002, 0.03), SKIN, piv, seg=14, rings=8)
-                ellip(f"{pre}_bigtoe{s}", (0.0105, 0.0155, 0.0098), (x - side * 0.0135, -0.064, 0.0285), SKIN, piv, seg=10, rings=6)
-                ellip(f"{pre}_toes{s}", (0.0165, 0.0135, 0.0105), (x + side * 0.0085, -0.0615, 0.0285), SKIN, piv, seg=12, rings=6)
+                # chibi bare foot (MapleStory-like): one smooth surface (metaballs) whose front splits into a rounded
+                # big-toe lobe on the inside and one lobe for the other toes, with only a soft crease between them
+                blob(f"{pre}_foot{s}", [((x, FY + 0.006, 0.03), (0.029, 0.047, 0.017)), ((x, -0.046, 0.029), (0.029, 0.018, 0.0145)),  # heel-arch, ball
+                                        ((x - side * 0.0155, -0.0635, 0.029), (0.0095, 0.0145, 0.0095)),
+                                        ((x + side * 0.0095, -0.0605, 0.0285), (0.0145, 0.0125, 0.0092))], SKIN, piv, res=0.0022, tris=440)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
