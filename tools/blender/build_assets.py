@@ -1882,47 +1882,101 @@ def build_avatar():
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         from_bm(f"{pre}_brim", bm, HAT, grp)
 
+    def hat_shade(grp, k_fn=None):
+        """Baked soft shading as COLOR_0 on every mesh of a hat (0.4-1.0; the app multiplies it by the hat colour):
+        darker toward the head and on down-facing sides, times an optional per-option pattern k_fn(name, co).
+        Every mesh of the hat gets the attribute, so meshes joined per material never mix painted and unpainted."""
+        for o in grp.children:
+            if o.type != "MESH":
+                continue
+            attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")  # linear, as glTF COLOR_0 is
+            for v in o.data.vertices:
+                c = v.co  # mesh data is in head space (from_bm cancels the parent offset)
+                up = min(1.0, max(0.0, (c.z - hz - 0.02) / 0.24)) ** 0.7
+                k = (0.76 + 0.24 * up) * (0.86 + 0.14 * (0.5 + 0.5 * v.normal.z))
+                if k_fn:
+                    k *= k_fn(o.name, c)
+                k = min(1.0, max(0.4, k))
+                attr.data[v.index].color = (k, k, k, 1.0)
+
+    def knit(n, amp=0.16, cy=0.012):
+        """Vertical knit ribs: alternating light/dark columns (lathes use 2*n segments so each rib is one vertex)."""
+        return lambda nm, c: 1 - amp * (0.5 + 0.5 * math.cos(n * math.atan2(c.y - cy, c.x)))
+
+    def smooth_obj(o):
+        for p in o.data.polygons:
+            p.use_smooth = True
+        return o
+
     hats = ["none", "cap", "beanie", "bucket", "tuque", "crown", "backCap", "cowboy", "topHat", "party", "chef", "viking",
             "pirate", "hardHat", "propeller", "catEars", "sombrero", "wizard", "beret", "headband"]
     for name in hats:
         manifest["hat"].append(name)
         pre = f"hat_{name}"
         grp = empty(pre, (0, 0, 0), head)
+        pattern = None
         if name == "cap":
             wear_cap(pre, grp)
+            # six crown panels in two soft tones
+            pattern = lambda nm, c: 0.93 if nm.endswith("_dome") and int((math.atan2(c.y - 0.01, c.x) + math.pi) / (math.pi / 3)) % 2 else 1.0
         elif name == "backCap":
             wear_cap(pre, grp, back=True)
+            pattern = lambda nm, c: 0.93 if nm.endswith("_dome") and int((math.atan2(c.y - 0.01, c.x) + math.pi) / (math.pi / 3)) % 2 else 1.0
         elif name == "beanie":
-            # Smooth ribbed dome + thick folded knit cuff (rotate around HEAD_C, not world origin!) — NO pompom (that is the tuque's mark)
-            lathe(f"{pre}_dome", [(0.04, 0.24, 0.23), (0.13, 0.23, 0.22), (0.205, 0.188, 0.178), (0.252, 0.105, 0.1), (0.27, 0.0)], HAT, grp, seg=26,
-                  M=T((0, 0.014, hz)) @ R((-0.08, 0, 0)), wave=lambda a, z: 1 + 0.014 * math.cos(24 * a), caps=(False, False))
-            lathe(f"{pre}_cuff", [(hz - 0.004, 0.244, 0.234), (hz + 0.01, 0.254, 0.244), (hz + 0.056, 0.256, 0.246), (hz + 0.068, 0.242, 0.232)], HAT2W, grp, seg=26,
-                  M=T((0, 0.012, 0)), wave=lambda a, z: 1 + 0.018 * math.cos(24 * a), caps=(True, False))
+            # Snug short knit cap: real ribs (one rib per 2 segments), tall folded cuff, small leather patch at the front; no pompom
+            lathe(f"{pre}_dome", [(0.04, 0.24, 0.23), (0.13, 0.23, 0.22), (0.205, 0.188, 0.178), (0.252, 0.105, 0.1), (0.27, 0.0)], HAT, grp, seg=48,
+                  M=T((0, 0.014, hz)) @ R((-0.08, 0, 0)), wave=lambda a, z: 1 + 0.012 * math.cos(24 * a), caps=(False, False))
+            lathe(f"{pre}_cuff", [(hz - 0.004, 0.244, 0.234), (hz + 0.01, 0.256, 0.246), (hz + 0.07, 0.258, 0.248), (hz + 0.084, 0.244, 0.234)], HAT, grp, seg=48,
+                  M=T((0, 0.012, 0)), wave=lambda a, z: 1 + 0.016 * math.cos(24 * a), caps=(True, False))
+            rbox(f"{pre}_patch", (0.056, 0.012, 0.034), (0, 0.012 - 0.252, hz + 0.042), HAT2I, grp, b=0.35, seg=1)
+            pattern = knit(24)
         elif name == "bucket":
-            # Sloped bucket crown clearing the skull/hair top cleanly + stitched band + angled brim
-            lathe(f"{pre}_crown", [(hz + 0.04, 0.224, 0.214), (hz + 0.155, 0.205, 0.195), (hz + 0.228, 0.176, 0.168), (hz + 0.242, 0.155, 0.148), (hz + 0.245, 0.0)], HAT, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
-            disc(f"{pre}_brim", 0.218, 0.335, hz + 0.045, HAT, grp, lift=lambda a, r: -0.58 * (r - 0.218) - 0.01 * math.sin(a), seg=26, rings=3, thick=0.009)
-            lathe(f"{pre}_band", [(hz + 0.048, 0.228, 0.218), (hz + 0.082, 0.224, 0.214)], HAT2I, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
+            # Soft bucket: sloped crown, floppy turned-down brim with a stitch line, band
+            lathe(f"{pre}_crown", [(hz + 0.04, 0.224, 0.214), (hz + 0.155, 0.205, 0.195), (hz + 0.228, 0.176, 0.168), (hz + 0.242, 0.155, 0.148), (hz + 0.245, 0.0)], HAT, grp, seg=36, M=T((0, 0.01, 0)), caps=(False, False))
+            disc(f"{pre}_brim", 0.218, 0.345, hz + 0.045, HAT, grp, lift=lambda a, r: -0.62 * (r - 0.218) - 0.012 * math.sin(a) + 0.012 * math.sin(3 * a + 0.6) * (r - 0.218) / 0.127, seg=40, rings=4, thick=0.01)
+            lathe(f"{pre}_band", [(hz + 0.048, 0.228, 0.218), (hz + 0.082, 0.224, 0.214)], HAT2I, grp, seg=36, M=T((0, 0.01, 0)), caps=(False, False))
+            pattern = lambda nm, c: 0.8 if nm.endswith("_brim") and abs(math.hypot(c.x, c.y - 0.01) - 0.282) < 0.012 else (0.86 if nm.endswith("_crown") and c.z > hz + 0.236 else 1.0)
         elif name == "tuque":
-            # Curved drooping winter stocking cap + thick plush rolled cuff + tip pompom
+            # Drooping winter stocking cap with real ribs + plush rolled cuff + tip pompom
             spine = [(0, 0.012, hz + 0.055), (0, 0.03, hz + 0.15), (0, 0.075, hz + 0.245), (0, 0.145, hz + 0.315), (0, 0.225, hz + 0.335)]
             rads = [(0.236, 0.226), (0.202, 0.194), (0.142, 0.138), (0.075, 0.075), (0.0, 0.0)]
-            wear_curved_lathe(f"{pre}_cone", spine, rads, HAT, grp, seg=26, wave=lambda a, u: 1 + 0.015 * math.cos(20 * a))
-            lathe(f"{pre}_rim", [(hz + 0.024, 0.238, 0.228), (hz + 0.045, 0.256, 0.246), (hz + 0.086, 0.256, 0.246), (hz + 0.105, 0.234, 0.224)], HAT2W, grp, seg=26, M=T((0, 0.012, 0)), wave=lambda a, z: 1 + 0.016 * math.cos(20 * a), caps=(True, False))
-            wear_pompom(f"{pre}_pompom", (0, 0.232, hz + 0.335), 0.054, HAT2W, grp)
+            wear_curved_lathe(f"{pre}_cone", spine, rads, HAT, grp, seg=40, wave=lambda a, u: 1 + 0.015 * math.cos(20 * a))
+            lathe(f"{pre}_rim", [(hz + 0.024, 0.238, 0.228), (hz + 0.045, 0.258, 0.248), (hz + 0.086, 0.258, 0.248), (hz + 0.105, 0.234, 0.224)], HAT2W, grp, seg=40, M=T((0, 0.012, 0)), wave=lambda a, z: 1 + 0.016 * math.cos(20 * a), caps=(True, False))
+            wear_pompom(f"{pre}_pompom", (0, 0.232, hz + 0.335), 0.058, HAT2W, grp)
+            rib = knit(20)
+            pattern = lambda nm, c: rib(nm, c) if nm.endswith("_rim") or (nm.endswith("_cone") and c.z < hz + 0.2) else 1.0
         elif name == "crown":
-            # Royal flared circlet sitting cleanly on hair + plush velvet inner cap + 5 trefoil finials + bezel gems
-            lathe(f"{pre}_band", [(hz + 0.145, 0.164, 0.158), (hz + 0.168, 0.17, 0.164), (hz + 0.202, 0.184, 0.178)], GOLD, grp, seg=25, M=T((0, 0.01, 0)), caps=(True, False))
-            ellip(f"{pre}_cushion", (0.156, 0.15, 0.065), (0, 0.01, hz + 0.188), HAT, grp, seg=18, rings=8, keep=lambda c: c.z > -0.1)
+            # Royal circlet: one flared gold band whose top rises into five sharp points (orbs on the tips), velvet cushion, gems
+            bm = bmesh.new()
+            seg_c, rows_c = 40, 2
+            grid_c = []
+            for j in range(rows_c + 1):
+                row = []
+                for i in range(seg_c):
+                    a = 2 * math.pi * i / seg_c
+                    u = ((a + math.pi / 2) * 5 / (2 * math.pi)) % 1.0
+                    top = 0.04 + 0.085 * abs(1 - 2 * u) ** 1.6
+                    f = j / rows_c
+                    rr = 0.166 + 0.026 * f
+                    row.append(bm.verts.new((rr * math.cos(a), 0.01 + rr * 0.965 * math.sin(a), hz + 0.142 + top * f)))
+                grid_c.append(row)
+            for j in range(rows_c):
+                for i in range(seg_c):
+                    k = (i + 1) % seg_c
+                    bm.faces.new((grid_c[j][i], grid_c[j][k], grid_c[j + 1][k], grid_c[j + 1][i]))
+            bmesh.ops.solidify(bm, geom=bm.faces[:], thickness=0.012)
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+            from_bm(f"{pre}_band", bm, GOLD, grp)
+            ellip(f"{pre}_cushion", (0.16, 0.154, 0.075), (0, 0.01, hz + 0.178), HAT, grp, seg=18, rings=8, keep=lambda c: c.z > -0.1)
+            ellip(f"{pre}_top", (0.02, 0.02, 0.02), (0, 0.01, hz + 0.262), GOLD, grp, seg=8, rings=5)
             for j in range(5):
-                a = j / 5 * 2 * math.pi
-                cx, cy = math.sin(a) * 0.18, 0.01 + math.cos(a) * 0.174
-                c = Vector((cx, cy, hz + 0.198))
-                lathe(f"{pre}_point{j}", [(0, 0.036), (0.045, 0.018), (0.072, 0.0)], GOLD, grp, seg=8, M=T(c) @ R((-0.14 * math.cos(a), 0.14 * math.sin(a), 0)), caps=(False, False))
-                ellip(f"{pre}_orb{j}", (0.014, 0.014, 0.014), c + Vector((math.sin(a) * 0.01, math.cos(a) * 0.01, 0.074)), GOLD, grp, seg=8, rings=6)
+                a = -math.pi / 2 + j / 5 * 2 * math.pi
+                rr = 0.198
+                ellip(f"{pre}_orb{j}", (0.016, 0.016, 0.016), (rr * math.cos(a), 0.01 + rr * 0.965 * math.sin(a), hz + 0.142 + 0.125 + 0.012), GOLD, grp, seg=8, rings=5)
                 ga = a + math.pi / 5
-                gx, gy = math.sin(ga) * 0.172, 0.01 + math.cos(ga) * 0.166
-                ellip(f"{pre}_gem{j}", (0.018, 0.009, 0.018), (gx, gy, hz + 0.174), HAT, grp, seg=8, rings=6, rot=(0, 0, -ga))
+                gr = 0.183
+                ellip(f"{pre}_gem{j}", (0.017, 0.008, 0.017), (gr * math.cos(ga), 0.01 + gr * 0.965 * math.sin(ga), hz + 0.168), HAT2A, grp, seg=6, rings=4, rot=(0, 0, ga + math.pi / 2))
+            pattern = lambda nm, c: 1.0 if not nm.endswith("_band") else 0.82 + 0.18 * min(1.0, (c.z - hz - 0.142) / 0.06)
         elif name == "cowboy":
             # Cattleman pinch crown (center valley + twin front side dents), curled rolled brim, braided band + buckle
             def cowboy_wave(a, z):
@@ -1930,101 +1984,119 @@ def build_avatar():
                 center_crease = 0.11 * (math.sin(a) ** 2) * dz
                 side_pinch = 0.1 * max(0.0, -math.sin(a)) * (abs(math.cos(a)) ** 2) * dz
                 return 1 - center_crease - side_pinch
-            lathe(f"{pre}_crown", [(hz + 0.04, 0.222, 0.212), (hz + 0.14, 0.208, 0.198), (hz + 0.215, 0.185, 0.175), (hz + 0.245, 0.14, 0.132), (hz + 0.25, 0.0)], HAT, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False), wave=cowboy_wave)
-            disc(f"{pre}_brim", 0.214, 0.375, hz + 0.052, HAT, grp, lift=lambda a, r: 0.9 * (r - 0.214) ** 1.7 * (0.35 + 1.45 * math.cos(a) ** 2) - 0.025 * max(0.0, -math.sin(a)) * (r - 0.214) / 0.16, seg=28, rings=3, thick=0.01)
-            ring(f"{pre}_band", 1.0, 0.011, (0, 0.01, hz + 0.068), HAT2I, grp, n=26, scale=(0.222, 0.212))
+            lathe(f"{pre}_crown", [(hz + 0.04, 0.222, 0.212), (hz + 0.14, 0.208, 0.198), (hz + 0.215, 0.185, 0.175), (hz + 0.245, 0.14, 0.132), (hz + 0.25, 0.0)], HAT, grp, seg=32, M=T((0, 0.01, 0)), caps=(False, False), wave=cowboy_wave)
+            disc(f"{pre}_brim", 0.214, 0.38, hz + 0.052, HAT, grp, lift=lambda a, r: 0.9 * (r - 0.214) ** 1.7 * (0.35 + 1.55 * math.cos(a) ** 2) - 0.03 * max(0.0, -math.sin(a)) * (r - 0.214) / 0.16, seg=36, rings=3, thick=0.01)
+            ring(f"{pre}_band", 1.0, 0.012, (0, 0.01, hz + 0.068), HAT2I, grp, n=28, scale=(0.222, 0.212))
             rbox(f"{pre}_buckle", (0.036, 0.012, 0.026), (0, -0.205, hz + 0.068), GOLD, grp, b=0.3, seg=1)
+            pattern = lambda nm, c: 0.84 if nm.endswith("_crown") and c.z > hz + 0.2 and abs(c.x) < 0.04 else 1.0
         elif name == "topHat":
-            # Bell-flared Victorian stovepipe + curled brim + wide ribbon band with neat side bow
-            disc(f"{pre}_brim", 0.198, 0.305, hz + 0.075, HAT, grp, lift=lambda a, r: 0.7 * (r - 0.198) ** 1.8 * (0.5 + 1.2 * math.cos(a) ** 2), seg=28, rings=3, thick=0.01)
-            lathe(f"{pre}_tube", [(hz + 0.055, 0.2, 0.192), (hz + 0.18, 0.18, 0.173), (hz + 0.34, 0.208, 0.198), (hz + 0.365, 0.205, 0.195), (hz + 0.362, 0.0)], HAT, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False))
-            lathe(f"{pre}_band", [(hz + 0.082, 0.198, 0.19), (hz + 0.132, 0.191, 0.183)], HAT2A, grp, seg=26, M=T((0, 0.01, 0)), wave=lambda a, z: 1.025, caps=(False, False))
-            rbox(f"{pre}_bow", (0.014, 0.044, 0.028), (-0.195, -0.02, hz + 0.106), HAT2A, grp, b=0.35, seg=1, rot=(0, 0, -0.2))
+            # Bell-flared stovepipe + curled brim + wide ribbon band with neat side bow
+            disc(f"{pre}_brim", 0.198, 0.305, hz + 0.075, HAT, grp, lift=lambda a, r: 0.7 * (r - 0.198) ** 1.8 * (0.5 + 1.3 * math.cos(a) ** 2), seg=40, rings=3, thick=0.01)
+            lathe(f"{pre}_tube", [(hz + 0.055, 0.2, 0.192), (hz + 0.18, 0.18, 0.173), (hz + 0.34, 0.208, 0.198), (hz + 0.365, 0.205, 0.195), (hz + 0.362, 0.0)], HAT, grp, seg=36, M=T((0, 0.01, 0)), caps=(False, False))
+            lathe(f"{pre}_band", [(hz + 0.082, 0.198, 0.19), (hz + 0.14, 0.19, 0.182)], HAT2A, grp, seg=36, M=T((0, 0.01, 0)), wave=lambda a, z: 1.025, caps=(False, False))
+            rbox(f"{pre}_bow", (0.014, 0.05, 0.032), (-0.195, -0.02, hz + 0.11), HAT2A, grp, b=0.35, seg=1, rot=(0, 0, -0.2))
+            pattern = lambda nm, c: 0.88 if nm.endswith("_tube") and c.z > hz + 0.355 else 1.0
         elif name == "party":
-            # Festive tilted cone seated clearly above hair with ruffled frill rim, polka dots, pompom, and chin elastic
-            tilt = T((0.025, 0.005, hz + 0.135)) @ R((0, 0.18, 0))
-            lathe(f"{pre}_cone", [(0, 0.125), (0.265, 0.0)], HAT, grp, seg=22, M=tilt, caps=(True, False))
-            ring(f"{pre}_frill", 0.126, 0.016, (0, 0, 0.008), HAT2W, grp, n=18, minor=5)
+            # Tilted striped cone (spiral stripes baked in), ruffled frill rim, pompom, chin elastic
+            tilt = T((0.025, 0.005, hz + 0.125)) @ R((0, 0.18, 0))
+            lathe(f"{pre}_cone", [(0, 0.135), (0.05, 0.11), (0.1, 0.085), (0.15, 0.06), (0.2, 0.036), (0.25, 0.013), (0.285, 0.0)], HAT, grp, seg=32, M=tilt, caps=(True, False))
+            ring(f"{pre}_frill", 0.136, 0.018, (0, 0, 0.008), HAT2W, grp, n=24, minor=5)
             bpy.data.objects[f"{pre}_frill"].data.transform(tilt)
-            for k in range(6):
-                h = 0.05 + 0.032 * (k % 3) + 0.028 * (k // 3)
-                a = k * 2.1
-                rr = 0.125 * (1 - h / 0.265) + 0.001
-                ellip(f"{pre}_dot{k}", (0.015, 0.015, 0.015), tilt @ Vector((rr * math.cos(a), rr * math.sin(a), h)), HAT2W, grp, seg=8, rings=4)
-            wear_pompom(f"{pre}_pompom", tilt @ Vector((0, 0, 0.272)), 0.038, HAT2A, grp)
+            wear_pompom(f"{pre}_pompom", tilt @ Vector((0, 0, 0.292)), 0.042, HAT2A, grp)
             tube(f"{pre}_elastic", [(-0.085, 0.0, hz + 0.14), (-0.2, -0.04, hz - 0.03), (-0.1, -0.13, hz - 0.18), (0.0, -0.15, hz - 0.2), (0.1, -0.13, hz - 0.18), (0.2, -0.04, hz - 0.03), (0.135, 0.0, hz + 0.13)], 0.0028, HAT2I, grp, res=2)
+            inv = tilt.inverted()
+
+            def party_stripes(nm, c):
+                if not nm.endswith("_cone"):
+                    return 1.0
+                p = inv @ Vector(c)
+                s = math.sin(3 * math.atan2(p.y, p.x) + 2 * math.pi * p.z / 0.12)
+                return 0.6 + 0.4 * (0.5 + 0.5 * math.tanh(3 * s))
+            pattern = party_stripes
         elif name == "chef":
-            # Structured tall headband + billowing multi-pleated toque cloud crown
-            lathe(f"{pre}_band", [(hz + 0.035, 0.222, 0.212), (hz + 0.135, 0.226, 0.216)], HAT, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
-            ring(f"{pre}_seam", 1.0, 0.007, (0, 0.01, hz + 0.135), HAT, grp, n=26, scale=(0.228, 0.218))
-            lathe(f"{pre}_puff", [(hz + 0.132, 0.222, 0.212), (hz + 0.19, 0.268, 0.258), (hz + 0.275, 0.262, 0.252), (hz + 0.325, 0.18, 0.172), (hz + 0.34, 0.0)], HAT, grp, seg=32, M=T((0, 0.01, 0)),
-                  wave=lambda a, z: 1 + 0.055 * abs(math.sin(7 * a)) * min(1.0, max(0.0, (z - hz - 0.13) / 0.1)), caps=(False, False))
+            # Tall toque: plain band, sharp vertical pleats, a puffed mushroom top overhanging the pleats
+            lathe(f"{pre}_band", [(hz + 0.03, 0.222, 0.212), (hz + 0.112, 0.226, 0.216)], HAT, grp, seg=32, M=T((0, 0.01, 0)), caps=(False, False))
+            lathe(f"{pre}_pleats", [(hz + 0.108, 0.226, 0.216), (hz + 0.2, 0.236, 0.226), (hz + 0.29, 0.25, 0.24)], HAT, grp, seg=32, M=T((0, 0.01, 0)),
+                  wave=lambda a, z: 1 + 0.035 * math.cos(16 * a), caps=(False, False))
+            lathe(f"{pre}_puff", [(hz + 0.275, 0.24, 0.23), (hz + 0.31, 0.285, 0.275), (hz + 0.36, 0.3, 0.29), (hz + 0.41, 0.265, 0.255), (hz + 0.445, 0.16, 0.154), (hz + 0.455, 0.0)], HAT, grp, seg=32, M=T((0, 0.01, 0)),
+                  wave=lambda a, z: 1 + 0.045 * math.cos(8 * a) * min(1.0, max(0.0, (z - hz - 0.29) / 0.05)), caps=(False, False))
+            ring(f"{pre}_seam", 1.0, 0.008, (0, 0.01, hz + 0.112), HAT, grp, n=32, scale=(0.229, 0.219))
+            pattern = lambda nm, c: (0.86 + 0.14 * (0.5 + 0.5 * math.cos(16 * math.atan2(c.y - 0.01, c.x)))) if nm.endswith("_pleats") else (0.9 if nm.endswith("_puff") and c.z < hz + 0.3 else 1.0)
         elif name == "viking":
-            # Spangenhelm segmented steel dome + riveted gold brow & cross bands + flanged curved horns
-            ellip(f"{pre}_dome", (0.236, 0.228, 0.21), (0, 0.01, hz + 0.042), HAT, grp, seg=28, rings=14, keep=lambda c: c.z > -0.06)
-            lathe(f"{pre}_band", [(hz + 0.025, 0.242, 0.234), (hz + 0.058, 0.242, 0.234)], GOLD, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
-            for k in range(8):
-                a = k * math.pi / 4
-                ellip(f"{pre}_rivet{k}", (0.007,) * 3, (math.cos(a) * 0.243, 0.01 + math.sin(a) * 0.235, hz + 0.042), GOLD, grp, seg=6, rings=4)
-            wear_ribbon(f"{pre}_ridge", [(0, -0.224, hz + 0.055), (0, -0.17, hz + 0.185), (0, 0.01, hz + 0.254), (0, 0.18, hz + 0.185), (0, 0.244, hz + 0.055)], 0.026, 0.012, GOLD, grp, up=(0, 1, 0))
-            wear_ribbon(f"{pre}_cross", [(-0.236, 0.01, hz + 0.055), (-0.17, 0.01, hz + 0.185), (0, 0.01, hz + 0.254), (0.17, 0.01, hz + 0.185), (0.236, 0.01, hz + 0.055)], 0.022, 0.01, GOLD, grp, up=(0, 1, 0))
+            # Segmented steel dome + round riveted gold brow band and cross bands + big curved horns
+            ellip(f"{pre}_dome", (0.236, 0.228, 0.21), (0, 0.01, hz + 0.042), HAT, grp, seg=28, rings=12, keep=lambda c: c.z > -0.06)
+            lathe(f"{pre}_band", [(hz + 0.022, 0.244, 0.236), (hz + 0.034, 0.25, 0.242), (hz + 0.062, 0.25, 0.242), (hz + 0.074, 0.244, 0.236)], GOLD, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False))
+            for k in range(6):
+                a = k * math.pi / 3 + math.pi / 6
+                ellip(f"{pre}_rivet{k}", (0.009,) * 3, (math.cos(a) * 0.251, 0.01 + math.sin(a) * 0.243, hz + 0.048), GOLD, grp, seg=6, rings=3)
+            arc = lambda t: (0.236 * math.cos(t), 0.21 * math.sin(t))
+            tube(f"{pre}_ridge", [(0, 0.01 + arc(t)[0] * 0.966, hz + 0.042 + arc(t)[1]) for t in (0.0, 0.5, 1.0, math.pi / 2, math.pi - 1.0, math.pi - 0.5, math.pi)], 0.014, GOLD, grp, res=2)
             for side in (-1, 1):
-                ring(f"{pre}_collar{side}", 0.036, 0.011, (side * 0.205, 0.01, hz + 0.105), GOLD, grp, rot=(0, side * 1.15, 0), n=12, minor=4)
-                spine = [(side * 0.195, 0.01, hz + 0.1), (side * 0.285, -0.005, hz + 0.145), (side * 0.335, -0.025, hz + 0.235), (side * 0.315, -0.045, hz + 0.325), (side * 0.265, -0.06, hz + 0.365)]
-                wear_curved_lathe(f"{pre}_horn{side}", spine, [0.036, 0.031, 0.021, 0.011, 0.0], HAT2H, grp, seg=12)
+                spine = [(side * 0.195, 0.01, hz + 0.1), (side * 0.27, 0.0, hz + 0.135), (side * 0.33, -0.015, hz + 0.2), (side * 0.345, -0.03, hz + 0.28), (side * 0.315, -0.048, hz + 0.345), (side * 0.27, -0.062, hz + 0.375)]
+                wear_curved_lathe(f"{pre}_horn{side}", spine, [0.046, 0.037, 0.028, 0.018, 0.009, 0.0], HAT2H, grp, seg=12)
+            pattern = lambda nm, c: (0.72 + 0.28 * min(1.0, abs(c.x) / 0.3 + (c.z - hz - 0.1) / 0.3)) if "_horn" in nm else 1.0
         elif name == "pirate":
-            # Folded tricorn with gold brim piping and crisp skull-and-crossbones badge
-            lathe(f"{pre}_crown", [(hz + 0.04, 0.222, 0.212), (hz + 0.16, 0.208, 0.198), (hz + 0.225, 0.175, 0.166), (hz + 0.245, 0.0)], HAT, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
-            tri_lift = lambda a, r: ((r - 0.21) / 0.13) ** 1.15 * 0.125 * (1 - 0.88 * max(0.0, math.cos(3 * (a + math.pi / 2))))
-            disc(f"{pre}_brim", 0.21, 0.34, hz + 0.055, HAT, grp, lift=tri_lift, seg=30, rings=3, thick=0.01)
-            pts_trim = [(0.34 * math.cos(2 * math.pi * k / 30), 0.01 + 0.34 * math.sin(2 * math.pi * k / 30), hz + 0.06 + tri_lift(2 * math.pi * k / 30, 0.34)) for k in range(30)]
-            tube(f"{pre}_trim", pts_trim, 0.006, GOLD, grp, cyclic=True, res=1)
-            ellip(f"{pre}_skull", (0.028, 0.012, 0.026), (0, -0.216, hz + 0.155), HAT2W, grp, seg=12, rings=8, rot=(0.25, 0, 0))
-            rbox(f"{pre}_jaw", (0.024, 0.012, 0.014), (0, -0.218, hz + 0.132), HAT2W, grp, b=0.3, seg=1, rot=(0.25, 0, 0))
+            # Captain's bicorne worn side to side: a tall crescent with pointed tips, gold edge piping, skull badge at the front
+            W = 0.37
+            top = [(x, 0.075 + 0.235 * (1 - (x / W) ** 2) ** 0.85) for x in [W * math.cos(math.pi * k / 14) for k in range(15)]]
+            bot = [(x, 0.035 + 0.06 * (1 - (x / W) ** 2)) for x in [-W * math.cos(math.pi * k / 12) for k in range(1, 12)]]
+            outline = top + bot
+            Mb = T((0, 0.01, hz)) @ R((math.pi / 2, 0, 0))
+            layers = [(-0.215, 0.8), (-0.19, 0.95), (-0.11, 1.0), (0.11, 1.0), (0.19, 0.95), (0.215, 0.8)]
+            smooth_obj(loft(f"{pre}_crown", outline, layers, HAT, grp, M=Mb))
+            for w_, sc in ((0.2, 0.93), (-0.2, 0.93)):
+                tube(f"{pre}_trim{'f' if w_ > 0 else 'b'}", [tuple(Mb @ Vector((u * sc, v * sc, w_))) for u, v in top[1:-1:2]], 0.0085, GOLD, grp, res=2, bev=1)
+            fy = 0.01 - 0.214
+            ellip(f"{pre}_skull", (0.034, 0.014, 0.03), (0, fy, hz + 0.158), HAT2W, grp, seg=12, rings=8)
+            rbox(f"{pre}_jaw", (0.026, 0.012, 0.016), (0, fy - 0.002, hz + 0.13), HAT2W, grp, b=0.3, seg=1)
             for side in (-1, 1):
-                tube(f"{pre}_bone{side}", [(-side * 0.042, -0.212, hz + 0.118), (side * 0.042, -0.222, hz + 0.178)], 0.0055, HAT2W, grp, res=1)
+                tube(f"{pre}_bone{side}", [(-side * 0.05, fy - 0.004, hz + 0.104), (side * 0.05, fy - 0.004, hz + 0.19)], 0.0065, HAT2W, grp, res=1, bev=1)
+                ellip(f"{pre}_eye{side}", (0.009, 0.004, 0.009), (side * 0.012, fy - 0.013, hz + 0.158), HAT2I, grp, seg=6, rings=4)
         elif name == "hardHat":
-            # Authentic construction helmet: sloped shell, crisp front peak visor, raised top+side stiffening ribs
-            lathe(f"{pre}_dome", [(hz + 0.032, 0.238, 0.228), (hz + 0.12, 0.23, 0.22), (hz + 0.2, 0.185, 0.175), (hz + 0.25, 0.1, 0.095), (hz + 0.265, 0.0)], HAT, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False))
-            wear_ribbon(f"{pre}_ridge", [(0, -0.215, hz + 0.09), (0, -0.15, hz + 0.228), (0, 0.01, hz + 0.275), (0, 0.16, hz + 0.228), (0, 0.235, hz + 0.09)], 0.036, 0.016, HAT, grp, up=(0, 1, 0))
-            for side in (-1, 1):
-                wear_ribbon(f"{pre}_srib{side}", [(side * 0.11, -0.18, hz + 0.08), (side * 0.09, -0.12, hz + 0.21), (side * 0.07, 0.01, hz + 0.255)], 0.016, 0.01, HAT, grp, up=(0, 1, 0))
-            disc(f"{pre}_brim", 0.232, lambda a: 0.262 + 0.075 * max(0.0, -math.sin(a)) ** 2.2, hz + 0.032, HAT, grp, lift=lambda a, r: -0.18 * (r - 0.232), seg=26, rings=2, thick=0.009)
+            # Construction helmet: smooth shell with a moulded centre ridge and two side ridges, all-round brim with a long front peak
+            lathe(f"{pre}_dome", [(hz + 0.032, 0.24, 0.23), (hz + 0.09, 0.238, 0.228), (hz + 0.15, 0.222, 0.212), (hz + 0.2, 0.19, 0.18), (hz + 0.24, 0.13, 0.124), (hz + 0.262, 0.06, 0.057), (hz + 0.268, 0.0)], HAT, grp, seg=36, M=T((0, 0.01, 0)), caps=(False, False))
+            # moulded centre ridge: a thick round rib half sunk into the shell, front to back
+            hh = [(hz + 0.06, 0.238), (hz + 0.15, 0.217), (hz + 0.2, 0.185), (hz + 0.24, 0.127), (hz + 0.268, 0.0)]
+            tube(f"{pre}_ridge", [(0, 0.01 + sy_ * (r_ - 0.004), z_) for sy_, (z_, r_) in [(-1, p_) for p_ in hh] + [(1, p_) for p_ in hh[-2::-1]]], 0.024, HAT, grp, res=2)
+            disc(f"{pre}_brim", 0.232, lambda a: 0.268 + 0.085 * max(0.0, -math.sin(a)) ** 2, hz + 0.034, HAT, grp, lift=lambda a, r: -0.22 * (r - 0.232) + 0.06 * (r - 0.232) * max(0.0, math.sin(a)), seg=40, rings=2, thick=0.012)
+            rbox(f"{pre}_badge", (0.06, 0.01, 0.034), (0, 0.01 - 0.236, hz + 0.115), HAT2W, grp, b=0.35, seg=1, rot=(-0.3, 0, 0))
+            pattern = lambda nm, c: 0.9 if nm.endswith("_brim") and c.z < hz + 0.03 else 1.0
         elif name == "propeller":
-            # Multi-panel beanie dome + contrast seams + short front bill + brass stalk & twisted airfoil blades
-            lathe(f"{pre}_dome", [(hz + 0.04, 0.238, 0.228), (hz + 0.15, 0.205, 0.195), (hz + 0.22, 0.125, 0.12), (hz + 0.25, 0.0)], HAT, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False))
-            for k in range(4):
-                a = k * math.pi / 2 + math.pi / 4
-                tube(f"{pre}_seam{k}", [(math.cos(a) * 0.238, 0.01 + math.sin(a) * 0.228, hz + 0.045), (math.cos(a) * 0.202, 0.01 + math.sin(a) * 0.192, hz + 0.155), (0, 0.01, hz + 0.25)], 0.005, HAT2A, grp, res=2)
-            # Short colorful front peak bill
-            disc(f"{pre}_bill", 0.224, lambda a: 0.224 + 0.092 * max(0.0, -math.sin(a)) ** 2.2, hz + 0.048, HAT2A, grp, lift=lambda a, r: -0.08 * (r - 0.224), seg=24, rings=2, thick=0.008)
-            tube(f"{pre}_stalk", [(0, 0.01, hz + 0.24), (0, 0.01, hz + 0.315)], 0.008, METAL, grp, res=2)
-            ellip(f"{pre}_hub", (0.02, 0.02, 0.015), (0, 0.01, hz + 0.32), HAT2A, grp, seg=10, rings=6)
-            blade_prof = [(-0.165, -0.012), (-0.1, -0.028), (0.0, -0.014), (0.1, -0.028), (0.165, -0.012), (0.165, 0.012), (0.1, 0.028), (0.0, 0.014), (-0.1, 0.028), (-0.165, 0.012)]
+            # Four-panel two-tone beanie dome, short front bill, brass stalk and a big two-blade propeller
+            lathe(f"{pre}_dome", [(hz + 0.04, 0.238, 0.228), (hz + 0.12, 0.222, 0.212), (hz + 0.19, 0.17, 0.162), (hz + 0.235, 0.09, 0.086), (hz + 0.25, 0.0)], HAT, grp, seg=32, M=T((0, 0.01, 0)), caps=(False, False))
+            disc(f"{pre}_bill", 0.224, lambda a: 0.224 + 0.1 * max(0.0, -math.sin(a)) ** 2.2, hz + 0.048, HAT2A, grp, lift=lambda a, r: -0.08 * (r - 0.224), seg=32, rings=2, thick=0.01)
+            tube(f"{pre}_stalk", [(0, 0.01, hz + 0.24), (0, 0.01, hz + 0.32)], 0.01, METAL, grp, res=2)
+            ellip(f"{pre}_hub", (0.024, 0.024, 0.018), (0, 0.01, hz + 0.325), HAT2A, grp, seg=12, rings=6)
+            blade_prof = [(-0.2, -0.016), (-0.12, -0.034), (0.0, -0.016), (0.12, -0.034), (0.2, -0.016), (0.21, 0.0), (0.2, 0.016), (0.12, 0.034), (0.0, 0.016), (-0.12, 0.034), (-0.2, 0.016), (-0.21, 0.0)]
             for k, m_ in enumerate((HAT2A, HAT2W)):
-                wear_poly(f"{pre}_blade{k}", blade_prof, -0.004, 0.004, m_, grp, M=T((0, 0.01, hz + 0.32)) @ R((0, 0, 0.45 + k * math.pi / 2)) @ R((0.22 * (-1) ** k, 0, 0)), smooth=True)
+                wear_poly(f"{pre}_blade{k}", blade_prof, -0.006, 0.006, m_, grp, M=T((0, 0.01, hz + 0.325)) @ R((0, 0, 0.45 + k * math.pi / 2)) @ R((0.22 * (-1) ** k, 0, 0)), smooth=True)
+            pattern = lambda nm, c: (0.6 if c.z < hz + 0.235 and int((math.atan2(c.y - 0.01, c.x) + math.pi / 4 + 1e-3 + math.pi) / (math.pi / 2)) % 2 else 1.0) if nm.endswith("_dome") else 1.0
         elif name == "catEars":
-            # Sleek padded headband + upright forward-facing plump cat ears with pink inner fluff
-            wear_ribbon(f"{pre}_band", [(-0.208, 0.0, hz - 0.005), (-0.18, 0.004, hz + 0.14), (0, 0.01, hz + 0.225), (0.18, 0.004, hz + 0.14), (0.208, 0.0, hz - 0.005)], 0.02, 0.009, HAT, grp, up=(0, 1, 0))
-            ear = [(-0.056, 0.0), (0.056, 0.0), (0.042, 0.048), (0.012, 0.095), (0.0, 0.1), (-0.012, 0.095), (-0.042, 0.048)]
+            # Round padded headband + big upright cat ears (smooth rounded-triangle outline) with pink inners
+            tube(f"{pre}_band", [(-0.212, 0.0, hz - 0.005), (-0.186, 0.004, hz + 0.14), (0, 0.01, hz + 0.228), (0.186, 0.004, hz + 0.14), (0.212, 0.0, hz - 0.005)], 0.013, HAT, grp, res=3)
+            ear = []
+            for k in range(15):
+                s = math.pi * k / 14
+                ear.append((-0.064 * math.cos(s) * (1 - 0.55 * math.sin(s) ** 3), 0.118 * math.sin(s) ** 0.9))
             for side in (-1, 1):
-                M = T((side * 0.118, -0.015, hz + 0.185)) @ R((-0.18, side * 0.36, -side * 0.1)) @ R((math.pi / 2, 0, 0))
-                loft(f"{pre}_ear{side}", ear, [(-0.014, 0.85), (0.0, 1.0), (0.014, 0.85)], HAT, grp, M=M)
-                loft(f"{pre}_inner{side}", ear, [(0.01, 0.62, 0, 0.012), (0.017, 0.52, 0, 0.014)], TONGUE, grp, M=M)
+                M = T((side * 0.122, -0.012, hz + 0.19)) @ R((-0.18, side * 0.36, -side * 0.1)) @ R((math.pi / 2, 0, 0))
+                smooth_obj(loft(f"{pre}_ear{side}", ear, [(-0.016, 0.82), (0.0, 1.0), (0.016, 0.82)], HAT, grp, M=M))
+                loft(f"{pre}_inner{side}", ear, [(0.01, 0.62, 0, 0.014), (0.018, 0.5, 0, 0.016)], TONGUE, grp, M=M)
         elif name == "sombrero":
-            # Tall conical indented crown + sweeping curled brim + braided zigzag trim + chin cord
-            lathe(f"{pre}_crown", [(hz + 0.05, 0.214), (hz + 0.19, 0.178), (hz + 0.305, 0.125), (hz + 0.335, 0.075), (hz + 0.315, 0.0)], HAT, grp, seg=26, M=T((0, 0.01, 0)), caps=(False, False))
-            disc(f"{pre}_brim", 0.208, 0.47, hz + 0.058, HAT, grp, lift=lambda a, r: 0.95 * max(0.0, r - 0.29) ** 2 - 0.14 * (r - 0.208) * (1 - min(1.0, (r - 0.208) / 0.09)), seg=26, rings=3, thick=0.01)
-            ring(f"{pre}_rim", 0.47, 0.016, (0, 0.01, hz + 0.064 + 0.95 * 0.18 ** 2), HAT2A, grp, n=26, minor=5)
-            lathe(f"{pre}_band", [(hz + 0.095, 0.208), (hz + 0.155, 0.192)], HAT2A, grp, seg=26, M=T((0, 0.01, 0)), wave=lambda a, z: 1.02 + 0.025 * math.sin(10 * a + 50 * z), caps=(False, False))
-            ring(f"{pre}_trim", 0.34, 0.009, (0, 0.01, hz + 0.068 + 0.95 * 0.05 ** 2), HAT2A, grp, n=26, minor=4)
+            # Tall conical indented crown + sweeping upturned brim + rolled rim and zigzag braided trim
+            s_lift = lambda a, r: 0.95 * max(0.0, r - 0.29) ** 2 - 0.14 * (r - 0.208) * (1 - min(1.0, (r - 0.208) / 0.09))
+            lathe(f"{pre}_crown", [(hz + 0.05, 0.214), (hz + 0.19, 0.178), (hz + 0.305, 0.125), (hz + 0.335, 0.075), (hz + 0.315, 0.0)], HAT, grp, seg=28, M=T((0, 0.01, 0)), caps=(False, False))
+            disc(f"{pre}_brim", 0.208, 0.47, hz + 0.058, HAT, grp, lift=s_lift, seg=36, rings=3, thick=0.01)
+            ring(f"{pre}_rim", 0.47, 0.016, (0, 0.01, hz + 0.058 + s_lift(0, 0.47)), HAT2A, grp, n=32, minor=4)
+            lathe(f"{pre}_band", [(hz + 0.095, 0.208), (hz + 0.155, 0.192)], HAT2A, grp, seg=28, M=T((0, 0.01, 0)), wave=lambda a, z: 1.02 + 0.025 * math.sin(10 * a + 50 * z), caps=(False, False))
+            pattern = lambda nm, c: (0.7 + 0.3 * (0.5 + 0.5 * math.cos(16 * math.atan2(c.y - 0.01, c.x)))) if nm.endswith("_brim") and abs(math.hypot(c.x, c.y - 0.01) - 0.382) < 0.03 else 1.0
         elif name == "wizard":
-            # Floppy wide brim + curved wrinkled S-bend wizard cone + cinched sash with gold buckle + embossed stars
-            disc(f"{pre}_brim", 0.175, 0.365, hz + 0.06, HAT, grp, lift=lambda a, r: -0.22 * max(0.0, r - 0.205) ** 1.4 + 0.015 * math.sin(3 * a) * max(0.0, r - 0.22) / 0.15, seg=28, rings=3, thick=0.009)
+            # Floppy wide brim + curved wrinkled S-bend cone + cinched sash with gold buckle + embossed stars
+            disc(f"{pre}_brim", 0.175, 0.365, hz + 0.06, HAT, grp, lift=lambda a, r: -0.22 * max(0.0, r - 0.205) ** 1.4 + 0.015 * math.sin(3 * a) * max(0.0, r - 0.22) / 0.15, seg=32, rings=3, thick=0.009)
             spine = [(0, 0.01, hz + 0.05), (0, 0.015, hz + 0.17), (-0.01, 0.03, hz + 0.29), (0.035, 0.075, hz + 0.42), (0.11, 0.15, hz + 0.51), (0.16, 0.21, hz + 0.52)]
             rads = [0.218, 0.175, 0.122, 0.068, 0.025, 0.0]
-            wear_curved_lathe(f"{pre}_cone", spine, rads, HAT, grp, seg=24, wave=lambda a, u: 1 + 0.035 * math.sin(18 * u) * max(0.0, 1 - abs(u - 0.5) * 1.8))
-            ring(f"{pre}_band", 0.208, 0.014, (0, 0.012, hz + 0.08), HAT2A, grp, n=26, minor=5)
+            wear_curved_lathe(f"{pre}_cone", spine, rads, HAT, grp, seg=26, wave=lambda a, u: 1 + 0.035 * math.sin(18 * u) * max(0.0, 1 - abs(u - 0.5) * 1.8))
+            ring(f"{pre}_band", 0.208, 0.014, (0, 0.012, hz + 0.08), HAT2A, grp, n=26, minor=4)
             rbox(f"{pre}_buckle", (0.032, 0.014, 0.028), (0, -0.2, hz + 0.082), GOLD, grp, b=0.3, seg=1)
             for k, (az, h) in enumerate(((0.35, 0.17), (-0.65, 0.25), (1.35, 0.31), (-0.15, 0.35))):
                 rr = 0.205 * (1 - (h - 0.05) / 0.35) * 0.96 + 0.01
@@ -2032,16 +2104,22 @@ def build_avatar():
                 ang = -math.pi / 2 + az
                 loft(f"{pre}_star{k}", star, [(-0.003, 1.0), (0.003, 1.0)], GOLD, grp, M=T((rr * math.cos(ang), 0.015 + rr * math.sin(ang), hz + h)) @ R((0, 0, az)) @ R((math.pi / 2, 0, 0)))
         elif name == "beret":
-            # Softly draped asymmetric beret tilted stylishly around HEAD_C + crisp dark leather headband + top stem
-            ellip(f"{pre}_body", (0.252, 0.244, 0.078), (0.038, 0.022, hz + 0.152), HAT, grp, seg=26, rings=12, rot=(0.06, 0.26, 0),
+            # Softly draped asymmetric beret tilted to one side + dark leather headband + top stem
+            ellip(f"{pre}_body", (0.252, 0.244, 0.078), (0.038, 0.022, hz + 0.152), HAT, grp, seg=32, rings=12, rot=(0.06, 0.26, 0),
                   deform=lambda c: Vector((c.x, c.y, c.z * (1 + 0.12 * math.sin(5 * math.atan2(c.y, c.x)) * (1 - abs(c.z))))))
-            lathe(f"{pre}_band", [(0.088, 0.222, 0.212), (0.122, 0.218, 0.208)], HAT2I, grp, seg=24, M=T((0.01, 0.01, hz)) @ R((0.06, 0.16, 0)), caps=(False, False))
-            tube(f"{pre}_nub", [(0.058, 0.022, hz + 0.222), (0.068, 0.024, hz + 0.258)], 0.007, HAT, grp, res=2)
+            lathe(f"{pre}_band", [(0.088, 0.222, 0.212), (0.122, 0.218, 0.208)], HAT2I, grp, seg=32, M=T((0.01, 0.01, hz)) @ R((0.06, 0.16, 0)), caps=(False, False))
+            tube(f"{pre}_nub", [(0.058, 0.022, hz + 0.222), (0.068, 0.024, hz + 0.258)], 0.008, HAT, grp, res=2, bev=1)
         elif name == "headband":
-            # Wide sculpted athletic/knotted fabric headband rotated cleanly around HEAD_C
-            lathe(f"{pre}_band", [(0.045, 0.232, 0.22), (0.068, 0.238, 0.226), (0.092, 0.232, 0.22)], HAT, grp, seg=26, M=T((0, 0.012, hz)) @ R((-0.16, 0, 0)), caps=(False, False))
-            ring(f"{pre}_stripe", 1.0, 0.0055, (0, 0.012, hz + 0.068), HAT2W, grp, n=26, minor=4, rot=(-0.16, 0, 0), scale=(0.239, 0.227))
-            ellip(f"{pre}_knot", (0.028, 0.014, 0.02), (0, -0.205, hz + 0.078), HAT, grp, seg=10, rings=6, rot=(-0.16, 0, 0))
+            # Puffy terry sweatband with a knot at the side and two fluttering tails
+            Mh = T((0, 0.012, hz)) @ R((-0.16, 0, 0))
+            lathe(f"{pre}_band", [(0.035, 0.226, 0.214), (0.045, 0.238, 0.226), (0.095, 0.241, 0.229), (0.106, 0.229, 0.217)], HAT, grp, seg=40, M=Mh, caps=(False, False))
+            kp = Mh @ Vector((0.228, 0.03, 0.07))
+            ellip(f"{pre}_knot", (0.03, 0.038, 0.036), kp, HAT, grp, seg=10, rings=6, rot=(0, 0, 0.1))
+            for k, (dy, dz) in enumerate(((0.06, 0.02), (0.02, -0.04))):
+                pts = [tuple(kp + Vector(d)) for d in ((0.012, 0.0, 0.0), (0.075, dy * 0.6, dz * 0.6 - 0.025), (0.125, dy, dz - 0.075), (0.16, dy * 1.2, dz - 0.15))]
+                smooth_obj(wear_ribbon(f"{pre}_tail{k}", pts, 0.058, 0.014, HAT, grp, up=(0, 1, 0), taper=[0.75, 1.0, 1.0, 0.85]))
+            pattern = knit(20, amp=0.1)
+        hat_shade(grp, pattern)
 
     # --- glasses (`frame` colour; `lens_*` lenses follow the optional lens colour): lens shape always matches its rim, except the boxed joke pair
     gz = EYE_Z
