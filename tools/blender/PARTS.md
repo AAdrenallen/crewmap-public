@@ -85,25 +85,26 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - slippers — a soft rounded top, an open back, a fuzzy rounded outline.
 
 ## hat (19)
+All hats carry baked soft shading (COLOR_0, 0.4–1.0, darker toward the head and under brims) times the user colour; knits get rib columns.
 - cap — a low rounded crown with a stiff forward brim/peak.
-- beanie — a snug ribbed cap to the top of the head, a folded band, no pom.
-- bucket — a soft round crown and a short turned-down brim all round.
-- tuque — a ribbed cap, a wide folded cuff, a pom-pom on top.
-- crown — a flat band with five pointed spikes, gold with a small gem.
+- beanie — a snug short knit cap with real ribs (baked light/dark columns), a tall folded cuff, a small leather patch at the front, no pom.
+- bucket — a soft round crown, a floppy turned-down brim all round with a stitch line, a band.
+- tuque — a drooping ribbed stocking cap, a plush rolled cuff, a big pom-pom on the tip.
+- crown — one flared gold band rising into five sharp points with orbs on the tips, gems between, velvet cushion.
 - backCap — a cap worn backwards: brim at the back, a button and eyelets at the front.
 - cowboy — a wide curled brim, a pinched crown, a band around the base.
 - topHat — a tall flat-topped cylinder with a wide flat brim and a band.
-- party — a tall cone, a curled tip, a couple of small pompoms, a band.
-- chef — a tall puff-top toque, a pleated band, tall and cylindrical.
-- viking — a dome helm with a nose guard and two side horns.
-- pirate — a wide brim, a tall triangular cocked crown, a skull/band detail.
-- hardHat — a dome with a small front brim and a centre ridge rib.
-- propeller — a small round cap with a three-blade propeller spinning on top.
-- catEars — a band with two large rounded triangular ears on the top sides.
+- party — a tilted cone with baked spiral stripes, a ruffled frill rim, a pompom tip, a chin elastic.
+- chef — a tall toque: plain band, sharp vertical pleats, a puffed mushroom top overhanging them.
+- viking — a steel dome with a riveted gold brow band, a round front-to-back ridge, two big curved horns.
+- pirate — a captain's bicorne worn side to side (tall crescent, pointed tips), gold edge piping, skull-and-bones badge.
+- hardHat — a smooth shell with a thick moulded centre ridge, an all-round brim with a long front peak, a front badge.
+- propeller — a four-panel two-tone cap, a short contrast bill, a brass stalk and a big two-blade propeller.
+- catEars — a round padded band with two big smooth rounded-triangle ears, pink inners.
 - sombrero — a very wide brim, a tall pinched crown, a small centre bump.
 - wizard — a tall floppy cone with a brim, a star tip, slight droop.
 - beret — a soft flat disc tilted to one side, a small stalk on top.
-- headband — a wide band across the forehead, a small knot/tail at the side.
+- headband — a puffy ribbed sweatband across the forehead, a knot at the right side with two fluttering tails.
 
 ## glasses (18)
 - round — round lenses, a thin bridge, a gentle keyhole top.
