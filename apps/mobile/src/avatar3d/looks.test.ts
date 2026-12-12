@@ -21,6 +21,12 @@ describe('avatar looks', () => {
     }
   });
 
+  it('jeans denim takes the chosen bottom colour', () => {
+    const look = avatarLook(DEFAULT_AVATAR);
+    expect(mats).toContain('bottom_denim');
+    expect(look('bottom_denim')?.color).toBe(look('bottom')?.color);
+  });
+
   it('trims keep built-in colours until chosen; ties and bands default to the auto accent', () => {
     const look = avatarLook(DEFAULT_AVATAR);
     expect(look('hat2_white')).toBeUndefined();

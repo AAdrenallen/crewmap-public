@@ -49,6 +49,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
   };
   return (name) => {
     if (main[name]) return { color: main[name] };
+    if (name === 'bottom_denim') return { color: main.bottom }; // jeans: twill texture + wash multiply the bottom colour
     if (name.startsWith('lens_')) return lensLook(name, cfg.lens);
     const [prefix, rest] = name.split('_', 2) as [string, string | undefined];
     const item = TRIM_PREFIX[prefix];
@@ -63,7 +64,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
 export const FINISH_MATERIALS: Record<FinishItem, readonly string[]> = {
   hair: ['hair'],
   top: ['top'],
-  bottom: ['bottom'],
+  bottom: ['bottom', 'bottom_denim'],
   shoes: ['shoe', 'shoe2'],
   hat: ['hat'],
   accessory: ['extra'],
