@@ -138,7 +138,7 @@ const METAL_TINT = 1.15;
 
 /**
  * Swap the kit's PBR materials for toon materials (one per source material per instance, shared by every mesh that
- * used it) and apply the config colours. No clear-coat/sheen/environment map: the bake needs no PMREM pass, and the
+ * used it) and apply the config colours, keeping any base-colour texture and vertex colours. No clear-coat/sheen/environment map: the bake needs no PMREM pass, and the
  * composite outline + toon bands give the finished cartoon look.
  */
 function toonify(root: THREE.Object3D, lookOf: LookOf, finishOf: (material: string) => FinishId | undefined = () => undefined, clock: FinishClock = stillClock()): void {
@@ -158,6 +158,9 @@ function toonify(root: THREE.Object3D, lookOf: LookOf, finishOf: (material: stri
     t = new THREE.MeshToonMaterial({
       name: m.name,
       color,
+      // denim jeans carry a greyscale twill texture and baked wash (COLOR_0); both multiply the chosen colour
+      map: src.map,
+      vertexColors: src.vertexColors,
       gradientMap: toonRamp(),
       emissive,
       emissiveIntensity: src.emissiveIntensity,

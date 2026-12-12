@@ -23,6 +23,7 @@ import bpy
 import bmesh
 import json
 import math
+import random
 import os
 import re
 import sys
@@ -345,6 +346,7 @@ def export(path):
         export_yup=True,
         export_materials="EXPORT",
         export_extras=True,
+        export_vertex_color="ACTIVE",  # only meshes that carry a colour attribute (the denim wash) get COLOR_0
     )
 
 
@@ -1505,8 +1507,46 @@ def build_avatar():
 
     # --- bottoms: per-body hip piece + legs (on pivots, shared by every body) with distinct silhouettes
     stitch = sub("bottom2", mat("stitch", (0.85, 0.6, 0.25), rough=0.7))
+    # denim: a 128 px greyscale tile (fine 3-thread twill + vertical warp streaks and slubs) as the base-colour texture, times baked
+    # vertex shading for the wash; the app multiplies both by the chosen bottom colour, so any colour stays denim
+    TWILL = bpy.data.images.new("denim_twill", 128, 128)
+    _rng = random.Random(7)
+    # vertical warp streaks: each yarn column has its own indigo depth, drifting slowly along its length (slubs)
+    _col = [0.86 + 0.14 * _rng.random() for _ in range(128)]
+    _drift = [[0.97 + 0.03 * math.sin(2 * math.pi * (yy / 128 * (1 + xx % 3)) + _rng.random()) for yy in range(128)] for xx in range(128)]
+    TWILL.pixels = [c for yy in range(128) for xx in range(128)
+                    for g in [_col[xx] * _drift[xx][yy] * (0.93 if (xx + yy) % 3 == 0 else 1.0) * (0.98 + 0.02 * _rng.random())]
+                    for c in (g, g, g, 1.0)]
+    TWILL.pack()
+    DENIM = mat("bottom_denim", (1, 1, 1), rough=0.85)
+    _tex = DENIM.node_tree.nodes.new("ShaderNodeTexImage")
+    _tex.image, _tex.interpolation = TWILL, "Closest"
+    DENIM.node_tree.links.new(_tex.outputs["Color"], DENIM.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+
+    def denim_wash(o, x):
+        """Vertex shade: 0.64 base denim, washing up to 1.0 on the front of the knee and softly on the thigh."""
+        attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")  # linear, as glTF COLOR_0 is
+        for v in o.data.vertices:
+            dx, dy, z = v.co.x - x, v.co.y, v.co.z
+            front = max(0.0, -dy / max(1e-6, math.hypot(dx, dy))) ** 1.6
+            wash = 0.42 * front * math.exp(-((z - 0.14) / 0.05) ** 2) + 0.25 * front * math.exp(-((z - 0.24) / 0.05) ** 2)
+            k = min(1.0, 0.64 + wash)
+            attr.data[v.index].color = (k, k, k, 1.0)
+        # UVs: u around the leg, v up it (6 tiles around), unwrapped so the seam face does not span the whole tile
+        uv = o.data.uv_layers.new(name="UVMap")
+        for poly in o.data.polygons:
+            us = []
+            for li in poly.loop_indices:
+                c = o.data.vertices[o.data.loops[li].vertex_index].co
+                us.append((math.atan2(c.y, c.x - x) / (2 * math.pi)) % 1.0)
+            wrap = max(us) - min(us) > 0.5
+            for li, u in zip(poly.loop_indices, us):
+                c = o.data.vertices[o.data.loops[li].vertex_index].co
+                uv.data[li].uv = ((u + (1.0 if wrap and u < 0.5 else 0.0)) * 6, c.z / 0.37 * 6)
     LEGS = {
-        "jeans": [(0.045, 0.053), (0.12, 0.052), (0.2, 0.055), (0.31, 0.064)],
+        # straight-leg denim: open hem wider than the ankle, breaking on the shoe (joggers taper into a cuff)
+        "jeans": [(0.028, 0.061), (0.055, 0.059), (0.07, 0.058), (0.085, 0.057), (0.1, 0.056), (0.12, 0.055),
+                  (0.14, 0.055), (0.165, 0.056), (0.2, 0.057), (0.25, 0.06), (0.31, 0.065)],
         "shorts": [(0.19, 0.061), (0.25, 0.061), (0.31, 0.066)],
         "skirt": None,
         "joggers": [(0.062, 0.043), (0.09, 0.052), (0.16, 0.058), (0.31, 0.066)],
@@ -1535,7 +1575,9 @@ def build_avatar():
             tg = f"{pre}_B{bn}"
             body = torso_prof(sw, d, ww, hw, t=0.007)
             hip = [(0.235, hw * 0.55, d * 0.55)] + [p for p in body if p[0] <= 0.3] + [prof_at(body, 0.322)]
-            lathe(f"{tg}_hip", hip, BOTTOM, grp, seg=24, caps=(True, False))
+            hp = lathe(f"{tg}_hip", hip, DENIM if name == "jeans" else BOTTOM, grp, seg=24, caps=(True, False))
+            if name == "jeans":
+                denim_wash(hp, 0.0)
             if name in ("skirt", "pleated", "kilt"):
                 bot = 0.17 if name == "skirt" else 0.2
                 sk = [(bot, hw + 0.085, d + 0.075), ((bot + 0.3) / 2, hw + 0.045, d * 0.92 + 0.045), (0.3, hw + 0.014, d * 0.92 + 0.014), prof_at(torso_prof(sw, d, ww, hw, t=0.01), 0.325)]
@@ -1573,13 +1615,17 @@ def build_avatar():
             if name in ("jeans", "chinos", "cutoffs"):
                 # Keep belt loops & rivets snug against the waistband so they never poke through untucked tops
                 yf = prof_at(body, 0.3)[2]
-                tube(f"{tg}_fly", [(0, -yf - 0.002, 0.314), (0.013, -yf - 0.002, 0.294), (0.013, -yf - 0.002, 0.262)], 0.0025, stitch, grp)
+                if name == "jeans":  # J-shaped fly topstitch lying flat on the fabric (a thick tube read as a drawstring)
+                    tube(f"{tg}_fly", [(0.013, -yf - 0.0008, 0.3), (0.013, -yf - 0.0008, 0.27), (0.008, -yf - 0.0008, 0.262), (0, -yf - 0.0008, 0.26)], 0.0014, stitch, grp, res=2)
+                else:
+                    tube(f"{tg}_fly", [(0, -yf - 0.002, 0.314), (0.013, -yf - 0.002, 0.294), (0.013, -yf - 0.002, 0.262)], 0.0025, stitch, grp)
                 ellip(f"{tg}_waistbutton", (0.006, 0.003, 0.006), (0, -prof_at(body, 0.316)[2] - 0.006, 0.316), GOLD if name == "jeans" else METAL, grp, seg=8, rings=4)
                 for ang in (0.45, 1.05, 2.09, 2.69):
                     rbox(f"{tg}_loop{int(ang * 100)}", (0.007, 0.004, 0.028), ((bw + 0.005) * math.cos(ang), -(bd + 0.005) * math.sin(ang), 0.308), BOTTOM, grp, b=0.25, seg=0)
                 for side in (-1, 1):
                     py = prof_at(body, 0.285)[2]
-                    tube(f"{tg}_pk{side}", [(side * 0.03, -py - 0.001, 0.314), (side * 0.068, -py - 0.001, 0.29), (side * 0.07, -py - 0.001, 0.25)], 0.0025, stitch, grp)
+                    if name != "jeans":  # on jeans these hang below the top's hem and read as drawstrings
+                        tube(f"{tg}_pk{side}", [(side * 0.03, -py - 0.001, 0.314), (side * 0.068, -py - 0.001, 0.29), (side * 0.07, -py - 0.001, 0.25)], 0.0025, stitch, grp)
                     if name == "jeans":
                         ellip(f"{tg}_rivet{side}", (0.0035, 0.002, 0.0035), (side * 0.03, -py - 0.003, 0.313), GOLD, grp, seg=5, rings=3)
                     if name == "chinos":
@@ -1590,15 +1636,26 @@ def build_avatar():
             s = "L" if side < 0 else "R"
             x = side * LEG_X
             fold = None
-            if name in ("jeans", "overalls", "cutoffs"):
+            if name == "jeans":
+                # stacking ripples where the hem breaks on the shoe, skewed around the leg like real denim
+                fold = lambda a, z: 1 + 0.032 * math.sin(150 * z + 1.6 * math.sin(a)) * math.exp(-((z - 0.06) / 0.028) ** 2)
+            elif name in ("overalls", "cutoffs"):
                 fold = lambda a, z: 1 + 0.04 * math.sin(4 * a + 60 * z) * math.exp(-((z - 0.13) ** 2) / 0.001)
             elif name == "baggy":
                 fold = lambda a, z: 1 + 0.06 * math.sin(5 * a + 90 * z) * max(0.0, (0.14 - z) / 0.11)
             elif name == "joggers":
                 fold = lambda a, z: 1 + 0.04 * math.sin(6 * a + 70 * z) * math.exp(-((z - 0.1) ** 2) / 0.0012)
-            lathe(f"{pre}_{s}", legs, BOTTOM, piv, seg=16 if name in ("baggy", "bootcut", "palazzo", "flares") else 14, M=T((x, 0, 0)), wave=fold, caps=(False, False))
+            leg = lathe(f"{pre}_{s}", legs, DENIM if name == "jeans" else BOTTOM, piv, seg=20 if name == "jeans" else 16 if name in ("baggy", "bootcut", "palazzo", "flares") else 14, M=T((x, 0, 0)), wave=fold, caps=(False, False))
+            if name == "jeans":
+                denim_wash(leg, x)
             end, r0 = legs[0]
-            if name in ("jeans", "overalls"):
+            if name == "jeans":
+                # crisp flat turn-up (not a rolled tube) with gold topstitch; the outseam stays plain (a contrast side
+                # line is what makes trousers read as track pants)
+                lathe(f"{pre}_cuff{s}", [(end - 0.001, r0 + 0.004), (end + 0.003, r0 + 0.0062), (end + 0.021, r0 + 0.0062), (end + 0.025, r0 + 0.0035)],
+                      BOTTOM, piv, seg=20, M=T((x, 0, 0)), caps=(False, False))
+                ring(f"{pre}_cuffst{s}", r0 + 0.0066, 0.0016, (x, 0, end + 0.017), stitch, piv, n=20)
+            elif name == "overalls":
                 ring(f"{pre}_cuff{s}", r0 + 0.003, 0.01, (x, 0, end + 0.008), BOTTOM, piv, n=14)
                 tube(f"{pre}_seam{s}", [(x + side * (r + 0.001), 0, z) for z, r in reversed(legs)], 0.003, stitch, piv)
             elif name == "joggers":
