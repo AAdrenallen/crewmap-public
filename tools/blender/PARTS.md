@@ -39,8 +39,8 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - lob — long bob: blunt straight hem at the shoulders, side part (older builds: bob).
 - curtainBangs — long hair with a centre-parted fringe sweeping out to the cheekbones (older builds: long).
 - shag — layered shag: full choppy crown, feathered fringe, piecey layers at jaw and neck (older builds: wavy).
-- messyBun — loose lumpy mass with a lopsided two-knot bun high on the crown (older builds: bun).
-- frenchCrop — short tight sides, textured top, blunt straight fringe (older builds: short).
+- messyBun — uneven lumpy mass, a lopsided two-knot bun with loops sticking out, long face-framing strands (older builds: bun).
+- frenchCrop — skin-short dark sides, choppy textured top, thick blunt fringe straight across the brow (older builds: short).
 - receding — short and neat with an M-shaped receding hairline (older builds: short).
 
 ## face (6) — expression on the shared head; read by mouth + brows

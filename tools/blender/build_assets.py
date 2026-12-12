@@ -1002,22 +1002,27 @@ def build_avatar():
                                        vol=lambda a, t: 0.08 * math.sin(math.pi * min(1.0, t * 1.3)) + 0.02, clumps=18, groove=0.035,
                                        tips=lambda a: 9 + 4 * math.exp(-(a / 40) ** 2), flare=0.3, cap=cap, naz=56, nrow=16))
         elif name == "messyBun":
-            # pulled up loosely: lumpy mass, a big lopsided bun of two knots high on the crown, loose strands by the ears
-            hmass(f"{pre}_mass", grp, TIGHT, k=1.035, clumps=14, groove=0.02, bumps=0.025, nrow=12, lip=0.008)
-            ax = Vector((0.2, 0.2, 1)).normalized()
-            hbun(f"{pre}_H_knot", grp, HC + Vector((0.025, 0.05, 0.25)), (0.08, 0.075, 0.062), axis=ax)
-            hbun(f"{pre}_H_knot2", grp, HC + Vector((-0.035, 0.03, 0.27)), (0.05, 0.047, 0.045), axis=Vector((-0.5, 0.1, 1)).normalized())
+            # pulled up loosely: lumpy uneven mass, a big lopsided two-knot bun with loops sticking out, long face-framing strands
+            hmass(f"{pre}_mass", grp, tab([(-180, 116), (-118, 82), (-97, 77), (-86, 93), (-76, 100), (-60, 74), (-30, 61), (-8, 63), (12, 60),
+                                          (40, 62), (60, 72), (76, 98), (86, 93), (97, 77), (118, 82), (180, 116)], sym=False),
+                  k=1.038, clumps=14, groove=0.022, bumps=0.035, nrow=12, lip=0.008)
+            bc, ax = HC + Vector((0.025, 0.05, 0.25)), Vector((0.2, 0.2, 1)).normalized()
+            hbun(f"{pre}_H_knot", grp, bc, (0.08, 0.075, 0.062), axis=ax)
+            hbun(f"{pre}_H_knot2", grp, HC + Vector((-0.04, 0.025, 0.275)), (0.055, 0.05, 0.047), axis=Vector((-0.5, 0.1, 1)).normalized())
             tie(f"{pre}_H_tie", grp, HC + Vector((0.01, 0.04, 0.2)), ax, r=0.05)
+            for n, (az, el, r) in enumerate(((-120, 0.3, 0.038), (-20, 0.55, 0.032), (75, 0.2, 0.036))):
+                d = Vector((math.sin(az * DEG), -math.cos(az * DEG), el)).normalized()
+                ellip(f"{pre}_H_lump{n}", (r, r * 0.92, r * 0.85), bc + d * 0.07, HAIR, grp, seg=10, rings=6)
             for side in (-1, 1):
-                c, d = on(side * 72 * DEG, 80 * DEG, 1.05)
-                hclump(f"{pre}_H_strand{side}", grp, [c, c + Vector((side * 0.012, -0.012, -0.045)), c + Vector((side * 0.006, -0.02, -0.1))],
-                       0.011, prof=(1.0, 0.9, 0.4), n=5, sub=2)
+                c, d = on(side * 50 * DEG, 30 * DEG, 1.09)
+                hclump(f"{pre}_H_strand{side}", grp, [c, c + Vector((side * 0.012, -0.012, -0.05)), c + Vector((side * 0.002, -0.016, -0.11)),
+                                                      c + Vector((side * 0.012, -0.01, -0.13))], 0.012, prof=(1.0, 0.9, 0.35), n=5, sub=2)
         elif name == "frenchCrop":
-            # textured crop: short tight sides, short textured top, blunt straight fringe across the forehead
-            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (30, 70), (52, 72), (66, 76), (78, 94), (86, 92), (97, 77), (118, 82),
-                                                                   (140, 104), (180, 116)]),
-                                       k=1.04, vol=lambda a, t: 0.03 * (1 - t) * math.exp(-(a / 70) ** 2), clumps=20, groove=0.014,
-                                       cap=cap, nrow=12, lip=0.012))
+            # French crop: skin-short dark sides, choppy textured top ending in a thick blunt fringe straight across the brow
+            hmass(f"{pre}_mass", grp, tab([(0, 68), (30, 68), (40, 68), (62, 70), (76, 92), (86, 90), (97, 76), (118, 80), (140, 100), (180, 110)]),
+                  k=1.014, lip=0.002, nrow=10, dark=0.85, fade=0.3)
+            hmass(f"{pre}_H_top", grp, tab([(0, 61), (34, 61), (46, 58), (60, 52), (90, 50), (180, 54)]), k=1.038,
+                  vol=lambda a, t: 0.016 * (1 - t) ** 0.4 + 0.012, clumps=26, groove=0.008, bumps=0.005, nrow=10, lip=0.026)
         elif name == "receding":
             # short and neat with a receding M-shaped hairline: higher at the temples, a small peak in the middle
             hmass(f"{pre}_mass", grp, tab([(0, 52), (16, 47), (32, 38), (50, 50), (70, 74), (80, 96), (88, 93), (97, 77), (118, 82),
