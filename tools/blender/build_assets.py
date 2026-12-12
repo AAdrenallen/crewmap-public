@@ -1560,111 +1560,238 @@ def build_avatar():
             for li, u in zip(poly.loop_indices, us):
                 c = o.data.vertices[o.data.loops[li].vertex_index].co
                 uv.data[li].uv = ((u + (1.0 if wrap and u < 0.5 else 0.0)) * 6, c.z / 0.37 * 6)
+
+    # other fabrics: small greyscale tiles (base colour 1, the app multiplies by the bottom colour), each with its own weave
+    def gtile(name, n, f):
+        img = bpy.data.images.new(name, n, n)
+        img.pixels = [c for yy in range(n) for xx in range(n) for g in [f(xx, yy)] for c in (g, g, g, 1.0)]
+        img.pack()
+        return img
+
+    def fab_mat(name, img, rough=0.85):
+        m = mat(name, (1, 1, 1), rough=rough)
+        t = m.node_tree.nodes.new("ShaderNodeTexImage")
+        t.image, t.interpolation = img, "Closest"
+        m.node_tree.links.new(t.outputs["Color"], m.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+        return m
+
+    _r2 = random.Random(11)
+    _heather = [[0.9 + 0.1 * _r2.random() for _ in range(64)] for _ in range(64)]
+    # knit: vertical wales (every other column a shade darker) over a heather speckle: sweatpants / activewear
+    KNIT = fab_mat("bottom_knit", gtile("knit_jersey", 64, lambda xx, yy: _heather[yy][xx] * (0.9 if xx % 2 else 1.0)), rough=0.9)
+    # chino twill: fine low-contrast diagonal, much quieter than denim (no warp streaks)
+    CHINO = fab_mat("bottom_twill", gtile("chino_twill", 64, lambda xx, yy: 0.95 if (xx + yy) % 4 < 2 else 1.0))
+    # ripstop: a reinforcement grid every 8 px over a plain weave: workwear cargo
+    RIP = fab_mat("bottom_ripstop", gtile("ripstop", 64, lambda xx, yy: (0.8 if xx % 8 == 0 or yy % 8 == 0 else 1.0) * (0.96 if (xx + yy) % 2 else 1.0)))
+    # tartan: crossed bands of three greys (sett 32 px) so the kilt is plaid in any colour
+    _sett = [1.0] * 6 + [0.55] * 10 + [1.0] * 4 + [0.8] * 2 + [1.0] * 4 + [0.55] * 2 + [0.8] * 4
+    TARTAN = fab_mat("bottom_tartan", gtile("tartan", 64, lambda xx, yy: 0.45 + 0.55 * (_sett[xx % 32] + _sett[yy % 32]) / 2 * (0.97 if (xx + yy) % 2 else 1.0)))
+    FAB = {"jeans": DENIM, "bootcut": DENIM, "skinny": DENIM, "cutoffs": DENIM, "overalls": DENIM, "joggers": KNIT, "leggings": KNIT,
+           "bikeshorts": KNIT, "chinos": CHINO, "shorts": CHINO, "capri": CHINO, "cargo": RIP, "kilt": TARTAN}
+    VC_FILL = {DENIM.name: 0.66, KNIT.name: 0.9, CHINO.name: 0.9, RIP.name: 0.9, TARTAN.name: 0.95}
+
+    def fab(o, x, shade=None, tu=6, tv=6 / 0.37):
+        """Vertex shade (soft front light, darker inside/behind, or `shade(dx, dy, z)`) + cylindrical UVs around x."""
+        attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+        for v in o.data.vertices:
+            dx, dy, z = v.co.x - x, v.co.y, v.co.z
+            k = shade(dx, dy, z) if shade else 0.8 + 0.2 * max(0.0, -dy / max(1e-6, math.hypot(dx, dy)))
+            attr.data[v.index].color = (k, k, k, 1.0)
+        uv = o.data.uv_layers.new(name="UVMap")
+        for poly in o.data.polygons:
+            us = []
+            for li in poly.loop_indices:
+                c = o.data.vertices[o.data.loops[li].vertex_index].co
+                us.append((math.atan2(c.y, c.x - x) / (2 * math.pi)) % 1.0)
+            wrap = max(us) - min(us) > 0.5
+            for li, u in zip(poly.loop_indices, us):
+                c = o.data.vertices[o.data.loops[li].vertex_index].co
+                uv.data[li].uv = ((u + (1.0 if wrap and u < 0.5 else 0.0)) * tu, c.z * tv)
+        return o
+
+    def gloss(dx, dy, z):
+        """Second-skin sheen: a bright vertical highlight down the front of the leg on a darker knit."""
+        f = max(0.0, -dy / max(1e-6, math.hypot(dx, dy)))
+        return 0.62 + 0.38 * f ** 4
+
+    def crease(a, z):
+        """Pressed chino crease: a narrow ridge down the front and back of the leg."""
+        return 1 + 0.07 * (math.exp(-((math.sin(a) + 1) / 0.06) ** 2) + 0.6 * math.exp(-((math.sin(a) - 1) / 0.06) ** 2))
+
+    def saw(a, n):
+        return abs(((n * a / math.pi) % 2) - 1) - 0.5
+
     LEGS = {
         # straight-leg denim: open hem wider than the ankle, breaking on the shoe (joggers taper into a cuff)
         "jeans": [(0.028, 0.061), (0.055, 0.059), (0.07, 0.058), (0.085, 0.057), (0.1, 0.056), (0.12, 0.055),
                   (0.14, 0.055), (0.165, 0.056), (0.2, 0.057), (0.25, 0.06), (0.31, 0.065)],
-        "shorts": [(0.19, 0.061), (0.25, 0.061), (0.31, 0.066)],
+        # tailored shorts: just above the knee, a crisp turn-up, slightly open hem
+        "shorts": [(0.19, 0.065), (0.22, 0.063), (0.27, 0.063), (0.31, 0.066)],
         "skirt": None,
-        "joggers": [(0.062, 0.043), (0.09, 0.052), (0.16, 0.058), (0.31, 0.066)],
-        "cargo": [(0.055, 0.057), (0.15, 0.061), (0.31, 0.068)],
-        "bootcut": [(0.028, 0.067), (0.09, 0.054), (0.17, 0.05), (0.31, 0.063)],
-        "skinny": [(0.05, 0.043), (0.1, 0.046), (0.2, 0.051), (0.31, 0.06)],
-        "baggy": [(0.03, 0.069), (0.08, 0.073), (0.2, 0.075), (0.31, 0.077)],
-        "leggings": [(0.045, 0.041), (0.1, 0.044), (0.2, 0.049), (0.31, 0.058)],
-        "overalls": [(0.05, 0.058), (0.15, 0.059), (0.31, 0.067)],
+        # joggers: soft knit, tapering hard into a tall elastic cuff, the leg blousing over it
+        "joggers": [(0.085, 0.046), (0.095, 0.056), (0.11, 0.061), (0.14, 0.06), (0.2, 0.06), (0.31, 0.067)],
+        "cargo": [(0.05, 0.059), (0.1, 0.062), (0.2, 0.064), (0.31, 0.069)],
+        # bootcut denim: fitted knee, the hem kicking out over the shoe and nearly to the floor
+        "bootcut": [(0.018, 0.071), (0.045, 0.065), (0.09, 0.054), (0.13, 0.05), (0.17, 0.051), (0.22, 0.055), (0.31, 0.063)],
+        # skinny denim: narrowest leg, cropped above the ankle
+        "skinny": [(0.082, 0.04), (0.11, 0.042), (0.15, 0.045), (0.2, 0.05), (0.31, 0.06)],
+        # baggy: wide straight leg puddling over the shoes
+        "baggy": [(0.012, 0.074), (0.021, 0.081), (0.031, 0.073), (0.042, 0.08), (0.053, 0.071), (0.065, 0.078), (0.077, 0.07), (0.09, 0.075), (0.105, 0.069), (0.2, 0.07), (0.31, 0.073)],
+        # leggings: second skin, calf and knee shaped, straight into the shoe
+        "leggings": [(0.05, 0.038), (0.08, 0.039), (0.11, 0.045), (0.14, 0.043), (0.18, 0.046), (0.24, 0.051), (0.31, 0.058)],
+        "overalls": [(0.06, 0.06), (0.15, 0.061), (0.31, 0.067)],
         "pleated": None,
         "kilt": None,
-        "capri": [(0.14, 0.049), (0.2, 0.053), (0.31, 0.062)],
-        "flares": [(0.015, 0.088), (0.07, 0.064), (0.16, 0.05), (0.31, 0.062)],
-        "harem": [(0.04, 0.043), (0.075, 0.052), (0.15, 0.081), (0.25, 0.084), (0.31, 0.07)],
-        "chinos": [(0.04, 0.05), (0.15, 0.054), (0.31, 0.064)],
-        "bikeshorts": [(0.2, 0.053), (0.25, 0.056), (0.31, 0.06)],
-        "boardshorts": [(0.1, 0.076), (0.2, 0.078), (0.31, 0.079)],
-        "cutoffs": [(0.2, 0.06), (0.25, 0.061), (0.31, 0.066)],
-        "palazzo": [(0.015, 0.098), (0.1, 0.09), (0.2, 0.077), (0.31, 0.069)],
+        # capri: slim, ending mid-calf with a side slit
+        "capri": [(0.118, 0.048), (0.15, 0.049), (0.2, 0.053), (0.31, 0.062)],
+        # flares: tight to the knee, then a wide trumpet bell over the shoe
+        "flares": [(0.012, 0.086), (0.035, 0.079), (0.07, 0.063), (0.11, 0.05), (0.15, 0.048), (0.2, 0.051), (0.31, 0.062)],
+        # harem: ballooning leg, gathered into a long ruched ankle band
+        "harem": [(0.075, 0.044), (0.09, 0.056), (0.12, 0.073), (0.17, 0.083), (0.24, 0.083), (0.31, 0.072)],
+        # chinos: slim taper, ankle length, pressed crease (wave) and a neat turn-up
+        "chinos": [(0.06, 0.05), (0.1, 0.052), (0.16, 0.054), (0.24, 0.058), (0.31, 0.064)],
+        "bikeshorts": [(0.21, 0.052), (0.25, 0.054), (0.31, 0.059)],
+        # boardshorts: long and loose to the knee
+        "boardshorts": [(0.145, 0.074), (0.17, 0.075), (0.2, 0.076), (0.31, 0.078)],
+        "cutoffs": [(0.205, 0.064), (0.25, 0.062), (0.31, 0.066)],
+        # palazzo: very wide, soft flutes, sweeping the floor
+        "palazzo": [(0.01, 0.094), (0.06, 0.088), (0.14, 0.079), (0.22, 0.071), (0.31, 0.066)],
     }
     for name, legs in LEGS.items():
         manifest["bottom"].append(name)
         pre = f"bottom_{name}"
         grp = empty(pre, (0, 0, 0), root)
+        BM = FAB.get(name, BOTTOM)
         for bn, (sw, d, ww, hw, swa) in FITS.items():
             tg = f"{pre}_B{bn}"
             body = torso_prof(sw, d, ww, hw, t=0.007)
             hip = [(0.235, hw * 0.55, d * 0.55)] + [p for p in body if p[0] <= 0.3] + [prof_at(body, 0.322)]
-            hp = lathe(f"{tg}_hip", hip, DENIM if name == "jeans" else BOTTOM, grp, seg=24, caps=(True, False))
+            hp = lathe(f"{tg}_hip", hip, BM, grp, seg=24, caps=(True, False))
             if name == "jeans":
                 denim_wash(hp, 0.0)
+            elif BM is DENIM:
+                denim_wash(hp, 0.0)
+            elif BM is not BOTTOM:
+                fab(hp, 0.0, gloss if name in ("leggings", "bikeshorts") else None)
             if name in ("skirt", "pleated", "kilt"):
-                bot = 0.17 if name == "skirt" else 0.2
-                sk = [(bot, hw + 0.085, d + 0.075), ((bot + 0.3) / 2, hw + 0.045, d * 0.92 + 0.045), (0.3, hw + 0.014, d * 0.92 + 0.014), prof_at(torso_prof(sw, d, ww, hw, t=0.01), 0.325)]
-                wave = (lambda a, z: 1 + 0.065 * abs(math.sin(8 * a)) * (0.33 - z) / 0.16) if name == "skirt" else (lambda a, z: 1 + 0.055 * (abs(((12 * a / math.pi) % 2) - 1) - 0.5) * (0.33 - z) / 0.13)
-                lathe(f"{tg}_skirt", sk, BOTTOM, grp, seg=32 if name == "skirt" else 40, wave=wave, caps=(False, False))
-                if name == "kilt":
-                    for kz, kr in ((0.235, 0.0045), (0.27, 0.0045)):
-                        kw, kd = prof_at(sk, kz)[1:3]
-                        ring(f"{tg}_plaid{int(kz * 1000)}", 1.0, kr, (0, 0, kz), BOT2I, grp, n=24, scale=(kw + 0.004, kd + 0.004))
-                    kw, kd = prof_at(sk, 0.19)[1:3]
-                    ring(f"{tg}_hemstripe", 1.0, 0.005, (0, 0, 0.19), BOT2W, grp, n=24, scale=(kw + 0.004, kd + 0.004))
-                    # Side leather buckle straps + kilt pin sitting cleanly on outer skirt hip
-                    for bz in (0.258, 0.29):
+                top = prof_at(torso_prof(sw, d, ww, hw, t=0.01), 0.325)
+                if name == "skirt":
+                    # skater skirt: short, a wide circle flare falling into soft round flutes, with a thick hem lip
+                    bot, fl = 0.175, 0.1
+                    wave = lambda a, z: 1 + 0.075 * (0.5 + 0.5 * math.cos(9 * a)) * max(0.0, (0.3 - z) / 0.125) ** 1.4
+                    sk = [(bot + 0.007, hw + fl - 0.006, d + fl - 0.01), (bot, hw + fl, d + fl - 0.004), ((bot + 0.3) / 2, hw + fl * 0.48, d * 0.92 + fl * 0.46), (0.29, hw + 0.016, d * 0.92 + 0.016), top]
+                    lathe(f"{tg}_skirt", sk, BOTTOM, grp, seg=54, wave=wave, caps=(False, False))
+                    ring(f"{tg}_band", 1.0, 0.008, (0, 0, 0.312), BOTTOM, grp, n=24, scale=(hw + 0.013, d * 0.92 + 0.013))
+                elif name == "pleated":
+                    # pleated: knee length, a smooth hip yoke, then crisp knife pleats all round and a contrast hem stripe
+                    bot = 0.15
+                    wave = lambda a, z: 1 + 0.06 * saw(a, 16) * min(1.0, max(0.0, (0.27 - z) / 0.06))
+                    sk = [(bot + 0.006, hw + 0.064, d + 0.056), (bot, hw + 0.07, d + 0.062), (0.21, hw + 0.045, d * 0.92 + 0.045), (0.27, hw + 0.017, d * 0.92 + 0.017), (0.3, hw + 0.012, d * 0.92 + 0.012), top]
+                    lathe(f"{tg}_skirt", sk, BOTTOM, grp, seg=64, wave=wave, caps=(False, False))
+                    st = [(z, *prof_at(sk[1:], z)[1:]) for z in (bot + 0.011, bot + 0.019)]
+                    lathe(f"{tg}_stripe", [(z, rx * 1.008, ry * 1.008) for z, rx, ry in st], BOT2W, grp, seg=64, wave=wave, caps=(False, False))
+                    ring(f"{tg}_band", 1.0, 0.009, (0, 0, 0.31), BOTTOM, grp, n=22, scale=(hw + 0.014, d * 0.92 + 0.014))
+                else:
+                    # kilt: tartan, knee length, a flat front apron with a fringed edge and pin, box pleats round the sides
+                    # and back, leather straps at the hip
+                    bot = 0.145
+                    apron = lambda a: min(1.0, max(0.0, (math.sin(a) + 0.75) / 0.35))  # 0 on the front panel
+                    wave = lambda a, z: 1 + 0.07 * saw(a, 14) * apron(a) * min(1.0, max(0.0, (0.28 - z) / 0.07))
+                    sk = [(bot + 0.006, hw + 0.05, d + 0.044), (bot, hw + 0.056, d + 0.05), (0.21, hw + 0.036, d * 0.92 + 0.036), (0.27, hw + 0.016, d * 0.92 + 0.016), top]
+                    ko = fab(lathe(f"{tg}_skirt", sk, TARTAN, grp, seg=56, wave=wave, caps=(False, False)), 0.0, lambda dx, dy, z: 0.95, tu=5, tv=1 / 0.19)
+                    ring(f"{tg}_band", 1.0, 0.009, (0, 0, 0.31), TARTAN, grp, n=22, scale=(hw + 0.014, d * 0.92 + 0.014))
+                    # apron edge on the wearer's right front: fringe along it, kilt pin near the hem
+                    ea = -math.pi / 2 + 0.75
+                    edge = [(prof_at(sk[1:], z)[1] * 1.01 * math.cos(ea), prof_at(sk[1:], z)[2] * 1.01 * math.sin(ea), z) for z in (bot + 0.002, 0.2, 0.26, 0.3)]
+                    tube(f"{tg}_fringe", edge, 0.0045, BOT2W, grp, res=2)
+                    px, py = prof_at(sk[1:], 0.19)[1:3]
+                    ellip(f"{tg}_pin", (0.006, 0.004, 0.026), (px * 1.02 * math.cos(ea - 0.25), py * 1.02 * math.sin(ea - 0.25), 0.19), GOLD, grp, seg=8, rings=4, rot=(0, 0, ea))
+                    for bz in (0.262, 0.292):
                         kwb = prof_at(sk, bz)[1]
                         rbox(f"{tg}_kstrap{int(bz * 1000)}", (0.012, 0.048, 0.012), (kwb + 0.002, -0.02, bz), BOT2I, grp, b=0.3, seg=0)
                         rbox(f"{tg}_kbuck{int(bz * 1000)}", (0.014, 0.014, 0.016), (kwb + 0.004, -0.036, bz), GOLD, grp, b=0.2, seg=0)
-                    ellip(f"{tg}_pin", (0.012, 0.006, 0.022), (hw * 0.8, -(d * 0.92 + 0.048), 0.205), GOLD, grp, seg=8, rings=4)
-                if name in ("pleated", "kilt"):
-                    ring(f"{tg}_band", 1.0, 0.009, (0, 0, 0.31), BOTTOM, grp, n=22, scale=(hw + 0.014, d * 0.92 + 0.014))
             if name == "overalls":
                 bib = torso_prof(sw, d, ww, hw, t=0.028, z0=0.28, z1=0.5)
-                lathe(f"{tg}_bib", bib, BOTTOM, grp, seg=24, caps=(False, False), drop=lambda c, sw=sw: c.z > 0.34 and (c.y > -0.02 or abs(c.x) > sw * 0.55))
+                denim_wash(lathe(f"{tg}_bib", bib, DENIM, grp, seg=24, caps=(False, False), drop=lambda c, sw=sw: c.z > 0.34 and (c.y > -0.02 or abs(c.x) > sw * 0.55)), 0.0)
                 fy = prof_at(bib, 0.49)[2]
                 for side in (-1, 1):
-                    wear_ribbon(f"{tg}_strap{side}", [(side * sw * 0.42, -fy, 0.49), (side * sw * 0.56, -d * 0.62, 0.572), (side * sw * 0.56, d * 0.62, 0.572), (side * sw * 0.45, d + 0.03, 0.43), (side * sw * 0.3, d + 0.02, 0.34)], 0.022, 0.009, BOTTOM, grp, up=(1, 0, 0))
+                    wear_ribbon(f"{tg}_strap{side}", [(side * sw * 0.42, -fy, 0.49), (side * sw * 0.56, -d * 0.62, 0.572), (side * sw * 0.56, d * 0.62, 0.572), (side * sw * 0.45, d + 0.03, 0.43), (side * sw * 0.3, d + 0.02, 0.34)], 0.022, 0.009, DENIM, grp, up=(1, 0, 0))
                     rbox(f"{tg}_buckle{side}", (0.026, 0.01, 0.02), (side * sw * 0.42, -fy - 0.005, 0.482), GOLD, grp, b=0.3, seg=1)
-                rbox(f"{tg}_pocket", (0.075, 0.012, 0.052), (0, -prof_at(bib, 0.42)[2] - 0.003, 0.42), BOTTOM, grp, b=0.3, seg=1)
+                    ellip(f"{tg}_sidebtn{side}", (0.004, 0.007, 0.007), (side * (prof_at(bib, 0.36)[1] + 0.002), 0, 0.36), GOLD, grp, seg=8, rings=4)
+                rbox(f"{tg}_pocket", (0.075, 0.012, 0.052), (0, -prof_at(bib, 0.42)[2] - 0.003, 0.42), DENIM, grp, b=0.3, seg=1)
                 tube(f"{tg}_pdiv", [(0, -prof_at(bib, 0.42)[2] - 0.009, 0.445), (0, -prof_at(bib, 0.42)[2] - 0.009, 0.396)], 0.0025, stitch, grp, res=1)
-            if name in ("jeans", "chinos", "cutoffs", "bikeshorts", "joggers", "boardshorts"):
+            if name in ("jeans", "chinos", "cutoffs", "bikeshorts", "joggers", "boardshorts", "shorts", "leggings"):
                 bw, bd = prof_at(body, 0.32)[1:3]
-                ring(f"{tg}_waistband", 1.0, 0.005, (0, 0, 0.316), BOTTOM, grp, n=24, scale=(bw + 0.003, bd + 0.003))
+                ring(f"{tg}_waistband", 1.0, 0.005 if name != "leggings" else 0.011, (0, 0, 0.316 if name != "leggings" else 0.31), BOTTOM if name == "jeans" else BM, grp, n=24, scale=(bw + 0.003, bd + 0.003))
             if name in ("joggers", "boardshorts"):
+                # drawcord with aglets, long enough to hang below a top's hem
                 for side in (-1, 1):
-                    tube(f"{tg}_draw{side}", [(side * 0.012, -prof_at(body, 0.316)[2] - 0.005, 0.316), (side * 0.016, -prof_at(body, 0.29)[2] - 0.008, 0.282)], 0.0035, BOT2W, grp, res=2)
-            if name in ("jeans", "chinos", "cutoffs"):
+                    y0 = -prof_at(body, 0.316)[2] - 0.006
+                    tube(f"{tg}_draw{side}", [(side * 0.01, y0, 0.316), (side * 0.016, y0 - 0.004, 0.27), (side * 0.022, y0 - 0.003, 0.225)], 0.0032, BOT2W, grp, res=2)
+                    ellip(f"{tg}_aglet{side}", (0.004, 0.004, 0.009), (side * 0.022, y0 - 0.003, 0.22), BOT2W, grp, seg=6, rings=4)
+            if name in ("jeans", "chinos", "cutoffs", "shorts"):
                 # Keep belt loops & rivets snug against the waistband so they never poke through untucked tops
                 yf = prof_at(body, 0.3)[2]
                 if name == "jeans":  # J-shaped fly topstitch lying flat on the fabric (a thick tube read as a drawstring)
                     tube(f"{tg}_fly", [(0.013, -yf - 0.0008, 0.3), (0.013, -yf - 0.0008, 0.27), (0.008, -yf - 0.0008, 0.262), (0, -yf - 0.0008, 0.26)], 0.0014, stitch, grp, res=2)
                 else:
-                    tube(f"{tg}_fly", [(0, -yf - 0.002, 0.314), (0.013, -yf - 0.002, 0.294), (0.013, -yf - 0.002, 0.262)], 0.0025, stitch, grp)
-                ellip(f"{tg}_waistbutton", (0.006, 0.003, 0.006), (0, -prof_at(body, 0.316)[2] - 0.006, 0.316), GOLD if name == "jeans" else METAL, grp, seg=8, rings=4)
+                    tube(f"{tg}_fly", [(0.013, -yf - 0.0008, 0.3), (0.013, -yf - 0.0008, 0.27), (0.008, -yf - 0.0008, 0.262), (0, -yf - 0.0008, 0.26)], 0.0014, stitch if name == "cutoffs" else BOT2I, grp, res=2)
+                ellip(f"{tg}_waistbutton", (0.006, 0.003, 0.006), (0, -prof_at(body, 0.316)[2] - 0.006, 0.316), GOLD if name in ("jeans", "cutoffs") else METAL, grp, seg=8, rings=4)
                 for ang in (0.45, 1.05, 2.09, 2.69):
-                    rbox(f"{tg}_loop{int(ang * 100)}", (0.007, 0.004, 0.028), ((bw + 0.005) * math.cos(ang), -(bd + 0.005) * math.sin(ang), 0.308), BOTTOM, grp, b=0.25, seg=0)
+                    rbox(f"{tg}_loop{int(ang * 100)}", (0.007, 0.004, 0.028), ((bw + 0.005) * math.cos(ang), -(bd + 0.005) * math.sin(ang), 0.308), BOTTOM if name == "jeans" else BM, grp, b=0.25, seg=0)
                 for side in (-1, 1):
                     py = prof_at(body, 0.285)[2]
-                    if name != "jeans":  # on jeans these hang below the top's hem and read as drawstrings
-                        tube(f"{tg}_pk{side}", [(side * 0.03, -py - 0.001, 0.314), (side * 0.068, -py - 0.001, 0.29), (side * 0.07, -py - 0.001, 0.25)], 0.0025, stitch, grp)
-                    if name == "jeans":
+                    if name in ("jeans", "cutoffs"):
                         ellip(f"{tg}_rivet{side}", (0.0035, 0.002, 0.0035), (side * 0.03, -py - 0.003, 0.313), GOLD, grp, seg=5, rings=3)
-                    if name == "chinos":
-                        rbox(f"{tg}_welt{side}", (0.048, 0.004, 0.005), (side * 0.058, -prof_at(body, 0.285)[2] - 0.002, 0.29), BOTTOM, grp, b=0.35, seg=0, rot=(0, 0, -side * 0.5))
+                    else:  # slant pocket welts
+                        rbox(f"{tg}_welt{side}", (0.042, 0.004, 0.005), (side * 0.058, -py - 0.002, 0.29), BM, grp, b=0.35, seg=0, rot=(0, 0, -side * 0.5))
+            if name == "harem":
+                # dropped crotch: soft drape hanging low between the legs
+                ellip(f"{tg}_drape", (0.05, d * 0.62, 0.05), (0, 0.004, 0.205), BOTTOM, grp, seg=16, rings=8)
+                ring(f"{tg}_sash", 1.0, 0.012, (0, 0, 0.31), BOTTOM, grp, n=24, scale=(hw + 0.012, d * 0.92 + 0.012))
+            if name == "cargo":
+                bw, bd = prof_at(body, 0.32)[1:3]
+                ring(f"{tg}_waistband", 1.0, 0.006, (0, 0, 0.316), RIP, grp, n=24, scale=(bw + 0.003, bd + 0.003))
         if legs is None:
             continue
         for side, piv in ((-1, hipL), (1, hipR)):
             s = "L" if side < 0 else "R"
             x = side * LEG_X
-            fold = None
+            fold, drop, cx = None, None, x
             if name == "jeans":
                 # stacking ripples where the hem breaks on the shoe, skewed around the leg like real denim
                 fold = lambda a, z: 1 + 0.032 * math.sin(150 * z + 1.6 * math.sin(a)) * math.exp(-((z - 0.06) / 0.028) ** 2)
-            elif name in ("overalls", "cutoffs"):
-                fold = lambda a, z: 1 + 0.04 * math.sin(4 * a + 60 * z) * math.exp(-((z - 0.13) ** 2) / 0.001)
+            elif name == "overalls":
+                fold = lambda a, z: 1 + 0.035 * math.sin(4 * a + 60 * z) * math.exp(-((z - 0.13) ** 2) / 0.001)
             elif name == "baggy":
-                fold = lambda a, z: 1 + 0.06 * math.sin(5 * a + 90 * z) * max(0.0, (0.14 - z) / 0.11)
+                # heavy stacked folds piling on the shoe, plus a slack knee
+                fold = lambda a, z: 1 + 0.04 * math.sin(2 * a + 70 * z) * max(0.0, (0.11 - z) / 0.1) + 0.035 * math.sin(3 * a + 40 * z) * math.exp(-((z - 0.18) / 0.03) ** 2)
+                cx = x + side * 0.014
             elif name == "joggers":
-                fold = lambda a, z: 1 + 0.04 * math.sin(6 * a + 70 * z) * math.exp(-((z - 0.1) ** 2) / 0.0012)
-            leg = lathe(f"{pre}_{s}", legs, DENIM if name == "jeans" else BOTTOM, piv, seg=20 if name == "jeans" else 16 if name in ("baggy", "bootcut", "palazzo", "flares") else 14, M=T((x, 0, 0)), wave=fold, caps=(False, False))
-            if name == "jeans":
+                # blousing folds just above the cuff, soft knee
+                fold = lambda a, z: 1 + 0.06 * math.sin(5 * a + 90 * z) * math.exp(-((z - 0.105) / 0.022) ** 2)
+            elif name == "harem":
+                fold = lambda a, z: 1 + 0.05 * math.sin(5 * a + 80 * z) * max(0.0, (0.2 - z) / 0.11)
+            elif name == "chinos":
+                fold = crease
+            elif name == "palazzo":
+                # soft vertical flutes widening to the hem; leg axis set out a little so the split still shows
+                fold = lambda a, z: 1 + 0.13 * (0.5 + 0.5 * math.cos(8 * a + 0.4)) * max(0.0, (0.3 - z) / 0.29) ** 1.5
+                cx = x + side * 0.016
+            elif name == "flares":
+                fold = lambda a, z: 1 + 0.035 * math.cos(6 * a) * max(0.0, (0.07 - z) / 0.058)
+            elif name == "capri":
+                # side slit at the hem
+                drop = lambda c, side=side: c.x * side > 0.042 and abs(c.y) < 0.012 and c.z < 0.14
+            elif name == "boardshorts":
+                # V notch at the outer hem
+                drop = lambda c, side=side: c.x * side > 0.06 and abs(c.y) < 0.02 and c.z < 0.17
+            seg = 20 if name in ("jeans", "palazzo", "flares", "baggy", "chinos") else 18 if name in ("bootcut", "harem", "joggers", "boardshorts") else 16
+            leg = lathe(f"{pre}_{s}", legs, BM, piv, seg=seg, M=T((cx, 0, 0)), wave=fold, caps=(False, False), drop=drop)
+            if BM is DENIM:
                 denim_wash(leg, x)
+            elif BM is not BOTTOM:
+                fab(leg, x, gloss if name in ("leggings", "bikeshorts") else None)
             end, r0 = legs[0]
             if name == "jeans":
                 # crisp flat turn-up (not a rolled tube) with gold topstitch; the outseam stays plain (a contrast side
@@ -1672,50 +1799,80 @@ def build_avatar():
                 lathe(f"{pre}_cuff{s}", [(end - 0.001, r0 + 0.004), (end + 0.003, r0 + 0.0062), (end + 0.021, r0 + 0.0062), (end + 0.025, r0 + 0.0035)],
                       BOTTOM, piv, seg=20, M=T((x, 0, 0)), caps=(False, False))
                 ring(f"{pre}_cuffst{s}", r0 + 0.0066, 0.0016, (x, 0, end + 0.017), stitch, piv, n=20)
+            elif name in ("shorts", "chinos"):
+                # tidy flat turn-up in the same fabric (shorts: deeper)
+                h = 0.03 if name == "shorts" else 0.022
+                fab(lathe(f"{pre}_cuff{s}", [(end - 0.001, r0 + 0.004), (end + 0.003, r0 + 0.0065), (end + h - 0.004, r0 + 0.0065), (end + h, r0 + 0.0035)],
+                          CHINO, piv, seg=seg, M=T((x, 0, 0)), caps=(False, False), wave=crease if name == "chinos" else None), x)
             elif name == "overalls":
-                ring(f"{pre}_cuff{s}", r0 + 0.003, 0.01, (x, 0, end + 0.008), BOTTOM, piv, n=14)
-                tube(f"{pre}_seam{s}", [(x + side * (r + 0.001), 0, z) for z, r in reversed(legs)], 0.003, stitch, piv)
+                # deep double roll-up
+                for k, zz in enumerate((end + 0.008, end + 0.024)):
+                    denim_wash(lathe(f"{pre}_roll{k}{s}", [(zz - 0.009, r0 + 0.003), (zz - 0.006, r0 + 0.009), (zz + 0.006, r0 + 0.009), (zz + 0.009, r0 + 0.003)], DENIM, piv, seg=16, M=T((x, 0, 0)), caps=(False, False)), x)
             elif name == "joggers":
-                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.013, (x, 0, end + 0.006), BOTTOM, piv, n=14)
-                wear_ribbon(f"{pre}_stripe{s}", [(x + side * (r + 0.002), 0, z) for z, r in reversed(legs[1:])], 0.012, 0.004, BOT2W, piv, up=(side, 0, 0))
+                # tall ribbed elastic cuff, slightly bulged
+                rib = lambda a, z: 1 + 0.025 * math.cos(9 * a)
+                fab(lathe(f"{pre}_cuff{s}", [(0.056, 0.039), (0.059, 0.045), (0.072, 0.047), (0.084, 0.046), (0.09, 0.042)], KNIT, piv, seg=18, M=T((x, 0, 0)), wave=rib, caps=(False, False)), x)
             elif name == "cargo":
-                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.009, (x, 0, end + 0.005), BOTTOM, piv, n=14)
-                rbox(f"{pre}_pocket{s}", (0.022, 0.068, 0.074), (x + side * 0.062, 0, 0.19), BOTTOM, piv, b=0.3, taper=(0.9, 1.0))
-                rbox(f"{pre}_flap{s}", (0.026, 0.072, 0.02), (x + side * 0.066, 0, 0.228), BOTTOM, piv, b=0.35)
-                ellip(f"{pre}_snap{s}", (0.004, 0.007, 0.007), (x + side * 0.08, 0, 0.222), METAL, piv, seg=8, rings=4)
-            elif name == "shorts":
-                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.009, (x, 0, end + 0.005), BOTTOM, piv, n=14)
+                # drawcord ankle, bellows pockets angled to the front with flap and two snaps, knee panel seam
+                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.008, (x, 0, end + 0.005), RIP, piv, n=16)
+                th = 0.45
+                nx, ny = side * math.cos(th), -math.sin(th)
+                pr = prof_at([(z, r, r) for z, r in legs], 0.19)[1]
+                rbox(f"{pre}_pocket{s}", (0.022, 0.084, 0.094), (x + nx * (pr + 0.006), ny * (pr + 0.006), 0.19), RIP, piv, b=0.28, rot=(0, 0, -side * th), taper=(0.85, 1.0))
+                rbox(f"{pre}_flap{s}", (0.01, 0.09, 0.028), (x + nx * (pr + 0.019), ny * (pr + 0.019), 0.232), RIP, piv, b=0.4, rot=(0, 0, -side * th))
+                for k in (-1, 1):
+                    ellip(f"{pre}_snap{k}{s}", (0.004, 0.006, 0.006), (x + nx * (pr + 0.025) - ny * k * 0.026 * side, ny * (pr + 0.025) + nx * k * 0.026 * side, 0.226), METAL, piv, seg=8, rings=4)
+                ring(f"{pre}_knee{s}", 0.0628, 0.0032, (x, 0, 0.13), RIP, piv, n=16)
             elif name == "bootcut":
-                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.006, (x, 0, end + 0.004), BOTTOM, piv, n=16)
-                tube(f"{pre}_seam{s}", [(x + side * (r + 0.001), 0, z) for z, r in reversed(legs)], 0.003, stitch, piv)
+                denim_wash(lathe(f"{pre}_hem{s}", [(end - 0.001, r0 + 0.002), (end + 0.003, r0 + 0.0045), (end + 0.011, r0 + 0.004), (end + 0.014, r0 + 0.0015)], DENIM, piv, seg=18, M=T((x, 0, 0)), caps=(False, False)), x)
+            elif name == "skinny":
+                # tiny rolled hem and ripped knees (frayed white threads across a washed knee)
+                denim_wash(lathe(f"{pre}_roll{s}", [(end - 0.003, r0 + 0.002), (end + 0.001, r0 + 0.006), (end + 0.01, r0 + 0.006), (end + 0.013, r0 + 0.002)], DENIM, piv, seg=16, M=T((x, 0, 0)), caps=(False, False)), x)
+                for k, zz in enumerate((0.13, 0.142, 0.154)):
+                    rr = prof_at([(z, r, r) for z, r in legs], zz)[1] + 0.001
+                    w = 0.022 - 0.004 * abs(k - 1)
+                    tube(f"{pre}_rip{k}{s}", [(x - w, -math.sqrt(max(0.0, rr * rr - w * w)), zz), (x, -rr - 0.001, zz - 0.002), (x + w, -math.sqrt(max(0.0, rr * rr - w * w)), zz)], 0.0022, BOT2W, piv, res=2)
             elif name == "baggy":
-                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.008, (x, 0, end + 0.004), BOTTOM, piv, n=16)
+                ring(f"{pre}_cuff{s}", r0 + 0.003, 0.006, (x, 0, end + 0.004), BOTTOM, piv, n=20)
+            elif name == "leggings":
+                # flat-locked seam spiralling down the inner front panel (darker), no hem
+                pts = []
+                for k in range(7):
+                    zz = 0.3 - k * 0.04
+                    rr = prof_at([(z, r, r) for z, r in legs], max(end, zz))[1] + 0.0012
+                    a = -math.pi / 2 - side * (0.9 - 0.12 * k)
+                    pts.append((x + rr * math.cos(a), rr * math.sin(a), max(end + 0.004, zz)))
+                fab(tube(f"{pre}_seam{s}", pts, 0.0024, KNIT, piv, res=2), x)  # raised flatlock ridge in the knit (a contrast line read as a string)
             elif name == "capri":
-                ring(f"{pre}_cuff{s}", r0 + 0.003, 0.012, (x, 0, end + 0.01), BOTTOM, piv, n=14)
-                ring(f"{pre}_cuff2{s}", r0 + 0.004, 0.004, (x, 0, end + 0.026), stitch, piv, n=14)
-            elif name == "flares":
-                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.007, (x, 0, end + 0.004), BOTTOM, piv, n=18)
-                tube(f"{pre}_seam{s}", [(x + side * (r + 0.001), 0, z) for z, r in reversed(legs)], 0.003, stitch, piv)
+                ellip(f"{pre}_btn{s}", (0.004, 0.006, 0.006), (x + side * (r0 + 0.002), -0.014, end + 0.03), METAL, piv, seg=8, rings=4)
             elif name == "harem":
-                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.014, (x, 0, end + 0.008), BOTTOM, piv, n=14)
-                ring(f"{pre}_band{s}", legs[1][1] + 0.002, 0.005, (x, 0, 0.19), stitch, piv, n=16)
-            elif name == "chinos":
-                ring(f"{pre}_cuff{s}", r0 + 0.003, 0.009, (x, 0, end + 0.008), BOTTOM, piv, n=14)
-                tube(f"{pre}_crease{s}", [(x, -(r + 0.001), z) for z, r in reversed(legs)], 0.0028, stitch, piv)
+                # long ruched ankle band
+                ruche = lambda a, z: 1 + 0.06 * math.cos(9 * a + 200 * z)
+                lathe(f"{pre}_cuff{s}", [(0.05, 0.039), (0.054, 0.043), (0.065, 0.044), (0.076, 0.045), (0.082, 0.04)], BOTTOM, piv, seg=18, M=T((x, 0, 0)), wave=ruche, caps=(False, False))
             elif name == "bikeshorts":
-                wear_ribbon(f"{pre}_stripe{s}", [(x + side * (r + 0.002), 0, z) for z, r in reversed(legs)], 0.014, 0.004, BOT2W, piv, up=(side, 0, 0))
-                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.006, (x, 0, end + 0.004), BOT2W, piv, n=14)
+                # wide contrast side panel, thin gripper hem in the knit
+                wear_ribbon(f"{pre}_stripe{s}", [(x + side * (r + 0.0015), 0, max(z, end + 0.006)) for z, r in reversed(legs)], 0.022, 0.003, BOT2W, piv, up=(side, 0, 0))
+                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.0045, (x, 0, end + 0.004), KNIT, piv, n=16)
             elif name == "boardshorts":
-                ring(f"{pre}_cuff{s}", r0 + 0.002, 0.008, (x, 0, end + 0.005), BOT2W, piv, n=16)
-                wear_ribbon(f"{pre}_stripe{s}", [(x + side * (r + 0.003), 0, z) for z, r in reversed(legs)], 0.016, 0.004, BOT2W, piv, up=(side, 0, 0))
-                rbox(f"{pre}_pocket{s}", (0.016, 0.052, 0.052), (x + side * 0.08, 0, 0.2), BOTTOM, piv, b=0.3)
+                # bold curved contrast panel sweeping from the hip to the front of the hem
+                pan = []
+                for k in range(6):
+                    zz = 0.31 - k * (0.31 - end - 0.006) / 5
+                    rr = prof_at([(z, r, r) for z, r in legs], zz)[1] + 0.0025
+                    a = (0 if side > 0 else math.pi) - side * 0.75 * k / 5
+                    pan.append((x + rr * math.cos(a), rr * math.sin(a), zz))
+                wear_ribbon(f"{pre}_panel{s}", pan, 0.03, 0.004, BOT2W, piv, up=(side, 0, 0))
             elif name == "cutoffs":
-                # Clean scalloped frayed denim cuff ring instead of 16 high-tri beveled boxes
-                lathe(f"{pre}_fray{s}", [(end - 0.01, r0 + 0.004), (end + 0.006, r0 + 0.002)], BOT2W, piv, seg=24, M=T((x, 0, 0)), wave=lambda a, z: 1 + 0.08 * math.sin(12 * a) * (1 if z < end else 0.2), caps=(False, False))
-                tube(f"{pre}_seam{s}", [(x + side * (r + 0.001), 0, z) for z, r in reversed(legs)], 0.003, stitch, piv)
-            elif name == "palazzo":
-                ring(f"{pre}_cuff{s}", r0 + 0.001, 0.006, (x, 0, end + 0.004), BOTTOM, piv, n=20)
-                tube(f"{pre}_pleat{s}", [(x, -(r + 0.001), z) for z, r in reversed(legs)], 0.003, stitch, piv)
+                # white frayed fringe at the raw hem, and pocket bags peeking out below it at the front
+                lathe(f"{pre}_fray{s}", [(end - 0.012, r0 + 0.004), (end + 0.004, r0 + 0.001)], BOT2W, piv, seg=32, M=T((x, 0, 0)), wave=lambda a, z: 1 + 0.09 * abs(math.sin(16 * a)) * (1 if z < end else 0.2), caps=(False, False))
+                ellip(f"{pre}_pbag{s}", (0.018, 0.006, 0.014), (x + side * 0.024, -(r0 - 0.002), end - 0.006), BOT2W, piv, seg=10, rings=5, rot=(0, 0, side * 0.4))
+    # every mesh of a vertex-shaded fabric needs COLOR_0 (consolidate joins per material; a mesh without it would turn black)
+    for o in bpy.data.objects:
+        if o.type == "MESH" and o.name.startswith("bottom_") and o.data.materials and o.data.materials[0].name in VC_FILL and "Color" not in o.data.color_attributes:
+            k = VC_FILL[o.data.materials[0].name]
+            attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+            for i in range(len(o.data.vertices)):
+                attr.data[i].color = (k, k, k, 1.0)
 
     # --- shoes (on leg pivots): smooth lofted soles and uppers with toe spring and baked vertex shading (COLOR_0
     # multiplies the user colour); `shoe` main colour, `shoe2` sole/laces/accent. Each option has its own toe shape,

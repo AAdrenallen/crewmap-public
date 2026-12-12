@@ -56,25 +56,25 @@ Fitted per body (`_B<body>`); fabric = greyscale knit tile on `top` (UV scale pe
 
 ## bottom (20)
 - jeans — straight leg, waistband with belt loops, front fly seam, indigo default.
-- shorts — leg ends mid-thigh, a waistband, no hem below the knee.
-- skirt — A-line flare from the waist, a single hem, no leg split.
-- joggers — tapered leg, elastic cuffed ankle, a drawstring at the waist.
-- cargo — relaxed leg, boxy thigh side-pockets with flaps on each side.
-- bootcut — straight to the knee, then a subtle flare out at the ankle.
-- skinny — very narrow tapered leg, snug through thigh and ankle.
-- baggy — very loose wide leg with heavy folds, a dropped low hem.
-- leggings — tight to the ankle, no waistband detail, smooth thin leg.
-- overalls — bib across the chest with two straps over the shoulders, pockets on the bib.
-- pleated — pleated A-line skirt with a neat pleat line, knee length.
-- kilt — knee-length, deep horizontal pleats, a flat front apron panel.
-- capri — leg ends just below the knee, otherwise slim.
-- flares — straight to the knee then a wide trumpet flare at the hem.
-- harem — loose baggy leg gathered and cuffed at the ankle, low draped crotch.
-- chinos — straight leg, a clean waistband and belt loops, casual hem.
-- bikeshorts — very short, tight, ends high on the thigh, no pocket detail.
-- boardshorts — short and loose, a drawstring waist, leg ends mid-thigh.
-- cutoffs — short, frayed/distressed hem edge, straight leg.
-- palazzo — very wide flowing leg from the waist to the ankle.
+- shorts — tailored twill shorts just above the knee, deep flat turn-up, slightly open hem.
+- skirt — short skater skirt: wide circle flare from the waist into soft round flutes, thick hem lip, no leg split.
+- joggers — soft knit, tapering hard into a tall ribbed elastic cuff with the leg blousing over it, drawcord with aglets; no side stripe.
+- cargo — ripstop grid fabric, relaxed straight leg, big bellows pockets angled forward with flap and two snaps, knee seam, drawcord ankle.
+- bootcut — denim, fitted knee, the hem kicking out over the shoe nearly to the floor; plain outseam.
+- skinny — denim, narrowest leg, cropped above the ankle with a tiny roll, ripped knees (white threads).
+- baggy — wide straight leg (set apart so the split shows) with heavy stacked rolls puddling on the shoe.
+- leggings — second-skin knit with a front sheen highlight, calf/knee shaped, raised flatlock seam spiralling down the inner front, no hem.
+- overalls — denim bib with straps, gold buckles, bib pocket, side buttons; straight leg with a deep double roll-up.
+- pleated — knee length, smooth hip yoke then crisp knife pleats all round, contrast hem stripe.
+- kilt — tartan (plaid in any colour), knee length, flat front apron with a fringed edge and gold pin, box pleats at sides/back, leather hip straps.
+- capri — slim twill leg ending mid-calf, side slit at the hem with a button.
+- flares — tight to the knee, then a wide trumpet bell over the shoe with a soft wavy hem.
+- harem — ballooning leg gathered into a long ruched ankle band, dropped crotch drape, sash waist.
+- chinos — twill, slim taper, ankle length, pressed front/back crease, neat flat turn-up, slant pocket welts.
+- bikeshorts — very short, tight knit with sheen, wide contrast side panel, thin gripper hem.
+- boardshorts — long and loose to the knee, V notch at the outer hem, bold curved contrast side panel, drawcord with aglets.
+- cutoffs — denim, short, white frayed fringe at the raw hem, pocket bags peeking out below it.
+- palazzo — very wide high-waisted leg flaring to a floor-sweeping fluted hem.
 
 ## shoes (7)
 - sneakers — low chunky runner: thick flared light midsole with a dark outsole line and toe spring, laces, side swoosh, padded collar.
