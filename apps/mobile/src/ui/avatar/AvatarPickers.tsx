@@ -8,7 +8,7 @@ import { Icon } from '../kitIcons';
 import { radius, space, type, useTheme } from '../theme';
 import { ColorField } from './ColorPicker';
 import { FinishPicker } from './FinishPicker';
-import { groupOf, hasLens, hasTrim, isLight, PART_GROUPS, partOptions, RIDE_ICON, withPart } from './avatarParts';
+import { groupOf, hasLens, hasTrim, isLight, PART_GROUPS, partOptions, partValue, RIDE_ICON, withPart } from './avatarParts';
 
 /**
  * Avatar and ride pickers shared by the avatar editor and onboarding. testIDs: `<prefix>-tab-<tab>`,
@@ -60,7 +60,7 @@ export function PartOptions({ value, tab, onChange, testPrefix }: { value: Avata
     <Animated.View key={tab} entering={FadeIn.duration(180)} style={{ gap: space(4) }}>
       <View style={styles.wrap}>
         {partOptions(g.style).map((v) => (
-          <Chip key={v} testID={`${testPrefix}-opt-${v}`} label={t(`part.${g.style}.${v}` as I18nKey)} active={value[g.style] === v} onPress={() => onChange(withPart(value, g.style, v))} />
+          <Chip key={v} testID={`${testPrefix}-opt-${v}`} label={t(`part.${g.style}.${v}` as I18nKey)} active={partValue(value, g.style) === v} onPress={() => onChange(withPart(value, g.style, v))} />
         ))}
       </View>
       {g.color && <ColorField testPrefix={testPrefix} presets={partOptions(g.color)} value={colorOf(value, g.color)} onChange={(c) => onChange(withColor(value, g.color!, c))} />}

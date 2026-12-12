@@ -1,4 +1,4 @@
-import { AVATAR_PARTS, TRIM_STYLES, type AvatarConfig, type AvatarPartKey, type CarModel, type TrimItem } from '@crewmap/shared/avatar';
+import { AVATAR_PARTS, TRIM_STYLES, hairOf, hairStyles, withHair, type AvatarConfig, type AvatarPartKey, type CarModel, type TrimItem } from '@crewmap/shared/avatar';
 import type { IconName } from '../kitIcons';
 
 /**
@@ -36,19 +36,25 @@ export function groupOf(tab: AvatarPartKey): PartGroup {
 
 /** Whether the chosen style of a trim item has trim pieces to paint. */
 export function hasTrim(cfg: AvatarConfig, item: TrimItem): boolean {
-  return TRIM_STYLES[item].includes(String(cfg[item]));
+  return TRIM_STYLES[item].includes(item === 'hair' ? hairOf(cfg) : String(cfg[item]));
 }
 
 /** Whether the chosen glasses have lenses (pixel shades are solid blocks in the frame colour; tested against avatar.glb). */
 export const hasLens = (cfg: AvatarConfig): boolean => cfg.glasses !== 'none' && cfg.glasses !== 'pixel';
 
 export function partOptions(key: AvatarPartKey): readonly string[] {
-  return AVATAR_PARTS[key] as readonly string[];
+  return key === 'hair' ? hairStyles() : (AVATAR_PARTS[key] as readonly string[]);
+}
+
+/** The chosen option of a part (hair: a later style when set). */
+export function partValue(cfg: AvatarConfig, key: AvatarPartKey): string {
+  return key === 'hair' ? hairOf(cfg) : String(cfg[key]);
 }
 
 /** Config with one part changed; unknown values leave it as is. */
 export function withPart(cfg: AvatarConfig, key: AvatarPartKey, value: string): AvatarConfig {
-  if (!partOptions(key).includes(value) || cfg[key] === value) return cfg;
+  if (!partOptions(key).includes(value) || partValue(cfg, key) === value) return cfg;
+  if (key === 'hair') return withHair(cfg, value);
   return { ...cfg, [key]: value } as AvatarConfig;
 }
 

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AVATAR_PARTS, CAR_COLORS, CARS, DEFAULT_AVATAR, DEFAULT_CAR, headingFrame, normalizeAvatar, normalizeCar } from '../src/avatar';
+import { AVATAR_PARTS, CAR_COLORS, CARS, DEFAULT_AVATAR, DEFAULT_CAR, HAIR_MORE, hairOf, hairStyles, headingFrame, normalizeAvatar, normalizeCar, withHair } from '../src/avatar';
 import { en } from '../src/i18n/en';
 
 interface Ride {
@@ -20,7 +20,7 @@ const manifest = JSON.parse(readFileSync(new URL('../../../apps/mobile/assets/mo
 describe('F8a Blender pipeline output matches the app', () => {
   it('every avatar part id in the config exists in avatar.glb', () => {
     for (const key of ['body', 'hair', 'face', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'] as const) {
-      expect(manifest.avatar[key]!.sort()).toEqual([...AVATAR_PARTS[key]].sort());
+      expect(manifest.avatar[key]!.sort()).toEqual([...(key === 'hair' ? hairStyles() : AVATAR_PARTS[key])].sort());
     }
   });
   it('≥ 8 rides incl. something silly; within the triangle budget', () => {
@@ -49,7 +49,7 @@ describe('F8a Blender pipeline output matches the app', () => {
   });
   it('every avatar part has a name', () => {
     for (const key of ['body', 'hair', 'face', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'] as const) {
-      for (const id of AVATAR_PARTS[key]) expect(en).toHaveProperty([`part.${key}.${id}`]);
+      for (const id of key === 'hair' ? hairStyles() : AVATAR_PARTS[key]) expect(en).toHaveProperty([`part.${key}.${id}`]);
     }
   });
   it('has the wardrobe the editor promises', () => {
@@ -180,5 +180,29 @@ describe('normalizeAvatar (looks from peers on other versions)', () => {
     const n = normalizeAvatar({ ...DEFAULT_AVATAR, hair: 'hologram', hat: 'wizard' });
     expect(n.hair).toBe(DEFAULT_AVATAR.hair);
     expect(n.hat).toBe('wizard');
+  });
+});
+
+describe('later hair styles (hairStyle + closest original cut for older builds)', () => {
+  it('a later style stores its closest original cut in `hair`, which older builds read', () => {
+    const cfg = withHair(DEFAULT_AVATAR, 'messyBun');
+    expect(cfg.hair).toBe('bun');
+    expect(cfg.hairStyle).toBe('messyBun');
+    expect(hairOf(cfg)).toBe('messyBun');
+    for (const [id, base] of Object.entries(HAIR_MORE)) expect(AVATAR_PARTS.hair as readonly string[], id).toContain(base);
+  });
+
+  it('round-trips through normalizeAvatar, and an original style clears it', () => {
+    const cfg = withHair(DEFAULT_AVATAR, 'curtainBangs');
+    expect(hairOf(normalizeAvatar(JSON.parse(JSON.stringify(cfg))))).toBe('curtainBangs');
+    const back = withHair(cfg, 'afro');
+    expect(back.hairStyle).toBeUndefined();
+    expect(hairOf(back)).toBe('afro');
+  });
+
+  it('drops a stale or unknown hairStyle', () => {
+    expect(normalizeAvatar({ ...DEFAULT_AVATAR, hair: 'afro', hairStyle: 'messyBun' }).hairStyle).toBeUndefined();
+    expect(normalizeAvatar({ ...DEFAULT_AVATAR, hair: 'bun', hairStyle: 'hologram' }).hairStyle).toBeUndefined();
+    expect(withHair(DEFAULT_AVATAR, 'hologram')).toBe(DEFAULT_AVATAR);
   });
 });

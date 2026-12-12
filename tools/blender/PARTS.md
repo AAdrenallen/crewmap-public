@@ -20,7 +20,7 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - mohawk — dark shaved round sides, one tall crest of blades from forehead to nape.
 - afro — big round halo far wider than the face, lumpy surface; puffs below a hat brim.
 - ponytail — swept back tight with comb lines, one long tail swinging from the back of the crown.
-- fade — sides fading lighter to the hairline, boxy flat-top block with a clean bare-forehead front.
+- fade — skin fade: sides taper from dark to skin at the ears and nape, short textured crop on top.
 - wavy — shoulder length, S-wave down the lengths, side part, piecey hem.
 - pigtails — centre part, two tails tied low at ear height swinging out and down.
 - braids — centre part, two thick twisted plaits in front of the shoulders, banded ends with a tuft.
@@ -36,6 +36,12 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - undercut — dark shaved under-layer + a long top flopped over to one side.
 - topKnot — sleek mass, small knot high at the back of the crown with a splayed tuft.
 - cornrows — snug dark base with raised beaded braid rows running front to back.
+- lob — long bob: blunt straight hem at the shoulders, side part (older builds: bob).
+- curtainBangs — long hair with a centre-parted fringe sweeping out to the cheekbones (older builds: long).
+- shag — layered shag: full choppy crown, feathered fringe, piecey layers at jaw and neck (older builds: wavy).
+- messyBun — loose lumpy mass with a lopsided two-knot bun high on the crown (older builds: bun).
+- frenchCrop — short tight sides, textured top, blunt straight fringe (older builds: short).
+- receding — short and neat with an M-shaped receding hairline (older builds: short).
 
 ## face (6) — expression on the shared head; read by mouth + brows
 - smile — open eyes, closed smile with curled corners, rosy blush.

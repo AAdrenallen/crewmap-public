@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AVATAR_PARTS, CARS, DEFAULT_AVATAR, TRIM_ITEMS, type AvatarPartKey } from '@crewmap/shared/avatar';
-import { groupOf, hasLens, hasTrim, isLight, optionLabel, PART_GROUPS, partOptions, pushUndo, RIDE_ICON, withPart } from './avatarParts';
+import { groupOf, hasLens, hasTrim, isLight, optionLabel, PART_GROUPS, partOptions, partValue, pushUndo, RIDE_ICON, withPart } from './avatarParts';
 
 describe('avatar part picker options', () => {
   it('covers every avatar part exactly once', () => {
@@ -36,6 +36,11 @@ describe('avatar part picker options', () => {
     expect(next).toEqual({ ...DEFAULT_AVATAR, hair: 'afro' });
     expect(withPart(DEFAULT_AVATAR, 'hair', 'nope')).toBe(DEFAULT_AVATAR);
     expect(withPart(DEFAULT_AVATAR, 'hair', DEFAULT_AVATAR.hair)).toBe(DEFAULT_AVATAR);
+    const lob = withPart(DEFAULT_AVATAR, 'hair', 'lob');
+    expect(partOptions('hair')).toContain('lob');
+    expect(partValue(lob, 'hair')).toBe('lob');
+    expect(lob.hair).toBe('bob');
+    expect(hasTrim(withPart(DEFAULT_AVATAR, 'hair', 'messyBun'), 'hair')).toBe(true);
   });
 
   it('labels and contrasts options', () => {

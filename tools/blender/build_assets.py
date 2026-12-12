@@ -891,7 +891,9 @@ def build_avatar():
 
     hairs = ["none", "buzz", "short", "curly", "bob", "long", "bun", "mohawk", "afro", "ponytail",
              "fade", "wavy", "pigtails", "braids", "slicked", "quiff", "mullet", "spiky", "sidePart", "pixie",
-             "dreads", "bowl", "spaceBuns", "undercut", "topKnot", "cornrows"]
+             "dreads", "bowl", "spaceBuns", "undercut", "topKnot", "cornrows",
+             # later styles (shared HAIR_MORE: stored as hairStyle, older builds show the closest original cut)
+             "lob", "curtainBangs", "shag", "messyBun", "frenchCrop", "receding"]
     for name in hairs:
         manifest["hair"].append(name)
         pre = f"hair_{name}"
@@ -912,14 +914,14 @@ def build_avatar():
             def curly(tg, cap):
                 hmass(f"{pre}{tg}_mass", grp, tab([(0, 64), (40, 68), (68, 96), (100, 94), (180, 128)]), k=1.07,
                       vol=lambda a, t: 0.17 * (1 - hsm(0.6, 1.0, t)) + (0.0 if cap is None else 0.12 * hsm(0.55, 0.9, t)),
-                      clumps=11, tips=5, bumps=0.045, cap=cap, nrow=14, lip=0.02)
+                      clumps=11, tips=9, bumps=0.075, cap=cap, nrow=14, lip=0.02)
             both(curly)
         elif name == "afro":
             # big round halo far wider than the face; under a hat it puffs out below the brim
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (45, 64), (70, 92), (100, 92), (180, 122)]), k=1.06,
-                                       vol=(lambda a, t: 0.56 * math.cos(math.pi / 2 * t) ** 0.3) if cap is None else
+                                       vol=(lambda a, t: 0.5 * math.cos(math.pi / 2 * t) ** 0.45) if cap is None else
                                        (lambda a, t: 0.3 * hsm(0.5, 0.85, t) * (1 - hsm(0.9, 1.0, t))),
-                                       bumps=0.045, cap=cap, nrow=14, lip=0.035))
+                                       bumps=0.08, cap=cap, nrow=14, lip=0.02))
         elif name == "bob":
             # blunt chin-length bowl: side part, straight hem turned under, no bangs
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (30, 61), (52, 68), (66, 126), (180, 134)]), k=1.07,
@@ -946,12 +948,12 @@ def build_avatar():
                                        vol=lambda a, t: 0.05 * math.sin(math.pi * min(1.0, t * 1.1)), cap=cap, nrow=12, lip=0.024))
         elif name == "slicked":
             # combed straight back: high smooth front lift, fine comb lines, no fringe
-            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 52), (35, 56), (62, 72), (76, 96), (86, 93), (97, 77), (118, 84), (140, 108), (180, 124)]),
-                                       k=1.04, vol=lambda a, t: 0.02 * math.exp(-(a / 55) ** 2) * math.sin(math.pi * t) ** 0.8, cap=cap, nrow=12, lip=0.006))
-            for k_ in range(-3, 4):
-                az = k_ * 0.22
-                pts = [on(az, e * DEG, s_)[0] for e, s_ in ((50, 1.0), (66, 1.075), (94, 1.08), (122, 1.06), (152, 1.035))]
-                hclump(f"{pre}_H_comb{k_ + 3}", grp, pts, 0.036 - 0.003 * abs(k_), prof=(0.3, 1.0, 1.0, 0.9, 0.5), flat=0.45, n=6, sub=3)
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 56), (35, 59), (62, 72), (76, 96), (86, 93), (97, 77), (118, 84), (140, 108), (180, 124)]),
+                                       k=1.04, vol=lambda a, t: 0.04 * math.exp(-(a / 55) ** 2) * math.sin(math.pi * t) ** 0.8, cap=cap, nrow=12, lip=0.008))
+            for k_ in range(-2, 3):
+                az = k_ * 0.3
+                pts = [on(az, e * DEG, s_)[0] for e, s_ in ((32, 0.99), (50, 1.2), (82, 1.14), (118, 1.08), (150, 1.04))]
+                hclump(f"{pre}_H_comb{k_ + 2}", grp, pts, 0.05 - 0.006 * abs(k_), prof=(0.8, 1.0, 1.0, 0.9, 0.5), flat=0.45, n=8, sub=3)
         elif name == "quiff":
             # short tight sides, one tall rounded puff rising off the front hairline
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, TIGHT, k=1.035,
@@ -977,11 +979,50 @@ def build_avatar():
                   k=1.07, vol=lambda a, t: (0.05 + 0.09 * hsm(30, -80, a)) * math.sin(math.pi * min(1.0, t * 1.1)) ** 0.6,
                   clumps=10, groove=0.03, tips=lambda a: 14 * hsm(20, -60, a) + 3, phase=0.3, nrow=10, lip=0.02)
         elif name == "fade":
-            # gradient sides fading to the hairline, boxy flat-top block, no fringe
-            hmass(f"{pre}_mass", grp, TIGHT, k=1.016, lip=0.003, nrow=10, dark=0.95, fade=0.55)
-            hmass(f"{pre}_H_top", grp, tab([(0, 56), (40, 54), (90, 48), (180, 52)]), k=1.06,
-                  vol=lambda a, t: (min(1.15 / max(0.5, math.cos(56 * t * DEG)), 1.3) - 1.06) * (1 - hsm(0.7, 1.0, t)) + 0.02, clumps=16, groove=0.012,
-                  tips=0, nrow=10, lip=0.018)
+            # skin fade: sides clipped tight to the head (buzz-length, darker toward the ears), short textured crop on top
+            hmass(f"{pre}_mass", grp, tab([(0, 61), (30, 61), (40, 66), (62, 70), (76, 92), (86, 90), (97, 76), (118, 80), (140, 100), (180, 110)]),
+                  k=1.012, lip=0.002, nrow=10, dark=0.9, fade=0.35)
+            hmass(f"{pre}_H_top", grp, tab([(0, 58), (40, 57), (90, 54), (180, 58)]), k=1.034,
+                  vol=lambda a, t: 0.022 * (1 - t) ** 0.7 + 0.006, clumps=18, groove=0.012, phase=0.5,
+                  tips=lambda a: 3 * math.exp(-(a / 50) ** 2), nrow=10, lip=0.003)
+        elif name == "lob":
+            # long bob: blunt straight hem at the shoulders, side part, ends turned slightly out
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (30, 61), (52, 68), (66, 146), (180, 152)]), k=1.07,
+                                       vol=lambda a, t: 0.05 * math.sin(math.pi * t) - 0.04 * hsm(0.9, 1.0, t), clumps=18, groove=0.01,
+                                       part=(28, 7, 0.04), flare=0.18, cap=cap, naz=56, nrow=16, lip=0.014))
+        elif name == "curtainBangs":
+            # long hair with a centre-parted fringe: short at the part, sweeping longer out to both cheekbones
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (12, 64), (26, 74), (40, 84), (56, 90), (70, 150), (120, 176), (180, 182)]), k=1.06,
+                                       vol=lambda a, t: 0.04 * (1 - t) + 0.035 * math.exp(-((abs(a) - 30) / 20) ** 2) * math.sin(math.pi * min(1.0, t * 1.6)),
+                                       clumps=16, groove=0.018, tips=lambda a: 1.5 + 5 * hsm(60, 90, abs(a)),
+                                       part=(0, 5, 0.07), flare=0.14, cap=cap, naz=56, nrow=16))
+        elif name == "shag":
+            # layered shag: full choppy crown, feathered fringe, piecey layers flicking out at jaw and neck
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 68), (30, 70), (54, 76), (70, 116), (120, 128), (180, 140)]), k=1.07,
+                                       vol=lambda a, t: 0.08 * math.sin(math.pi * min(1.0, t * 1.3)) + 0.02, clumps=18, groove=0.035,
+                                       tips=lambda a: 9 + 4 * math.exp(-(a / 40) ** 2), flare=0.3, cap=cap, naz=56, nrow=16))
+        elif name == "messyBun":
+            # pulled up loosely: lumpy mass, a big lopsided bun of two knots high on the crown, loose strands by the ears
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.035, clumps=14, groove=0.02, bumps=0.025, nrow=12, lip=0.008)
+            ax = Vector((0.2, 0.2, 1)).normalized()
+            hbun(f"{pre}_H_knot", grp, HC + Vector((0.025, 0.05, 0.25)), (0.08, 0.075, 0.062), axis=ax)
+            hbun(f"{pre}_H_knot2", grp, HC + Vector((-0.035, 0.03, 0.27)), (0.05, 0.047, 0.045), axis=Vector((-0.5, 0.1, 1)).normalized())
+            tie(f"{pre}_H_tie", grp, HC + Vector((0.01, 0.04, 0.2)), ax, r=0.05)
+            for side in (-1, 1):
+                c, d = on(side * 72 * DEG, 80 * DEG, 1.05)
+                hclump(f"{pre}_H_strand{side}", grp, [c, c + Vector((side * 0.012, -0.012, -0.045)), c + Vector((side * 0.006, -0.02, -0.1))],
+                       0.011, prof=(1.0, 0.9, 0.4), n=5, sub=2)
+        elif name == "frenchCrop":
+            # textured crop: short tight sides, short textured top, blunt straight fringe across the forehead
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (30, 70), (52, 72), (66, 76), (78, 94), (86, 92), (97, 77), (118, 82),
+                                                                   (140, 104), (180, 116)]),
+                                       k=1.04, vol=lambda a, t: 0.03 * (1 - t) * math.exp(-(a / 70) ** 2), clumps=20, groove=0.014,
+                                       cap=cap, nrow=12, lip=0.012))
+        elif name == "receding":
+            # short and neat with a receding M-shaped hairline: higher at the temples, a small peak in the middle
+            hmass(f"{pre}_mass", grp, tab([(0, 52), (16, 47), (32, 38), (50, 50), (70, 74), (80, 96), (88, 93), (97, 77), (118, 82),
+                                            (140, 104), (180, 116)]),
+                  k=1.028, clumps=14, groove=0.01, nrow=12, lip=0.006)
         elif name == "mohawk":
             # shaved round sides + one tall crest of blades from forehead to nape
             hmass(f"{pre}_mass", grp, TIGHT, k=1.02, lip=0.004, nrow=10, dark=0.6)

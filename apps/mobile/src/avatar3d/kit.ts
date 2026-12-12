@@ -2,7 +2,7 @@ import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DEFAULT_CAR, type AvatarConfig, type CarConfig, type FinishId } from '@crewmap/shared/avatar';
+import { DEFAULT_CAR, hairOf, type AvatarConfig, type CarConfig, type FinishId } from '@crewmap/shared/avatar';
 import manifest from '../../assets/models/manifest.json';
 import { applyFinish, stillClock, type FinishClock } from './finishes';
 import { avatarFinishes, avatarLook, carFinish, carLook, type LookOf } from './looks';
@@ -84,7 +84,7 @@ const HAIR_FREE_HATS: ReadonlySet<string> = new Set(['none', 'catEars', 'headban
 export function variantVisible(name: string, cfg: AvatarConfig): boolean | null {
   for (const [prefix, key] of SLOTS) {
     if (name.startsWith(`${prefix}_`)) {
-      const v = cfg[key];
+      const v = key === 'hair' ? hairOf(cfg) : cfg[key];
       if (name !== `${prefix}_${v}` && !name.startsWith(`${prefix}_${v}_`)) return false;
       const tag = VARIANT_TAG.exec(name.slice(prefix.length + String(v).length + 1))?.[1];
       if (!tag) return true;

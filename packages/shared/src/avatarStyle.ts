@@ -19,7 +19,24 @@ export const FINISH_ITEMS = ['hair', 'top', 'bottom', 'shoes', 'hat', 'accessory
 export type FinishItem = (typeof FINISH_ITEMS)[number];
 export type FinishKey = `${FinishItem}Finish`;
 
+/**
+ * Hair styles added after the original 26. Older builds reset an unknown `hair` id, so the new id goes in `hairStyle`
+ * and `hair` keeps the closest original cut (shown by older builds). Append only; ids are on the wire.
+ */
+export const HAIR_MORE = {
+  lob: 'bob',
+  curtainBangs: 'long',
+  shag: 'wavy',
+  messyBun: 'bun',
+  frenchCrop: 'short',
+  receding: 'short',
+} as const;
+export type HairMoreId = keyof typeof HAIR_MORE;
+const isHairMore = (v: unknown): v is HairMoreId => typeof v === 'string' && Object.prototype.hasOwnProperty.call(HAIR_MORE, v);
+
 export interface AvatarStyle {
+  /** A later hair style (see `HAIR_MORE`); `hair` then holds its closest original cut. */
+  hairStyle?: HairMoreId;
   /** Exact colours for palette slots (only where they differ from the slot's stored palette value). */
   hex?: Partial<Record<string, string>>;
   hairFinish?: FinishId;
@@ -43,10 +60,10 @@ export type TrimItem = (typeof TRIM_ITEMS)[number];
  * only for these, so the Look tab stays short.
  */
 export const TRIM_STYLES: Record<TrimItem, readonly string[]> = {
-  hair: ['braids', 'bun', 'pigtails', 'ponytail', 'spaceBuns', 'topKnot'],
+  hair: ['braids', 'bun', 'pigtails', 'ponytail', 'spaceBuns', 'topKnot', 'messyBun'],
   top: ['hoodie', 'jacket', 'jersey', 'tank', 'tee'],
-  bottom: ['jeans', 'chinos', 'cutoffs', 'kilt', 'bikeshorts', 'boardshorts', 'bootcut', 'capri', 'flares', 'harem', 'joggers', 'overalls', 'palazzo'],
-  hat: ['backCap', 'beanie', 'beret', 'bucket', 'cap', 'cowboy', 'headband', 'party', 'pirate', 'propeller', 'sombrero', 'topHat', 'tuque', 'viking', 'wizard'],
+  bottom: ['jeans', 'chinos', 'cutoffs', 'kilt', 'bikeshorts', 'boardshorts', 'joggers', 'overalls', 'pleated', 'shorts', 'skinny'],
+  hat: ['backCap', 'beanie', 'beret', 'bucket', 'cap', 'cowboy', 'crown', 'hardHat', 'party', 'pirate', 'propeller', 'sombrero', 'topHat', 'tuque', 'viking', 'wizard'],
   accessory: ['antennae', 'backpack', 'cape', 'chain', 'earrings', 'eyePatch', 'halo', 'headphones', 'scar'],
 };
 /** The see-through lens value. */
@@ -63,6 +80,23 @@ export interface CarStyle {
 }
 
 export const finishKey = (item: FinishItem): FinishKey => `${item}Finish`;
+
+/** Every hair style the editor offers: the original ids, then the later ones. */
+export function hairStyles(): readonly string[] {
+  return [...AVATAR_PARTS.hair, ...Object.keys(HAIR_MORE)];
+}
+
+/** The hair style to draw: the later style when set, else the stored original id. */
+export function hairOf(cfg: AvatarConfig): string {
+  return cfg.hairStyle ?? cfg.hair;
+}
+
+/** Config with a hair style chosen; a later style also stores its closest original cut in `hair`. */
+export function withHair(cfg: AvatarConfig, id: string): AvatarConfig {
+  const { hairStyle: _old, ...rest } = cfg;
+  if (isHairMore(id)) return { ...rest, hair: HAIR_MORE[id], hairStyle: id };
+  return (AVATAR_PARTS.hair as readonly string[]).includes(id) ? { ...rest, hair: id as AvatarConfig['hair'] } : cfg;
+}
 
 /** `#RRGGBB` (upper case) from `#RGB`/`#RRGGBB`/`RRGGBB` in any case; anything else is null. */
 export function normalizeHex(v: unknown): string | null {
@@ -188,6 +222,8 @@ export function normalizeStyle(raw: Record<string, unknown>, cfg: AvatarConfig):
   if (Object.keys(trim).length) out.trim = trim;
   const lens = normalizeLens(raw.lens);
   if (lens) out.lens = lens;
+  // dropped when `hair` no longer matches (changed on a build that kept the field but not its meaning)
+  if (isHairMore(raw.hairStyle) && HAIR_MORE[raw.hairStyle] === cfg.hair) out.hairStyle = raw.hairStyle;
   return out;
 }
 
