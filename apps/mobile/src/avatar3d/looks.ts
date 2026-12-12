@@ -32,6 +32,9 @@ export function lensLook(material: string, lens: string | undefined): Look | und
 /** Bottom fabric materials (build_assets.py): greyscale weave tiles painted with the chosen bottom colour. */
 export const BOTTOM_FABRICS: readonly string[] = ['bottom_denim', 'bottom_knit', 'bottom_twill', 'bottom_ripstop', 'bottom_tartan'];
 
+/** How far toe creases move from their baked dark brown toward the chosen skin colour. */
+export const SKIN_CREASE_TINT = 0.5;
+
 /** Trim material prefix (build_assets.py `sub`) → trim item. */
 const TRIM_PREFIX: Record<string, TrimItem> = { hair2: 'hair', top2: 'top', bottom2: 'bottom', hat2: 'hat', extra2: 'accessory' };
 
@@ -52,6 +55,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
   };
   return (name) => {
     if (main[name]) return { color: main[name] };
+    if (name === 'skin_crease') return { color: main.skin, tint: SKIN_CREASE_TINT }; // toe creases: a darker shade of the skin
     if (BOTTOM_FABRICS.includes(name)) return { color: main.bottom }; // fabric texture + baked shading multiply the bottom colour
     if (name.startsWith('lens_')) return lensLook(name, cfg.lens);
     const [prefix, rest] = name.split('_', 2) as [string, string | undefined];

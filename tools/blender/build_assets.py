@@ -401,6 +401,7 @@ def build_avatar():
     TOP = mat("top", (0.36, 0.42, 1.0), rough=0.8, sheen=0.45)
     BOTTOM = mat("bottom", (0.17, 0.24, 0.44), rough=0.78, sheen=0.32)
     INK = mat("ink", (0.04, 0.035, 0.05), rough=0.3)
+    CREASE = mat("skin_crease", (0.22, 0.1, 0.06), rough=0.8)  # the app blends it halfway toward the chosen skin colour
     WHITE = mat("white", (0.97, 0.97, 0.96), rough=0.3)
     SHINE = mat("shine", (1.0, 1.0, 1.0), rough=0.15, emit=2.4)
     IRIS = mat("iris", (0.16, 0.09, 0.05), rough=0.1, coat=0.9)
@@ -2001,16 +2002,17 @@ def build_avatar():
                 # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
-                # cartoon bare foot: one soft shape that widens and flattens toward the front, three short ink creases hint at toes
+                # cartoon bare foot: one soft shape widening toward the front; three short creases sunk halfway into the skin
+                # (skin_crease = a darker shade of the chosen skin) hint at toes, big-toe gap on the inside
                 fsz, fc = Vector((0.031, 0.062, 0.02)), Vector((x, FY + 0.004, 0.032))
                 fwide = lambda c: Vector((c.x * (1 + 0.22 * max(0.0, -c.y)), c.y, c.z * (1 - 0.15 * max(0.0, -c.y))))
                 ellip(f"{pre}_foot{s}", tuple(fsz), tuple(fc), SKIN, piv, seg=14, rings=8, deform=fwide)
-                for k, ux in enumerate((side * 0.18, -side * 0.1, -side * 0.34)):  # big-toe gap on the inside; each crease runs from the toe tip back over the top, like a toe gap
+                for k, ux in enumerate((side * 0.18, -side * 0.1, -side * 0.34)):
                     pts = []
-                    for el in (0.12, 0.34, 0.56):
+                    for el in (0.08, 0.26, 0.44):
                         q = fwide(Vector((ux, -math.cos(el), math.sin(el))).normalized())
-                        pts.append(fc + Vector((q.x * fsz.x, q.y * fsz.y, q.z * fsz.z)) * 1.003)
-                    tube(f"{pre}_crease{s}{k}", pts, 0.00075, INK, piv, radii=[0.5, 1.0, 0.45], res=1, bev=1)
+                        pts.append(fc + Vector((q.x * fsz.x, q.y * fsz.y, q.z * fsz.z)))
+                    tube(f"{pre}_crease{s}{k}", pts, 0.0008, CREASE, piv, res=1, bev=1)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
