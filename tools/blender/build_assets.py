@@ -479,35 +479,62 @@ def build_avatar():
         ]
 
     # --- bodies: torso + arms + hands + legs (clothes layer over them)
+    # Per body: arm girth, leg girth (legs stay inside the slimmest leggings, which every body shares), hand size, and
+    # a chest cross-section that the fitted tops follow too (curvy bust, broad square pecs/lats).
+    LIMBS = {"slim": (0.76, 0.86, 0.88), "regular": (1.0, 1.0, 1.0), "broad": (1.32, 1.05, 1.14), "curvy": (0.9, 1.04, 0.94)}
+
+    def chest_k(bn, a, z):
+        side, front = math.cos(a) ** 2, max(0.0, -math.sin(a)) ** 2
+        if bn == "curvy":  # bust + a pinched waist
+            return 1 + 0.07 * front * math.exp(-((z - 0.462) / 0.034) ** 2) - 0.13 * side * math.exp(-((z - 0.4) / 0.035) ** 2)
+        if bn == "broad":  # square chest corners and pecs
+            return 1 + 0.06 * abs(math.sin(2 * a)) * math.exp(-((z - 0.49) / 0.055) ** 2) + 0.03 * front * math.exp(-((z - 0.48) / 0.04) ** 2)
+        if bn == "slim":  # narrow flat ribcage
+            return 1 - 0.06 * side * math.exp(-((z - 0.44) / 0.06) ** 2) - 0.04 * front * math.exp(-((z - 0.45) / 0.06) ** 2)
+        return 1.0
+
+    def arm_prof(bn):
+        """Arm lathe profile in arm space: slim straight, broad with a bicep and forearm swell, curvy soft."""
+        g = LIMBS[bn][0]
+        bulge = {"broad": (1.0, 1.04, 1.08, 1.06, 1.0), "slim": (1.0, 0.98, 0.97, 0.98, 1.0)}.get(bn, (1.0,) * 5)
+        base = [(-ARM_LEN, 0.023), (-0.145, 0.025), (-0.095, 0.029), (-0.04, 0.034), (-0.005, 0.034)]
+        return [(z, r * g * b) for (z, r), b in zip(base, bulge)] + [(0.015, 0.028 * g), (0.026, 0.018 * g), (0.032, 0.0)]
+
     for name, (sw, d, ww, hw) in BODIES.items():
         manifest["body"].append(name)
         grp = empty(f"body_{name}", (0, 0, 0), root)
-        lathe(f"body_{name}_torso", body_prof(sw, d, ww, hw), SKIN, grp, seg=24, caps=(True, False))
+        ag, lg, hs = LIMBS[name]
+        lathe(f"body_{name}_torso", body_prof(sw, d, ww, hw), SKIN, grp, seg=24, caps=(True, False), wave=lambda a, z, bn=name: chest_k(bn, a, z))
         for side, sp, hp in ((-1, shL, hipL), (1, shR, hipR)):
             s = "L" if side < 0 else "R"
-            # Smooth deltoid cap + tapered forearm so the shoulder flows into the torso and fits inside sleeves
-            arm_p = [(-ARM_LEN, 0.023), (-0.145, 0.025), (-0.095, 0.029), (-0.04, 0.034), (-0.005, 0.034), (0.015, 0.028), (0.026, 0.018), (0.032, 0.0)]
-            lathe(f"body_{name}_arm{s}", arm_p, SKIN, sp, seg=14, M=arm_M(side, sw), caps=(True, False))
-            h = hand_pos(side, sw)
-            ellip(f"body_{name}_hand{s}", (0.029, 0.024, 0.039), h, SKIN, sp, seg=14, rings=8, rot=(0, -side * ARM_TILT, 0),
+            lathe(f"body_{name}_arm{s}", arm_prof(name), SKIN, sp, seg=14, M=arm_M(side, sw), caps=(True, False))
+            h = hand_pos(side, sw) + Vector((0, 0, -0.03 * (hs - 1)))
+            ellip(f"body_{name}_hand{s}", (0.029 * hs, 0.024 * hs, 0.039 * hs), h, SKIN, sp, seg=14, rings=8, rot=(0, -side * ARM_TILT, 0),
                   deform=lambda c: Vector((c.x * (0.82 if c.z > 0.35 else 1.0), c.y * (0.85 if c.z < -0.2 else 1.0) - 0.08 * max(0.0, -c.z), c.z)))
-            ellip(f"body_{name}_thumb{s}", (0.012, 0.012, 0.019), h + Vector((-side * 0.013, -0.016, 0.009)), SKIN, sp, seg=8, rings=6, rot=(0.45, side * 0.35, 0))
+            ellip(f"body_{name}_thumb{s}", (0.012 * hs, 0.012 * hs, 0.019 * hs), h + Vector((-side * 0.013, -0.016, 0.009)) * hs, SKIN, sp, seg=8, rings=6, rot=(0.45, side * 0.35, 0))
             leg_p = [(0.04, 0.033), (0.085, 0.035), (0.135, 0.040), (0.185, 0.040), (0.245, 0.046), (0.295, 0.046), (0.318, 0.036), (0.332, 0.0)]
+            # curvy: fuller thighs only (the calves keep inside skinny jeans and leggings)
+            leg_p = [(z, r * (lg if name != "curvy" or z > 0.2 else 1.0)) for z, r in leg_p]
             lathe(f"body_{name}_leg{s}", leg_p, SKIN, hp, seg=14, M=T((side * LEG_X, 0, 0)), caps=(True, False))
 
     # --- faces
     EYE_X, EYE_Z = 0.074, -0.006
 
-    def eye_open(pre, grp, side, big=1.0):
+    BLUSH = mat("blush", (0.98, 0.52, 0.5), rough=0.6)
+
+    def eye_open(pre, grp, side, big=1.0, iris_k=1.0, lash=True):
+        """Sclera, iris, pupil and two catch-lights; iris_k < 1 shrinks iris and pupil (shock), lash=False for lidded eyes."""
         x = side * EYE_X
         p, r = surf(x, EYE_Z, -0.004)
         ellip(f"{pre}_sclera", (0.038 * big, 0.013, 0.047 * big), p, WHITE, grp, seg=14, rings=8, rot=r)
         p, r = surf(x + side * 0.002, EYE_Z - 0.003, 0.002)
-        ellip(f"{pre}_iris", (0.029 * big, 0.009, 0.036 * big), p, IRIS, grp, seg=14, rings=8, rot=r)
+        ellip(f"{pre}_iris", (0.029 * big * iris_k, 0.009, 0.036 * big * iris_k), p, IRIS, grp, seg=14, rings=8, rot=r)
         p, r = surf(x + side * 0.002, EYE_Z - 0.004, 0.006)
-        ellip(f"{pre}_pupil", (0.015 * big, 0.005, 0.019 * big), p, INK, grp, seg=10, rings=6, rot=r)
-        ellip(f"{pre}_shine", (0.0098 * big,) * 3, face_pt(x - 0.01, EYE_Z + 0.014, 0.012), SHINE, grp, seg=6, rings=4)
+        ellip(f"{pre}_pupil", (0.015 * big * iris_k, 0.005, 0.019 * big * iris_k), p, INK, grp, seg=10, rings=6, rot=r)
+        ellip(f"{pre}_shine", (0.0098 * big,) * 3, face_pt(x - 0.01, EYE_Z + (0.014 if lash else -0.01), 0.012), SHINE, grp, seg=6, rings=4)
         ellip(f"{pre}_shine2", (0.0048 * big,) * 3, face_pt(x + 0.011, EYE_Z - 0.017, 0.011), SHINE, grp, seg=6, rings=4)
+        if not lash:
+            return
         # upper lash line from inner corner to outer corner + clean outer wing flick
         pts, radii = [], []
         for k in range(7):
@@ -529,7 +556,7 @@ def build_avatar():
             # Joyful upward arch (^), with crisp outer wing flick for wink/happy
             pts = [face_pt(x + side * (-0.032 + 0.068 * t), EYE_Z - 0.008 + 0.022 * math.sin(math.pi * t), 0.003) for t in (0.0, 0.25, 0.5, 0.75, 1.0)]
             pts.append(face_pt(x + side * 0.046, EYE_Z - 0.001, 0.001))
-            tube(f"{pre}_closed", pts, 0.0058, INK, grp, radii=[0.5, 1.0, 1.15, 1.05, 0.85, 0.35])
+            tube(f"{pre}_closed", pts, 0.0066 if style == "happy" else 0.0058, INK, grp, radii=[0.5, 1.0, 1.15, 1.05, 0.85, 0.35])
 
     def brow(pre, grp, side, z=0.07, tilt=0.0, arch=0.008, dz=0.0):
         xs = (0.042, 0.074, 0.106)
@@ -554,6 +581,7 @@ def build_avatar():
         top_pts = [face_pt(-w * 0.95, z + h * 0.22, 0.003), face_pt(0, z + h * 0.34, 0.003), face_pt(w * 0.95, z + h * 0.22, 0.003)]
         tube(f"{pre}_lip", top_pts, 0.0038, INK, grp, radii=[0.5, 1.0, 0.5])
 
+    # Each face: its own eyes (open / happy arcs / lidded / wink / closed / shocked), brows and mouth; blush on the happy ones
     faces = ["smile", "grin", "cool", "wink", "calm", "surprised"]
     for name in faces:
         manifest["face"].append(name)
@@ -563,35 +591,51 @@ def build_avatar():
             s = f"{pre}_{'L' if side < 0 else 'R'}"
             if name == "calm":
                 eye_closed(s, grp, side, style="calm")
-            elif name == "wink" and side > 0:
-                eye_closed(s, grp, side, style="wink")
+            elif name == "grin" or (name == "wink" and side > 0):
+                eye_closed(s, grp, side, style="happy")
+            elif name == "surprised":
+                eye_open(s, grp, side, big=1.16, iris_k=0.68)
             else:
-                eye_open(s, grp, side, big=1.14 if name == "surprised" else 1.0)
+                eye_open(s, grp, side, lash=name != "cool")
             if name == "cool":
-                # Sleek half-lidded upper hood covering the upper sclera + bold slanted brow-lash bar
-                p, r = surf(side * EYE_X, EYE_Z + 0.029, 0.002)
-                ellip(f"{s}_lid", (0.043, 0.011, 0.027), p, SKIN, grp, seg=12, rings=6, rot=r,
-                      deform=lambda c: Vector((c.x, c.y * 0.72, max(-0.62, c.z))))
-                lid_pts = [face_pt(side * EYE_X + dx, EYE_Z + 0.012 - side * dx * 0.14, 0.010) for dx in (-0.041, 0, 0.041)]
-                tube(f"{s}_lidline", lid_pts, 0.006, INK, grp, radii=[0.65, 1.0, 0.65])
-            brow_dz = (0.007 if side < 0 else -0.004) if name in ("wink", "cool") else 0.0
-            brow(s, grp, side, z={"surprised": 0.094, "grin": 0.08, "cool": 0.068}.get(name, 0.072),
-                 tilt={"cool": -0.016, "calm": 0.004}.get(name, 0.0), arch=0.013 if name == "surprised" else 0.007, dz=brow_dz)
+                # heavy upper lid down over the top of the iris, a straight bold lid line, a faint lower lid
+                p, r = surf(side * EYE_X, EYE_Z + 0.026, 0.003)
+                ellip(f"{s}_lid", (0.044, 0.012, 0.028), p, SKIN, grp, seg=12, rings=6, rot=r,
+                      deform=lambda c: Vector((c.x, c.y * 0.75, max(-0.55, c.z))))
+                lid_pts = [face_pt(side * EYE_X + dx, EYE_Z + 0.011 + (0.004 if dx * side > 0 else 0.0) - 0.003 * (dx == 0), 0.011) for dx in (-0.044, 0, 0.046)]
+                tube(f"{s}_lidline", lid_pts, 0.0068, INK, grp, radii=[0.6, 1.0, 0.75])
+                tube(f"{s}_lower", [face_pt(side * EYE_X + dx, EYE_Z - 0.04 + 0.006 * abs(dx) / 0.03, 0.004) for dx in (-0.026, 0, 0.026)], 0.0028, INK, grp, radii=[0.4, 1.0, 0.4])
+            brow(s, grp, side,
+                 z={"surprised": 0.1, "grin": 0.082, "cool": 0.064, "calm": 0.07}.get(name, 0.074),
+                 tilt={"cool": (-0.004 if side < 0 else -0.018), "calm": 0.006, "surprised": 0.004}.get(name, 0.0),
+                 arch={"surprised": 0.016, "grin": 0.01, "cool": 0.004}.get(name, 0.007),
+                 dz={"cool": 0.012 if side < 0 else -0.002, "wink": 0.008 if side < 0 else -0.006}.get(name, 0.0))
+            if name in ("smile", "grin", "wink"):
+                p, r = surf(side * 0.118, -0.06, 0.0)
+                ellip(f"{s}_blush", (0.026 if name == "grin" else 0.022, 0.005, 0.015), p, BLUSH, grp, seg=10, rings=6, rot=r)
         if name == "smile":
-            mouth_line(pre, grp, [(-0.036, -0.080), (-0.018, -0.094), (0.0, -0.098), (0.018, -0.094), (0.036, -0.080)], r=0.0056)
+            # closed smile with small curled corners
+            mouth_line(pre, grp, [(-0.046, -0.074), (-0.036, -0.083), (-0.019, -0.095), (0.0, -0.099), (0.019, -0.095), (0.036, -0.083), (0.046, -0.074)],
+                       r=0.0058, radii=[0.4, 0.85, 1.0, 1.05, 1.0, 0.85, 0.4])
         elif name == "grin":
-            mouth_open(pre, grp, w=0.044, h=0.028, z=-0.091, teeth=True)
+            mouth_open(pre, grp, w=0.052, h=0.036, z=-0.092, teeth=True)
         elif name == "cool":
-            mouth_line(pre, grp, [(-0.022, -0.094), (0.0, -0.095), (0.018, -0.090), (0.034, -0.079)], r=0.0056, radii=[0.4, 0.95, 1.05, 0.5])
+            # lopsided smirk: flat on one side, hooked up on the other
+            mouth_line(pre, grp, [(-0.026, -0.093), (-0.006, -0.095), (0.014, -0.092), (0.03, -0.083), (0.037, -0.074)], r=0.0058, radii=[0.4, 1.0, 1.05, 0.9, 0.4])
         elif name == "wink":
-            mouth_open(pre, grp, w=0.035, h=0.022, z=-0.091, teeth=False)
+            # cheeky open smile with the tongue poking out
+            mouth_open(pre, grp, w=0.038, h=0.024, z=-0.09, teeth=True)
+            p, r = surf(0.008, -0.111, 0.004)
+            ellip(f"{pre}_tongueout", (0.015, 0.009, 0.014), p, TONGUE, grp, seg=10, rings=6, rot=r,
+                  deform=lambda c: Vector((c.x, c.y, c.z * (0.75 if c.z > 0 else 1.0))))
         elif name == "calm":
-            mouth_line(pre, grp, [(-0.025, -0.088), (-0.012, -0.095), (0.0, -0.097), (0.012, -0.095), (0.025, -0.088)], r=0.0050)
+            mouth_line(pre, grp, [(-0.024, -0.089), (-0.012, -0.095), (0.0, -0.097), (0.012, -0.095), (0.024, -0.089)], r=0.0048)
         elif name == "surprised":
-            p, r = surf(0, -0.096, -0.004)
-            ellip(f"{pre}_mouth", (0.019, 0.012, 0.025), p, MOUTH, grp, seg=14, rings=8, rot=r)
-            p, r = surf(0, -0.105, -0.001)
-            ellip(f"{pre}_tongue", (0.010, 0.008, 0.009), p, TONGUE, grp, seg=10, rings=6, rot=r)
+            p, r = surf(0, -0.1, -0.004)
+            ellip(f"{pre}_mouth", (0.021, 0.012, 0.029), p, MOUTH, grp, seg=14, rings=8, rot=r)
+            p, r = surf(0, -0.111, -0.001)
+            ellip(f"{pre}_tongue", (0.011, 0.008, 0.01), p, TONGUE, grp, seg=10, rings=6, rot=r)
+            tube(f"{pre}_orim", [face_pt(0.021 * math.cos(a), -0.1 + 0.029 * math.sin(a), 0.003) for a in (2 * math.pi * k / 10 for k in range(10))], 0.0032, INK, grp, cyclic=True)
 
     # --- recolourable part materials (avatar config colour slots) and a few fixed ones for props
     SHOE = mat("shoe", (0.95, 0.95, 0.95), rough=0.5)
@@ -1396,14 +1440,103 @@ def build_avatar():
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         return from_bm(name, bm, material, parent)
 
-    # --- tops: torso shell with folds and seams, sleeves on the arm pivots; fitted per body (`_B<body>` tag) so the
-    # sleeves sit on the arms and the shell hugs each torso
-    def folds(amp, zmax):
-        return lambda a, z: 1 + amp * math.sin(7 * a + 13 * z) * max(0.0, (zmax - z) / zmax)
-
+    # --- tops: a smooth shell per body (`_B<body>`: hugs that torso and its chest shape, and still covers the
+    # group-fitted bottoms at the hem), sleeves on the arm pivots. Fabric: a 64 px greyscale knit tile whose UV scale is
+    # set per piece (fine jersey, fleece, chunky knit; stretched along v it reads as rib bands), times baked vertex
+    # shading (fold valleys, armpits, hem shadow). The app multiplies both by the top colour.
     def smooth(e0, e1, x):
         k = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
         return k * k * (3 - 2 * k)
+
+    KNIT = bpy.data.images.new("top_knit", 64, 64)
+    _px = []
+    for yy in range(64):
+        for xx in range(64):
+            cu, cv = (xx % 16 + 0.5) / 16, (yy % 16 + 0.5) / 16
+            u = abs(cu - 0.5) * 2  # 0 on a stitch column's spine, 1 at its edge: two slanted lobes make the V
+            lobe = max(0.0, 1 - (abs(u - 0.18 - 0.62 * cv) / 0.36) ** 2) ** 0.6
+            g = 0.85 + 0.15 * lobe * (0.82 + 0.18 * math.sin(math.pi * cv))
+            _px += (g, g, g, 1.0)
+    KNIT.pixels = _px
+    KNIT.pack()
+    _kt = TOP.node_tree.nodes.new("ShaderNodeTexImage")
+    _kt.image, _kt.interpolation = KNIT, "Linear"
+    TOP.node_tree.links.new(_kt.outputs["Color"], TOP.node_tree.nodes["Principled BSDF"].inputs["Base Color"])
+
+    def fabric(o, gauge, rib=False, shade=None):
+        """UVs (u around the piece's vertical axis, v up; `gauge` = world width of one 4-stitch tile, a whole number of
+        tiles around) and the baked vertex shade (shade(co) -> 0.45..1)."""
+        me = o.data
+        vs = me.vertices
+        cx = sum(v.co.x for v in vs) / max(1, len(vs))
+        cx = cx if abs(cx) > 0.06 else 0.0
+        rad = sum(math.hypot(v.co.x - cx, v.co.y) for v in vs) / max(1, len(vs))
+        su, sv = max(1, round(2 * math.pi * rad / gauge)), 1 / (gauge * (10 if rib else 0.8))
+        uv = me.uv_layers[0] if me.uv_layers else me.uv_layers.new(name="UVMap")
+        for poly in me.polygons:
+            us = [(math.atan2(vs[me.loops[li].vertex_index].co.y, vs[me.loops[li].vertex_index].co.x - cx) / (2 * math.pi)) % 1.0 for li in poly.loop_indices]
+            wrap = max(us) - min(us) > 0.5
+            for li, u in zip(poly.loop_indices, us):
+                uv.data[li].uv = ((u + (1.0 if wrap and u < 0.5 else 0.0)) * su, vs[me.loops[li].vertex_index].co.z * sv)
+        col = me.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+        for v in vs:
+            k = min(1.0, max(0.45, shade(v.co) if shade else 1.0))
+            col.data[v.index].color = (k, k, k, 1.0)
+        return o
+
+    def shell_prof(bn, t, zs):
+        """Rows (z, rx, ry): this body's torso + t; below the waist it widens to the body group's fit (bottoms are
+        fitted per group), never less than 0.024 over the skin so waistbands and belt loops stay under the hem."""
+        sw, d, ww, hw = BODIES[bn]
+        g = next(v for k, v in FITS.items() if bn in k.split("-"))
+        own, cov = torso_prof(sw, d, ww, hw, t=t), torso_prof(*g[:4], t=max(t, 0.024))
+        out = []
+        for z in zs:
+            zc = max(0.271, z)
+            _, rx, ry = prof_at(own, zc)
+            _, gx, gy = prof_at(cov, zc)
+            k = smooth(0.38, 0.33, z)
+            out.append((z, rx + max(0.0, gx - rx) * k, ry + max(0.0, gy - ry) * k))
+        return out
+
+    def patch(name, prof, zs, span, nu, out, material, parent, depth=0.0, wave=None):
+        """Grid on the torso profile: rows at zs, nu columns across span(z) -> (a0, a1) radians (front = -pi/2), pushed
+        `out` off the profile. A full turn welds into a closed shell; depth > 0 gives a slab with edges (panels, lapels)."""
+        bm = bmesh.new()
+
+        def layer(o):
+            rows = []
+            for z in zs:
+                _, rx, ry = prof_at(prof, z)
+                a0, a1 = span(z)
+                row = []
+                for i in range(nu + 1):
+                    a = a0 + (a1 - a0) * i / nu
+                    k = wave(a, z) if wave else 1.0
+                    row.append(bm.verts.new(((rx * k + o) * math.cos(a), (ry * k + o) * math.sin(a), z)))
+                rows.append(row)
+            return rows
+
+        A = layer(out)
+        for r0, r1 in zip(A, A[1:]):
+            for i in range(nu):
+                bm.faces.new((r0[i], r0[i + 1], r1[i + 1], r1[i]))
+        if depth:
+            Bl = layer(out - depth)
+            for r0, r1 in zip(Bl, Bl[1:]):
+                for i in range(nu):
+                    bm.faces.new((r1[i], r1[i + 1], r0[i + 1], r0[i]))
+            edge = [(A[0][i], A[0][i + 1], Bl[0][i + 1], Bl[0][i]) for i in range(nu)]
+            edge += [(A[-1][i + 1], A[-1][i], Bl[-1][i], Bl[-1][i + 1]) for i in range(nu)]
+            edge += [(A[j + 1][0], A[j][0], Bl[j][0], Bl[j + 1][0]) for j in range(len(zs) - 1)]
+            edge += [(A[j][nu], A[j + 1][nu], Bl[j + 1][nu], Bl[j][nu]) for j in range(len(zs) - 1)]
+            for f in edge:
+                bm.faces.new(f)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-6)
+        return from_bm(name, bm, material, parent)
+
+    FULL = lambda z: (-math.pi / 2, 1.5 * math.pi)
+    ZS = [0.30, 0.33, 0.365, 0.40, 0.435, 0.465, 0.49, 0.515, 0.538, 0.556, 0.568]
 
     def tank_top(a):
         """Upper edge of the tank top: low armholes at the sides, straps over the shoulders, a scoop neck."""
@@ -1412,98 +1545,234 @@ def build_avatar():
         scoop = 0.5 if math.sin(a) < 0 else 0.535
         return scoop + (z - scoop) * smooth(0.1, 0.32, u)
 
-    def tank_pt(prof, a, f, out=0.0):
+    def tank_pt(prof, a, f, out=0.0, bn="regular"):
         z = prof[0][0] + (tank_top(a) - prof[0][0]) * f
         _, rx, ry = prof_at(prof, z)
-        k = (1 + 0.018 * math.sin(7 * a + 13 * z) * max(0.0, (0.42 - z) / 0.42))
+        k = chest_k(bn, a, z) * (1 + 0.012 * math.sin(7 * a + 13 * z) * max(0.0, (0.42 - z) / 0.42))
         return Vector(((rx * k + out) * math.cos(a), (ry * k + out) * math.sin(a), z))
 
-    def tank_shell(name, prof, grp, seg=32, rows=9):
+    def tank_shell(name, prof, grp, bn, seg=32, rows=9):
         """Tank top as one shell whose rows follow tank_top, so armholes and neckline are smooth edges."""
         bm = bmesh.new()
-        grid = [[bm.verts.new(tank_pt(prof, 2 * math.pi * i / seg, j / rows)) for i in range(seg)] for j in range(rows + 1)]
+        grid = [[bm.verts.new(tank_pt(prof, 2 * math.pi * i / seg, j / rows, bn=bn)) for i in range(seg)] for j in range(rows + 1)]
         for j in range(rows):
             for i in range(seg):
                 k = (i + 1) % seg
                 bm.faces.new((grid[j][i], grid[j][k], grid[j + 1][k], grid[j + 1][i]))
         return from_bm(name, bm, TOP, grp)
 
-    tops = {"tee": (0.015, 0.078), "hoodie": (0.022, ARM_LEN - 0.01), "jacket": (0.024, ARM_LEN - 0.01), "tank": (0.013, 0.0), "sweater": (0.02, ARM_LEN - 0.005), "jersey": (0.016, 0.088)}
-    for name, (t, sleeve) in tops.items():
+    def surf_y(prof, x, z, out, bn="regular"):
+        """Front surface y of the shell at (x, z) with the body's chest shape, `out` further forward (prints, strings)."""
+        _, rx, ry = prof_at(prof, z)
+        return -(ry * chest_k(bn, -math.pi / 2, z) + out) * math.sqrt(max(0.0, 1 - (x / (rx + out)) ** 2))
+
+    # per top: shell offset over the skin, fold amplitude, knit gauge, sleeve (arm-space profile builder or None)
+    TOPS = {"tee": (0.016, 0.012, 0.016), "hoodie": (0.024, 0.02, 0.022), "jacket": (0.026, 0.008, 0.016),
+            "tank": (0.014, 0.0, 0.028), "sweater": (0.023, 0.026, 0.045), "jersey": (0.019, 0.014, 0.018)}
+    for name, (t, amp, gauge) in TOPS.items():
         manifest["top"].append(name)
         pre = f"top_{name}"
         grp = empty(pre, (0, 0, 0), root)
-        for bn, (sw, d, ww, hw, swa) in FITS.items():
+        for bn, (sw, d, ww, hw) in BODIES.items():
             tg = f"{pre}_B{bn}"
-            prof = torso_prof(sw, d, ww, hw, t=t, z0=0.28, z1=0.578)
-            # Flare hem slightly at z<=0.32 so bottoms' waistbands/loops tuck cleanly inside shirts
-            prof = [(p[0], p[1] + (0.005 if p[0] <= 0.31 else 0.0), p[2] + (0.005 if p[0] <= 0.31 else 0.0)) for p in prof]
-            if name in ("hoodie", "sweater"):
-                prof = [(0.27, prof[0][1] * 0.97, prof[0][2] * 0.97)] + prof
+            ag = LIMBS[bn][0]
+            wave = lambda a, z, bn=bn, amp=amp: chest_k(bn, a, z) * (1 + amp * math.sin(7 * a + 13 * z) * max(0.0, (0.43 - z) / 0.43))
+
+            def body_shade(c, zhem=0.3, amp=amp):
+                a = math.atan2(c.y, c.x)
+                k = 1.0 - 4.5 * amp * max(0.0, -math.sin(7 * a + 13 * c.z)) * max(0.0, (0.43 - c.z) / 0.43)
+                k -= 0.26 * abs(math.cos(a)) ** 6 * math.exp(-((c.z - 0.47) / 0.035) ** 2)  # armpits
+                k -= 0.2 * math.exp(-((c.z - zhem) / 0.014) ** 2)  # shadow over the hem band
+                k -= 0.12 * max(0.0, c.z - 0.54) / 0.04  # under the chin / collar
+                return k
+
+            def sleeve_shade(c, z_end):
+                cx = c.x
+                k = 1.0 - 0.18 * math.exp(-((c.z - z_end) / 0.012) ** 2)
+                return k - 0.2 * max(0.0, (0.12 - abs(cx)) / 0.04) * (1 if c.z < 0.5 else 0)  # inner arm faces the torso
+
+            mine = []  # TOP meshes that take the shell's fabric at the end; bands and special pieces call fabric() at once
+            hem_z = 0.3
             if name == "tank":
-                tank_shell(f"{tg}_torso", prof, grp)
+                prof = shell_prof(bn, t, [0.28] + ZS + [0.578])
+                fabric(tank_shell(f"{tg}_torso", prof, grp, bn), 0.026, rib=True, shade=lambda c: body_shade(c, 0.29))
+                tube(f"{tg}_trim", [tank_pt(prof, 2 * math.pi * k / 32, 1.0, 0.003, bn) for k in range(32)], 0.006, TOP2W, grp, cyclic=True, res=1, bev=1)
+                ring(f"{tg}_hem", 1.0, 0.006, (0, 0, prof[0][0] + 0.004), TOP2W, grp, n=24, scale=(prof[0][1] * chest_k(bn, 0, 0.3) + 0.002, prof[0][2] + 0.002))
+                continue
+
+            # ---- torso shell
+            if name == "jacket":
+                zs = [0.255, 0.29] + ZS[1:]
+                prof = shell_prof(bn, t, zs)
+                gap = lambda z: 0.035 + 0.3 * smooth(0.43, 0.56, z)  # half-opening (rad): open V down to the chest
+                span = lambda z: (-math.pi / 2 + gap(z), 1.5 * math.pi - gap(z))
+                mine.append(patch(f"{tg}_torso", prof, zs, span, 22, 0.0, TOP, grp, wave=wave))
+                # inner tee in the opening (the trim colour), its own crew neck under the chin
+                iz = [0.28, 0.4, 0.49, 0.538, 0.568, 0.578]
+                inner = shell_prof(bn, 0.009, iz)
+                patch(f"{tg}_inner", inner, iz, lambda z: (-math.pi / 2 - 0.5, -math.pi / 2 + 0.5), 8, 0.0, TOP2W, grp, wave=lambda a, z, bn=bn: chest_k(bn, a, z))
+                # lapels folded over the chest: widening upward from the V's bottom, a notch below the collar
+                for side in (-1, 1):
+                    lz = [0.44, 0.47, 0.5, 0.53, 0.553]
+                    lw = {0.44: 0.02, 0.47: 0.1, 0.5: 0.2, 0.53: 0.3, 0.553: 0.22}
+                    if side < 0:
+                        lsp = lambda z: (1.5 * math.pi - gap(z) - lw[z] - 0.001, 1.5 * math.pi - gap(z) + 0.012)
+                    else:
+                        lsp = lambda z: (-math.pi / 2 + gap(z) - 0.012, -math.pi / 2 + gap(z) + lw[z] + 0.001)
+                    mine.append(patch(f"{tg}_lapel{side}", prof, lz, lsp, 3, 0.011, TOP, grp, depth=0.005, wave=wave))
+                # collar: a band behind the neck that rolls out and up, joining the lapels
+                cprof = [(0.548, prof[-1][1] + 0.004, prof[-1][2] + 0.004), (0.575, prof[-1][1] + 0.002, prof[-1][2]), (0.596, prof[-1][1] + 0.014, prof[-1][2] + 0.012)]
+                mine.append(patch(f"{tg}_collar", cprof, [0.548, 0.575, 0.596], lambda z: (-math.pi / 2 + 0.62, 1.5 * math.pi - 0.62), 12, 0.006, TOP, grp, depth=0.006))
+                # chest flap pockets with a button, two buttons on the left front edge
+                for side in (-1, 1):
+                    a_c = -math.pi / 2 + side * 0.62
+                    mine.append(patch(f"{tg}_flap{side}", prof, [0.43, 0.446, 0.458], lambda z, a_c=a_c: (a_c - 0.22, a_c + 0.22), 4, 0.006, TOP, grp, depth=0.006, wave=wave))
+                    _, rx, ry = prof_at(prof, 0.437)
+                    ellip(f"{tg}_btn{side}", (0.0055, 0.004, 0.0055), (math.cos(a_c) * (rx + 0.013), math.sin(a_c) * (ry + 0.012), 0.437), METAL, grp, seg=6, rings=3)
+                hem_z = 0.255
             else:
-                twave = (lambda a, z: 1 + 0.016 * math.cos(22 * a) * max(0.0, (0.315 - z) / 0.045) + 0.022 * math.sin(7 * a + 13 * z) * max(0.0, (0.42 - z) / 0.42)) if name == "sweater" else folds(0.022, 0.42)
-                lathe(f"{tg}_torso", prof, TOP, grp, seg=18, wave=twave, caps=(False, False))
-            hem = prof[0]
-            hem_mat = TOP2I if name == "jacket" else TOP
-            ring(f"{tg}_hem", 1.0, 0.009 if name != "sweater" else 0.013, (0, 0, hem[0] + 0.006), hem_mat, grp, n=22, scale=(hem[1] + 0.002, hem[2] + 0.002))
-            neck = prof[-1]
-            if name != "tank":
-                col_r = 0.011 if name != "sweater" else 0.018
-                col_mat = TOP2W if name in ("jersey", "jacket") else TOP
-                ring(f"{tg}_collar", 1.0, col_r, (0, 0, neck[0] + (0.004 if name == "sweater" else 0.0)), col_mat, grp, n=18, scale=(neck[1] + 0.001, neck[2] + 0.001))
-            if sleeve > 0:
-                for side, piv in ((-1, shL), (1, shR)):
-                    s = "L" if side < 0 else "R"
-                    M = arm_M(side, swa)
-                    r0 = 0.033 + 0.015
-                    sp = [(-sleeve, 0.028 + 0.012 + (0.006 if sleeve < 0.1 else 0)), (-sleeve * 0.5, r0 - 0.001), (0.0, r0 + 0.004), (0.025, r0 * 0.85), (0.045, 0.0)]
-                    lathe(f"{tg}_sleeve{s}", sp, TOP, piv, seg=14, M=M, wave=lambda a, z: 1 + 0.025 * math.sin(5 * a + 30 * z), caps=(False, False))
-                    cuff_mat = TOP2W if name == "jersey" else (TOP2I if name == "jacket" else TOP)
-                    ring(f"{tg}_cuff{s}", sp[0][1] + 0.002, 0.0085, M @ Vector((0, 0, -sleeve + 0.006)), cuff_mat, piv, rot=(0, -side * ARM_TILT, 0), n=14)
-                    if name == "jersey":
-                        wear_ribbon(f"{tg}_sstripe{s}", [M @ Vector((side * (r0 + 0.003), 0, 0.015)), M @ Vector((side * (r0 + 0.002), 0, -sleeve + 0.01))], 0.016, 0.004, TOP2W, piv, up=(0, 1, 0))
-            fz = lambda z: prof_at(prof, z)[2]
+                zs = ZS[:]
+                if name in ("hoodie", "sweater"):
+                    zs = [0.29] + zs[2:]  # baggier, blousing over a ribbed band
+                prof = shell_prof(bn, t, zs)
+                if name in ("hoodie", "sweater"):
+                    prof[0] = (prof[0][0], prof[0][1] + 0.006, prof[0][2] + 0.005)
+                span = FULL
+                if name == "jersey":
+                    vd = lambda z: 0.42 * smooth(0.47, 0.568, z) ** 0.7  # V-neck half-opening (rad)
+                    span = lambda z: (-math.pi / 2 + vd(z), 1.5 * math.pi - vd(z))
+                    zs = ZS[:6] + [0.478] + ZS[6:]
+                    prof = shell_prof(bn, t, zs)
+                mine.append(patch(f"{tg}_torso", prof, zs, span, 24 if name in ("tee", "jersey") else 22, 0.0, TOP, grp, wave=wave))
+                hem_z = zs[0]
+
+            # ---- hem: rolled edge (tee, jersey) or a tucked rib band (hoodie, sweater)
+            if name in ("hoodie", "sweater"):
+                bh = 0.036 if name == "sweater" else 0.026
+                h0 = prof[0]
+                band = [(0.29 - bh, h0[1] - 0.004, h0[2] - 0.004), (0.29 - bh * 0.5, h0[1] - 0.006, h0[2] - 0.006), (0.292, h0[1] - 0.007, h0[2] - 0.007)]
+                fabric(patch(f"{tg}_band", band, [b[0] for b in band], FULL, 22, 0.0, TOP, grp, wave=lambda a, z, bn=bn: chest_k(bn, a, z)),
+                                0.03, rib=True, shade=lambda c, b0=0.29 - bh: 0.82 + 0.18 * smooth(b0, b0 + 0.01, c.z))
+                hem_z = 0.29 - bh
+            elif name in ("tee", "jersey"):
+                h0 = prof[0]
+                roll = [(0.284, h0[1] + 0.002, h0[2] + 0.002), (0.29, h0[1] + 0.005, h0[2] + 0.005), (0.3, h0[1] + 0.001, h0[2] + 0.001)]
+                o = patch(f"{tg}_hemroll", roll, [r[0] for r in roll], FULL, 24, 0.0, TOP if name == "tee" else TOP2W, grp, wave=wave)
+                if name == "tee":
+                    mine.append(o)
+                hem_z = 0.284
+
+            # ---- neck
+            top = prof[-1]
             if name == "tee":
-                # Neat left-chest pocket shifted slightly left so necklaces stay clear
-                rbox(f"{tg}_pocket", (0.04, 0.01, 0.044), (-sw * 0.44, -fz(0.475) - 0.002, 0.475), TOP, grp, b=0.35, seg=1, taper=(0.85, 1.0))
-                rbox(f"{tg}_ptrim", (0.04, 0.011, 0.007), (-sw * 0.44, -fz(0.495) - 0.002, 0.495), TOP2W, grp, b=0.3, seg=0)
-            elif name == "hoodie":
-                # Draped hood cowl wrapping neck & resting softly behind shoulders + kangaroo pocket + contoured drawstrings
-                cowl = [(0.562, sw * 0.72 + 0.02, d * 0.78 + 0.02), (0.585, sw * 0.78 + 0.025, d * 0.85 + 0.025), (0.605, sw * 0.65 + 0.015, d * 0.72 + 0.015)]
-                lathe(f"{tg}_cowl", cowl, TOP, grp, seg=20, caps=(False, False))
-                hood_spine = [(0, d * 0.65, 0.59), (0, d * 1.15, 0.585), (0, d * 1.35, 0.55), (0, d * 1.1, 0.51)]
-                wear_curved_lathe(f"{tg}_hood", hood_spine, [(sw * 0.62, 0.055), (sw * 0.72, 0.068), (sw * 0.58, 0.055), (0.0, 0.0)], TOP, grp, seg=14)
-                for side in (-1, 1):
-                    pts_st = [(side * 0.026, -fz(0.565) - 0.005, 0.565), (side * 0.03, -fz(0.52) - 0.006, 0.52), (side * 0.026, -fz(0.468) - 0.006, 0.468)]
-                    wear_ribbon(f"{tg}_string{side}", pts_st, 0.009, 0.004, TOP2W, grp, up=(0, -1, 0))
-                    ellip(f"{tg}_aglet{side}", (0.005, 0.005, 0.01), (side * 0.026, -fz(0.464) - 0.006, 0.46), METAL, grp, seg=6, rings=4)
-                pk_pts = [(-0.082, -0.04), (0.082, -0.04), (0.082, 0.01), (0.054, 0.044), (-0.054, 0.044), (-0.082, 0.01)]
-                wear_poly(f"{tg}_pocket", pk_pts, -0.012, 0.012, TOP, grp, M=T((0, -fz(0.35) - 0.005, 0.355)) @ R((math.pi / 2 - 0.06, 0, 0)), smooth=True)
-            elif name == "jacket":
-                # Clean zip-up varsity/bomber jacket: ribbed dark collar, inner tee collar peek, metal zipper, lapels, pockets
-                ring(f"{tg}_bcollar", 1.0, 0.014, (0, 0, neck[0] + 0.004), TOP2I, grp, n=18, scale=(neck[1] + 0.005, neck[2] + 0.005))
-                tube(f"{tg}_zip", [(0, -fz(0.285) - 0.005, 0.285), (0, -fz(0.41) - 0.005, 0.41), (0, -fz(0.55) - 0.004, 0.55)], 0.0055, METAL, grp)
-                rbox(f"{tg}_zippull", (0.012, 0.007, 0.022), (0, -fz(0.535) - 0.01, 0.53), METAL, grp, b=0.25, seg=1)
-                for side in (-1, 1):
-                    lap = [(0.0, -0.048), (side * 0.042, -0.028), (side * 0.036, 0.038), (0.0, 0.018)]
-                    wear_poly(f"{tg}_lapel{side}", lap if side > 0 else lap[::-1], -0.004, 0.004, TOP, grp, M=T((side * 0.022, -fz(0.538) - 0.004, 0.548)) @ R((math.pi / 2 - 0.2, -side * 0.15, side * 0.2)), smooth=True)
-                    rbox(f"{tg}_pocket{side}", (0.052, 0.012, 0.01), (side * 0.072, -fz(0.365) * 0.96 - 0.003, 0.365), TOP2I, grp, b=0.35, seg=1, rot=(0, 0, -side * 0.32))
+                cb = [(0.562, top[1] + 0.001, top[2] + 0.001), (0.571, top[1] + 0.004, top[2] + 0.004), (0.58, top[1] - 0.008, top[2] - 0.008)]
+                fabric(patch(f"{tg}_crew", cb, [c[0] for c in cb], FULL, 22, 0.0, TOP, grp), 0.02, rib=True)
             elif name == "sweater":
-                for z in (0.288, 0.304):
-                    ring(f"{tg}_rib{int(z * 1000)}", 1.0, 0.006, (0, 0, z), TOP, grp, n=20, scale=(hem[1] + 0.006, hem[2] + 0.006))
-                for dx in (-0.042, 0.0, 0.042):
-                    wear_ribbon(f"{tg}_cable{int(dx * 1000)}", [(dx, -fz(z) - 0.003, z) for z in (0.31, 0.39, 0.47, 0.55)], 0.011, 0.005, TOP, grp, up=(0, -1, 0))
+                # thick folded roll neck up under the chin
+                rn = [(0.55, top[1] + 0.004, top[2] + 0.004), (0.572, top[1] + 0.013, top[2] + 0.012), (0.6, top[1] - 0.016, top[2] - 0.018)]
+                fabric(patch(f"{tg}_rollneck", rn, [r[0] for r in rn], FULL, 22, 0.0, TOP, grp), 0.035, rib=True,
+                                shade=lambda c: 0.78 + 0.22 * math.exp(-((c.z - 0.575) / 0.018) ** 2))
             elif name == "jersey":
-                wear_ribbon(f"{tg}_vneck", [(-0.045, -fz(0.57) - 0.004, 0.57), (0, -fz(0.53) - 0.006, 0.53), (0.045, -fz(0.57) - 0.004, 0.57)], 0.013, 0.006, TOP2W, grp, up=(0, -1, 0))
+                # contrast V trim on both edges, meeting at the point
                 for side in (-1, 1):
-                    wear_ribbon(f"{tg}_stripe{side}", [(side * (prof_at(prof, z)[1] + 0.003), 0, z) for z in (0.295, 0.37, 0.44, 0.5)], 0.018, 0.005, TOP2W, grp, up=(side, 0, 0))
-                wear_poly(f"{tg}_crest", [(-0.03, -0.032), (0.0, -0.042), (0.03, -0.032), (0.032, 0.032), (-0.032, 0.032)], -0.004, 0.004, TOP2W, grp, M=T((0, -fz(0.435) - 0.004, 0.435)) @ R((math.pi / 2, 0, 0)), smooth=False)
-                rbox(f"{tg}_numbar", (0.016, 0.006, 0.04), (0, -fz(0.435) - 0.008, 0.435), TOP, grp, b=0.25, seg=0)
-            elif name == "tank":
-                # Smooth bound trim around scoop neckline and armholes
-                tube(f"{tg}_trim", [tank_pt(prof, 2 * math.pi * k / 28, 1.0, 0.003) for k in range(28)], 0.0065, TOP2W, grp, cyclic=True, res=1, bev=1)
+                    pts = []
+                    for z in (0.478, 0.5, 0.525, 0.55, 0.568, 0.578):
+                        zc = min(z, 0.568)
+                        _, rx, ry = prof_at(prof, zc)
+                        a = -math.pi / 2 + side * (vd(zc) + 0.035)
+                        pts.append((math.cos(a) * (rx + 0.004), math.sin(a) * (ry + 0.004), z if z < 0.578 else 0.574))
+                    pts[0] = (0.0, pts[0][1] - 0.002, 0.472)
+                    wear_ribbon(f"{tg}_vtrim{side}", pts, 0.014, 0.005, TOP2W, grp, up=(0, -1, 0))
+            elif name == "hoodie":
+                # the hood bunched around the neck: a thick horseshoe roll open at the front, its body lying on the back
+                nx, ny = top[1] + 0.022, top[2] + 0.02
+                bm = bmesh.new()
+                rings = []
+                for k in range(8):
+                    f = k / 7
+                    a = -math.pi / 2 - 0.62 - (2 * math.pi - 1.24) * f  # front-left, round the back, to front-right
+                    back = max(0.0, math.sin(a))
+                    mid = (1 - abs(2 * f - 1)) ** 0.6
+                    c = Vector((math.cos(a) * nx * (1 + 0.12 * back), math.sin(a) * ny * (1 + 0.35 * back), 0.55 + 0.026 * mid + 0.008 * back))
+                    out_v, r = Vector((math.cos(a), math.sin(a), 0)), 0.011 + 0.021 * mid
+                    rings.append([bm.verts.new(c + out_v * (r * (1 + 0.5 * back) * math.cos(b)) + Vector((0, 0, r * math.sin(b))))
+                                  for b in (2 * math.pi * i / 10 for i in range(10))])
+                for r0, r1 in zip(rings, rings[1:]):
+                    for i in range(10):
+                        bm.faces.new((r0[i], r0[(i + 1) % 10], r1[(i + 1) % 10], r1[i]))
+                bm.faces.new(rings[0])
+                bm.faces.new(rings[-1])
+                bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+                fabric(from_bm(f"{tg}_hood", bm, TOP, grp), gauge, shade=lambda c: 0.72 + 0.28 * min(1.0, max(0.0, (c.z - 0.545) / 0.04)))
+                fabric(ellip(f"{tg}_hoodback", (sw * 0.62 + 0.012, 0.03, 0.085), (0, prof_at(prof, 0.5)[2] + 0.012, 0.505), TOP, grp, seg=10, rings=6, rot=(-0.12, 0, 0),
+                                      deform=lambda c: Vector((c.x * (1 - 0.35 * max(0.0, -c.z)), c.y, c.z))), gauge,
+                                shade=lambda c: 0.7 + 0.3 * smooth(0.43, 0.56, c.z))
+                for side in (-1, 1):
+                    pts = [(side * 0.03, surf_y(prof, 0.03, 0.56, 0.012, bn), 0.56), (side * 0.033, surf_y(prof, 0.033, 0.52, 0.006, bn), 0.52), (side * 0.031, surf_y(prof, 0.031, 0.47, 0.006, bn), 0.47)]
+                    wear_ribbon(f"{tg}_string{side}", pts, 0.008, 0.004, TOP2W, grp, up=(0, -1, 0))
+                    ellip(f"{tg}_aglet{side}", (0.0055, 0.0055, 0.011), (side * 0.031, surf_y(prof, 0.031, 0.46, 0.006, bn), 0.461), METAL, grp, seg=6, rings=3)
+                # kangaroo pocket: a padded panel on the belly, slanted hand openings at the sides
+                pz = [0.315, 0.36, 0.405]
+                mine.append(patch(f"{tg}_pocket", prof, pz, lambda z: (-math.pi / 2 - 0.62 + 2.4 * (z - 0.315), -math.pi / 2 + 0.62 - 2.4 * (z - 0.315)), 6, 0.008, TOP, grp, depth=0.008, wave=wave))
+
+            # ---- sleeves
+            RS = 0.034 * ag * (1.08 if bn == "broad" else 1.0) + 0.013
+            wr = 0.023 * ag
+            cap = [(0.0, RS + 0.004), (0.022, RS * 0.86), (0.04, RS * 0.5), (0.047, 0.0)]
+            sleeve, cuff, cuff_mat = None, None, TOP
+            if name == "tee":
+                sleeve = [(-0.082, RS + 0.004), (-0.075, RS + 0.008), (-0.066, RS + 0.004), (-0.035, RS + 0.001)] + cap
+            elif name == "jersey":
+                sleeve = [(-0.09, RS + 0.012), (-0.05, RS + 0.008)] + cap
+                cuff, cuff_mat = [(-0.098, RS + 0.0135), (-0.088, RS + 0.0145), (-0.078, RS + 0.013)], TOP2W
+            elif name == "hoodie":
+                sleeve = [(-0.17, wr + 0.009), (-0.1, RS + 0.009), (-0.045, RS + 0.008)] + cap
+                cuff = [(-0.19, wr + 0.007), (-0.167, wr + 0.0085)]
+            elif name == "sweater":
+                sleeve = [(-0.168, wr + 0.009), (-0.11, RS + 0.014), (-0.05, RS + 0.01)] + cap
+                cuff = [(-0.192, wr + 0.008), (-0.165, wr + 0.0095)]
+            elif name == "jacket":
+                sleeve = [(-0.168, RS - 0.004), (-0.1, RS + 0.002), (-0.045, RS + 0.004)] + cap
+                cuff = [(-0.186, RS - 0.001), (-0.165, RS - 0.001)]
+            for side, piv in ((-1, shL), (1, shR)):
+                s = "L" if side < 0 else "RS"
+                M = arm_M(side, sw)
+                z_end = (M @ Vector((0, 0, sleeve[0][0]))).z
+                fabric(lathe(f"{tg}_sleeve{s}", sleeve, TOP, piv, seg=12, M=M, wave=lambda a, z, amp=amp: 1 + 0.6 * amp * math.sin(5 * a + 30 * z), caps=(False, False)),
+                       gauge, shade=lambda c, ze=z_end: sleeve_shade(c, ze))
+                if cuff:
+                    o = lathe(f"{tg}_cuff{s}", cuff, cuff_mat, piv, seg=12, M=M, caps=(False, False))
+                    if cuff_mat is TOP:
+                        fabric(o, 0.02 if name != "jacket" else gauge, rib=name != "jacket")
+                if name == "jersey":
+                    wear_ribbon(f"{tg}_sstripe{s}", [M @ Vector((side * (RS + 0.008), 0, 0.02)), M @ Vector((side * (RS + 0.012), 0, -0.078))], 0.014, 0.004, TOP2W, piv, up=(0, 1, 0))
+
+            # ---- signature extras
+            if name == "tee":
+                # bold star print on the chest (the trim colour)
+                star = [(0.026 * math.cos(a) * (1 if k % 2 == 0 else 0.42), 0.026 * math.sin(a) * (1 if k % 2 == 0 else 0.42)) for k, a in enumerate(math.pi / 2 + i * math.pi / 5 for i in range(10))]
+                wear_poly(f"{tg}_star", star, -0.002, 0.002, TOP2W, grp, M=T((0, surf_y(prof, 0, 0.44, 0.004, bn), 0.44)) @ R((math.pi / 2 + 0.05, 0, 0)))
+            elif name == "jersey":
+                # big "10" on the chest, side panels
+                def chest_pts(pts2):
+                    return [(x, surf_y(prof, x, z, 0.004, bn), z) for x, z in pts2]
+                wear_ribbon(f"{tg}_num1", chest_pts([(-0.032, 0.452), (-0.022, 0.462), (-0.022, 0.4)]), 0.011, 0.004, TOP2W, grp, up=(0, -1, 0))
+                ring(f"{tg}_num0", 1.0, 0.0055, (0.016, surf_y(prof, 0.016, 0.431, 0.004, bn), 0.431), TOP2W, grp, rot=(math.pi / 2, 0, 0), n=14, scale=(0.017, 0.027))
+                for side in (-1, 1):
+                    wear_ribbon(f"{tg}_side{side}", [(side * (prof_at(prof, z)[1] * chest_k(bn, 0, z) + 0.003), 0, z) for z in (0.3, 0.37, 0.44, 0.49)], 0.02, 0.005, TOP2W, grp, up=(side, 0, 0))
+            elif name == "sweater":
+                # three braided cables down the front: two zigzags in opposite phase cross into a chain of diamonds
+                for cx in (-0.046, 0.0, 0.046):
+                    for ph in (-1, 1):
+                        pts = []
+                        for k in range(9):
+                            z = 0.31 + k * 0.027
+                            x = cx + ph * 0.007 * (1 if k % 2 else -1)
+                            pts.append((x, surf_y(prof, x, z, 0.003, bn), z))
+                        mine.append(wear_ribbon(f"{tg}_cable{int(cx * 1000)}{ph}", pts, 0.008, 0.006, TOP, grp, up=(0, -1, 0)))
+
+            for o in mine:
+                fabric(o, 0.032 if name == "sweater" else gauge, rib=name == "sweater", shade=lambda c, zh=hem_z: body_shade(c, zh))
 
     # --- bottoms: per-body hip piece + legs (on pivots, shared by every body) with distinct silhouettes
     stitch = sub("bottom2", mat("stitch", (0.85, 0.6, 0.25), rough=0.7))
