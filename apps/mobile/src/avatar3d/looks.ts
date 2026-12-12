@@ -18,15 +18,18 @@ const DARK_LENS: ReadonlySet<string> = new Set(['lens_dark', 'lens_mirror', 'len
 const TINTED_LENS: ReadonlySet<string> = new Set(['lens_tint', 'lens_pink', 'lens_amber', 'lens_red3d', 'lens_blue3d']);
 export const LENS_TINT = { dark: 1, tinted: 0.6, clear: 0.3 } as const;
 export const CLEAR_OPACITY = 0.25;
+/** Tinted lenses (3D glasses, pink, amber, the scouter pane) stay see-through so the eyes show behind them. */
+export const TINTED_OPACITY = 0.6;
 const CLEAR_GLASS = '#E8F4FF';
 
 export function lensLook(material: string, lens: string | undefined): Look | undefined {
   const clearMat = material === 'lens_clear';
   if (!clearMat && !DARK_LENS.has(material) && !TINTED_LENS.has(material)) return undefined;
   if (lens === CLEAR_LENS) return { color: CLEAR_GLASS, tint: 1, opacity: CLEAR_OPACITY, glow: false };
-  if (!lens) return clearMat ? { opacity: CLEAR_OPACITY } : undefined;
+  const tinted = TINTED_LENS.has(material);
+  if (!lens) return clearMat ? { opacity: CLEAR_OPACITY } : tinted ? { opacity: TINTED_OPACITY } : undefined;
   if (clearMat) return { color: lens, tint: LENS_TINT.clear, opacity: CLEAR_OPACITY + 0.1 };
-  return { color: lens, tint: DARK_LENS.has(material) ? LENS_TINT.dark : LENS_TINT.tinted };
+  return tinted ? { color: lens, tint: LENS_TINT.tinted, opacity: TINTED_OPACITY } : { color: lens, tint: LENS_TINT.dark };
 }
 
 /** Bottom fabric materials (build_assets.py): greyscale weave tiles painted with the chosen bottom colour. */

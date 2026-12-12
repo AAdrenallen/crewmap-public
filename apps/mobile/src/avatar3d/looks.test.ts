@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AVATAR, DEFAULT_CAR, withCarAccent, withCarTint, withFinish, withLens, withTrim } from '@crewmap/shared/avatar';
-import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
+import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT, TINTED_OPACITY } from './looks';
 
 function glbMaterials(file: string): string[] {
   const b = readFileSync(new URL(`../../assets/models/${file}`, import.meta.url));
@@ -47,6 +47,11 @@ describe('avatar looks', () => {
     const red = avatarLook(withLens(DEFAULT_AVATAR, '#FF0000'));
     expect(red('lens_dark')).toEqual({ color: '#FF0000', tint: LENS_TINT.dark });
     expect(red('lens_pink')?.tint).toBe(LENS_TINT.tinted);
+    for (const n of ['lens_pink', 'lens_amber', 'lens_tint', 'lens_red3d', 'lens_blue3d']) {
+      expect(none(n)?.opacity, n).toBe(TINTED_OPACITY); // eyes show through tinted lenses
+      expect(red(n)?.opacity, n).toBe(TINTED_OPACITY);
+    }
+    expect(red('lens_dark')?.opacity).toBeUndefined();
     expect(red('lens_clear')?.tint).toBe(LENS_TINT.clear);
     expect(red('lens_clear')!.opacity!).toBeLessThan(1);
     const clear = avatarLook(withLens(DEFAULT_AVATAR, 'clear'));
