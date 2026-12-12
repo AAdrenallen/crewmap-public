@@ -903,23 +903,23 @@ def build_avatar():
         elif name == "short":
             # neat crew: soft rounded crown, short fringe of small points brushed to one side
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 120), (-140, 106), (-118, 84), (-97, 78), (-86, 96), (-76, 100), (-60, 76),
-                                                                   (-25, 72), (10, 68), (40, 64), (62, 74), (76, 98), (86, 95), (97, 78),
+                                                                   (-25, 61), (10, 60), (40, 60), (62, 74), (76, 98), (86, 95), (97, 78),
                                                                    (118, 84), (140, 106), (180, 120)], sym=False),
                                        k=1.055, vol=lambda a, t: 0.04 * (1 - t) ** 1.5, clumps=14, groove=0.018, phase=0.4,
-                                       tips=lambda a: 6 * math.exp(-(a / 55) ** 2), cap=cap, nrow=12))
+                                       tips=lambda a: 2 * math.exp(-(a / 55) ** 2), cap=cap, nrow=12))
         elif name == "curly":
             # medium cloud of round curls: lumpy outline all round, curls spilling on the forehead
             def curly(tg, cap):
                 hmass(f"{pre}{tg}_mass", grp, tab([(0, 64), (40, 68), (68, 96), (100, 94), (180, 128)]), k=1.07,
                       vol=lambda a, t: 0.17 * (1 - hsm(0.6, 1.0, t)) + (0.0 if cap is None else 0.12 * hsm(0.55, 0.9, t)),
-                      clumps=11, tips=9, bumps=0.075, cap=cap, nrow=14, lip=0.02)
+                      clumps=11, tips=5, bumps=0.045, cap=cap, nrow=14, lip=0.02)
             both(curly)
         elif name == "afro":
             # big round halo far wider than the face; under a hat it puffs out below the brim
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (45, 64), (70, 92), (100, 92), (180, 122)]), k=1.06,
-                                       vol=(lambda a, t: 0.5 * math.cos(math.pi / 2 * t) ** 0.45) if cap is None else
+                                       vol=(lambda a, t: 0.56 * math.cos(math.pi / 2 * t) ** 0.3) if cap is None else
                                        (lambda a, t: 0.3 * hsm(0.5, 0.85, t) * (1 - hsm(0.9, 1.0, t))),
-                                       bumps=0.08, cap=cap, nrow=14, lip=0.02))
+                                       bumps=0.045, cap=cap, nrow=14, lip=0.035))
         elif name == "bob":
             # blunt chin-length bowl: side part, straight hem turned under, no bangs
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (30, 61), (52, 68), (66, 126), (180, 134)]), k=1.07,
@@ -937,51 +937,51 @@ def build_avatar():
                                        flare=0.2, wave=0.035, cap=cap, naz=56, nrow=16))
         elif name == "mullet":
             # short fringed top and sides, long flicky tail at the nape
-            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (35, 67), (60, 74), (76, 96), (90, 82), (108, 82), (130, 108), (150, 140), (180, 152)]),
-                                       k=1.04, vol=lambda a, t: 0.06 * (1 - t) * (1 - 0.6 * math.exp(-((abs(a) - 90) / 30) ** 2)), clumps=14, groove=0.03,
-                                       tips=lambda a: 9 * math.exp(-(a / 40) ** 2) + 12 * hsm(120, 160, abs(a)), flare=0.4, cap=cap, nrow=14))
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (35, 62), (60, 72), (76, 94), (90, 80), (108, 82), (125, 118), (150, 168), (180, 178)]),
+                                       k=1.04, vol=lambda a, t: 0.05 * (1 - t) * (1 - 0.6 * math.exp(-((abs(a) - 90) / 30) ** 2)), clumps=14, groove=0.03,
+                                       tips=lambda a: 3 * math.exp(-(a / 40) ** 2) + 16 * hsm(115, 160, abs(a)), flare=0.5, cap=cap, nrow=14))
         elif name == "bowl":
             # mushroom dome: one level blunt hem from brow to nape, thick rolled edge
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (45, 72), (90, 84), (180, 100)]), k=1.1,
                                        vol=lambda a, t: 0.05 * math.sin(math.pi * min(1.0, t * 1.1)), cap=cap, nrow=12, lip=0.024))
         elif name == "slicked":
             # combed straight back: high smooth front lift, fine comb lines, no fringe
-            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 56), (35, 59), (62, 72), (76, 96), (86, 93), (97, 77), (118, 84), (140, 108), (180, 124)]),
-                                       k=1.04, vol=lambda a, t: 0.04 * math.exp(-(a / 55) ** 2) * math.sin(math.pi * t) ** 0.8, cap=cap, nrow=12, lip=0.008))
-            for k_ in range(-2, 3):
-                az = k_ * 0.3
-                pts = [on(az, e * DEG, s_)[0] for e, s_ in ((32, 0.99), (50, 1.2), (82, 1.14), (118, 1.08), (150, 1.04))]
-                hclump(f"{pre}_H_comb{k_ + 2}", grp, pts, 0.05 - 0.006 * abs(k_), prof=(0.8, 1.0, 1.0, 0.9, 0.5), flat=0.45, n=8, sub=3)
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 52), (35, 56), (62, 72), (76, 96), (86, 93), (97, 77), (118, 84), (140, 108), (180, 124)]),
+                                       k=1.04, vol=lambda a, t: 0.02 * math.exp(-(a / 55) ** 2) * math.sin(math.pi * t) ** 0.8, cap=cap, nrow=12, lip=0.006))
+            for k_ in range(-3, 4):
+                az = k_ * 0.22
+                pts = [on(az, e * DEG, s_)[0] for e, s_ in ((50, 1.0), (66, 1.075), (94, 1.08), (122, 1.06), (152, 1.035))]
+                hclump(f"{pre}_H_comb{k_ + 3}", grp, pts, 0.036 - 0.003 * abs(k_), prof=(0.3, 1.0, 1.0, 0.9, 0.5), flat=0.45, n=6, sub=3)
         elif name == "quiff":
             # short tight sides, one tall rounded puff rising off the front hairline
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, TIGHT, k=1.035,
-                                       vol=lambda a, t: 0.55 * math.exp(-(a / 36) ** 2) * math.sin(math.pi * min(1.0, t)) ** 0.9 * hsm(0.1, 0.55, t)
+                                       vol=lambda a, t: 0.7 * math.exp(-(a / 34) ** 2) * math.sin(math.pi * min(1.0, t)) ** 0.9 * hsm(0.1, 0.55, t)
                                        + 0.025 * (1 - t), clumps=10, groove=0.02, phase=math.pi, cap=cap, nrow=14, lip=0.01))
         elif name == "sidePart":
             # deep part on one temple, volume swept over to the other side, swooping fringe
             both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 120), (-140, 106), (-118, 84), (-97, 78), (-86, 96), (-76, 98), (-58, 80),
-                                                                   (-24, 72), (8, 66), (34, 62), (62, 74), (76, 98), (86, 95), (97, 78),
+                                                                   (-24, 80), (8, 70), (34, 56), (62, 72), (76, 98), (86, 95), (97, 78),
                                                                    (118, 84), (140, 106), (180, 120)], sym=False),
-                                       k=1.05, vol=lambda a, t: (0.03 + 0.1 * hsm(30, -60, a)) * math.sin(math.pi * t) ** 0.7,
-                                       clumps=9, groove=0.012, phase=0.6, part=(34, 7, 0.09), cap=cap, nrow=14))
+                                       k=1.05, vol=lambda a, t: (0.02 + 0.16 * hsm(34, -60, a)) * math.sin(math.pi * t) ** 0.7,
+                                       clumps=9, groove=0.012, phase=0.6, part=(34, 5, 0.17), cap=cap, nrow=14))
         elif name == "pixie":
             # cropped and piecey: long pointed fringe sweeping across one brow, short tapered nape
-            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 110), (-100, 82), (-74, 94), (-50, 82), (-20, 78), (10, 72), (36, 64),
-                                                                   (66, 92), (100, 80), (180, 110)], sym=False),
-                                       k=1.055, vol=lambda a, t: 0.04 * (1 - t), clumps=12, groove=0.03, phase=0.9,
-                                       tips=lambda a: 11 * math.exp(-((a + 20) / 45) ** 2) + 6, cap=cap, nrow=12))
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 100), (-100, 78), (-74, 80), (-50, 72), (-20, 70), (10, 66), (36, 60),
+                                                                   (66, 78), (100, 76), (180, 100)], sym=False),
+                                       k=1.055, vol=lambda a, t: 0.04 * (1 - t), clumps=22, groove=0.04, phase=0.9,
+                                       tips=lambda a: 7 * math.exp(-((a + 20) / 45) ** 2) + 7, cap=cap, nrow=12))
         elif name == "undercut":
             # shaved under-layer + a long top flopped over to one side
-            hmass(f"{pre}_mass", grp, TIGHT, k=1.022, lip=0.004, nrow=10, dark=0.62)
-            hmass(f"{pre}_H_top", grp, tab([(-180, 66), (-120, 72), (-70, 78), (-30, 74), (0, 68), (50, 54), (110, 54), (180, 66)], sym=False),
-                  k=1.06, vol=lambda a, t: (0.03 + 0.07 * hsm(30, -80, a)) * math.sin(math.pi * min(1.0, t * 1.1)) ** 0.6,
-                  clumps=10, groove=0.03, tips=lambda a: 10 * hsm(20, -60, a) + 4, phase=0.3, nrow=10, lip=0.016)
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.016, lip=0.003, nrow=10, dark=0.5)
+            hmass(f"{pre}_H_top", grp, tab([(-180, 62), (-120, 76), (-70, 84), (-30, 76), (0, 64), (50, 38), (110, 38), (180, 60)], sym=False),
+                  k=1.07, vol=lambda a, t: (0.05 + 0.09 * hsm(30, -80, a)) * math.sin(math.pi * min(1.0, t * 1.1)) ** 0.6,
+                  clumps=10, groove=0.03, tips=lambda a: 14 * hsm(20, -60, a) + 3, phase=0.3, nrow=10, lip=0.02)
         elif name == "fade":
-            # gradient sides darkening to the hairline, boxy flat-top crop with a short textured front
-            hmass(f"{pre}_mass", grp, TIGHT, k=1.022, lip=0.004, nrow=10, dark=0.95, fade=0.42)
-            hmass(f"{pre}_H_top", grp, tab([(0, 62), (40, 56), (90, 50), (180, 54)]), k=1.06,
+            # gradient sides fading to the hairline, boxy flat-top block, no fringe
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.016, lip=0.003, nrow=10, dark=0.95, fade=0.55)
+            hmass(f"{pre}_H_top", grp, tab([(0, 56), (40, 54), (90, 48), (180, 52)]), k=1.06,
                   vol=lambda a, t: (min(1.15 / max(0.5, math.cos(56 * t * DEG)), 1.3) - 1.06) * (1 - hsm(0.7, 1.0, t)) + 0.02, clumps=16, groove=0.012,
-                  tips=lambda a: 4 * math.exp(-(a / 40) ** 2), nrow=10, lip=0.014)
+                  tips=0, nrow=10, lip=0.018)
         elif name == "mohawk":
             # shaved round sides + one tall crest of blades from forehead to nape
             hmass(f"{pre}_mass", grp, TIGHT, k=1.02, lip=0.004, nrow=10, dark=0.6)

@@ -20,7 +20,7 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - mohawk — dark shaved round sides, one tall crest of blades from forehead to nape.
 - afro — big round halo far wider than the face, lumpy surface; puffs below a hat brim.
 - ponytail — swept back tight with comb lines, one long tail swinging from the back of the crown.
-- fade — sides darkening to the hairline, boxy flat-top crop with a short textured front.
+- fade — sides fading lighter to the hairline, boxy flat-top block with a clean bare-forehead front.
 - wavy — shoulder length, S-wave down the lengths, side part, piecey hem.
 - pigtails — centre part, two tails tied low at ear height swinging out and down.
 - braids — centre part, two thick twisted plaits in front of the shoulders, banded ends with a tuft.
