@@ -1717,32 +1717,96 @@ def build_avatar():
                 ring(f"{pre}_cuff{s}", r0 + 0.001, 0.006, (x, 0, end + 0.004), BOTTOM, piv, n=20)
                 tube(f"{pre}_pleat{s}", [(x, -(r + 0.001), z) for z, r in reversed(legs)], 0.003, stitch, piv)
 
-    # --- shoes (on leg pivots): rounded lofted soles and uppers; `shoe` main colour, `shoe2` sole/laces/accent
-    def foot(W, L, n=16):
+    # --- shoes (on leg pivots): smooth lofted soles and uppers with toe spring and baked vertex shading (COLOR_0
+    # multiplies the user colour); `shoe` main colour, `shoe2` sole/laces/accent. Each option has its own toe shape,
+    # sole profile and height so the pairs differ in silhouette, not only in trims.
+    FY = -0.02  # foot centre (front = -Y)
+
+    def foot(W, L, n=24, point=0.0, heel=0.84):
+        """Foot outline: wide rounded toe, narrower heel; `point` narrows the toe (loafers)."""
         pts = []
         for k in range(n):
             a = 2 * math.pi * k / n
             c, s_ = math.cos(a), math.sin(a)
-            pts.append((W / 2 * sgnpow(c, 0.75) * (0.84 if s_ > 0 else 1.0), L / 2 * sgnpow(s_, 0.85)))
+            w = heel if s_ > 0 else 1.0 - point * s_ * s_
+            pts.append((W / 2 * sgnpow(c, 0.75) * w, L / 2 * sgnpow(s_, 0.85)))
         return pts
 
-    FY = -0.02  # foot centre (front = -Y)
+    def front(y, L):
+        """0 at mid-foot … 1 at the toe tip."""
+        return max(0.0, min(1.0, (FY - y) / (L / 2)))
 
-    def sole(name, x, W, L, h, material, piv):
-        loft(name, foot(W, L), [(0, 0.9), (0.005, 1.0), (h - 0.004, 1.0), (h, 0.95)], material, piv, M=T((x, FY, 0)))
+    def shape(o, x, L, spring=0.0, arch=0.0, lug=0.0, lug_h=0.0, fuzz=0.0):
+        """Toe spring (rocker), an arch gap under the mid-foot, lug teeth round the tread, fuzzy bumps."""
+        for v in o.data.vertices:
+            c = v.co
+            f = max(0.0, (front(c.y, L) - 0.25) / 0.75)
+            dz = spring * f * f
+            if arch and c.z < 0.012:
+                m = math.exp(-(((c.y - FY - 0.022) / 0.03) ** 2))
+                dz += arch * m * (1 - c.z / 0.012)
+            if lug and c.z < lug_h:
+                a = math.atan2(c.y - FY, c.x - x)
+                k = 1 + lug * (0.5 + 0.5 * math.cos(14 * a)) * (1 - c.z / lug_h)
+                c.x, c.y = x + (c.x - x) * k, FY + (c.y - FY) * k
+            if fuzz:
+                a = math.atan2(c.y - FY, c.x - x)
+                k = 1 + fuzz * math.sin(9 * a) * math.sin(c.z * 260)
+                c.x, c.y = x + (c.x - x) * k, FY + (c.y - FY) * k
+            c.z += dz
+        return o
 
-    def upper(name, x, W, L, z0, hgt, material, piv, back=0.028, puff=1.0):
-        loft(name, foot(W, L), [(z0, 1.0), (z0 + hgt * 0.4, 0.98 * puff), (z0 + hgt * 0.75, 0.84 * puff, 0, 0.012), (z0 + hgt, 0.5, 0, back)], material, piv, M=T((x, FY, 0)), caps=(False, True))
+    def shade(o, L, z0, z1, lo=0.66, toe=0.0, band=None):
+        """Baked soft shading 0.4–1.0: darker low, lighter high and on the toe; band=(z, width, depth) darkens a line."""
+        attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")  # linear, as glTF COLOR_0 is
+        for v in o.data.vertices:
+            c = v.co
+            t = max(0.0, min(1.0, (c.z - z0) / max(1e-6, z1 - z0)))
+            k = lo + (1 - lo) * t * t * (3 - 2 * t) + toe * front(c.y, L) ** 2
+            if band:
+                k -= band[2] * math.exp(-(((c.z - band[0]) / band[1]) ** 2))
+            k = max(0.4, min(1.0, k))
+            attr.data[v.index].color = (k, k, k, 1.0)
+        return o
+
+    def sole(name, x, W, L, h, material, piv, n=24, point=0.0, spring=0.0, flare=1.0, band=None, **kw):
+        mid = [(h * 0.55, 0.985 * (1 + flare) / 2)] if flare != 1.0 else []
+        o = loft(name, foot(W, L, n, point), [(0, 0.93 * flare), (0.004, flare)] + mid + [(h - 0.003, 0.985), (h, 0.93)],
+                 material, piv, M=T((x, FY, 0)))
+        shape(o, x, L, spring, **kw)
+        return shade(o, L, 0.0, h, lo=0.6, band=band)
+
+    def upper(name, x, W, L, z0, hgt, material, piv, n=24, point=0.0, back=0.028, puff=1.0, spring=0.0, toe=0.12, fuzz=0.0):
+        o = loft(name, foot(W, L, n, point), [(z0, 1.0), (z0 + hgt * 0.3, 1.0 * puff), (z0 + hgt * 0.58, 0.95 * puff, 0, 0.004),
+                                              (z0 + hgt * 0.82, 0.8 * puff, 0, 0.014), (z0 + hgt, 0.5, 0, back)],
+                 material, piv, M=T((x, FY, 0)), caps=(False, True))
+        shape(o, x, L, spring, fuzz=fuzz)
+        return shade(o, L, z0, z0 + hgt, lo=0.68, toe=toe)
+
+    def shaft(name, x, z0, z1, r0, r1, material, piv, seg=16, y=0.004):
+        o = lathe(name, [(z0, r0, r0 * 1.12), (z0 + (z1 - z0) * 0.5, (r0 + r1) / 2), (z1, r1)], material, piv, seg=seg, M=T((x, y, 0)), caps=(False, False))
+        return shade(o, 0.15, z0, z1, lo=0.72)
 
     def heel(name, x, W, L, z0, hgt, material, piv):
         """Heel counter: closes the back of the upper so no foot or ankle shows through behind the heel."""
-        ellip(name, (W * 0.4, 0.034, hgt * 0.8), (x, FY + L * 0.34, z0 + hgt * 0.62), material, piv, seg=10, rings=6)
+        ellip(name, (W * 0.4, 0.034, hgt * 0.8), (x, FY + L * 0.34, z0 + hgt * 0.62), material, piv, seg=8 if W < 0.08 else 10, rings=5)
 
-    def laces(name, x, z0, hgt, n, material, piv):
+    def strap(name, pts, width, thick, material, piv, up=(0, 0, 1), taper=None):
+        """Flat strap, smooth along its length with crisp edges (wear_ribbon is flat-shaded)."""
+        o = wear_ribbon(name, pts, width, thick, material, piv, up=up, taper=taper)
+        for p in o.data.polygons:
+            p.use_smooth = True
+        o.data.set_sharp_from_angle(angle=math.radians(50))
+        return o
+
+    def arc(x, y, z, rx, rz, n=7, a0=0.0, a1=math.pi):
+        """Points on a half-ellipse over the instep (across X, up Z) at depth y."""
+        return [(x - rx * math.cos(a0 + (a1 - a0) * k / (n - 1)), y, z + rz * math.sin(a0 + (a1 - a0) * k / (n - 1))) for k in range(n)]
+
+    def laces(name, x, y0, z0, n, dy, dz, material, piv, w=0.017):
         for k in range(n):
-            y = -0.052 + k * 0.013
-            z = z0 + hgt * (0.48 + 0.13 * k)
-            tube(f"{name}{k}", [(x - 0.017, y, z - 0.004), (x, y - 0.004, z + 0.002), (x + 0.017, y, z - 0.004)], 0.0035, material, piv, res=2)
+            y, z = y0 + k * dy, z0 + k * dz
+            tube(f"{name}{k}", [(x - w, y, z - 0.003), (x, y - 0.003, z + 0.002), (x + w, y, z - 0.003)], 0.0035, material, piv, res=2)
 
     shoes = ["sneakers", "boots", "sandals", "hightops", "loafers", "clogs", "slippers"]
     for name in shoes:
@@ -1752,68 +1816,92 @@ def build_avatar():
         for side, piv in ((-1, hipL), (1, hipR)):
             s = "L" if side < 0 else "R"
             x = side * LEG_X
-            if name == "sandals":
-                sole(f"{pre}_sole{s}", x, 0.076, 0.152, 0.018, SHOE, piv)
-                ellip(f"{pre}_foot{s}", (0.03, 0.06, 0.022), (x, FY - 0.005, 0.03), SKIN, piv, seg=14, rings=8)
-                wear_ribbon(f"{pre}_strap{s}", [(x - 0.034, -0.052, 0.018), (x, -0.06, 0.052), (x + 0.034, -0.052, 0.018)], 0.018, 0.006, SHOE2, piv, up=(0, 1, 0))
-                wear_ribbon(f"{pre}_strapb{s}", [(x - 0.034, 0.012, 0.018), (x, 0.004, 0.058), (x + 0.034, 0.012, 0.018)], 0.018, 0.006, SHOE2, piv, up=(0, 1, 0))
-                rbox(f"{pre}_buck{s}", (0.008, 0.014, 0.016), (x + side * 0.032, 0.008, 0.042), METAL, piv, b=0.2, seg=0)
-                continue
             if name == "sneakers":
-                sole(f"{pre}_sole{s}", x, 0.082, 0.158, 0.022, SHOE2, piv)
-                ellip(f"{pre}_bumper{s}", (0.036, 0.026, 0.016), (x, -0.084, 0.024), SHOE2, piv, seg=10, rings=6, keep=lambda c: c.z > -0.2)
-                upper(f"{pre}_upper{s}", x, 0.074, 0.148, 0.02, 0.052, SHOE, piv)
-                rbox(f"{pre}_tongue{s}", (0.03, 0.014, 0.032), (x, -0.02, 0.072), SHOE, piv, b=0.35, seg=1, rot=(-0.35, 0, 0))
-                laces(f"{pre}_lace{s}", x, 0.02, 0.052, 3, SHOE2, piv)
-                heel(f"{pre}_heel{s}", x, 0.074, 0.148, 0.02, 0.052, SHOE, piv)
-                wear_ribbon(f"{pre}_stripe{s}", [(x + side * 0.037, 0.03, 0.034), (x + side * 0.039, -0.02, 0.032), (x + side * 0.035, -0.055, 0.046)], 0.01, 0.004, SHOE2, piv, up=(0, 0, 1), taper=[0.5, 1.0, 0.6])
-                ring(f"{pre}_collar{s}", 0.038, 0.007, (x, 0.006, 0.072), SHOE, piv, n=12, minor=5)
-            elif name == "hightops":
-                sole(f"{pre}_sole{s}", x, 0.082, 0.158, 0.024, SHOE2, piv)
-                upper(f"{pre}_upper{s}", x, 0.074, 0.148, 0.022, 0.05, SHOE, piv)
-                lathe(f"{pre}_shaft{s}", [(0.05, 0.039), (0.085, 0.039), (0.114, 0.039)], SHOE, piv, seg=14, M=T((x, 0.002, 0)), caps=(False, False))
-                ring(f"{pre}_collar{s}", 0.04, 0.006, (x, 0.002, 0.114), SHOE2, piv, n=14)
-                ring(f"{pre}_vstrap{s}", 0.041, 0.0055, (x, 0.002, 0.095), SHOE2, piv, n=14)
-                ellip(f"{pre}_cap{s}", (0.035, 0.032, 0.022), (x, -0.082, 0.03), SHOE2, piv, seg=12, rings=8, keep=lambda c: c.z > -0.3)
-                laces(f"{pre}_lace{s}", x, 0.022, 0.05, 3, SHOE2, piv)
-                heel(f"{pre}_heel{s}", x, 0.074, 0.148, 0.022, 0.05, SHOE, piv)
+                # chunky runner: thick flared midsole with a dark outsole line, toe spring, side swoosh, pull tab
+                L = 0.164
+                sole(f"{pre}_sole{s}", x, 0.086, L, 0.028, SHOE2, piv, n=20, spring=0.012, flare=1.04, band=(0.006, 0.003, 0.3))
+                upper(f"{pre}_upper{s}", x, 0.074, 0.15, 0.024, 0.05, SHOE, piv, n=20, spring=0.012)
+                ellip(f"{pre}_bumper{s}", (0.031, 0.02, 0.012), (x, -0.083, 0.036), SHOE2, piv, seg=12, rings=6, keep=lambda c: c.z > -0.25)
+                rbox(f"{pre}_tongue{s}", (0.03, 0.012, 0.03), (x, -0.016, 0.08), SHOE, piv, b=0.4, seg=1, rot=(-0.45, 0, 0))
+                laces(f"{pre}_lace{s}", x, -0.058, 0.066, 3, 0.012, 0.005, SHOE2, piv)
+                heel(f"{pre}_heel{s}", x, 0.074, 0.15, 0.024, 0.05, SHOE, piv)
+                strap(f"{pre}_swoosh{s}", [(x + side * 0.036, 0.04, 0.05), (x + side * 0.0395, 0.012, 0.037), (x + side * 0.039, -0.02, 0.036), (x + side * 0.036, -0.05, 0.046)],
+                      0.012, 0.004, SHOE2, piv, up=(side, 0, 0), taper=[0.3, 1.0, 0.9, 0.4])
+                ring(f"{pre}_collar{s}", 0.037, 0.008, (x, 0.008, 0.077), SHOE, piv, n=12, scale=(1.0, 1.15))
             elif name == "boots":
-                # Chunky lugged tread sole + stacked heel block + fold-over collar + metal hooks
-                sole(f"{pre}_sole{s}", x, 0.086, 0.162, 0.032, SHOE2, piv)
-                for ty in (-0.072, -0.045, -0.015, 0.025):
-                    rbox(f"{pre}_lug{s}{int((ty + 0.1) * 100)}", (0.074, 0.014, 0.008), (x, ty, 0.004), SHOE2, piv, b=0.2, seg=0)
-                upper(f"{pre}_upper{s}", x, 0.078, 0.152, 0.03, 0.05, SHOE, piv)
-                lathe(f"{pre}_shaft{s}", [(0.055, 0.039), (0.082, 0.039), (0.108, 0.041)], SHOE, piv, seg=14, M=T((x, 0.002, 0)), caps=(False, False))
-                ring(f"{pre}_fold{s}", 0.041, 0.007, (x, 0.002, 0.106), SHOE2, piv, n=14)
-                laces(f"{pre}_lace{s}", x, 0.03, 0.05, 3, SHOE2, piv)
-                for ky in (-0.03, -0.018):
-                    ellip(f"{pre}_hook{s}{int((ky + 0.1) * 100)}", (0.004,) * 3, (x + side * 0.02, ky, 0.082), METAL, piv, seg=6, rings=4)
-                heel(f"{pre}_heel{s}", x, 0.078, 0.152, 0.03, 0.05, SHOE, piv)
+                # work boot: deep lugged dark sole, tall rounded toe, ankle shaft with a padded collar, speed hooks, pull loop
+                L = 0.168
+                sole(f"{pre}_sole{s}", x, 0.09, L, 0.036, SHOE2, piv, n=28, spring=0.006, lug=0.06, lug_h=0.016, band=(0.016, 0.004, 0.25))
+                upper(f"{pre}_upper{s}", x, 0.08, 0.156, 0.032, 0.054, SHOE, piv, puff=1.03, spring=0.006, toe=0.16)
+                shaft(f"{pre}_shaft{s}", x, 0.056, 0.124, 0.044, 0.046, SHOE, piv, seg=14)
+                ring(f"{pre}_collar{s}", 0.047, 0.009, (x, 0.004, 0.124), SHOE2, piv, n=16)
+                laces(f"{pre}_lace{s}", x, -0.05, 0.07, 2, 0.013, 0.01, SHOE2, piv, w=0.016)
+                for k, kz in enumerate((0.106,)):
+                    for e in (-1, 1):
+                        ellip(f"{pre}_hook{s}{k}{e}", (0.0045,) * 3, (x + e * 0.017, -0.036, kz), METAL, piv, seg=6, rings=4)
+                strap(f"{pre}_loop{s}", [(x - 0.008, 0.046, 0.112), (x, 0.052, 0.14), (x + 0.008, 0.046, 0.112)], 0.01, 0.004, SHOE2, piv, up=(0, 1, 0))
+            elif name == "sandals":
+                # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
+                L = 0.156
+                sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
+                ellip(f"{pre}_foot{s}", (0.031, 0.062, 0.02), (x, FY + 0.004, 0.032), SKIN, piv, seg=12, rings=6)
+                for k, (dx, r) in enumerate(((-0.019, 0.0095), (-0.004, 0.008), (0.009, 0.0072), (0.02, 0.0062))):
+                    ellip(f"{pre}_toe{s}{k}", (r, r * 1.2, r * 0.9), (x + side * dx, -0.08 + abs(dx) * 0.25, 0.03), SKIN, piv, seg=6, rings=4)
+                for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
+                    strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
+                o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
+                          M=T((x, 0.004, 0)), caps=(False, False))
+                ellip(f"{pre}_heelc{s}", (0.03, 0.012, 0.014), (x, 0.044, 0.03), SHOE2, piv, seg=10, rings=5, keep=lambda c: c.y > -0.3)
+                rbox(f"{pre}_buck{s}", (0.006, 0.014, 0.014), (x + side * 0.038, 0.004, 0.052), METAL, piv, b=0.3, seg=0)
+            elif name == "hightops":
+                # canvas basketball high-top: flat sole with a dark stripe, big rubber toe cap, tall laced shaft, ankle patch
+                L = 0.16
+                sole(f"{pre}_sole{s}", x, 0.084, L, 0.026, SHOE2, piv, n=20, band=(0.016, 0.0025, 0.4))
+                upper(f"{pre}_upper{s}", x, 0.075, 0.15, 0.024, 0.046, SHOE, piv, n=20, back=0.024, toe=0.08)
+                shaft(f"{pre}_shaft{s}", x, 0.042, 0.128, 0.046, 0.045, SHOE, piv, seg=14)
+                ring(f"{pre}_collar{s}", 0.046, 0.007, (x, 0.004, 0.128), SHOE2, piv, n=14)
+                ellip(f"{pre}_cap{s}", (0.036, 0.034, 0.02), (x, -0.08, 0.03), SHOE2, piv, seg=14, rings=7, keep=lambda c: c.z > -0.2 and c.y < 0.35)
+                laces(f"{pre}_lace{s}", x, -0.052, 0.054, 3, 0.012, 0.009, SHOE2, piv)
+                laces(f"{pre}_slace{s}", x, -0.04, 0.09, 2, 0.0, 0.018, SHOE2, piv, w=0.02)
+                ellip(f"{pre}_patch{s}", (0.004, 0.013, 0.013), (x + side * 0.046, 0.004, 0.096), SHOE2, piv, seg=8, rings=4)
             elif name == "loafers":
-                sole(f"{pre}_sole{s}", x, 0.078, 0.154, 0.014, SHOE2, piv)
-                rbox(f"{pre}_heelblk{s}", (0.058, 0.048, 0.012), (x, 0.032, 0.006), SHOE2, piv, b=0.2, seg=0)
-                upper(f"{pre}_upper{s}", x, 0.072, 0.146, 0.012, 0.038, SHOE, piv, back=0.022)
-                wear_ribbon(f"{pre}_strap{s}", [(x - 0.032, -0.046, 0.034), (x, -0.052, 0.048), (x + 0.032, -0.046, 0.034)], 0.016, 0.005, SHOE2, piv, up=(0, 1, 0))
-                ring(f"{pre}_collar{s}", 0.037, 0.006, (x, 0.008, 0.048), SHOE, piv, n=12, minor=5)
-                heel(f"{pre}_heel{s}", x, 0.072, 0.146, 0.012, 0.038, SHOE, piv)
+                # penny loafer: long slim pointed-round toe, thin sole + stacked heel, moc-toe seam, penny strap with slot
+                L = 0.164
+                sole(f"{pre}_sole{s}", x, 0.074, L, 0.011, SHOE2, piv, point=0.16, spring=0.008)
+                rbox(f"{pre}_heelblk{s}", (0.052, 0.04, 0.02), (x, 0.038, 0.01), SHOE2, piv, b=0.25, seg=1)
+                upper(f"{pre}_upper{s}", x, 0.068, 0.156, 0.01, 0.036, SHOE, piv, point=0.16, back=0.02, spring=0.008, toe=0.18)
+                tube(f"{pre}_moc{s}", [(x - 0.024, -0.04, 0.036), (x - 0.02, -0.07, 0.036), (x, -0.086, 0.035), (x + 0.02, -0.07, 0.036), (x + 0.024, -0.04, 0.036)],
+                     0.0028, SHOE2, piv, res=3)
+                strap(f"{pre}_strap{s}", arc(x, -0.038, 0.026, 0.031, 0.02, n=7), 0.014, 0.004, SHOE2, piv, up=(0, 0, 1))
+                ellip(f"{pre}_slot{s}", (0.009, 0.003, 0.0035), (x, -0.0405, 0.046), INK, piv, seg=6, rings=3)
+                ring(f"{pre}_collar{s}", 0.035, 0.005, (x, 0.012, 0.045), SHOE, piv, n=12, scale=(1.0, 1.2))
+                heel(f"{pre}_heel{s}", x, 0.068, 0.156, 0.01, 0.036, SHOE, piv)
             elif name == "clogs":
-                sole(f"{pre}_sole{s}", x, 0.09, 0.162, 0.03, SHOE2, piv)
-                upper(f"{pre}_upper{s}", x, 0.086, 0.154, 0.028, 0.058, SHOE, piv, puff=1.04)
-                heel(f"{pre}_heel{s}", x, 0.086, 0.154, 0.028, 0.058, SHOE, piv)
-                for k, (dx, dy) in enumerate(((-0.018, -0.062), (0.0, -0.068), (0.018, -0.062), (-0.01, -0.046), (0.01, -0.046))):
-                    ellip(f"{pre}_hole{s}{k}", (0.006, 0.006, 0.003), (x + dx, dy, 0.069 + 0.06 * (dy + 0.06)), INK, piv, seg=8, rings=4, rot=(-0.4, 0, 0))
-                wear_ribbon(f"{pre}_strap{s}", [(x - 0.044, 0.0, 0.052), (x - 0.032, 0.052, 0.042), (x + 0.032, 0.052, 0.042), (x + 0.044, 0.0, 0.052)], 0.014, 0.005, SHOE2, piv, up=(0, 0, 1))
+                # rubber clog: tall platform sole with an arch gap, bulbous round toe, vent holes, swivel heel strap
+                L = 0.166
+                sole(f"{pre}_sole{s}", x, 0.094, L, 0.036, SHOE2, piv, spring=0.014, arch=0.01, band=(0.03, 0.003, 0.2))
+                upper(f"{pre}_upper{s}", x, 0.09, 0.158, 0.032, 0.058, SHOE, piv, puff=1.07, spring=0.014, back=0.034, toe=0.2)
+                heel(f"{pre}_heel{s}", x, 0.086, 0.154, 0.032, 0.05, SHOE, piv)
+                for k, (dx, dy) in enumerate(((-0.022, -0.06), (0.0, -0.068), (0.022, -0.06), (-0.012, -0.044), (0.012, -0.044))):
+                    ellip(f"{pre}_hole{s}{k}", (0.0068, 0.0068, 0.003), (x + dx, dy, 0.08 + 0.12 * (dy + 0.06)), INK, piv, seg=6, rings=3, rot=(-0.5, 0, 0))
+                # swivel strap round the heel: the back half of a band, tilted down at the back
+                lathe(f"{pre}_strap{s}", [(-0.007, 0.046), (-0.005, 0.048), (0.005, 0.048), (0.007, 0.046)], SHOE2, piv, seg=16,
+                      M=T((x, -0.004, 0.058)) @ R((-0.3, 0, 0)), drop=lambda c: c.y < -0.001, caps=(False, False))
                 for rs in (-1, 1):
-                    ellip(f"{pre}_riv{s}{rs}", (0.005, 0.005, 0.005), (x + rs * 0.044, 0.0, 0.052), METAL, piv, seg=6, rings=4)
+                    ellip(f"{pre}_riv{s}{rs}", (0.004, 0.007, 0.007), (x + rs * 0.047, -0.004, 0.06), METAL, piv, seg=6, rings=4)
             elif name == "slippers":
-                sole(f"{pre}_sole{s}", x, 0.092, 0.162, 0.014, SHOE2, piv)
-                upper(f"{pre}_upper{s}", x, 0.09, 0.158, 0.012, 0.064, SHOE, piv, puff=1.05)
+                # bunny slipper: plush fuzzy dome, thin soft sole, tall pink-lined ears, face, fluffy open collar
+                L = 0.17
+                sole(f"{pre}_sole{s}", x, 0.096, L, 0.012, SHOE2, piv, n=20)
+                upper(f"{pre}_upper{s}", x, 0.094, 0.164, 0.01, 0.066, SHOE, piv, n=20, puff=1.08, back=0.03, fuzz=0.025, toe=0.1)
                 for e in (-1, 1):
-                    ellip(f"{pre}_ear{s}{e}", (0.014, 0.009, 0.04), (x + e * 0.02, -0.045, 0.104), SHOE, piv, seg=10, rings=6, rot=(0.45, e * 0.3, 0))
-                    ellip(f"{pre}_epink{s}{e}", (0.008, 0.004, 0.028), (x + e * 0.02, -0.05, 0.102), TONGUE, piv, seg=8, rings=4, rot=(0.45, e * 0.3, 0))
-                    ellip(f"{pre}_eye{s}{e}", (0.006, 0.004, 0.006), (x + e * 0.015, -0.084, 0.055), INK, piv, seg=8, rings=4)
-                ellip(f"{pre}_nose{s}", (0.008, 0.005, 0.006), (x, -0.094, 0.045), TONGUE, piv, seg=8, rings=4)
-                ring(f"{pre}_collar{s}", 0.04, 0.01, (x, 0.006, 0.072), SHOE2, piv, n=12, minor=5)
+                    ellip(f"{pre}_ear{s}{e}", (0.014, 0.008, 0.044), (x + e * 0.021, -0.042, 0.112), SHOE, piv, seg=10, rings=6, rot=(0.4, e * 0.35, 0))
+                    ellip(f"{pre}_epink{s}{e}", (0.0085, 0.004, 0.03), (x + e * 0.0215, -0.0475, 0.11), TONGUE, piv, seg=6, rings=4, rot=(0.4, e * 0.35, 0))
+                    ellip(f"{pre}_eye{s}{e}", (0.0055, 0.004, 0.0065), (x + e * 0.016, -0.088, 0.058), INK, piv, seg=6, rings=4)
+                ellip(f"{pre}_nose{s}", (0.008, 0.005, 0.006), (x, -0.098, 0.046), TONGUE, piv, seg=6, rings=4)
+                o = lathe(f"{pre}_collar{s}", [(0.062, 0.036, 0.044), (0.07, 0.046, 0.054), (0.08, 0.04, 0.048)], SHOE2, piv, seg=18, M=T((x, 0.008, 0)),
+                          wave=lambda a, z: 1 + 0.06 * math.sin(9 * a) * (1 if z > 0.065 and z < 0.075 else 0.3), caps=(False, False))
+                shade(o, L, 0.062, 0.072, lo=0.75)
 
     # --- hats (`hat` colour; fixed trims)
     hz = HEAD_C.z

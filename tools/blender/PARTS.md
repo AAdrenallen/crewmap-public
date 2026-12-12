@@ -77,13 +77,13 @@ Fitted per body (`_B<body>`); fabric = greyscale knit tile on `top` (UV scale pe
 - palazzo — very wide flowing leg from the waist to the ankle.
 
 ## shoes (7)
-- sneakers — low ankle, a lace panel, a flat thick sole with a toe bumper.
-- boots — ankle-high shaft, a heel block, a thick lugged sole.
-- sandals — open toe, a couple of straps, the foot (skin) visible.
-- hightops — a high ankle collar, lace panel, a white sole stripe.
-- loafers — closed low shoe, a contrasting strap/medallion across the instep, thin sole.
-- clogs — a thick block sole with a hollow gap under the foot, a closed rubber top.
-- slippers — a soft rounded top, an open back, a fuzzy rounded outline.
+- sneakers — low chunky runner: thick flared light midsole with a dark outsole line and toe spring, laces, side swoosh, padded collar.
+- boots — ankle-high shaft with a padded collar, deep lugged dark sole, tall rounded toe, speed hooks, back pull loop.
+- sandals — open: footbed, bare foot with four toes, two straps hugging the forefoot, ankle strap with a buckle.
+- hightops — tall laced shaft to mid-calf, big rubber toe cap, flat sole with a dark stripe, round ankle patch.
+- loafers — long slim pointed-round toe, thin sole + stacked heel, moc-toe seam, penny strap across the instep.
+- clogs — tall platform sole with toe rocker and an arch gap, bulbous round toe, vent holes, heel strap with rivets.
+- slippers — bunny: plush fuzzy dome, thin soft sole, tall pink-lined ears, eyes + nose, fluffy collar.
 
 ## hat (19)
 All hats carry baked soft shading (COLOR_0, 0.4–1.0, darker toward the head and under brims) times the user colour; knits get rib columns.
