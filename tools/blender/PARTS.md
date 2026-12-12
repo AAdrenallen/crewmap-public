@@ -5,10 +5,10 @@ Each line is one part id. The 2–3 features are what the part must read as in a
 Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `accent` material).
 
 ## body (4) — torso + limbs, the skeleton every outfit wraps
-- slim — narrow shoulders, thin straight limbs, high-waist line, least bulk everywhere.
-- regular — balanced shoulder width, medium limb girth, the default proportions.
-- broad — wide flat shoulders, thick forearms/upper arms, square chest, widest silhouette.
-- curvy — narrow waist pinched over a full hip/bust line, rounded chest, wider hips than shoulders.
+- slim — narrow flat ribcage, thin straight arms and legs, small hands; every top fits this torso (`_Bslim`).
+- regular — balanced shoulders, medium limbs, the default proportions.
+- broad — wide square chest with pecs, thick arms with bicep/forearm swell, bigger hands; tops follow the square chest.
+- curvy — bust, pinched waist, full hips, softer arms and fuller thighs; tops follow the bust and waist.
 
 ## hair (25) — one sculpted mass per style (smooth hairline, clump grooves, rolled hem) + lofted extras; baked COLOR_0 shade
 - buzz — tight round cap, crisp squared lineup at the temples, no grooves.
@@ -38,20 +38,21 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - cornrows — snug dark base with raised beaded braid rows running front to back.
 
 ## face (6) — expression on the shared head; read by mouth + brows
-- smile — closed gentle upturned mouth, relaxed brows, soft eyes.
-- grin — wide open toothy mouth, raised cheeks, happy closed eyes.
-- cool — flat straight mouth, one raised brow, calm half-lidded eyes.
-- wink — one eye shut, one open, small upturned mouth.
-- calm — neutral closed mouth, level brows, straight relaxed eyes.
-- surprised — small round open mouth, raised brows, wide round eyes.
+- smile — open eyes, closed smile with curled corners, rosy blush.
+- grin — happy ^^ arc eyes, big open D mouth with teeth and tongue, high brows, big blush.
+- cool — heavy half lids with a straight lid line (no lashes), one brow raised, the other low, lopsided smirk.
+- wink — one open eye, one ^ arc, cheeky open smile with the tongue poking out, blush.
+- calm — closed downward-resting lids, level soft brows, small gentle smile.
+- surprised — wide eyes with small irises/pupils, high arched brows, round O mouth with a dark rim.
 
 ## top (6)
-- tee — short sleeves, simple round crew neck, plain hem at the waist.
-- hoodie — hood folded behind the neck, kangaroo pocket at front, two drawstrings.
-- jacket — open front with a collar, a visible placket/zip line, long sleeves.
-- tank — sleeveless with wide shoulder straps, a low U-neck, no arms covered.
-- sweater — chunky ribbed collar/cuffs, a soft thick hem, long fitted sleeves.
-- jersey — V-neck, a contrasting number panel on the chest (accent material), short sleeves.
+Fitted per body (`_B<body>`); fabric = greyscale knit tile on `top` (UV scale per piece; stretched = rib) × baked vertex shading.
+- tee — short rolled sleeves, ribbed crew band, rolled hem, star print on the chest (trim colour).
+- hoodie — thick hood roll around the neck with the hood body on the back, kangaroo pocket, drawstrings + aglets, ribbed cuffs and hem band, baggy fleece.
+- jacket — open front over a trim-colour inner tee, lapels + rolled collar, flap chest pockets with buttons, longer straight hem, long sleeves with cuffs.
+- tank — sleeveless, deep armholes, scoop neck, rib knit, contrast binding and hem.
+- sweater — vertical rib knit body with three braided cables, thick roll neck, puffy knit sleeves, chunky ribbed cuffs and hem band.
+- jersey — contrast V-neck, big "10" on the chest, contrast side panels, short wide sleeves with contrast cuffs and stripes, contrast hem.
 
 ## bottom (20)
 - jeans — straight leg, waistband with belt loops, front fly seam, indigo default.
