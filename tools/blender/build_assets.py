@@ -681,6 +681,7 @@ def build_avatar():
     PINK = mat("lens_pink", (0.95, 0.35, 0.58), rough=0.1, coat=1.0)
     RED3D = mat("lens_red3d", (0.92, 0.12, 0.12), rough=0.3)
     BLUE3D = mat("lens_blue3d", (0.1, 0.62, 0.95), rough=0.3)
+    SCOUT = mat("lens_scout", (0.92, 0.12, 0.12), rough=0.3)  # scouter pane: own name so the app keeps it only lightly see-through
     NEON = mat("lens_neon", (0.2, 0.95, 1.0), rough=0.2, emit=1.5)
     AMBER = mat("lens_amber", (0.98, 0.62, 0.12), rough=0.1, emit=0.3)
     MIRROR = mat("lens_mirror", (0.98, 0.5, 0.16), rough=0.1, metal=0.6)
@@ -2581,7 +2582,7 @@ def build_avatar():
             # Single-eye tech scouter: an angular tinted HUD pane over the left eye on a boom arm from a chunky ear unit
             M = gM(1, dz=0.004, out=GO + 0.006) @ R((0, -0.12, 0))
             pane = [(-0.044, -0.02), (0.036, -0.028), (0.046, 0.012), (0.034, 0.03), (-0.044, 0.024)]
-            lens(f"{pre}_lens", pane, M, BLUE3D, grp, k=1.0, thick=0.003)
+            lens(f"{pre}_lens", pane, M, SCOUT, grp, k=1.0, thick=0.003)
             wear_ribbon(f"{pre}_top", [M @ Vector((u, v + 0.003, 0)) for u, v in ((-0.046, 0.026), (0.034, 0.032), (0.049, 0.012))], 0.007, 0.007, FRAME, grp, up=(0, 0, 1))
             p_lens = M @ Vector((0.048, 0.006, 0))
             ear = Vector((0.222, -0.012, HEAD_C.z + gz + 0.006))
