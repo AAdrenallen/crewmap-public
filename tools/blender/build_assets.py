@@ -2155,7 +2155,9 @@ def build_avatar():
         tube(name, [M @ Vector((u, v, 0)) for u, v in pts], r, material, grp, cyclic=True, res=1)
 
     def lens(name, pts, M, material, grp, k=0.98, thick=0.004):
-        loft(name, [(u * k, v * k) for u, v in pts], [(-thick / 2, 1.0), (thick / 2, 1.0)], material, grp, M=M)
+        o = loft(name, [(u * k, v * k) for u, v in pts], [(-thick / 2, 1.0), (thick / 2, 1.0)], material, grp, M=M)
+        for p_ in o.data.polygons:  # flat pane: smooth normals would shade the fan cap like a pyramid
+            p_.use_smooth = False
 
     def temples(pre, grp, side, M, edge, dz=0.0, width=0.009, thick=0.005, material=FRAME, ribbon=True):
         """Contoured temple arms with corner endpiece lug, hugging over and hooking behind the ear."""
@@ -2180,7 +2182,7 @@ def build_avatar():
         return [((ro if j % 2 == 0 else ri) * math.cos(math.pi / 2 + j * math.pi / 5), (ro if j % 2 == 0 else ri) * math.sin(math.pi / 2 + j * math.pi / 5)) for j in range(10)]
 
     def aviator(w, h):
-        return [(u + 0.22 * w * max(0.0, -v / h) * (1 if u > 0 else 0.4), v * (1.3 if v < 0 else 1.0)) for u, v in superellipse(w, h, 2.3, 22)]
+        return [(u + 0.34 * w * max(0.0, -v / h) ** 1.2 * (1 if u > 0 else 0.25), v * (1.5 if v < 0 else 1.0) - 0.004 * (u / w)) for u, v in superellipse(w, h * 0.92, 2.4, 22)]
 
     def cat_eye(w, h):
         return [(u, v + 0.62 * h * max(0.0, u / w) ** 1.8 * (1 if v > 0 else 0.25)) for u, v in superellipse(w, h, 2.6, 22)]
@@ -2208,56 +2210,113 @@ def build_avatar():
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         return from_bm(name, bm, material, grp)
 
+    def roll_rim(name, inner_pts, widths, depth, material, grp, M, sec=6, sq=2.6):
+        """Rounded acetate rim: a soft squircle section (width in the lens plane, depth out of it) swept around the
+        lens contour, smooth shaded, so frames read as moulded plastic instead of faceted bars. Per-point widths."""
+        n = len(inner_pts)
+        pts = [Vector((u, v)) for u, v in inner_pts]
+        ws = list(widths) if isinstance(widths, (list, tuple)) else [widths] * n
+        if sum(pts[i].x * pts[(i + 1) % n].y - pts[(i + 1) % n].x * pts[i].y for i in range(n)) < 0:
+            pts, ws = pts[::-1], ws[::-1]
+        bm = bmesh.new()
+        rings = []
+        for i, p in enumerate(pts):
+            e0 = (p - pts[i - 1]).normalized()
+            e1 = (pts[(i + 1) % n] - p).normalized()
+            nv = Vector((e0.y, -e0.x)) + Vector((e1.y, -e1.x))
+            nv = Vector((e0.y, -e0.x)) if nv.length < 1e-5 else nv.normalized() / max(0.45, nv.normalized().dot(Vector((e0.y, -e0.x))))
+            c = p + nv * (ws[i] * 0.5)
+            ring_v = []
+            for j in range(sec):
+                a = 2 * math.pi * j / sec + math.pi / sec
+                q = c + nv * (ws[i] * 0.5 * sgnpow(math.cos(a), 2 / sq))
+                ring_v.append(bm.verts.new((q.x, q.y, depth * 0.5 * sgnpow(math.sin(a), 2 / sq))))
+            rings.append(ring_v)
+        for i in range(n):
+            r0, r1 = rings[i], rings[(i + 1) % n]
+            for j in range(sec):
+                j2 = (j + 1) % sec
+                bm.faces.new((r0[j], r0[j2], r1[j2], r1[j]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        xform(bm, M)
+        return from_bm(name, bm, material, grp)
+
+    def glint(name, M, grp, w=0.022, h=0.006, at=(-0.012, 0.012), out=0.0045):
+        """Diagonal white highlight streak on a dark lens: the sunglasses cue that survives map size."""
+        c, s_ = math.cos(0.6), math.sin(0.6)
+        pts = [(at[0] + x * c - y * s_, at[1] + x * s_ + y * c) for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2 * 0.5), (w / 2, h / 2 * 0.5), (-w / 2, h / 2))]
+        wear_poly(name, pts, out, out + 0.0012, WHITE, grp, M=M)
+
+    LIT = Vector((0.25, -0.75, 0.6)).normalized()
+
+    def shade(grp):
+        """Bake soft shading into COLOR_0 (multiplies the user colour in the app): frames brighter where they face the
+        key light and darker towards the face; lenses fade from a darker top to a lighter bottom (gradient lens)."""
+        for o in grp.children:
+            if o.type != "MESH" or not o.data.materials:
+                continue
+            mname = o.data.materials[0].name
+            if mname != "frame" and not mname.startswith("lens_"):
+                continue
+            attr = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
+            zs = [v.co.z for v in o.data.vertices]
+            z0, z1 = min(zs), max(zs)
+            for v in o.data.vertices:
+                if mname == "frame":
+                    k = 0.58 + 0.42 * max(0.0, v.normal.dot(LIT)) ** 0.8
+                else:
+                    k = 1.0 - 0.42 * ((v.co.z - z0) / max(1e-6, z1 - z0)) ** 1.3
+                attr.data[v.index].color = (k, k, k, 1.0)
+
     glasses = ["none", "round", "square", "shades", "visor", "boxed", "wire", "aviator", "slim", "cyber", "heart", "star",
                "paper3d", "monocle", "nerd", "goggles", "pixel", "steampunk", "catEye"]
-    for name in glasses:
-        manifest["glasses"].append(name)
-        pre = f"glasses_{name}"
-        grp = empty(pre, (0, 0, 0), head)
-        if name == "none":
-            continue
+
+    def build_glasses(name, pre, grp):
         if name == "visor":
-            # Sleek wraparound curved shield (front only, NOT 360 around skull) + sculpted brow rim + tapered temples
+            # Sleek ski-style wraparound shield, taller at the centre, with a sculpted brow rim, nose pad and temples
             ang_m = 1.06
             rx, ry = 0.228, 0.218
-            wear_wrap_shield(f"{pre}_shield", lambda u: -0.028 + 0.018 * math.exp(-(u / 0.25) ** 2) + 0.01 * u * u,
-                             lambda u: 0.036 - 0.008 * u * u, rx, ry, ang_m, 0.005, LENS, grp, seg=24)
-            brow_pts = [Vector((0.23 * math.cos(-math.pi / 2 + u * ang_m), 0.22 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.038 - 0.008 * u * u)) for u in [(-1 + 2 * i / 12) for i in range(13)]]
-            wear_ribbon(f"{pre}_brow", brow_pts, 0.012, 0.01, FRAME, grp, up=(0, 0, 1))
-            rbox(f"{pre}_nosepad", (0.022, 0.012, 0.014), HEAD_C + Vector((0, -0.214, gz - 0.006)), FRAME, grp, b=0.3, seg=1)
+            wear_wrap_shield(f"{pre}_shield", lambda u: -0.032 + 0.02 * math.exp(-(u / 0.22) ** 2) + 0.012 * u * u,
+                             lambda u: 0.036 - 0.008 * u * u, rx, ry, ang_m, 0.005, LENS, grp, seg=28)
+            brow_pts = [Vector((0.231 * math.cos(-math.pi / 2 + u * ang_m), 0.221 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.039 - 0.008 * u * u)) for u in [(-1 + 2 * i / 14) for i in range(15)]]
+            wear_curved_lathe(f"{pre}_brow", brow_pts, [(0.007, 0.0055)] * 15, FRAME, grp, seg=6, caps=(True, True))
+            rbox(f"{pre}_nosepad", (0.022, 0.012, 0.014), HEAD_C + Vector((0, -0.214, gz - 0.008)), FRAME, grp, b=0.4, seg=1)
+            Mv = T(face_pt(0, gz, 0.03)) @ R((math.pi / 2, 0, 0))
+            glint(f"{pre}_glint", Mv, grp, w=0.07, h=0.01, at=(-0.06, 0.008), out=0.0)
             for side in (-1, 1):
                 end_a = -math.pi / 2 + side * ang_m
                 temples(pre, grp, side, T((0.228 * math.cos(end_a), 0.218 * math.sin(end_a), HEAD_C.z + gz + 0.024)), 0.0, dz=0.0, width=0.013, thick=0.006, material=FRAME)
-            continue
+            return
         if name == "cyber":
-            # Futuristic angular wraparound neon visor with heavy sculpted cyber brow bar, nose bridge, and cyber earpods
+            # Narrow angular neon slit in a heavy sculpted brow bar, with chunky ear pods
             ang_m = 1.08
             rx, ry = 0.23, 0.22
-            wear_wrap_shield(f"{pre}_lens", lambda u: -0.024 + 0.02 * math.exp(-(u / 0.2) ** 2) + 0.012 * abs(u),
-                             lambda u: 0.028 - 0.008 * abs(u), rx, ry, ang_m, 0.005, NEON, grp, seg=20)
-            brow_pts = [Vector((0.232 * math.cos(-math.pi / 2 + u * ang_m), 0.222 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.031 - 0.008 * abs(u))) for u in [(-1 + 2 * i / 10) for i in range(11)]]
-            wear_ribbon(f"{pre}_brow", brow_pts, 0.014, 0.011, FRAME, grp, up=(0, 0, 1))
+            wear_wrap_shield(f"{pre}_lens", lambda u: -0.012 + 0.01 * math.exp(-(u / 0.2) ** 2) + 0.006 * abs(u),
+                             lambda u: 0.016 - 0.006 * abs(u), rx, ry, ang_m, 0.005, NEON, grp, seg=20)
+            brow_pts = [Vector((0.232 * math.cos(-math.pi / 2 + u * ang_m), 0.222 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.024 - 0.008 * abs(u))) for u in [(-1 + 2 * i / 10) for i in range(11)]]
+            wear_ribbon(f"{pre}_brow", brow_pts, 0.016, 0.012, FRAME, grp, up=(0, 0, 1))
+            low_pts = [Vector((0.232 * math.cos(-math.pi / 2 + u * ang_m), 0.222 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz - 0.018 + 0.006 * abs(u))) for u in [(-1 + 2 * i / 10) for i in range(11)]]
+            wear_ribbon(f"{pre}_chin", low_pts, 0.006, 0.01, FRAME, grp, up=(0, 0, 1))
             for side in (-1, 1):
                 end_a = -math.pi / 2 + side * ang_m
-                p_end = Vector((0.23 * math.cos(end_a), 0.22 * math.sin(end_a), HEAD_C.z + gz + 0.015))
-                wear_ribbon(f"{pre}_arm{side}", [p_end, Vector((side * 0.216, -0.04, HEAD_C.z + gz + 0.015)), Vector((side * 0.216, 0.025, HEAD_C.z + gz + 0.012))], 0.018, 0.009, FRAME, grp, up=(0, 0, 1))
-                rbox(f"{pre}_pod{side}", (0.018, 0.042, 0.036), (side * 0.218, -0.005, HEAD_C.z + gz + 0.012), FRAME, grp, b=0.35, seg=1)
-            continue
+                p_end = Vector((0.23 * math.cos(end_a), 0.22 * math.sin(end_a), HEAD_C.z + gz + 0.012))
+                wear_ribbon(f"{pre}_arm{side}", [p_end, Vector((side * 0.216, -0.04, HEAD_C.z + gz + 0.012)), Vector((side * 0.216, 0.025, HEAD_C.z + gz + 0.01))], 0.018, 0.009, FRAME, grp, up=(0, 0, 1))
+                rbox(f"{pre}_pod{side}", (0.018, 0.042, 0.036), (side * 0.218, -0.005, HEAD_C.z + gz + 0.01), FRAME, grp, b=0.35, seg=1)
+            return
         if name == "goggles":
-            # Flight goggles: TWO ROUND lenses in a chunky padded band, a vent valve on the top of each, and a head strap
+            # Flight goggles: TWO ROUND lenses in chunky padded cups, a vent valve on top of each, and a head strap
             g_pts = superellipse(0.047, 0.047, 2.0, 20)
             for side in (-1, 1):
                 M = gM(side)
-                wear_rim_band(f"{pre}_rim{side}", g_pts, 0.012, 0.009, FRAME, grp, M=M, smooth=False)
+                wear_rim_band(f"{pre}_rim{side}", g_pts, 0.012, 0.009, FRAME, grp, M=M, smooth=True)
                 lens(f"{pre}_lens{side}", g_pts, M, MIRROR, grp, k=1.0, thick=0.004)
                 ellip(f"{pre}_valve{side}", (0.009, 0.009, 0.011), M @ Vector((0, 0.046, 0)), METAL, grp, seg=8, rings=4)
-            # padded band joining the two lenses across the nose
             for bx in (-0.012, 0.012):
                 rbox(f"{pre}_band{bx}", (0.014, 0.012, 0.052), face_pt(bx, gz, GO), FRAME, grp, b=0.4, seg=1)
             lathe(f"{pre}_strap", [(gz - 0.016, 0.218, 0.208), (gz + 0.016, 0.218, 0.208)], INK, grp, seg=22, M=T(HEAD_C), caps=(False, False))
             for sx in (-1, 1):
                 rbox(f"{pre}_end{sx}", (0.018, 0.032, 0.095), (0.234 * math.cos(-math.pi / 2 + sx * 0.9), 0.224 * math.sin(-math.pi / 2 + sx * 0.9), HEAD_C.z + gz), FRAME, grp, b=0.35, seg=1, rot=(0, 0, sx * 0.7))
-            continue
+            return
         if name == "paper3d":
             # Folded flat cardboard frames with notched nose cutout, red (left) & cyan (right) lenses, folded cardstock arms
             rect_in = [(-0.043, -0.026), (0.043, -0.026), (0.043, 0.026), (-0.043, 0.026)]
@@ -2265,17 +2324,15 @@ def build_avatar():
                 M = T(face_pt(side * EYE_X, gz, GO + 0.002)) @ R((0, 0, -side * 0.1)) @ R((math.pi / 2, 0, 0))
                 wear_rim_band(f"{pre}_card{side}", rect_in, 0.015, 0.0045, WHITE, grp, M=M, smooth=False)
                 lens(f"{pre}_lens{side}", rect_in, M, RED3D if side < 0 else BLUE3D, grp, k=1.01, thick=0.003)
-                # Folded wide flat cardboard temple arm with crisp front hinge fold and bent ear hook
                 p_hinge = M @ Vector((side * 0.058, 0.004, 0))
                 p_ear = Vector((side * 0.21, 0.01, HEAD_C.z + gz + 0.014))
                 p_bend = Vector((side * 0.21, 0.052, HEAD_C.z + gz - 0.018))
                 wear_ribbon(f"{pre}_arm{side}", [p_hinge, Vector((side * 0.185, p_hinge.y + 0.02, HEAD_C.z + gz + 0.006)), p_ear, p_bend], 0.022, 0.0045, WHITE, grp, up=(0, 0, 1), taper=[1.0, 0.95, 0.78, 0.55])
-            # Flush notched cardboard bridge connecting left/right frames
             br_pts = [(-0.026, -0.018), (-0.014, 0.006), (0.014, 0.006), (0.026, -0.018), (0.026, 0.041), (-0.026, 0.041)]
             wear_poly(f"{pre}_bridge", br_pts, -0.0022, 0.0022, WHITE, grp, M=T(face_pt(0, gz, GO + 0.004)) @ R((math.pi / 2, 0, 0)), smooth=False)
-            continue
+            return
         if name == "pixel":
-            # Crisp 8-bit stepped shades with stepped pixel bridge, diagonal pixel glints, and stepped pixel temples
+            # Crisp 8-bit stepped shades (deliberately blocky) with diagonal pixel glints and stepped temples
             bm = bmesh.new()
             px = 0.025
             cells = [(c + 0.5, 0) for c in range(-6, 6)]
@@ -2286,26 +2343,25 @@ def build_avatar():
                 g = bmesh.ops.create_cube(bm, size=px)
                 bmesh.ops.transform(bm, matrix=T(face_pt(cx * px, gz + 0.028 + cz * px, GO + 0.006)), verts=g["verts"])
             from_bm(f"{pre}_pixels", bm, FRAME, grp, smooth=False)
-            glint = bmesh.new()
+            gl = bmesh.new()
             for side in (-1, 1):
                 for cx, cz in ((side * 3.5, -1), (side * 2.5, -2)):
-                    g = bmesh.ops.create_cube(glint, size=px * 0.6)
-                    bmesh.ops.transform(glint, matrix=T(face_pt(cx * px, gz + 0.028 + cz * px, GO + 0.006 + px * 0.5)), verts=g["verts"])
-            from_bm(f"{pre}_glint", glint, WHITE, grp, smooth=False)
+                    g = bmesh.ops.create_cube(gl, size=px * 0.6)
+                    bmesh.ops.transform(gl, matrix=T(face_pt(cx * px, gz + 0.028 + cz * px, GO + 0.006 + px * 0.5)), verts=g["verts"])
+            from_bm(f"{pre}_glint", gl, WHITE, grp, smooth=False)
             for side in (-1, 1):
                 temples(pre, grp, side, gM(side, dz=0.022), 0.06, width=0.012, thick=0.006)
-            continue
+            return
+        if name == "monocle":
+            M = gM(1)
+            pts = superellipse(0.043, 0.043, 2.0, 20)
+            roll_rim(f"{pre}_rim", pts, 0.007, 0.007, GOLD, grp, M, sec=5)
+            lens(f"{pre}_lens", pts, M, CLEAR, grp)
+            ellip(f"{pre}_lug", (0.007, 0.007, 0.007), M @ Vector((0.048, 0, 0)), GOLD, grp, seg=8, rings=4)
+            tube(f"{pre}_chain", [M @ Vector((0.048, 0, 0)), face_pt(0.125, -0.06, 0.025), face_pt(0.145, -0.14, 0.022), face_pt(0.155, -0.21, 0.005)], 0.0025, GOLD, grp, res=2)
+            return
         for side in (-1, 1):
             M = gM(side)
-            if name == "monocle":
-                if side < 0:
-                    continue
-                pts = superellipse(0.043, 0.043, 2.0, 20)
-                wear_rim_band(f"{pre}_rim", pts, 0.007, 0.007, GOLD, grp, M=M)
-                lens(f"{pre}_lens", pts, M, CLEAR, grp)
-                ellip(f"{pre}_lug", (0.007, 0.007, 0.007), M @ Vector((0.048, 0, 0)), GOLD, grp, seg=8, rings=4)
-                tube(f"{pre}_chain", [M @ Vector((0.048, 0, 0)), face_pt(0.125, -0.06, 0.025), face_pt(0.145, -0.14, 0.022), face_pt(0.155, -0.21, 0.005)], 0.0025, GOLD, grp, res=2)
-                continue
             if name == "steampunk":
                 Mg = gM(side, out=0.008)
                 lathe(f"{pre}_tube{side}", [(0.0, 0.042), (0.026, 0.042), (0.026, 0.032)], METAL, grp, seg=14, M=Mg, caps=(False, False))
@@ -2317,78 +2373,97 @@ def build_avatar():
                 lathe(f"{pre}_glass{side}", [(0.022, 0.034), (0.025, 0.018), (0.026, 0.0)], AMBER, grp, seg=14, M=Mg, caps=(False, False))
                 continue
             if name == "boxed":
-                # Upgraded chunky retro square frame with dark rounded inset lenses
-                pts_sq = superellipse(0.052, 0.038, 6.0, 20)
-                wear_rim_band(f"{pre}_rim{side}", pts_sq, 0.01, 0.008, FRAME, grp, M=M, smooth=False)
-                lens(f"{pre}_lens{side}", superellipse(0.046, 0.034, 2.0, 16), M, LENS, grp, k=1.0, thick=0.005)
-                temples(pre, grp, side, M, 0.058, width=0.012, thick=0.005)
+                # Oversized chunky square frame, heavy brow, with dark ROUND inset lenses (the joke pair: lens != rim)
+                pts_sq = superellipse(0.056, 0.042, 6.0, 20)
+                roll_rim(f"{pre}_rim{side}", pts_sq, [0.017 if v > 0.03 else 0.012 for _, v in pts_sq], 0.011, FRAME, grp, M, sec=5)
+                lens(f"{pre}_lens{side}", superellipse(0.05, 0.038, 2.4, 16), M, LENS, grp, k=1.0, thick=0.005)
+                glint(f"{pre}_glint{side}", M, grp, w=0.03, h=0.008, at=(-0.014, 0.01))
+                temples(pre, grp, side, M, 0.066, width=0.014, thick=0.006)
                 continue
             if name == "round":
-                pts = superellipse(0.044, 0.044, 2.0, 20)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.0075, 0.006, FRAME, grp, M=M)
-                lm, edge, tw = CLEAR, 0.049, 0.009
+                # Big perfect circles in moulded acetate with a high keyhole bridge
+                pts = superellipse(0.046, 0.046, 2.0, 20)
+                roll_rim(f"{pre}_rim{side}", pts, 0.008, 0.008, FRAME, grp, M)
+                lm, edge, tw = CLEAR, 0.052, 0.009
             elif name == "wire":
-                pts, r_, lm, edge, tw = superellipse(0.042, 0.042, 2.0, 20), 0.003, CLEAR, 0.044, 0.005
-                rim(f"{pre}_rim{side}", pts, M, r_, FRAME, grp)
-                ellip(f"{pre}_pad{side}", (0.003, 0.004, 0.006), M @ Vector((-side * 0.038, -0.005, -0.008)), FRAME, grp, seg=6, rings=4)
+                # Small horizontal ovals in hairline metal, nose pads, a double bridge
+                pts, lm, edge, tw = superellipse(0.038, 0.03, 2.0, 18), CLEAR, 0.04, 0.005
+                rim(f"{pre}_rim{side}", pts, M, 0.0026, FRAME, grp)
+                ellip(f"{pre}_pad{side}", (0.003, 0.004, 0.006), M @ Vector((-side * 0.033, -0.006, -0.008)), FRAME, grp, seg=6, rings=4)
             elif name == "square":
-                pts = superellipse(0.048, 0.036, 5.0, 20)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.008, 0.006, FRAME, grp, M=M, smooth=False)
-                lm, edge, tw = CLEAR, 0.054, 0.009
+                # Crisp horizontal rectangles, thin sides under a straight heavier top bar
+                pts = superellipse(0.05, 0.032, 9.0, 24)
+                roll_rim(f"{pre}_rim{side}", pts, [0.009 if v > 0.025 else 0.0055 for _, v in pts], 0.007, FRAME, grp, M, sec=5, sq=3.5)
+                lm, edge, tw = CLEAR, 0.055, 0.008
             elif name == "shades":
-                # Wayfarer-style sculpted trapezoid shades with thicker brow + metallic corner pins
-                pts = [(u * (1 + 0.1 * max(0.0, v / 0.038)), v) for u, v in superellipse(0.05, 0.036, 5.0, 20)]
-                w_var = [0.011 if v > 0 else 0.008 for _, v in pts]
-                wear_rim_band(f"{pre}_rim{side}", pts, w_var, 0.0075, FRAME, grp, M=M, smooth=False)
-                ellip(f"{pre}_pin{side}", (0.0045, 0.003, 0.0045), M @ Vector((side * 0.054, 0.03, 0.004)), METAL, grp, seg=6, rings=4)
-                lm, edge, tw = LENS, 0.056, 0.013
+                # Wayfarer: trapezoid wider at the top, thick brow, dark lenses with a glint, metal corner pins
+                pts = [(u * (1 + 0.14 * max(0.0, v / 0.036)), v - 0.006 * (u / 0.05) ** 2 * (1 if v < 0 else 0)) for u, v in superellipse(0.048, 0.036, 4.0, 20)]
+                roll_rim(f"{pre}_rim{side}", pts, [0.006 + 0.013 * max(0.0, v / 0.036) ** 1.5 for _, v in pts], 0.011, FRAME, grp, M, sec=5)
+                ellip(f"{pre}_pin{side}", (0.0045, 0.003, 0.0045), M @ Vector((side * 0.06, 0.03, 0.006)), METAL, grp, seg=6, rings=4)
+                glint(f"{pre}_glint{side}", M, grp, w=0.028, h=0.007, at=(-0.012, 0.008))
+                lm, edge, tw = LENS, 0.062, 0.013
             elif name == "aviator":
                 pts = mirror(aviator(0.046, 0.036), side)
                 rim(f"{pre}_rim{side}", pts, M, 0.0032, FRAME, grp)
                 lm, edge, tw = TINT, 0.048, 0.005
             elif name == "slim":
+                # Narrow sporty half-rim strip: bold top bar, hairline lower edge, close to the face
                 M = gM(side, dz=0.003)
-                pts = mirror([(u, v - 0.1 * u) for u, v in superellipse(0.048, 0.015, 3.5, 20)], side)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.0055, 0.006, FRAME, grp, M=M)
-                lm, edge, tw = LENS, 0.051, 0.009
+                pts = mirror([(u, v - 0.1 * u) for u, v in superellipse(0.05, 0.015, 3.5, 20)], side)
+                roll_rim(f"{pre}_rim{side}", pts, [0.0075 if v > -0.1 * u else 0.0022 for u, v in pts], 0.006, FRAME, grp, M, sec=5)
+                glint(f"{pre}_glint{side}", M, grp, w=0.022, h=0.004, at=(-0.01, 0.002))
+                lm, edge, tw = LENS, 0.053, 0.009
             elif name == "heart":
-                pts = heart(0.048)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.008, 0.0065, FRAME, grp, M=M)
-                lm, edge, tw = PINK, 0.052, 0.008
+                pts = heart(0.05, n=24)
+                roll_rim(f"{pre}_rim{side}", pts, 0.0085, 0.008, FRAME, grp, M, sec=5)
+                lm, edge, tw = PINK, 0.054, 0.008
             elif name == "star":
-                pts = star5(0.054, 0.025)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.007, 0.006, FRAME, grp, M=M, smooth=False)
-                lm, edge, tw = AMBER, 0.055, 0.008
+                pts = star5(0.056, 0.026)
+                roll_rim(f"{pre}_rim{side}", pts, 0.008, 0.007, FRAME, grp, M, sec=6)
+                lm, edge, tw = AMBER, 0.056, 0.008
             elif name == "nerd":
-                pts = superellipse(0.05, 0.04, 4.5, 20)
-                wear_rim_band(f"{pre}_rim{side}", pts, 0.012, 0.008, FRAME, grp, M=M)
-                lm, edge, tw = CLEAR, 0.058, 0.011
-            else:  # catEye: bold flared upswept brow wings
-                pts = mirror(cat_eye(0.05, 0.034), side)
-                w_var = [0.007 + 0.007 * max(0.0, v / 0.04) + 0.006 * max(0.0, (side * u) / 0.05) * max(0.0, v / 0.04) for u, v in pts]
-                wear_rim_band(f"{pre}_rim{side}", pts, w_var, 0.007, FRAME, grp, M=M)
-                ellip(f"{pre}_riv{side}", (0.004, 0.003, 0.004), M @ Vector((side * 0.052, 0.036, 0.004)), METAL, grp, seg=6, rings=4)
+                # Tall thick rounded rectangles, extra-thick bridge wrapped in white tape, rivets on the hinges
+                pts = superellipse(0.05, 0.044, 3.4, 20)
+                roll_rim(f"{pre}_rim{side}", pts, 0.013, 0.01, FRAME, grp, M, sec=5)
+                ellip(f"{pre}_riv{side}", (0.0035, 0.0025, 0.0035), M @ Vector((side * 0.06, 0.03, 0.006)), METAL, grp, seg=6, rings=4)
+                lm, edge, tw = CLEAR, 0.062, 0.011
+            else:  # catEye: almond lenses with bold upswept outer wings
+                pts = mirror(cat_eye(0.05, 0.03), side)
+                w_var = [0.006 + 0.006 * max(0.0, v / 0.03) + 0.014 * max(0.0, (side * u) / 0.05) ** 2 * max(0.0, v / 0.03) for u, v in pts]
+                roll_rim(f"{pre}_rim{side}", pts, w_var, 0.008, FRAME, grp, M, sec=5)
+                ellip(f"{pre}_riv{side}", (0.004, 0.003, 0.004), M @ Vector((side * 0.06, 0.042, 0.006)), METAL, grp, seg=6, rings=4)
                 lm, edge, tw = CLEAR, 0.056, 0.009
             lens(f"{pre}_lens{side}", pts, M, lm, grp)
-            temples(pre, grp, side, M, edge, width=tw, thick=0.0045)
-        if name == "monocle":
-            continue
+            temples(pre, grp, side, M, edge, width=tw, thick=0.0045, ribbon=name != "wire")
         if name == "steampunk":
             lathe(f"{pre}_strap", [(gz - 0.016, 0.218, 0.208), (gz + 0.016, 0.218, 0.208)], INK, grp, seg=22, M=T(HEAD_C), caps=(False, False))
             bridge(pre, grp, r=0.006, material=GOLD, lift=0.008, half=0.034)
             for sx in (-1, 1):
                 rbox(f"{pre}_sbuck{sx}", (0.012, 0.022, 0.038), HEAD_C + Vector((sx * 0.214, -0.02, gz)), GOLD, grp, b=0.3, seg=1)
-            continue
-        if name == "aviator":
-            bridge(pre, grp, r=0.0028, lift=0.012)
-            tube(f"{pre}_brow", [face_pt(-0.034, gz + 0.036, GO), face_pt(0, gz + 0.038, GO + 0.004), face_pt(0.034, gz + 0.036, GO)], 0.0028, FRAME, grp, res=2)
+            return
+        if name in ("aviator", "wire"):
+            bridge(pre, grp, r=0.0028, lift=0.012, half=0.034 if name == "wire" else 0.026)
+            bz = 0.027 if name == "wire" else 0.032  # top bar meets the lens tops on both sides
+            tube(f"{pre}_brow", [face_pt(-0.06, gz + bz, GO), face_pt(0, gz + bz + 0.002, GO + 0.004), face_pt(0.06, gz + bz, GO)], 0.0026, FRAME, grp, res=2)
         elif name == "slim":
             bridge(pre, grp, r=0.0035, lift=0.008)
+        elif name == "round":
+            bridge(pre, grp, r=0.0045, lift=0.026, half=0.03)
+        elif name == "boxed":
+            bridge(pre, grp, r=0.007, lift=0.022, half=0.03)
         else:
-            bridge(pre, grp, r=0.007 if name == "nerd" else 0.0045, material=FRAME, lift=0.012 if name == "nerd" else 0.014)
+            bridge(pre, grp, r=0.0075 if name == "nerd" else 0.0045, material=FRAME, lift=0.012 if name == "nerd" else 0.014, half=0.03 if name == "nerd" else 0.026)
         if name == "nerd":
-            # Crisp layered white tape wrap around the center bridge
-            rbox(f"{pre}_tape", (0.024, 0.018, 0.016), face_pt(0, gz + 0.012, GO + 0.004), WHITE, grp, b=0.25, seg=1)
+            rbox(f"{pre}_tape", (0.026, 0.024, 0.026), face_pt(0, gz + 0.012, GO + 0.004), WHITE, grp, b=0.35, seg=1)
+
+    for name in glasses:
+        manifest["glasses"].append(name)
+        pre = f"glasses_{name}"
+        grp = empty(pre, (0, 0, 0), head)
+        if name != "none":
+            build_glasses(name, pre, grp)
+            shade(grp)
+            print("CREWMAP_GLASSES_TRIS", name, sum(tris(o) for o in grp.children))
 
     # --- extras (accessory slot; `extra` colour). Face/head ones hang off the head pivot, body ones are fitted per
     # body where they sit on clothes
