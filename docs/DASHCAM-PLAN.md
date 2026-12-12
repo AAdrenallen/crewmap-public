@@ -17,6 +17,24 @@ repo is a snapshot made by `bash tools/publish-public.sh`.
 Known risk: at 60 min the run's pothole AP50 was 0.33; the original ship gate wants mAP50 ≥ 0.45. Phase 1
 decides with real numbers before any app code is written.
 
+## Coverage of the Colab task list (`tools/colab/PROMPT.md`)
+
+Every step of the Colab prompt is either already done or a phase here; only the 3D model work (T2, T3) is excluded,
+because it was done separately.
+
+| Colab step | status | where in this plan |
+|---|---|---|
+| Setup (toolchain, gh auth, Ollama models) | not needed: the PC has the toolchain; reviews use Claude subagents (+ the local LLM first pass) | Rules |
+| T1 reset + `verify-native.yml` | done (`[T1 done]`), but the workflow only triggers on `colab-a100-upgrade` | Phase 0 step 4 |
+| T2 avatar kit, T3 rides | excluded (models) | — |
+| T4 train | done on the L4 (Nano stage only, 3 h); its ship gate, metrics file, fixtures, thresholds, `.gitignore` and licence checks are not | Phases 0, 1, 3, 7 |
+| T5 dashcam feature (shared logic, thermal API, inference, settings, screen, permissions, tests) | not started | Phases 2–6 |
+| T6 glare-proof hazard icon atlas | not started | Phase 7 |
+| T7 licences + whole-branch review | not started | Phase 7, Gates |
+| G1–G4 gate after every task | — | Gates |
+| R second-model review after every gate | — | Gates |
+| F final report | — | Phase 8 |
+
 ## Model contract (from the `train_colab.py` docstring; the app must match it exactly)
 
 - Input `images`: float32 NCHW `[1, 3, 416, 416]`, **BGR**, values 0–255, no mean/std; letterbox **top-left**,
@@ -36,7 +54,13 @@ decides with real numbers before any app code is written.
    Run `pnpm verify` before and after: both must be green.
 2. Copy from Drive to the git-ignored `tools/dashcam/out/run3/` (add `tools/dashcam/out/` to `.gitignore`):
    `pothole.onnx`, `metrics.json`, `golden/`, `run3.log`. Print `sha256sum` and sizes in the PROGRESS entry.
-3. **Accept:** verify green; the files are present; `pothole.onnx` ≤ 5 MB; `git status` shows nothing from `out/`.
+3. Licence checks (T4): the YOLOX repository and the `yolox_nano.pth` checkpoint must be Apache-2.0 or MIT, and the
+   RDD2022 licence (its figshare page) must allow commercial use and redistributing a trained model. Record what
+   each says in PROGRESS; if either fails, stop the dashcam work and report.
+4. `verify-native.yml` (T1) triggers only on `colab-a100-upgrade`: add the public branch you publish to
+   (`publish-public.sh` target) to its `push.branches`, keeping `workflow_dispatch`, so G4 runs for this work.
+   It must still publish nothing.
+5. **Accept:** verify green; the files are present; `pothole.onnx` ≤ 5 MB; `git status` shows nothing from `out/`.
 
 ## Phase 1. Verify the model offline and decide
 
@@ -55,7 +79,9 @@ decides with real numbers before any app code is written.
      (`node tools/decision-id.mjs reserve "Dashcam ship gate"`).
    - **Fails on precision or FP:** do not build T5. Retrain on a Colab A100 with the full staged run
      (`--split 0.36,0.34,0.30 --budget 8400`, teacher + distillation) and repeat Phase 1.
-4. **Accept:** script output pasted into PROGRESS; the decision is recorded.
+4. Commit `tools/dashcam/metrics.json` (copied from Drive; T4 wants it in git outside `out/`) with the gate numbers in
+   the commit message.
+5. **Accept:** script output pasted into PROGRESS; the decision is recorded.
 
 ## Phase 2. Native runtime spike (before writing the feature)
 
@@ -133,6 +159,29 @@ Follow `tools/colab/PROMPT.md` T5 (spec of record), with these corrections:
 - T7 licences in `apps/mobile/src/ui/shell/licenses.generated.ts`: YOLOX (Apache-2.0, code + checkpoint),
   RDD2022 data credit (**read its licence on the figshare page first; it must allow redistributing a trained
   model, or stop**), `onnxruntime-react-native`, `jpeg-js`, `onnxruntime-node`; the ride count is 15.
+
+## Gates (after every phase; the Colab G and R sections)
+
+- **G1** `pnpm verify && pnpm test:tools` (lint, typecheck, all tests incl. asset budgets, stubs, privacy).
+- **G2** Metro bundles, which catch bad imports typecheck misses:
+  `(cd apps/mobile && npx expo export --platform android --output-dir .cache/exp-android && npx expo export --platform ios --output-dir .cache/exp-ios)`.
+- **G3** `git status --short` shows only this phase's files; never commit `apps/mobile/android|ios`, weights
+  (except `pothole.onnx`), datasets, Drive files or anything over 5 MB; never edit `tools/colab/PROMPT.md`.
+- **G4** after `publish-public.sh`, the public `verify-native.yml` run (iOS + Android) is green:
+  `gh run list -R AAdrenallen/crewmap-public -w verify-native.yml -L1`, then `gh run watch <id> --exit-status`.
+  Never use the self-hosted runner for the public repo.
+- **R** review: `node tools/loop/predict-risks.mjs`, then its tier of read-only adversarial subagents (optionally a
+  first pass with the local LLM, `tools/local-ai`), given this checklist: code that does not compile; mock or
+  placeholder logic; a missing or duplicate i18n key (en/fr/ru); a dependency not in package.json; a changed part id
+  or node name; a budget without a test; a debounce that can emit on one frame; a gate that runs on low battery,
+  high or unknown temperature, or without opt-in; a camera frame written to storage or sent anywhere; a workflow
+  that can publish a release; any secret or real address. Verify each finding in the code, fix the real ones,
+  rerun G1–G3, and record the counts in the `Adversarial:` trailer.
+
+## Phase 8. Final report (print it in the terminal, no file)
+
+Commits pushed and the `verify-native` run URL; the model's metrics and the ship decision; whether the feature
+shipped; battery numbers; every review finding and what was done; everything left out and why (nothing faked).
 
 ## Voice (separate, private)
 
