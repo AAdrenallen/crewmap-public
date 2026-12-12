@@ -10,32 +10,32 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - broad — wide flat shoulders, thick forearms/upper arms, square chest, widest silhouette.
 - curvy — narrow waist pinched over a full hip/bust line, rounded chest, wider hips than shoulders.
 
-## hair (25) — reads by silhouette around the skull
-- buzz — a tight low cap hugging the skull, no volume, thin rim at the hairline.
-- short — low rounded cap with a slightly higher crown and a soft fringe line.
-- curly — cloud of overlapping round bumps, medium volume, uneven bumpy outline.
-- bob — blunt rounded bowl to the jaw, even edge, side volume, no bangs.
-- long — falls past the shoulders, two long side curtains behind the arms, rounded hem.
-- bun — a round knot on top-centre, hair otherwise pulled tight to the skull.
-- mohawk — shaved sides, one tall strip of hair only along the crown ridge.
-- afro — a big near-spherical volume around the whole head, far wider than the face.
-- ponytail — hair swept back tight, one long tapering tail hanging down the back.
-- fade — very short tapered sides into a low crown, clean gradient hairline, no fringe.
-- wavy — medium length with a regular S-curve wave along the side hem.
-- pigtails — two side tails tied low at ear height, hair off the top of the head.
-- braids — a row of distinct parallel strands falling down the back/sides.
-- slicked — hair combed straight back off the face, a smooth flat crown, no fringe.
-- quiff — hair swept up and forward, a tall rounded puff at the front hairline.
-- mullet — short crown, longer tail at the back and nape, shaved/short sides.
-- spiky — several sharp triangular spikes sticking out all round the head.
-- sidePart — hair split on one side, volume and a part-line on one temple only.
-- pixie — very short, asymmetric, a flick up at one side and a short fringe.
-- dreads — many thick round tubes hanging below the shoulders, bumpy round strands.
-- bowl — a straight blunt fringe across the forehead plus a rounded bowl to the jaw.
-- spaceBuns — two round buns high on either side of the top of the head.
-- undercut — very short shaved under-layer with a longer top swept to one side.
-- topKnot — all hair gathered into a single knot high at the back of the crown.
-- cornrows — tight parallel ridge lines radiating from the front hairline to the back.
+## hair (25) — one sculpted mass per style (smooth hairline, clump grooves, rolled hem) + lofted extras; baked COLOR_0 shade
+- buzz — tight round cap, crisp squared lineup at the temples, no grooves.
+- short — neat crew: rounded crown, short fringe of small points brushed to one side.
+- curly — medium cloud: lumpy curl surface all round, round lobes at the hem.
+- bob — blunt chin-length bowl, side part, straight hem turned under, no bangs.
+- long — past the shoulders, centre part, face-framing front, soft V points at the hem.
+- bun — sleek pulled-back mass with comb lines up to a big round spiral knot on top.
+- mohawk — dark shaved round sides, one tall crest of blades from forehead to nape.
+- afro — big round halo far wider than the face, lumpy surface; puffs below a hat brim.
+- ponytail — swept back tight with comb lines, one long tail swinging from the back of the crown.
+- fade — sides darkening to the hairline, boxy flat-top crop with a short textured front.
+- wavy — shoulder length, S-wave down the lengths, side part, piecey hem.
+- pigtails — centre part, two tails tied low at ear height swinging out and down.
+- braids — centre part, two thick twisted plaits in front of the shoulders, banded ends with a tuft.
+- slicked — combed straight back: high smooth front lift, broad comb ribbons over the top, no fringe.
+- quiff — tight sides, one tall rounded puff rising off the front hairline.
+- mullet — short fringed top, tight sides, long flicky tail at the nape.
+- spiky — short base + a ring of chunky pointed spikes all round the head.
+- sidePart — deep part on one temple, volume swept over to the other side.
+- pixie — cropped and piecey, long pointed fringe sweeping across one brow, short nape.
+- dreads — many thick knobbly locs to the shoulders round the back and sides, two in front.
+- bowl — mushroom dome, one level blunt hem from brow to nape, thick rolled edge.
+- spaceBuns — centre part, two round spiral buns high on either side of the crown.
+- undercut — dark shaved under-layer + a long top flopped over to one side.
+- topKnot — sleek mass, small knot high at the back of the crown with a splayed tuft.
+- cornrows — snug dark base with raised beaded braid rows running front to back.
 
 ## face (6) — expression on the shared head; read by mouth + brows
 - smile — closed gentle upturned mouth, relaxed brows, soft eyes.

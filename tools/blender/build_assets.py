@@ -644,192 +644,172 @@ def build_avatar():
                 return (z, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k)
         return (z, prof[-1][1], prof[-1][2])
 
-    # --- hair: sculpted hairline caps + tapered strand ribbons + organic curl/braid clusters
+    # --- hair: one sculpted hair mass per style (smooth hairline from a per-azimuth length table, clump grooves, rolled
+    # hem, hangs straight past the head for long styles) + smooth lofted extras (tails, buns, spikes, locs, braids).
+    # Recolour-safe detail: baked vertex shade (COLOR_0, 0.45–1: darker clump grooves, part line, shaved sides and hem
+    # underside) that the app multiplies by the chosen hair colour. `_H` pieces show without a hat, `_W` under one.
     HC = HEAD_C + Vector((0, 0.008, 0.012))
+    DEG = math.pi / 180
 
-    def hair_smooth(e0, e1, x):
+    def hsm(e0, e1, x):
         k = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
         return k * k * (3 - 2 * k)
 
-    def hair_cap(name, grp, scale=1.05, front=0.44, side=-0.2, back=-0.55, puff=0.05, drop=0.0, flare=0.0,
-                 part_x=None, part_depth=0.07, hairline_dip=0.06, sideburn=0.14, ear_arch=0.08,
-                 lump=0.0, vol=0.0, seg=24, rings=14):
-        """Sculpted hair cap with natural hairline (temple corners, sideburns, ear arch) and optional part groove."""
-        def level(c):
-            lv = side + (front - side) * max(0.0, -c.y) ** 1.3 + (back - side) * max(0.0, c.y) ** 1.2
-            if c.y < 0.08 and hairline_dip:
-                # Subtle forehead dip + temple corner definition
-                lv -= hairline_dip * max(0.0, -c.y) * math.exp(-((abs(c.x) - 0.55) ** 2) / 0.08)
-            if sideburn and -0.32 < c.y < 0.08 and abs(c.x) > 0.65:
-                lv -= sideburn * hair_smooth(0.65, 0.88, abs(c.x)) * (1.0 - abs(c.y + 0.12) / 0.22)
-            if ear_arch and 0.05 <= c.y < 0.36 and abs(c.x) > 0.68:
-                lv += ear_arch * math.sin(math.pi * (c.y - 0.05) / 0.31) * hair_smooth(0.68, 0.88, abs(c.x))
-            return max(-0.96, min(0.85, lv))
+    def tab(pts, sym=True):
+        """Hem table over azimuth in degrees (0 = face, +90 = avatar's +x side, ±180 = back), eased between keys."""
+        def f(a):
+            x = abs(a) if sym else a
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+                if x0 <= x <= x1:
+                    return y0 + (y1 - y0) * hsm(x0, x1, x)
+            return pts[-1][1] if x > pts[-1][0] else pts[0][1]
+        return f
 
-        def keep(c):
-            return c.z > level(c) - 0.32
-
-        def deform(c):
-            lv = level(c)
-            if c.z < lv:
-                h = Vector((c.x, c.y, 0))
-                h = h.normalized() if h.length > 1e-6 else Vector((0, 1, 0))
-                c = Vector((h.x * math.sqrt(max(0.0, 1 - lv * lv)), h.y * math.sqrt(max(0.0, 1 - lv * lv)), lv))
-            k = scale * (1 + puff * max(0.0, c.z) ** 1.8)
-            if vol:
-                k *= 1 + vol * min(1.0, max(0.0, (c.z - lv) / 0.45)) ** 0.65
-            if lump:
-                ang = math.atan2(c.y, c.x)
-                k *= 1 + lump * (0.65 * math.sin(7 * ang + 3.2 * c.z) * math.sin(5.5 * c.z + 0.8) + 0.35 * math.cos(11 * ang - 4 * c.z))
-            if part_x is not None and c.z > 0.05 and c.y < 0.45:
-                # Crisp parting V-groove along x = part_x
-                d_part = abs(c.x - part_x)
-                k *= 1 - part_depth * math.exp(-(d_part * d_part) / 0.005) * hair_smooth(0.05, 0.45, c.z) * hair_smooth(0.45, -0.2, c.y)
-            v = Vector((c.x * k, c.y * k, c.z * k))
-            if c.z < 0:
-                v.x *= 1 + flare * (-c.z)
-                v.y *= 1 + flare * 0.6 * (-c.z)
-                v.z -= drop * (-c.z) ** 1.2 * min(1.0, max(0.0, (c.y + 0.35) / 0.6))
-            return v
-        return ellip(name, HR, HC, HAIR, grp, seg=seg, rings=rings, keep=keep, deform=deform)
-
-    def shell(name, grp, scale=1.07, front=0.42, side=-0.2, back=-0.55, puff=0.06, drop=0.0, flare=0.0, part=0.0, lump=0.0, vol=0.0, seg=24, rings=14):
-        return hair_cap(name, grp, scale=scale, front=front, side=side, back=back, puff=puff, drop=drop, flare=flare,
-                        part_x=0.25 if part else None, part_depth=part, lump=lump, vol=vol, seg=seg, rings=rings)
-
-    def hair_catmull(pts, sub=2):
-        if len(pts) < 2 or sub <= 1:
-            return [Vector(p) for p in pts]
-        p = [Vector(pts[0])] + [Vector(v) for v in pts] + [Vector(pts[-1])]
-        out = []
-        for i in range(1, len(p) - 2):
-            for s in range(sub):
-                t = s / sub
-                t2, t3 = t * t, t * t * t
-                q = 0.5 * ((2 * p[i]) + (-p[i - 1] + p[i + 1]) * t +
-                           (2 * p[i - 1] - 5 * p[i] + 4 * p[i + 1] - p[i + 2]) * t2 +
-                           (-p[i - 1] + 3 * p[i] - 3 * p[i + 1] + p[i + 2]) * t3)
-                out.append(q)
-        out.append(Vector(pts[-1]))
-        return out
-
-    def hair_strand(name, grp, pts, w=0.032, t=0.015, w_prof=None, t_prof=None, sub=2, sect=6, ridge=0.35, up=None, material=HAIR):
-        """Sculpted tapered hair ribbon/clump with crowned almond/diamond cross-section."""
-        curve = hair_catmull(pts, sub=sub)
-        n = len(curve)
-        bm = bmesh.new()
-        rings = []
-        prev_n = None
-        for i, p in enumerate(curve):
-            f = i / (n - 1)
-            if i == 0:
-                tang = (curve[1] - curve[0])
-            elif i == n - 1:
-                tang = (curve[-1] - curve[-2])
-            else:
-                tang = (curve[i + 1] - curve[i - 1])
-            tang = tang.normalized() if tang.length > 1e-6 else Vector((0, 0, -1))
-            nrm = (Vector(up) if up is not None else (p - HC))
-            nrm = nrm - tang * nrm.dot(tang)
-            if nrm.length < 1e-5:
-                nrm = prev_n if prev_n is not None else tang.orthogonal()
-                nrm = (nrm - tang * nrm.dot(tang))
-            nrm.normalize()
-            if prev_n is not None and nrm.dot(prev_n) < 0:
-                nrm = -nrm
-            prev_n = nrm
-            side_v = tang.cross(nrm).normalized()
-            wi = w * (w_prof[min(len(w_prof) - 1, int(f * (len(w_prof) - 1) + 0.5))] if w_prof else (1.0 - 0.85 * f * f))
-            ti = t * (t_prof[min(len(t_prof) - 1, int(f * (len(t_prof) - 1) + 0.5))] if t_prof else (1.0 - 0.8 * f * f))
-            # For end cap points, collapse cleanly to a crisp tip
-            if i == n - 1 and (w_prof is None or w_prof[-1] <= 0.15):
-                rings.append([bm.verts.new(p)] * sect)
-                continue
-            if sect == 4:
-                offs = [(wi, 0), (0, ti), (-wi, 0), (0, -ti * 0.45)]
-            else:
-                offs = [(wi, 0), (0.48 * wi, ti * (0.68 + 0.32 * ridge)), (0, ti),
-                        (-0.48 * wi, ti * (0.68 + 0.32 * ridge)), (-wi, 0), (0, -ti * 0.48)]
-            rings.append([bm.verts.new(p + side_v * ox + nrm * oz) for ox, oz in offs])
-        for r0, r1 in zip(rings, rings[1:]):
-            for k in range(sect):
-                k2 = (k + 1) % sect
-                quad = [r0[k], r0[k2], r1[k2], r1[k]]
-                vs = [v for j, v in enumerate(quad) if v not in quad[:j]]
-                if len(vs) >= 3:
-                    bm.faces.new(vs)
-        # Cap start (and end if blunt)
-        for idx, flip in ((0, True), (-1, False)):
-            rr = rings[idx]
-            if rr[0] is not rr[1]:
-                c = bm.verts.new(sum((v.co for v in rr), Vector()) / sect)
-                for k in range(sect):
-                    k2 = (k + 1) % sect
-                    bm.faces.new((c, rr[k2], rr[k]) if flip else (c, rr[k], rr[k2]))
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-        return from_bm(name, bm, material, grp)
-
-    def lock(name, grp, pts, r=0.03, radii=(1.0, 0.85, 0.25), res=2, bev=1):
-        # Convert legacy lock() calls into sleek sculpted hair ribbons when radii tapers cleanly
-        w_prof = list(radii) if len(radii) == len(pts) else [1.0 - 0.8 * i / (len(pts) - 1) for i in range(len(pts))]
-        return hair_strand(name, grp, [HC + Vector(p) for p in pts], w=r * 1.15, t=r * 0.65, w_prof=w_prof, t_prof=w_prof, sub=2, sect=6)
-
-    def hair_puff(name, grp, pos, rad, rot=(0, 0, 0), amp=0.14, freq=5, seg=10, rings=7):
-        def deform(c):
-            ang = math.atan2(c.y, c.x)
-            k = 1.0 + amp * math.sin(freq * ang + 2.4 * c.z) * math.cos((freq - 1) * c.z + 0.7)
-            return Vector((c.x * k, c.y * k, c.z * k))
-        return ellip(name, rad, pos, HAIR, grp, seg=seg, rings=rings, rot=rot, deform=deform)
-
-    def hair_braid(name, grp, pts, r=0.028, segs=9):
-        """Chunky interlocking woven plait along pts."""
-        curve = hair_catmull(pts, sub=2)
-        for k in range(segs):
-            f = k / max(1, segs - 1)
-            idx = min(len(curve) - 1, int(f * (len(curve) - 1)))
-            p = curve[idx]
-            tang = (curve[min(len(curve) - 1, idx + 1)] - curve[max(0, idx - 1)]).normalized()
-            sc = 1.0 - 0.34 * f
-            for side in (-1, 1):
-                offset = Vector((side * r * 0.36 * sc, 0, -k * 0.001))
-                rot_m = align(tang + Vector((side * 0.62, 0.18 * (-1) ** k, 0)))
-                bm = bmesh.new()
-                bmesh.ops.create_uvsphere(bm, u_segments=7, v_segments=5, radius=1.0)
-                xform(bm, T(p + offset) @ rot_m @ S((r * 0.68 * sc, r * 0.62 * sc, r * 1.25 * sc)))
-                from_bm(f"{name}_{k}_{side}", bm, HAIR, grp)
+    def hvc(o, shade):
+        a = o.data.color_attributes.new("Color", "FLOAT_COLOR", "POINT")  # linear, as glTF COLOR_0 is
+        for i, k in enumerate(shade):
+            a.data[i].color = (k, k, k, 1.0)
 
     def on(az, el, s=1.06):
         """Point on the (hair-centred) head at azimuth `az` from the front and elevation `el`, and its direction."""
         d = Vector((math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
         return HC + Vector((d.x * HR[0] * s, d.y * HR[1] * s, d.z * HR[2] * s)), d
 
-    def ridge(name, grp, az, els, s=1.06, r=0.007):
-        tube(name, [on(az, math.radians(e), s)[0] for e in els], r, HAIR, grp, res=2, bev=1)
+    def hmass(name, grp, hem, k=1.06, vol=None, clumps=0, groove=0.0, tips=0.0, phase=0.0, part=None, drape=-4.0,
+              flare=0.0, wave=0.0, bumps=0.0, cap=None, naz=48, nrow=12, lip=0.012, dark=1.0, fade=0.0):
+        """Hair mass over the skull. hem(az) = length in degrees of arc from the crown (90 = ear level); past
+        90 - drape it hangs straight down (1° ≈ 3.5 mm). vol(az, t) adds radial volume (t = 0 crown .. 1 hem);
+        `clumps` broad locks around the head with `groove` depth and pointed `tips` (° or fn(az)) at the hem;
+        part = (az, width°, depth); `cap` flattens everything above the ears to that scale (fits under hats)."""
+        azs = [-180 + 360 * i / naz for i in range(naz)]
+
+        def crest(a):
+            return 0.5 + 0.5 * math.cos(clumps * a * DEG + phase) if clumps else 1.0
+
+        def P(a, L, t):
+            s = L * t
+            el, d = ((90 - s) * DEG, 0.0) if s <= 90 - drape else (drape * DEG, (s - 90 + drape) * 0.0035)
+            ar, c = a * DEG, 1 - crest(a)
+            kk = k + (vol(a, t) if vol else 0.0) - groove * c * hsm(0.25, 0.75, t)
+            if bumps:
+                kk += bumps * math.sin(7 * ar + 2.1) * math.sin(s * DEG * 11 + 1.4 * math.sin(3 * ar)) * hsm(8, 30, s)
+            pd = 0.0
+            if part:
+                pd = math.exp(-((a - part[0]) / part[1]) ** 2) * (1 - hsm(0.55, 1.0, t)) * hsm(0.0, 0.12, t)
+                kk -= part[2] * pd
+            if cap is not None and kk > cap:
+                kk = cap + (kk - cap) * hsm(62, 100, s)
+            dr = Vector((math.sin(ar) * math.cos(el), -math.cos(ar) * math.cos(el), math.sin(el)))
+            p = HC + Vector((dr.x * HR[0] * kk, dr.y * HR[1] * kk, dr.z * HR[2] * kk))
+            out = Vector((math.sin(ar), -math.cos(ar), 0))
+            if d:
+                p += Vector((0, 0, -d)) + out * (flare * d + wave * math.sin(d / 0.1 * 2 * math.pi + 3 * ar) * hsm(0, 0.04, d))
+            sh = dark * (1 - 0.36 * c * hsm(0.25, 0.75, t)) * (1 - 0.45 * pd) * (1 - fade * hsm(0.25, 1.0, t))
+            return p, out, max(0.45, min(1.0, sh))
+
+        Ls = [hem(a) + (tips(a) if callable(tips) else tips) * crest(a) ** 2 for a in azs]
+        bm, shade, rings = bmesh.new(), [], []
+        pole = sum((P(a, L, 0.0)[0] for a, L in zip(azs, Ls)), Vector()) / naz
+        for i in range(1, nrow + 1):
+            ring_ = []
+            for a, L in zip(azs, Ls):
+                p, _, sh = P(a, L, i / nrow)
+                ring_.append(bm.verts.new(p))
+                shade.append(sh)
+            rings.append(ring_)
+        for kin, kup, sh in ((0.75, 0.4, 0.62), (1.0, 1.4, 0.5)):  # rolled hem: two rows tucked in and up
+            ring_ = []
+            for a, L in zip(azs, Ls):
+                p, out, _ = P(a, L, 1.0)
+                ring_.append(bm.verts.new(p - out * lip * kin + Vector((0, 0, lip * kup))))
+                shade.append(sh * dark)
+            rings.append(ring_)
+        pv = bm.verts.new(pole)
+        shade.append(dark)
+        for j in range(naz):
+            j2 = (j + 1) % naz
+            bm.faces.new((pv, rings[0][j], rings[0][j2]))
+            for r0, r1 in zip(rings, rings[1:]):
+                bm.faces.new((r0[j], r1[j], r1[j2], r0[j2]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        o = from_bm(name, bm, HAIR, grp)
+        hvc(o, shade)
+        return o
+
+    def hair_catmull(pts, sub=2):
+        p = [Vector(pts[0])] + [Vector(v) for v in pts] + [Vector(pts[-1])]
+        out = []
+        for i in range(1, len(p) - 2):
+            for s in range(sub):
+                t = s / sub
+                out.append(0.5 * ((2 * p[i]) + (-p[i - 1] + p[i + 1]) * t + (2 * p[i - 1] - 5 * p[i] + 4 * p[i + 1] - p[i + 2]) * t * t +
+                                  (-p[i - 1] + 3 * p[i] - 3 * p[i + 1] + p[i + 2]) * t ** 3))
+        return out + [Vector(pts[-1])]
+
+    def hclump(name, grp, pts, r, prof=(1.0, 0.9, 0.0), flat=1.0, n=10, sub=3, lobes=0, turns=0.0, beads=0, up=None, material=None):
+        """Smooth tapered lock lofted along a Catmull-Rom curve: elliptical section (`flat` = depth/width along `up`),
+        profile `prof` from root to tip (0 = point), `lobes` + `turns` twist a rope/braid, `beads` knobs a loc."""
+        curve = hair_catmull(pts, sub)
+        m = len(curve)
+        bm, shade, rings, nrm = bmesh.new(), [], [], None
+        for i, p in enumerate(curve):
+            f = i / (m - 1)
+            tg = (curve[min(m - 1, i + 1)] - curve[max(0, i - 1)]).normalized()
+            nrm = Vector(up) if nrm is None and up is not None else (p - HC) if nrm is None else nrm
+            nrm = nrm - tg * nrm.dot(tg)
+            nrm = (nrm if nrm.length > 1e-6 else tg.orthogonal()).normalized()
+            sd = tg.cross(nrm)
+            x = f * (len(prof) - 1)
+            j = min(len(prof) - 2, int(x))
+            pr = prof[j] + (prof[j + 1] - prof[j]) * (x - j)
+            if i == m - 1 and pr < 0.05:
+                rings.append([bm.verts.new(p)])
+                shade.append(0.85)
+                continue
+            ring_ = []
+            for q in range(n):
+                th = 2 * math.pi * q / n
+                g = (0.22 * math.cos(lobes * th + 2 * math.pi * turns * f) if lobes else 0.0) + (0.14 * math.cos(2 * math.pi * beads * f) if beads else 0.0)
+                rr = r * pr * (1 + g)
+                ring_.append(bm.verts.new(p + sd * math.cos(th) * rr + nrm * math.sin(th) * rr * flat))
+                shade.append(max(0.45, min(1.0, 0.8 + 0.16 * math.sin(th) + 1.1 * g)))
+            rings.append(ring_)
+        for r0, r1 in zip(rings, rings[1:]):
+            for q in range(n):
+                q2 = (q + 1) % n
+                bm.faces.new((r0[q], r0[q2], r1[0]) if len(r1) == 1 else (r0[q], r0[q2], r1[q2], r1[q]))
+        for rr, last in ((rings[0], False), (rings[-1], True)):
+            if len(rr) > 1:
+                c = bm.verts.new(sum((v.co for v in rr), Vector()) / n)
+                shade.append(0.6)
+                for q in range(n):
+                    bm.faces.new((c, rr[(q + 1) % n], rr[q]) if not last else (c, rr[q], rr[(q + 1) % n]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        o = from_bm(name, bm, material or HAIR, grp)
+        hvc(o, shade)
+        return o
+
+    def hbun(name, grp, at, rad, axis=(0, 0, 1)):
+        """Round knot with spiral wrap grooves; axis = its up direction."""
+        def deform(c):
+            g = 0.5 - 0.5 * math.cos(5 * math.atan2(c.y, c.x) + 6 * c.z)
+            return c * (1 - 0.07 * g * (1 - abs(c.z) ** 3))
+        o = ellip(name, rad, (0, 0, 0), HAIR, grp, seg=16, rings=10, deform=deform)
+        o.data.transform(T(at) @ align(axis))
+        return o
 
     def tie(name, grp, at, axis, r=0.032):
-        ring(name, r, 0.011, (0, 0, 0), HAIR2A, grp, n=12, minor=5)
-        o = bpy.data.objects[name]
-        o.data.transform(T(at) @ align(axis))
+        ring(name, r, 0.011, (0, 0, 0), HAIR2A, grp, n=14, minor=5)
+        bpy.data.objects[name].data.transform(T(at) @ align(axis))
 
-    def hair_curtain(pre, grp, azs, z_top, z_bot, spread=1.14, w=0.062, t=0.020, wave_amp=0.0, wave_freq=2.5, flare_out=0.03, sub=2):
-        """Layered back/side hair curtain of overlapping sculpted strand ribbons."""
-        for i, az in enumerate(azs):
-            p0, d0 = on(az, math.radians(15), 1.03)
-            p_top = Vector((p0.x, p0.y, HC.z + z_top))
-            r_mid = Vector((d0.x * HR[0] * spread, d0.y * HR[1] * spread, 0))
-            pts = []
-            steps = 5
-            for s_i in range(steps):
-                u = s_i / (steps - 1)
-                z = HC.z + z_top + (z_bot - z_top) * u
-                out_k = 1.0 + flare_out * math.sin(u * math.pi * 0.85) + (wave_amp * math.sin(u * math.pi * wave_freq + i * 0.9) if wave_amp else 0.0)
-                x = r_mid.x * out_k + (0.012 * wave_amp * math.cos(u * math.pi * wave_freq) if wave_amp else 0.0)
-                y = r_mid.y * out_k
-                if s_i == 0:
-                    x, y = p_top.x, p_top.y
-                pts.append(Vector((x, y, z)))
-            hair_strand(f"{pre}_curt{i}", grp, pts, w=w * (0.94 + 0.14 * (i % 2)), t=t,
-                        w_prof=[0.75, 1.08, 1.02, 0.9, 0.24], t_prof=[0.8, 1.0, 0.95, 0.8, 0.25], sub=sub, sect=6, up=Vector((d0.x, d0.y, 0.15)))
+    # hem tables (degrees of arc from the crown; 62 ≈ forehead hairline, 78 ≈ above the ear, 122 ≈ nape)
+    SHORT = tab([(0, 62), (35, 64), (62, 74), (76, 98), (86, 95), (97, 78), (118, 84), (140, 106), (180, 120)])
+    TIGHT = tab([(0, 60), (34, 61), (60, 72), (76, 96), (86, 93), (97, 77), (118, 82), (140, 104), (180, 116)])
+
+    def both(fn):
+        """Volume styles: full mass without a hat (`_H`), the same hem flattened above the ears under a hat (`_W`)."""
+        fn("_H", None)
+        fn("_W", 1.035)
 
     hairs = ["none", "buzz", "short", "curly", "bob", "long", "bun", "mohawk", "afro", "ponytail",
              "fade", "wavy", "pigtails", "braids", "slicked", "quiff", "mullet", "spiky", "sidePart", "pixie",
@@ -839,421 +819,189 @@ def build_avatar():
         pre = f"hair_{name}"
         grp = empty(pre, (0, 0, 0), head)
         if name == "buzz":
-            hair_cap(f"{pre}_shell", grp, scale=1.022, front=0.48, side=-0.16, back=-0.52, puff=0.01, hairline_dip=0.07, sideburn=0.18, ear_arch=0.10)
+            # tight round cap, crisp squared lineup at the temples, no grooves
+            hmass(f"{pre}_mass", grp, tab([(0, 61), (30, 61), (40, 66), (62, 70), (76, 97), (86, 95), (97, 77), (118, 82), (140, 104), (180, 116)]),
+                  k=1.026, lip=0.005, nrow=10, dark=0.86)
         elif name == "short":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.45, side=-0.18, back=-0.56, puff=0.01, hairline_dip=0.06, sideburn=0.18, ear_arch=0.09)
-            hair_cap(f"{pre}_crown", grp, scale=1.062, front=0.44, side=0.02, back=-0.35, puff=0.08, part_x=0.30, part_depth=0.08, lump=0.025, seg=22, rings=12)
-            # Asymmetric tousled swept bangs + crown tufts
-            bang_specs = [
-                (-0.10, -0.02, 0.032, 0.06), (-0.04, 0.04, 0.036, 0.04), (0.02, 0.09, 0.038, 0.04),
-                (0.08, 0.13, 0.034, 0.06), (-0.14, -0.10, 0.028, 0.08),
-            ]
-            for i, (x0, x1, w_, drop_z) in enumerate(bang_specs):
-                hair_strand(f"{pre}_fringe{i}", grp, [
-                    HC + Vector((x0 * 0.6, -0.06, 0.19)),
-                    HC + Vector(((x0 + x1) * 0.5, -0.16, 0.155)),
-                    HC + Vector((x1, -0.195, 0.125 - drop_z * 0.5)),
-                    HC + Vector((x1 + 0.018, -0.185, 0.095 - drop_z)),
-                ], w=w_, t=0.014, w_prof=[0.6, 1.0, 0.8, 0.1], sub=2, sect=6)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_side{side}", grp, [
-                    HC + Vector((side * 0.175, -0.04, 0.07)),
-                    HC + Vector((side * 0.20, -0.055, -0.01)),
-                    HC + Vector((side * 0.185, -0.075, -0.075)),
-                ], w=0.024, t=0.011, w_prof=[0.8, 1.0, 0.15], sub=2, sect=6)
+            # neat crew: soft rounded crown, short fringe of small points brushed to one side
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 120), (-140, 106), (-118, 84), (-97, 78), (-86, 96), (-76, 100), (-60, 76),
+                                                                   (-25, 72), (10, 68), (40, 64), (62, 74), (76, 98), (86, 95), (97, 78),
+                                                                   (118, 84), (140, 106), (180, 120)], sym=False),
+                                       k=1.055, vol=lambda a, t: 0.04 * (1 - t) ** 1.5, clumps=14, groove=0.018, phase=0.4,
+                                       tips=lambda a: 6 * math.exp(-(a / 55) ** 2), cap=cap, nrow=12))
         elif name == "curly":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.44, side=-0.22, back=-0.56, puff=0.01, ear_arch=0.07, seg=18, rings=10)
-            hair_cap(f"{pre}_top", grp, scale=1.048, front=0.40, side=-0.08, back=-0.44, puff=0.06, lump=0.04, vol=0.06, seg=16, rings=8)
-            # Plump overlapping organic curl puffs forming a dense curly mop
-            curl_pts = [
-                (0, 44, 0.058), (-34, 40, 0.056), (34, 40, 0.056), (-68, 30, 0.054), (68, 30, 0.054),
-                (-22, 68, 0.062), (22, 68, 0.062), (-62, 58, 0.058), (62, 58, 0.058), (0, 88, 0.064),
-                (-102, 34, 0.056), (102, 34, 0.056), (-138, 24, 0.054), (138, 24, 0.054), (180, 28, 0.058),
-                (-142, 58, 0.058), (142, 58, 0.058), (180, 62, 0.060),
-            ]
-            for k, (az, el, rad) in enumerate(curl_pts):
-                p, _ = on(math.radians(az), math.radians(el), 1.075)
-                hair_puff(f"{pre}_curl{k}", grp, p, (rad * 1.15, rad * 1.1, rad * 0.94), rot=(el * 0.015, 0, az * 0.015), amp=0.18, freq=5, seg=8, rings=5)
-            for i, x in enumerate((-0.09, -0.025, 0.045, 0.11)):
-                hair_strand(f"{pre}_ringlet{i}", grp, [
-                    HC + Vector((x * 0.65, -0.115, 0.175)),
-                    HC + Vector((x - 0.014, -0.20, 0.13)),
-                    HC + Vector((x + 0.012, -0.21, 0.085)),
-                    HC + Vector((x - 0.006, -0.192, 0.06)),
-                ], w=0.030, t=0.017, w_prof=[0.7, 1.0, 0.85, 0.15], sub=2, sect=6)
-        elif name == "bob":
-            hair_cap(f"{pre}_shell", grp, scale=1.026, front=0.45, side=-0.35, back=-0.62, puff=0.01, seg=22, rings=12)
-            hair_curtain(pre, grp, [math.radians(a) for a in (-165, -142, -118, -92, 92, 118, 142, 165)],
-                         z_top=0.03, z_bot=-0.155, spread=1.08, w=0.068, t=0.022, flare_out=-0.04, sub=2)
-            hair_cap(f"{pre}_top", grp, scale=1.08, front=0.34, side=-0.1, back=-0.5, puff=0.09, part_x=0.0, part_depth=0.085, seg=22, rings=12)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_wing{side}", grp, [
-                    HC + Vector((side * 0.04, -0.09, 0.195)),
-                    HC + Vector((side * 0.165, -0.135, 0.11)),
-                    HC + Vector((side * 0.215, -0.08, -0.03)),
-                    HC + Vector((side * 0.17, -0.075, -0.155)),
-                ], w=0.054, t=0.022, w_prof=[0.6, 1.0, 0.95, 0.22], sub=2, sect=6)
-                for j, (sx, drop_z) in enumerate(((0.035, 0.08), (0.095, 0.04))):
-                    hair_strand(f"{pre}_fringe{side}_{j}", grp, [
-                        HC + Vector((side * 0.01, -0.105, 0.188)),
-                        HC + Vector((side * sx, -0.19, 0.14)),
-                        HC + Vector((side * (sx + 0.035), -0.20, 0.105 - drop_z * 0.5)),
-                        HC + Vector((side * (sx + 0.05), -0.182, 0.065 - drop_z)),
-                    ], w=0.035, t=0.015, w_prof=[0.5, 1.0, 0.85, 0.12], sub=2, sect=6)
-        elif name == "long":
-            hair_cap(f"{pre}_shell", grp, scale=1.026, front=0.45, side=-0.35, back=-0.65, puff=0.01, seg=22, rings=12)
-            hair_curtain(pre, grp, [math.radians(a) for a in (-172, -150, -128, -106, 106, 128, 150, 172)],
-                         z_top=0.03, z_bot=-0.39, spread=1.12, w=0.068, t=0.022, flare_out=0.05, sub=2)
-            for side in (-1, 1):
-                for j, (dx, dz_off) in enumerate(((0.0, 0.0), (0.024, 0.04))):
-                    hair_strand(f"{pre}_front{side}_{j}", grp, [
-                        HC + Vector((side * (0.165 + dx), -0.07 + dx * 0.5, 0.03)),
-                        HC + Vector((side * (0.202 + dx), -0.06 + dx * 0.5, -0.10)),
-                        HC + Vector((side * (0.19 + dx * 0.8), -0.075 + dx * 0.4, -0.24)),
-                        HC + Vector((side * (0.16 + dx * 0.6), -0.085, -0.35 + dz_off)),
-                    ], w=0.040, t=0.017, w_prof=[0.8, 1.0, 0.85, 0.22], sub=2, sect=6)
-            hair_cap(f"{pre}_top", grp, scale=1.078, front=0.38, side=-0.05, back=-0.45, puff=0.08, part_x=0.0, part_depth=0.085, seg=22, rings=12)
-            for side in (-1, 1):
-                for j, (sx, drop_z) in enumerate(((0.03, 0.08), (0.095, 0.03))):
-                    hair_strand(f"{pre}_fringe{side}_{j}", grp, [
-                        HC + Vector((side * 0.01, -0.105, 0.192)),
-                        HC + Vector((side * sx, -0.19, 0.145)),
-                        HC + Vector((side * (sx + 0.04), -0.20, 0.105 - drop_z * 0.4)),
-                        HC + Vector((side * (sx + 0.065), -0.178, 0.065 - drop_z)),
-                    ], w=0.037, t=0.016, w_prof=[0.5, 1.0, 0.85, 0.12], sub=2, sect=6)
-        elif name == "bun":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.48, side=-0.15, back=-0.54, puff=0.02, ear_arch=0.08, hairline_dip=0.06)
-            for k in (-2, -1, 0, 1, 2):
-                hair_strand(f"{pre}_pull{k}", grp, [
-                    on(k * 0.34, math.radians(34), 1.05)[0],
-                    on(k * 0.2, math.radians(68), 1.065)[0],
-                    HC + Vector((k * 0.015, 0.068, 0.195)),
-                ], w=0.024, t=0.010, w_prof=[0.55, 1.0, 0.6], sub=2, sect=6)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_wisp{side}", grp, [
-                    HC + Vector((side * 0.14, -0.15, 0.085)),
-                    HC + Vector((side * 0.195, -0.12, 0.0)),
-                    HC + Vector((side * 0.165, -0.12, -0.07)),
-                ], w=0.019, t=0.009, w_prof=[0.6, 1.0, 0.1], sub=2, sect=6)
-            # Chunky swirled chignon bun volume + tie
-            ellip(f"{pre}_knot", (0.076, 0.076, 0.068), HC + Vector((0, 0.075, 0.215)), HAIR, grp, seg=14, rings=10,
-                  deform=lambda c: c * (1 + 0.11 * math.sin(5 * math.atan2(c.y, c.x) + 4.5 * c.z)))
-            ring(f"{pre}_tie", 0.056, 0.012, HC + Vector((0, 0.065, 0.162)), HAIR2A, grp, rot=(math.radians(-22), 0, 0), n=14, minor=5)
-        elif name == "mohawk":
-            hair_cap(f"{pre}_shell", grp, scale=1.018, front=0.52, side=-0.16, back=-0.52, puff=0.0, hairline_dip=0.08, sideburn=0.18, ear_arch=0.10)
-            # Bold sculpted swept-back crest from forehead (el=26°) over top (90°) down nape (150°)
-            for j in range(7):
-                t_ = j / 6
-                el = math.radians(26 + t_ * 124)
-                p_base, d_out = on(0.0, el, 0.98)
-                h_fin = 0.145 - 0.045 * abs(t_ - 0.35)
-                sweep = Vector((0, 0.035 + 0.025 * t_, 0.025 - 0.03 * t_))
-                mid = p_base + d_out * (h_fin * 0.55) + sweep * 0.45
-                tip = p_base + d_out * h_fin + sweep
-                hair_strand(f"{pre}_spike{j}", grp, [p_base, mid, tip],
-                            w=0.042 - 0.009 * t_, t=0.025, w_prof=[0.95, 0.80, 0.08], t_prof=[0.95, 0.72, 0.12],
-                            sub=2, sect=4, up=Vector((1, 0, 0)))
+            # medium cloud of round curls: lumpy outline all round, curls spilling on the forehead
+            def curly(tg, cap):
+                hmass(f"{pre}{tg}_mass", grp, tab([(0, 64), (40, 68), (68, 96), (100, 94), (180, 128)]), k=1.07,
+                      vol=lambda a, t: 0.17 * (1 - hsm(0.6, 1.0, t)) + (0.0 if cap is None else 0.12 * hsm(0.55, 0.9, t)),
+                      clumps=11, tips=9, bumps=0.075, cap=cap, nrow=14, lip=0.02)
+            both(curly)
         elif name == "afro":
-            hair_cap(f"{pre}_shell", grp, scale=1.022, front=0.42, side=-0.25, back=-0.58, puff=0.0, seg=18, rings=10)
-            # Cohesive multi-lobed organic afro volume with soft nestled curl billows (no pimply warts)
-            hair_cap(f"{pre}_cloud", grp, scale=1.06, front=0.34, side=-0.28, back=-0.62, puff=0.06, lump=0.11, vol=0.44, seg=26, rings=16)
-            afro_lobes = [
-                (0, 46), (-48, 38), (48, 38), (-96, 28), (96, 28), (-145, 25), (145, 25),
-                (-38, 74), (38, 74), (180, 60),
-            ]
-            for k, (az, el) in enumerate(afro_lobes):
-                p, _ = on(math.radians(az), math.radians(el), 1.24)
-                hair_puff(f"{pre}_lobe{k}", grp, p, (0.095, 0.092, 0.088), rot=(el * 0.02, 0, az * 0.02), amp=0.12, freq=4, seg=9, rings=6)
-        elif name == "ponytail":
-            hair_cap(f"{pre}_shell", grp, scale=1.026, front=0.46, side=-0.16, back=-0.56, puff=0.015, part_x=0.0, part_depth=0.05, ear_arch=0.08)
-            for k in (-2, -1, 1, 2):
-                hair_strand(f"{pre}_pull{k}", grp, [
-                    on(k * 0.35, math.radians(34), 1.045)[0],
-                    on(k * 0.24, math.radians(56), 1.058)[0],
-                    HC + Vector((k * 0.014, 0.195, 0.07)),
-                ], w=0.024, t=0.010, w_prof=[0.55, 1.0, 0.55], sub=2, sect=6)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_wisp{side}", grp, [
-                    HC + Vector((side * 0.115, -0.155, 0.10)),
-                    HC + Vector((side * 0.19, -0.12, 0.01)),
-                    HC + Vector((side * 0.165, -0.115, -0.065)),
-                ], w=0.021, t=0.010, w_prof=[0.55, 1.0, 0.12], sub=2, sect=6)
-            ring(f"{pre}_tie", 0.044, 0.013, HC + Vector((0, 0.205, 0.06)), HAIR2A, grp, rot=(math.radians(72), 0, 0), n=14, minor=5)
-            for k, (dx, spread_x, z_end, w_) in enumerate(((0.0, 0.0, -0.27, 0.062), (-0.015, -0.048, -0.22, 0.045), (0.015, 0.048, -0.22, 0.045))):
-                hair_strand(f"{pre}_tail{k}", grp, [
-                    HC + Vector((dx * 0.4, 0.20, 0.06)),
-                    HC + Vector((dx + spread_x * 0.5, 0.285, 0.03)),
-                    HC + Vector((dx + spread_x, 0.305, -0.10)),
-                    HC + Vector((dx + spread_x * 0.85, 0.26, z_end)),
-                ], w=w_, t=0.023, w_prof=[0.55, 1.05, 0.9, 0.15], sub=2, sect=6, up=Vector((spread_x * 4, 1.0, 0.2)))
-        elif name == "fade":
-            # Crisp tapered buzz sides/nape + unified sculpted cropped flat-top with sharp lineup
-            hair_cap(f"{pre}_shell", grp, scale=1.018, front=0.49, side=-0.12, back=-0.46, puff=0.0, hairline_dip=0.08, sideburn=0.18, ear_arch=0.10)
-            hair_cap(f"{pre}_top", grp, scale=1.055, front=0.46, side=0.34, back=0.14, puff=0.14, lump=0.03, vol=0.12, seg=22, rings=10)
-            for k, x in enumerate((-0.07, -0.025, 0.025, 0.07)):
-                hair_strand(f"{pre}_crop{k}", grp, [
-                    HC + Vector((x, -0.06, 0.22)),
-                    HC + Vector((x * 1.05, -0.155, 0.185)),
-                    HC + Vector((x * 1.08, -0.185, 0.135)),
-                ], w=0.036, t=0.016, w_prof=[0.7, 1.0, 0.45], sub=2, sect=6)
+            # big round halo far wider than the face; under a hat it puffs out below the brim
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (45, 64), (70, 92), (100, 92), (180, 122)]), k=1.06,
+                                       vol=(lambda a, t: 0.5 * math.cos(math.pi / 2 * t) ** 0.45) if cap is None else
+                                       (lambda a, t: 0.3 * hsm(0.5, 0.85, t) * (1 - hsm(0.9, 1.0, t))),
+                                       bumps=0.08, cap=cap, nrow=14, lip=0.02))
+        elif name == "bob":
+            # blunt chin-length bowl: side part, straight hem turned under, no bangs
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (30, 61), (52, 68), (66, 126), (180, 134)]), k=1.07,
+                                       vol=lambda a, t: 0.05 * math.sin(math.pi * t) - 0.06 * hsm(0.88, 1.0, t), clumps=20, groove=0.008,
+                                       part=(28, 7, 0.04), flare=0.12, cap=cap, naz=56, nrow=16, lip=0.016))
+        elif name == "long":
+            # past the shoulders: centre part, face-framing front, soft V points at the hem
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 58), (34, 61), (56, 68), (72, 150), (120, 176), (180, 182)]), k=1.06,
+                                       vol=lambda a, t: 0.035 * (1 - t), clumps=16, groove=0.02, tips=8, part=(0, 6, 0.04),
+                                       flare=0.16, cap=cap, naz=56, nrow=16))
         elif name == "wavy":
-            hair_cap(f"{pre}_shell", grp, scale=1.026, front=0.44, side=-0.35, back=-0.62, puff=0.01, seg=22, rings=12)
-            hair_curtain(pre, grp, [math.radians(a) for a in (-170, -146, -122, -94, 94, 122, 146, 170)],
-                         z_top=0.03, z_bot=-0.33, spread=1.14, w=0.068, t=0.022, wave_amp=0.14, wave_freq=2.6, flare_out=0.07, sub=3)
-            hair_cap(f"{pre}_top", grp, scale=1.08, front=0.36, side=-0.05, back=-0.45, puff=0.08, part_x=0.18, part_depth=0.08, lump=0.03, seg=22, rings=12)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_wave{side}", grp, [
-                    HC + Vector((side * 0.165, -0.08, 0.05)),
-                    HC + Vector((side * 0.225, -0.075, -0.04)),
-                    HC + Vector((side * 0.185, -0.085, -0.14)),
-                    HC + Vector((side * 0.22, -0.075, -0.23)),
-                    HC + Vector((side * 0.18, -0.085, -0.31)),
-                ], w=0.044, t=0.018, w_prof=[0.75, 1.05, 0.95, 0.8, 0.18], sub=2, sect=6)
-                hair_strand(f"{pre}_fringe{side}", grp, [
-                    HC + Vector((0.035, -0.095, 0.192)),
-                    HC + Vector((side * 0.09, -0.185, 0.145)),
-                    HC + Vector((side * 0.162, -0.18, 0.085)),
-                    HC + Vector((side * 0.19, -0.135, 0.015)),
-                ], w=0.038, t=0.016, w_prof=[0.5, 1.0, 0.9, 0.15], sub=2, sect=6)
-        elif name == "pigtails":
-            hair_cap(f"{pre}_shell", grp, scale=1.03, front=0.44, side=-0.18, back=-0.56, puff=0.02, part_x=0.0, part_depth=0.08)
-            for side in (-1, 1):
-                tie_pos = HC + Vector((side * 0.205, 0.04, 0.035))
-                tie(f"{pre}_tie{side}", grp, tie_pos, (side, 0.15, 0.35), r=0.032)
-                for j, (dy, dz, w_) in enumerate(((0.0, 0.0, 0.046), (0.028, -0.015, 0.036))):
-                    hair_strand(f"{pre}_tail{side}_{j}", grp, [
-                        tie_pos,
-                        HC + Vector((side * 0.275, 0.06 + dy, -0.03 + dz)),
-                        HC + Vector((side * 0.30, 0.06 + dy * 1.2, -0.15 + dz)),
-                        HC + Vector((side * 0.265, 0.04 + dy, -0.27 + dz)),
-                    ], w=w_, t=0.020, w_prof=[0.55, 1.05, 0.85, 0.15], sub=2, sect=6, up=Vector((side, 0.15, 0.1)))
-                for j, (sx, drop_z) in enumerate(((0.03, 0.07), (0.09, 0.03))):
-                    hair_strand(f"{pre}_fringe{side}_{j}", grp, [
-                        HC + Vector((side * 0.01, -0.105, 0.188)),
-                        HC + Vector((side * sx, -0.19, 0.14)),
-                        HC + Vector((side * (sx + 0.04), -0.20, 0.105 - drop_z * 0.4)),
-                        HC + Vector((side * (sx + 0.055), -0.178, 0.07 - drop_z)),
-                    ], w=0.033, t=0.014, w_prof=[0.5, 1.0, 0.85, 0.12], sub=2, sect=6)
-        elif name == "braids":
-            hair_cap(f"{pre}_shell", grp, scale=1.03, front=0.44, side=-0.22, back=-0.58, puff=0.02, part_x=0.0, part_depth=0.085)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_crown{side}", grp, [
-                    HC + Vector((side * 0.015, -0.105, 0.19)),
-                    HC + Vector((side * 0.12, -0.15, 0.12)),
-                    HC + Vector((side * 0.195, -0.05, 0.01)),
-                ], w=0.035, t=0.016, w_prof=[0.6, 1.0, 0.8], sub=2, sect=6)
-                bpts = [
-                    HC + Vector((side * 0.185, -0.03, -0.01)),
-                    HC + Vector((side * 0.175, -0.06, -0.12)),
-                    HC + Vector((side * 0.155, -0.085, -0.24)),
-                    HC + Vector((side * 0.135, -0.095, -0.35)),
-                ]
-                hair_braid(f"{pre}_plait{side}", grp, bpts, r=0.027, segs=9)
-                tie(f"{pre}_tie{side}", grp, HC + Vector((side * 0.135, -0.095, -0.355)), (0, 0, 1), r=0.022)
-                hair_strand(f"{pre}_tip{side}", grp, [
-                    HC + Vector((side * 0.135, -0.095, -0.355)),
-                    HC + Vector((side * 0.13, -0.10, -0.415)),
-                ], w=0.024, t=0.015, w_prof=[0.9, 0.1], sub=1, sect=6)
-        elif name == "slicked":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.48, side=-0.16, back=-0.58, puff=0.02, hairline_dip=0.06, sideburn=0.18, ear_arch=0.09)
-            for k in range(-2, 3):
-                az = k * 0.24
-                p0, _ = on(az, math.radians(24), 1.035)
-                p1, _ = on(az * 0.9, math.radians(48), 1.14)
-                p2, _ = on(az * 0.8, math.radians(92), 1.09)
-                p3, _ = on(az * 0.75, math.radians(140), 1.055)
-                hair_strand(f"{pre}_comb{k}", grp, [p0, p1, p2, p3], w=0.042, t=0.018, w_prof=[0.75, 1.08, 0.95, 0.65], sub=2, sect=6)
-        elif name == "quiff":
-            hair_cap(f"{pre}_shell", grp, scale=1.022, front=0.49, side=-0.14, back=-0.54, puff=0.0, hairline_dip=0.07, sideburn=0.18, ear_arch=0.10)
-            # Unified sculpted asymmetric pompadour/quiff wave sweeping up & back
-            hair_strand(f"{pre}_quiffMain", grp, [
-                HC + Vector((0.0, -0.17, 0.105)),
-                HC + Vector((0.01, -0.235, 0.20)),
-                HC + Vector((0.015, -0.15, 0.275)),
-                HC + Vector((0.01, -0.01, 0.24)),
-                HC + Vector((0.005, 0.11, 0.185)),
-            ], w=0.088, t=0.036, w_prof=[0.7, 1.05, 1.05, 0.8, 0.3], sub=2, sect=6)
-            hair_strand(f"{pre}_quiffSide", grp, [
-                HC + Vector((-0.055, -0.16, 0.115)),
-                HC + Vector((-0.045, -0.21, 0.18)),
-                HC + Vector((-0.035, -0.11, 0.23)),
-                HC + Vector((-0.025, 0.04, 0.20)),
-            ], w=0.046, t=0.022, w_prof=[0.65, 1.0, 0.85, 0.25], sub=2, sect=6)
+            # shoulder length with an S-wave down the lengths, side part, piecey hem
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 60), (30, 62), (54, 70), (70, 126), (180, 148)]), k=1.07,
+                                       vol=lambda a, t: 0.05 * math.sin(math.pi * t), clumps=12, groove=0.03, tips=7, part=(-30, 7, 0.04),
+                                       flare=0.2, wave=0.035, cap=cap, naz=56, nrow=16))
         elif name == "mullet":
-            hair_cap(f"{pre}_shell", grp, scale=1.026, front=0.46, side=-0.16, back=-0.65, puff=0.01, ear_arch=0.09, sideburn=0.18)
-            hair_curtain(pre, grp, [math.radians(a) for a in (-170, -148, -124, 124, 148, 170)],
-                         z_top=0.06, z_bot=-0.30, spread=1.13, w=0.068, t=0.021, flare_out=0.12, sub=2)
-            hair_cap(f"{pre}_top", grp, scale=1.06, front=0.45, side=0.05, back=-0.3, puff=0.07, lump=0.03, seg=20, rings=12)
-            for i, (x0, x1, dz) in enumerate(((-0.09, -0.08, 0.02), (-0.03, -0.01, 0.04), (0.03, 0.05, 0.03), (0.09, 0.11, 0.01))):
-                hair_strand(f"{pre}_fringe{i}", grp, [
-                    HC + Vector((x0 * 0.6, -0.08, 0.188)),
-                    HC + Vector(((x0 + x1) * 0.5, -0.18, 0.145)),
-                    HC + Vector((x1, -0.20, 0.11 - dz)),
-                ], w=0.034, t=0.015, w_prof=[0.7, 1.0, 0.15], sub=2, sect=6)
-        elif name == "spiky":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.48, side=-0.15, back=-0.54, puff=0.02, hairline_dip=0.06, ear_arch=0.09)
-            spike_specs = [
-                (0, 34, 0.155, (0, -0.25, 0.35), 0.056), (-36, 36, 0.145, (-0.15, -0.2, 0.32), 0.052),
-                (36, 36, 0.145, (0.15, -0.2, 0.32), 0.052), (-74, 28, 0.135, (-0.3, -0.1, 0.25), 0.048),
-                (74, 28, 0.135, (0.3, -0.1, 0.25), 0.048), (0, 68, 0.16, (0.05, -0.05, 0.4), 0.058),
-                (-48, 66, 0.15, (-0.2, 0.0, 0.36), 0.054), (48, 66, 0.15, (0.2, 0.0, 0.36), 0.054),
-                (-115, 45, 0.14, (-0.25, 0.2, 0.28), 0.052), (115, 45, 0.14, (0.25, 0.2, 0.28), 0.052),
-                (180, 56, 0.145, (0, 0.25, 0.3), 0.056), (-150, 25, 0.125, (-0.15, 0.25, 0.18), 0.048),
-                (150, 25, 0.125, (0.15, 0.25, 0.18), 0.048),
-            ]
-            for k, (az, el, h_len, tilt_v, w_) in enumerate(spike_specs):
-                p, d = on(math.radians(az), math.radians(el), 1.01)
-                dir_v = (d + Vector(tilt_v)).normalized()
-                bend = Vector((dir_v.x * 0.1, dir_v.y * 0.1 - 0.15, 0.22)).normalized()
-                hair_strand(f"{pre}_spike{k}", grp, [
-                    p - d * 0.015,
-                    p + dir_v * (h_len * 0.55),
-                    p + dir_v * (h_len * 0.88) + bend * (h_len * 0.22),
-                ], w=w_, t=w_ * 0.54, w_prof=[1.0, 0.68, 0.06], t_prof=[1.0, 0.68, 0.08], sub=2, sect=4)
-        elif name == "sidePart":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.45, side=-0.16, back=-0.56, puff=0.015, part_x=0.35, part_depth=0.08, sideburn=0.18, ear_arch=0.09)
-            hair_cap(f"{pre}_top", grp, scale=1.065, front=0.43, side=-0.02, back=-0.42, puff=0.07, part_x=0.35, part_depth=0.10, seg=22, rings=12)
-            for j, (z_off, w_, y_off) in enumerate(((0.0, 0.048, 0.0), (0.04, 0.042, 0.03))):
-                hair_strand(f"{pre}_sweep{j}", grp, [
-                    HC + Vector((0.075, -0.09 + y_off, 0.185 + z_off * 0.3)),
-                    HC + Vector((-0.01, -0.175 + y_off * 0.8, 0.16 + z_off * 0.5)),
-                    HC + Vector((-0.115, -0.175 + y_off * 0.6, 0.11 + z_off * 0.4)),
-                    HC + Vector((-0.175, -0.125, 0.04 + z_off * 0.2)),
-                ], w=w_, t=0.018, w_prof=[0.6, 1.05, 0.9, 0.18], sub=2, sect=6)
-            hair_strand(f"{pre}_sweepShort", grp, [
-                HC + Vector((0.095, -0.09, 0.17)),
-                HC + Vector((0.165, -0.115, 0.11)),
-                HC + Vector((0.19, -0.08, 0.03)),
-            ], w=0.034, t=0.014, w_prof=[0.6, 1.0, 0.2], sub=2, sect=6)
-        elif name == "pixie":
-            hair_cap(f"{pre}_shell", grp, scale=1.03, front=0.40, side=-0.22, back=-0.50, puff=0.02, ear_arch=0.10, sideburn=0.15)
-            hair_cap(f"{pre}_top", grp, scale=1.058, front=0.38, side=-0.05, back=-0.38, puff=0.06, lump=0.025, seg=20, rings=12)
-            for i, (x0, x1, z1, w_) in enumerate(((-0.08, 0.02, 0.11, 0.036), (-0.03, 0.09, 0.095, 0.038), (0.04, 0.15, 0.08, 0.034), (0.10, 0.175, 0.03, 0.028))):
-                hair_strand(f"{pre}_fringe{i}", grp, [
-                    HC + Vector((x0, -0.09, 0.18)),
-                    HC + Vector(((x0 + x1) * 0.5, -0.185, 0.14)),
-                    HC + Vector((x1, -0.185, z1)),
-                    HC + Vector((x1 + 0.02, -0.15, z1 - 0.035)),
-                ], w=w_, t=0.013, w_prof=[0.6, 1.0, 0.85, 0.1], sub=2, sect=6)
-            for side in (-1, 1):
-                hair_strand(f"{pre}_tuck{side}", grp, [
-                    HC + Vector((side * 0.17, -0.06, 0.06)),
-                    HC + Vector((side * 0.195, -0.065, -0.02)),
-                    HC + Vector((side * 0.165, -0.085, -0.075)),
-                ], w=0.022, t=0.010, w_prof=[0.8, 1.0, 0.12], sub=2, sect=6)
-        elif name == "dreads":
-            hair_cap(f"{pre}_shell", grp, scale=1.032, front=0.45, side=-0.18, back=-0.55, puff=0.02, part_x=0.0, part_depth=0.05)
-            # Gravity-draped chunky locs hugging naturally along the shoulders & back
-            for k in range(13):
-                az = math.radians(64 + k * (232 / 12))
-                p, d = on(az, math.radians(24), 1.04)
-                p_mid = on(az, math.radians(0), 1.08)[0]
-                sway = Vector((-d.y * 0.012 * ((-1) ** k), d.x * 0.012 * ((-1) ** k), 0))
-                z_end = -0.32 + 0.05 * (k % 3)
-                pts = [p, p_mid + Vector((0, 0, -0.06)) + sway, Vector((p_mid.x * 0.96, p_mid.y * 0.96, HC.z + z_end))]
-                hair_strand(f"{pre}_lock{k}", grp, pts, w=0.022, t=0.020, w_prof=[0.9, 1.0, 0.78], t_prof=[0.9, 1.0, 0.78], sub=2, sect=6)
-            for k, (x0, x1) in enumerate(((-0.07, -0.145), (-0.01, -0.075), (0.04, 0.115), (0.09, 0.165))):
-                hair_strand(f"{pre}_front{k}", grp, [
-                    HC + Vector((x0, -0.095, 0.18)),
-                    HC + Vector(((x0 + x1) * 0.58, -0.185, 0.11)),
-                    HC + Vector((x1, -0.165, 0.01)),
-                    HC + Vector((x1 * 0.98, -0.125, -0.11)),
-                ], w=0.022, t=0.019, w_prof=[0.85, 1.0, 0.9, 0.68], t_prof=[0.85, 1.0, 0.9, 0.68], sub=2, sect=6)
+            # short fringed top and sides, long flicky tail at the nape
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (35, 67), (60, 74), (76, 96), (90, 82), (108, 82), (130, 108), (150, 140), (180, 152)]),
+                                       k=1.04, vol=lambda a, t: 0.06 * (1 - t) * (1 - 0.6 * math.exp(-((abs(a) - 90) / 30) ** 2)), clumps=14, groove=0.03,
+                                       tips=lambda a: 9 * math.exp(-(a / 40) ** 2) + 12 * hsm(120, 160, abs(a)), flare=0.4, cap=cap, nrow=14))
         elif name == "bowl":
-            hair_cap(f"{pre}_shell", grp, scale=1.022, front=0.45, side=-0.22, back=-0.52, puff=0.0)
-            hair_cap(f"{pre}_canopy", grp, scale=1.095, front=0.25, side=-0.28, back=-0.44, puff=0.09, lump=0.025, seg=26, rings=14)
-            for k in range(11):
-                az = math.radians(-84 + k * (168 / 10))
-                p0, d0 = on(az, math.radians(34), 1.065)
-                p1, _ = on(az, math.radians(14), 1.092)
-                hair_strand(f"{pre}_cut{k}", grp, [p0, p1, p1 + Vector((0, 0, -0.022))],
-                            w=0.024, t=0.011, w_prof=[0.6, 1.0, 0.75], sub=1, sect=6, up=d0)
-        elif name == "spaceBuns":
-            hair_cap(f"{pre}_shell", grp, scale=1.028, front=0.45, side=-0.18, back=-0.55, puff=0.015, part_x=0.0, part_depth=0.085)
-            for side in (-1, 1):
-                p, d = on(side * math.radians(54), math.radians(56), 1.06)
-                ellip(f"{pre}_bun{side}", (0.066, 0.066, 0.060), p + d * 0.032, HAIR, grp, seg=14, rings=9,
-                      deform=lambda c: c * (1 + 0.11 * math.sin(5 * math.atan2(c.y, c.x) + 4.5 * c.z)))
-                tie(f"{pre}_tie{side}", grp, p - d * 0.005, d, r=0.044)
-                hair_strand(f"{pre}_wisp{side}", grp, [
-                    HC + Vector((side * 0.05, -0.135, 0.165)),
-                    HC + Vector((side * 0.165, -0.155, 0.095)),
-                    HC + Vector((side * 0.19, -0.125, 0.0)),
-                    HC + Vector((side * 0.165, -0.115, -0.07)),
-                ], w=0.021, t=0.010, w_prof=[0.5, 1.0, 0.85, 0.1], sub=2, sect=6)
+            # mushroom dome: one level blunt hem from brow to nape, thick rolled edge
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 70), (45, 72), (90, 84), (180, 100)]), k=1.1,
+                                       vol=lambda a, t: 0.05 * math.sin(math.pi * min(1.0, t * 1.1)), cap=cap, nrow=12, lip=0.024))
+        elif name == "slicked":
+            # combed straight back: high smooth front lift, fine comb lines, no fringe
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(0, 56), (35, 59), (62, 72), (76, 96), (86, 93), (97, 77), (118, 84), (140, 108), (180, 124)]),
+                                       k=1.04, vol=lambda a, t: 0.04 * math.exp(-(a / 55) ** 2) * math.sin(math.pi * t) ** 0.8, cap=cap, nrow=12, lip=0.008))
+            for k_ in range(-2, 3):
+                az = k_ * 0.3
+                pts = [on(az, e * DEG, s_)[0] for e, s_ in ((32, 0.99), (50, 1.2), (82, 1.14), (118, 1.08), (150, 1.04))]
+                hclump(f"{pre}_H_comb{k_ + 2}", grp, pts, 0.05 - 0.006 * abs(k_), prof=(0.8, 1.0, 1.0, 0.9, 0.5), flat=0.45, n=8, sub=3)
+        elif name == "quiff":
+            # short tight sides, one tall rounded puff rising off the front hairline
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, TIGHT, k=1.035,
+                                       vol=lambda a, t: 0.55 * math.exp(-(a / 36) ** 2) * math.sin(math.pi * min(1.0, t)) ** 0.9 * hsm(0.1, 0.55, t)
+                                       + 0.025 * (1 - t), clumps=10, groove=0.02, phase=math.pi, cap=cap, nrow=14, lip=0.01))
+        elif name == "sidePart":
+            # deep part on one temple, volume swept over to the other side, swooping fringe
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 120), (-140, 106), (-118, 84), (-97, 78), (-86, 96), (-76, 98), (-58, 80),
+                                                                   (-24, 72), (8, 66), (34, 62), (62, 74), (76, 98), (86, 95), (97, 78),
+                                                                   (118, 84), (140, 106), (180, 120)], sym=False),
+                                       k=1.05, vol=lambda a, t: (0.03 + 0.1 * hsm(30, -60, a)) * math.sin(math.pi * t) ** 0.7,
+                                       clumps=9, groove=0.012, phase=0.6, part=(34, 7, 0.09), cap=cap, nrow=14))
+        elif name == "pixie":
+            # cropped and piecey: long pointed fringe sweeping across one brow, short tapered nape
+            both(lambda tg, cap: hmass(f"{pre}{tg}_mass", grp, tab([(-180, 110), (-100, 82), (-74, 94), (-50, 82), (-20, 78), (10, 72), (36, 64),
+                                                                   (66, 92), (100, 80), (180, 110)], sym=False),
+                                       k=1.055, vol=lambda a, t: 0.04 * (1 - t), clumps=12, groove=0.03, phase=0.9,
+                                       tips=lambda a: 11 * math.exp(-((a + 20) / 45) ** 2) + 6, cap=cap, nrow=12))
         elif name == "undercut":
-            hair_cap(f"{pre}_shell", grp, scale=1.018, front=0.49, side=-0.14, back=-0.50, puff=0.0, hairline_dip=0.07, sideburn=0.18, ear_arch=0.10)
-            for j, (y0, z0, x_end, w_) in enumerate(((-0.10, 0.20, -0.165, 0.056), (-0.04, 0.218, -0.16, 0.060), (0.02, 0.215, -0.15, 0.056), (0.08, 0.195, -0.13, 0.048))):
-                hair_strand(f"{pre}_sweep{j}", grp, [
-                    HC + Vector((0.09, y0, z0 - 0.03)),
-                    HC + Vector((0.01, y0 - 0.075, z0 + 0.022)),
-                    HC + Vector((-0.095, y0 - 0.08, z0 - 0.01)),
-                    HC + Vector((x_end, y0 - 0.04, z0 - 0.08)),
-                ], w=w_, t=0.024, w_prof=[0.7, 1.05, 0.95, 0.2], sub=2, sect=6)
+            # shaved under-layer + a long top flopped over to one side
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.022, lip=0.004, nrow=10, dark=0.62)
+            hmass(f"{pre}_H_top", grp, tab([(-180, 66), (-120, 72), (-70, 78), (-30, 74), (0, 68), (50, 54), (110, 54), (180, 66)], sym=False),
+                  k=1.06, vol=lambda a, t: (0.03 + 0.07 * hsm(30, -80, a)) * math.sin(math.pi * min(1.0, t * 1.1)) ** 0.6,
+                  clumps=10, groove=0.03, tips=lambda a: 10 * hsm(20, -60, a) + 4, phase=0.3, nrow=10, lip=0.016)
+        elif name == "fade":
+            # gradient sides darkening to the hairline, boxy flat-top crop with a short textured front
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.022, lip=0.004, nrow=10, dark=0.95, fade=0.42)
+            hmass(f"{pre}_H_top", grp, tab([(0, 62), (40, 56), (90, 50), (180, 54)]), k=1.06,
+                  vol=lambda a, t: (min(1.15 / max(0.5, math.cos(56 * t * DEG)), 1.3) - 1.06) * (1 - hsm(0.7, 1.0, t)) + 0.02, clumps=16, groove=0.012,
+                  tips=lambda a: 4 * math.exp(-(a / 40) ** 2), nrow=10, lip=0.014)
+        elif name == "mohawk":
+            # shaved round sides + one tall crest of blades from forehead to nape
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.02, lip=0.004, nrow=10, dark=0.6)
+            for j in range(7):
+                f = j / 6
+                el = (34 + f * 118) * DEG
+                p0, d = on(0.0, el, 1.0)
+                back = Vector((0, math.sin(el), math.cos(el)))  # tangent pointing toward the nape
+                h = 0.15 - 0.06 * abs(f - 0.3)
+                hclump(f"{pre}_H_blade{j}", grp, [p0, p0 + d * h * 0.5 + back * 0.02, p0 + d * h + back * 0.06], 0.014,
+                       prof=(1.0, 0.8, 0.0), flat=3.0, n=8, sub=3, up=back)
+        elif name == "spiky":
+            # short base + a ring of chunky pointed spikes all round the head
+            hmass(f"{pre}_mass", grp, SHORT, k=1.04, clumps=14, groove=0.015, tips=5, nrow=10)
+            for k_, (az, el, h) in enumerate(((0, 40, 0.15), (-38, 42, 0.14), (38, 42, 0.14), (-78, 32, 0.13), (78, 32, 0.13), (0, 72, 0.16),
+                                               (-55, 66, 0.15), (55, 66, 0.15), (-118, 46, 0.14), (118, 46, 0.14), (180, 58, 0.14),
+                                               (-150, 28, 0.12), (150, 28, 0.12))):
+                p, d = on(az * DEG, el * DEG, 1.0)
+                tip = (d + Vector((0, 0, 0.45)) + Vector((0, 0.25, 0))).normalized()
+                hclump(f"{pre}_H_spike{k_}", grp, [p - d * 0.01, p + d * h * 0.45 + tip * h * 0.1, p + tip * h], 0.034,
+                       prof=(1.0, 0.7, 0.0), flat=0.7, n=8, sub=3)
+        elif name == "bun":
+            # sleek pulled-back mass with comb lines up to a big round knot on top
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.03, clumps=20, groove=0.008, nrow=12, lip=0.008)
+            hbun(f"{pre}_H_knot", grp, HC + Vector((0, 0.04, 0.245)), (0.08, 0.08, 0.07), axis=(0, 0.25, 1))
+            tie(f"{pre}_H_tie", grp, HC + Vector((0, 0.03, 0.19)), (0, 0.25, 1), r=0.05)
         elif name == "topKnot":
-            hair_cap(f"{pre}_shell", grp, scale=1.022, front=0.49, side=-0.14, back=-0.52, puff=0.0, hairline_dip=0.07, sideburn=0.18, ear_arch=0.10)
-            for k in (-1, 0, 1):
-                hair_strand(f"{pre}_pull{k}", grp, [
-                    HC + Vector((k * 0.055, -0.115, 0.17)),
-                    HC + Vector((k * 0.03, -0.04, 0.21)),
-                    HC + Vector((k * 0.01, 0.03, 0.215)),
-                ], w=0.032, t=0.015, w_prof=[0.75, 1.0, 0.65], sub=2, sect=6)
-            ring(f"{pre}_tie", 0.036, 0.011, HC + Vector((0, 0.03, 0.212)), HAIR2A, grp, n=12, minor=5)
-            hair_strand(f"{pre}_knotLoop", grp, [
-                HC + Vector((0, 0.03, 0.212)),
-                HC + Vector((0, 0.01, 0.305)),
-                HC + Vector((0, 0.075, 0.315)),
-                HC + Vector((0, 0.115, 0.24)),
-                HC + Vector((0, 0.155, 0.17)),
-            ], w=0.052, t=0.026, w_prof=[0.6, 1.0, 1.05, 0.9, 0.22], sub=2, sect=6, up=Vector((0, 1, 0.3)))
+            # sleek mass + a small knot high at the back of the crown with a splayed tuft
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.03, clumps=20, groove=0.008, nrow=12, lip=0.008)
+            at, ax = HC + Vector((0, 0.12, 0.2)), Vector((0, 0.55, 1)).normalized()
+            hbun(f"{pre}_H_knot", grp, at + ax * 0.03, (0.05, 0.05, 0.045), axis=ax)
+            tie(f"{pre}_H_tie", grp, at, ax, r=0.034)
+            for k_, sx in enumerate((-1, 0, 1)):
+                hclump(f"{pre}_H_tuft{k_}", grp, [at + ax * 0.06, at + ax * 0.1 + Vector((sx * 0.025, 0.02, 0.01)),
+                                                  at + ax * 0.12 + Vector((sx * 0.05, 0.06, -0.02))], 0.022, prof=(1.0, 0.8, 0.0), flat=0.6, n=8)
+        elif name == "ponytail":
+            # swept back tight with comb lines, one long tail swinging from the back of the crown
+            hmass(f"{pre}_mass", grp, tab([(0, 60), (34, 61), (60, 72), (76, 96), (86, 93), (97, 77), (118, 82), (140, 104), (180, 114)]),
+                  k=1.03, clumps=22, groove=0.008, nrow=12, lip=0.008)
+            at = HC + Vector((0, 0.2, 0.06))
+            tie(f"{pre}_tie", grp, at, (0, 1, 0.35), r=0.036)
+            hclump(f"{pre}_tail", grp, [at - Vector((0, 0.01, 0)), at + Vector((0, 0.06, -0.01)), at + Vector((0.01, 0.1, -0.1)),
+                                        at + Vector((0.0, 0.085, -0.22)), at + Vector((-0.015, 0.06, -0.31))], 0.042,
+                   prof=(0.75, 1.15, 1.0, 0.75, 0.0), flat=0.75, n=10, sub=4, up=(0, 1, 0))
+        elif name == "pigtails":
+            # centre part, two tails tied low at ear height swinging out and down
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.035, clumps=18, groove=0.01, part=(0, 5, 0.05), nrow=12, lip=0.01)
+            for side in (-1, 1):
+                at = HC + Vector((side * 0.2, 0.06, -0.02))
+                tie(f"{pre}_tie{side + 1}", grp, at, (side, 0.3, 0.1), r=0.03)
+                hclump(f"{pre}_tail{side + 1}", grp, [at - Vector((side * 0.01, 0, 0)), at + Vector((side * 0.05, 0.01, -0.01)),
+                                                      at + Vector((side * 0.08, 0.02, -0.1)), at + Vector((side * 0.07, 0.0, -0.21)),
+                                                      at + Vector((side * 0.04, -0.01, -0.27))], 0.036,
+                       prof=(0.7, 1.15, 1.0, 0.7, 0.0), flat=0.8, n=10, sub=3, up=(side, 0, 0))
+        elif name == "braids":
+            # centre part, two thick plaits falling in front of the shoulders, banded ends with a tuft
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.035, clumps=18, groove=0.01, part=(0, 5, 0.05), nrow=12, lip=0.01)
+            for side in (-1, 1):
+                pts = [HC + Vector((side * 0.19, 0.03, -0.02)), HC + Vector((side * 0.2, -0.0, -0.12)),
+                       HC + Vector((side * 0.18, -0.04, -0.24)), HC + Vector((side * 0.16, -0.06, -0.33))]
+                hclump(f"{pre}_plait{side + 1}", grp, pts, 0.03, prof=(0.85, 1.0, 0.92, 0.8), n=9, sub=6, lobes=3, turns=4.5, up=(side, 0, 0))
+                end = pts[-1]
+                tie(f"{pre}_tie{side + 1}", grp, end, (side * 0.15, -0.15, 1), r=0.022)
+                hclump(f"{pre}_tuft{side + 1}", grp, [end, end + Vector((side * 0.005, -0.008, -0.04)), end + Vector((side * 0.002, -0.01, -0.075))],
+                       0.024, prof=(0.9, 1.0, 0.0), n=8, sub=2, up=(side, 0, 0))
+        elif name == "spaceBuns":
+            # centre part, two round buns high on either side of the crown
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.035, clumps=18, groove=0.01, part=(0, 5, 0.05), nrow=12, lip=0.01)
+            for side in (-1, 1):
+                p, d = on(side * 50 * DEG, 52 * DEG, 1.04)
+                hbun(f"{pre}_H_bun{side + 1}", grp, p + d * 0.045, (0.062, 0.062, 0.056), axis=d)
+                tie(f"{pre}_H_tie{side + 1}", grp, p, d, r=0.042)
+        elif name == "dreads":
+            # many thick knobbly locs falling to the shoulders all round the back and sides
+            hmass(f"{pre}_mass", grp, SHORT, k=1.045, bumps=0.02, naz=40, nrow=8)
+            for k_ in range(13):
+                az = (68 + k_ * (224 / 12)) * DEG
+                p, d = on(az, 22 * DEG, 1.04)
+                pm = on(az, -6 * DEG, 1.1)[0]
+                z_end = -0.31 + 0.05 * (k_ % 3)
+                hclump(f"{pre}_lock{k_}", grp, [p, pm, Vector((pm.x * 1.02, pm.y * 1.02, HC.z + (z_end - 0.0) * 0.55)),
+                                                 Vector((pm.x * 0.98, pm.y * 0.98, HC.z + z_end))], 0.021,
+                       prof=(1.0, 1.05, 1.0, 0.85), n=6, sub=3, beads=4)
+            for k_, (x0, x1) in enumerate(((-0.06, -0.15), (0.06, 0.15))):
+                hclump(f"{pre}_H_front{k_}", grp, [HC + Vector((x0, -0.12, 0.17)), HC + Vector(((x0 + x1) * 0.55, -0.2, 0.08)),
+                                                   HC + Vector((x1, -0.17, -0.02)), HC + Vector((x1, -0.13, -0.12))], 0.02,
+                       prof=(1.0, 1.0, 0.95, 0.85), n=6, sub=3, beads=3)
         elif name == "cornrows":
-            hair_cap(f"{pre}_shell", grp, scale=1.018, front=0.48, side=-0.16, back=-0.54, puff=0.0, hairline_dip=0.07, ear_arch=0.09)
-            for k in range(-3, 4):
-                az = k * 0.19
-                els = (28, 52, 78, 106, 134, 158)
-                pts = [on(az * (1.0 - 0.18 * (e > 90)), math.radians(e), 1.036)[0] for e in els]
-                hair_strand(f"{pre}_row{k}", grp, pts, w=0.018, t=0.015, w_prof=[0.7, 1.0, 1.05, 1.0, 0.95, 0.65],
-                            t_prof=[0.7, 1.0, 1.05, 1.0, 0.95, 0.65], sub=2, sect=6)
+            # snug dark base with tight raised braided rows running front to back
+            hmass(f"{pre}_mass", grp, TIGHT, k=1.018, lip=0.004, naz=40, nrow=8, dark=0.62)
+            for k_ in range(-3, 4):
+                az = k_ * 0.19
+                pts = [on(az * (1.0 - 0.18 * (e > 90)), e * DEG, 1.03)[0] for e in (30, 60, 90, 120, 150)]
+                hclump(f"{pre}_H_row{k_ + 3}", grp, pts, 0.011, prof=(0.8, 1.0, 1.0, 1.0, 0.7), flat=0.8, n=6, sub=5, beads=11)
 
-    # hair under hats: pieces that stand proud of the scalp (crowns, fringes, spikes, buns, quiffs, afro cloud)
-    # are hidden when a hat is worn (`_H`); styles with big lower silhouettes get a snug stand-in (`_W`)
-    UNDER_HAT = {
-        "short": ["_crown", "_fringe"],
-        "curly": ["_top", "_curl", "_ringlet"],
-        "bob": ["_top", "_wing", "_fringe"],
-        "long": ["_top", "_fringe"],
-        "bun": ["_pull", "_wisp", "_knot", "_tie"],
-        "mohawk": ["_spike"],
-        "afro": ["_cloud", "_lobe"],
-        "ponytail": ["_pull", "_wisp"],
-        "fade": ["_top", "_crop"],
-        "wavy": ["_top", "_fringe"],
-        "pigtails": ["_fringe"],
-        "slicked": ["_comb"],
-        "quiff": ["_quiff"],
-        "mullet": ["_top", "_fringe"],
-        "spiky": ["_spike"],
-        "sidePart": ["_top", "_sweep"],
-        "pixie": ["_top", "_fringe"],
-        "dreads": ["_front"],
-        "bowl": ["_canopy", "_cut"],
-        "spaceBuns": ["_bun", "_tie", "_wisp"],
-        "undercut": ["_sweep"],
-        "topKnot": ["_pull", "_tie", "_knot"],
-        "cornrows": ["_row"],
-    }
-    for o in list(bpy.data.objects):
-        for hn, keys in UNDER_HAT.items():
-            pre = f"hair_{hn}"
-            rest = o.name[len(pre):]
-            if o.name.startswith(pre + "_") and any(rest.startswith(k) for k in keys):
-                o.name = f"{pre}_H{rest}"
-    for hn, kw in (
-        ("afro", dict(scale=1.05, front=0.34, side=-0.32, back=-0.62, flare=0.35, drop=0.08, lump=0.06)),
-        ("curly", dict(scale=1.045, front=0.36, side=-0.3, back=-0.6, flare=0.2, drop=0.04, lump=0.05)),
-        ("bowl", dict(scale=1.035, front=0.28, side=-0.3, back=-0.45)),
-    ):
-        hair_cap(f"hair_{hn}_W_shell", bpy.data.objects[f"hair_{hn}"], **kw)
+    for o in list(bpy.data.objects):  # knots: soft top-lit shade so every joined hair mesh carries COLOR_0
+        if o.name.startswith("hair_") and o.type == "MESH" and o.data.materials[0] == HAIR and not o.data.color_attributes:
+            hvc(o, [0.68 + 0.3 * (0.5 + 0.5 * v.normal.z) for v in o.data.vertices])
 
     # --- wearables helpers (local to tops/bottoms/shoes/hats/glasses/accessories)
     def wear_ribbon(name, pts, width, thick, material, parent, up=(0, 0, 1), taper=None):
