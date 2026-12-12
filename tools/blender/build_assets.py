@@ -2087,8 +2087,9 @@ def build_avatar():
                 sole(f"{pre}_sole{s}", x, 0.096, L, 0.012, SHOE2, piv, n=20)
                 upper(f"{pre}_upper{s}", x, 0.094, 0.164, 0.01, 0.066, SHOE, piv, n=20, puff=1.08, back=0.03, fuzz=0.025, toe=0.1)
                 for e in (-1, 1):
-                    ellip(f"{pre}_ear{s}{e}", (0.014, 0.008, 0.044), (x + e * 0.021, -0.042, 0.112), SHOE, piv, seg=10, rings=6, rot=(0.4, e * 0.35, 0))
-                    ellip(f"{pre}_epink{s}{e}", (0.0085, 0.004, 0.03), (x + e * 0.0215, -0.0475, 0.11), TONGUE, piv, seg=6, rings=4, rot=(0.4, e * 0.35, 0))
+                    # ears rise from the front of the dome and lean back, staying in front of any long pant leg
+                    ellip(f"{pre}_ear{s}{e}", (0.013, 0.007, 0.034), (x + e * 0.02, -0.084, 0.07), SHOE, piv, seg=10, rings=6, rot=(-0.45, e * 0.35, 0))
+                    ellip(f"{pre}_epink{s}{e}", (0.008, 0.004, 0.023), (x + e * 0.0202, -0.0895, 0.069), TONGUE, piv, seg=6, rings=4, rot=(-0.45, e * 0.35, 0))
                     ellip(f"{pre}_eye{s}{e}", (0.0055, 0.004, 0.0065), (x + e * 0.016, -0.088, 0.058), INK, piv, seg=6, rings=4)
                 ellip(f"{pre}_nose{s}", (0.008, 0.005, 0.006), (x, -0.098, 0.046), TONGUE, piv, seg=6, rings=4)
                 o = lathe(f"{pre}_collar{s}", [(0.062, 0.036, 0.044), (0.07, 0.046, 0.054), (0.08, 0.04, 0.048)], SHOE2, piv, seg=18, M=T((x, 0.008, 0)),
