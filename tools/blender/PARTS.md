@@ -128,32 +128,32 @@ All rims except wire/aviator/pixel/paper3d are moulded acetate (rounded squircle
 - steampunk — brass tube lenses with riveted bezels, amber glass, strap and buckles.
 - catEye — almond lenses with bold upswept outer wings and a rivet at each wing.
 
-## accessory (25)
-- backpack — straps over the shoulders, a body visible behind the torso, a top loop.
-- scarf — a loop around the neck with two ends hanging down the chest.
-- headphones — two round ear cups over the ears, a band over the top of the head.
-- chain — a thick loop of beads/links resting around the neck, a small pendant.
-- cape — a panel draping from the shoulders down the back, a clasp at the neck.
-- earrings — a small ring/drop at each ear lobe.
-- bandana — a cloth knotted at the back of the head with a tail, a band at the forehead.
-- mask — a cloth covering the mouth and nose, ear loops, a nose line.
-- facePaint — a couple of stripes/chevrons across the cheeks and under the eyes.
-- freckles — small dots scattered across both cheeks and the bridge of the nose.
-- beard — a full chin and jaw beard with a moustache, covering the lower face.
-- goatee — a beard only on the chin and around the mouth, cheeks clean.
-- moustache — a straight bar above the upper lip, no beard.
-- handlebar — a moustache curled up at both ends, thick and upturned.
-- scar — a short line (a few notches) across one brow or cheek.
-- bowTie — a small bow at the collar, two wings and a centre knot.
-- tie — a long tie hanging from the collar down the chest, a knot at the neck.
-- pearls — a strand of small round beads resting around the neck.
-- wings — a pair of feathered wings folded out from the back/shoulders.
-- halo — a thin ring floating just above the head.
-- antennae — two thin stems with a bulb at the end, rising from the top of the head.
-- tail — a long tapering tail curving out and up from behind the waist.
-- eyePatch — a patch over one eye with a band across the face.
-- blush — two round soft marks on the cheeks.
-- horns — two small curved horns rising from the top sides of the head.
+## accessory (25) — body pieces fitted per body group, ≈2 mm proud of the thickest top; baked greyscale shade (COLOR_0)
+- backpack — a puffy pack wider than the torso, peeking over the shoulders; lighter top flap + zipped front pocket + grab loop; dark padded straps.
+- scarf — two stacked ribbed knit rolls round the neck; two hanging ends of unequal length with dark bands and a fringe.
+- headphones — a padded arched band with a dark crown cushion; metal sliders; big round cups with plush dark pads.
+- chain — chunky gold links alternating flat/upright, dipping to a domed medallion with a raised rim.
+- cape — a tall flared collar standing behind the head; a full drape with deep folds flaring to the calves + waved hem; gold clasps tied to its corners.
+- earrings — big gold hoops hanging from a gem stud at each lobe; a gem drop inside each hoop.
+- bandana — a cowboy neckerchief: a big draped triangle with a darker border, a band round the neck, a front knot with two tails.
+- mask — a taut pleated panel from the nose bridge to under the chin (three pleats, darker hem); ear loops round the ears.
+- facePaint — a tapered double war-paint stripe under each eye + a stripe down the nose bridge.
+- freckles — a loose cluster of darker dots on each cheek + three across the nose bridge.
+- beard — one volume from sideburn to sideburn with a clean cheek line, rounded and thickest under the chin; a bushy two-lobed moustache.
+- goatee — a pointed chin tuft joined round the mouth by a thin moustache dropping at the corners (circle beard); cheeks clean.
+- moustache — a thick chevron of two bushy lobes parted at the centre, drooping past the mouth corners; no beard.
+- handlebar — thick at the centre, thin arms sweeping past the cheeks and curling up into loops.
+- scar — a raised slash straight down through one brow and eye to the cheek, crossed by four dark stitches.
+- bowTie — two big puffy pinched loops round a wrapped knot; folds darker towards the knot.
+- tie — a tapered Windsor knot + a long blade widening down the chest to a pointed tip; diagonal stripes.
+- pearls — a graduated strand of nineteen pearls (biggest at the front) + a centre drop pearl.
+- wings — feathered wings swept out behind the shoulders and cupped back: an arched leading edge, six round-tipped primaries, a lighter covert row.
+- halo — a thick tilted ring floating above the head with a thin golden inner band.
+- antennae — two tapering stalks arching out and forward from the crown; big glossy bobbles.
+- tail — a thick devil tail curving from the small of the back out past the hip; a spade tip.
+- eyePatch — a dark flat shield over one eye; two dark straps round the head meeting at the back.
+- blush — a soft oval on each cheek with three darker hatch strokes.
+- horns — thick ridged bases at the brow corners sweeping out, up and back to sharp tips.
 
 ## rides (15) — vehicles the avatar rides; read from a 3/4 front view at map scale
 - compact — a short rounded hatchback body; rounded headlights + a 2-slat front grille; a small rear lip spoiler.
