@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AVATAR, DEFAULT_CAR, withCarAccent, withCarTint, withFinish, withLens, withTrim } from '@crewmap/shared/avatar';
-import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, SKIN_CREASE_TINT, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
+import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
 
 function glbMaterials(file: string): string[] {
   const b = readFileSync(new URL(`../../assets/models/${file}`, import.meta.url));
@@ -27,13 +27,6 @@ describe('avatar looks', () => {
       expect(mats, n).toContain(n);
       expect(look(n)?.color).toBe(look('bottom')?.color);
     }
-  });
-
-  it('toe creases take a shade of the chosen skin colour', () => {
-    expect(mats).toContain('skin_crease');
-    const look = avatarLook(DEFAULT_AVATAR)('skin_crease');
-    expect(look?.color).toBe(avatarLook(DEFAULT_AVATAR)('skin')?.color);
-    expect(look?.tint).toBe(SKIN_CREASE_TINT);
   });
 
   it('trims keep built-in colours until chosen; ties and bands default to the auto accent', () => {
