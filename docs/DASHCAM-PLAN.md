@@ -11,7 +11,7 @@ repo is a snapshot made by `bash tools/publish-public.sh`.
 | T1 native build check, T2 avatar kit, T3 rides | `crewmap-public` branch `claude/youthful-davinci-91dyd9` (contains `colab-a100-upgrade`) | done, plus the avatar quality passes after it |
 | T4 training script | this branch, `tools/dashcam/train_colab.py` (identical to the one run on the L4) | done |
 | T4 model | Drive only: `MyDrive/crewmap-t4/run3/` (`pothole.onnx`, `metrics.json`, `golden/`, `mvp/`, `run3.log`) | trained, **not verified against the ship gate**, not in git |
-| T5 app feature, T6 icon atlas, T7 licences | nowhere | not started |
+| T5 app feature, T6 icon atlas, T7 licences, replay salvage | nowhere | not started |
 | Voice outputs | Drive only: `MyDrive/crewmap-voice` | never goes to GitHub (owner rule) |
 
 Known risk: at 60 min the run's pothole AP50 was 0.33; the original ship gate wants mAP50 ≥ 0.45. Phase 1
@@ -31,6 +31,8 @@ because it was done separately.
 | T5 dashcam feature (shared logic, thermal API, inference, settings, screen, permissions, tests) | not started | Phases 2–6 |
 | T6 glare-proof hazard icon atlas | not started | Phase 7 |
 | T7 licences + whole-branch review | not started | Phase 7, Gates |
+| Older prompt version (`2ac5978`): T4 safety gate, T5 icon atlas | superseded by the current T4/T5/T6 (same thresholds, gate, debouncer, atlas) | Phases 2, 7 |
+| Older prompt version: T6 replay-scenario salvage (dropped from the prompt in `46e752d`, never done) | not started | Phase 7 |
 | G1–G4 gate after every task | — | Gates |
 | R second-model review after every gate | — | Gates |
 | F final report | — | Phase 8 |
@@ -159,6 +161,13 @@ Follow `tools/colab/PROMPT.md` T5 (spec of record), with these corrections:
 - T7 licences in `apps/mobile/src/ui/shell/licenses.generated.ts`: YOLOX (Apache-2.0, code + checkpoint),
   RDD2022 data credit (**read its licence on the figshare page first; it must allow redistributing a trained
   model, or stop**), `onnxruntime-react-native`, `jpeg-js`, `onnxruntime-node`; the ride count is 15.
+- Replay salvage (older prompt's T6): the earlier run's commit `86ac9c1` has six fixtures in
+  `tools/replay/src/fixtures/` (tunnelDropout, deviceClockSkew, packetReordering, urbanCanyonTeleport, freezingRain,
+  splitConvoy). Read each with `git show 86ac9c1:<path>` (fetch that commit from `crewmap-public` if the private
+  clone lacks it). Port only the ones that exercise existing code, in the format of `tools/replay/src/fixtures.ts`,
+  with tests in `tools/replay/test/` asserting real outputs: a 45 s tunnel gap does not split the trip, a 300 m
+  teleport is rejected, reordered packets keep the newest position. Fix or drop the two that failed there (tunnel
+  expected one trip and got none; splitConvoy had a null target) and say which in PROGRESS.
 
 ## Gates (after every phase; the Colab G and R sections)
 
