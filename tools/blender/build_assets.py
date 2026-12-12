@@ -2002,8 +2002,9 @@ def build_avatar():
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
                 ellip(f"{pre}_foot{s}", (0.031, 0.062, 0.02), (x, FY + 0.004, 0.032), SKIN, piv, seg=12, rings=6)
-                for k, (dx, r) in enumerate(((-0.019, 0.0095), (-0.004, 0.008), (0.009, 0.0072), (0.02, 0.0062))):
-                    ellip(f"{pre}_toe{s}{k}", (r, r * 1.2, r * 0.9), (x + side * dx, -0.08 + abs(dx) * 0.25, 0.03), SKIN, piv, seg=6, rings=4)
+                # five neat graduated toes tucked into the front of the foot along a curved line (big toe largest, slightly apart)
+                for k, (dx, r, dy) in enumerate(((-0.019, 0.0078, 0.0), (-0.0075, 0.0058, 0.002), (0.0015, 0.0052, 0.0045), (0.0098, 0.0047, 0.0075), (0.0172, 0.0042, 0.011))):
+                    ellip(f"{pre}_toe{s}{k}", (r, r * 1.15, r * 0.85), (x + side * dx, -0.0745 + dy, 0.0315 - 0.0008 * k), SKIN, piv, seg=8, rings=5)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
@@ -2518,19 +2519,29 @@ def build_avatar():
 
     def build_glasses(name, pre, grp):
         if name == "visor":
-            # Sleek ski-style wraparound shield, taller at the centre, with a sculpted brow rim, nose pad and temples
-            ang_m = 1.06
-            rx, ry = 0.228, 0.218
-            wear_wrap_shield(f"{pre}_shield", lambda u: -0.032 + 0.02 * math.exp(-(u / 0.22) ** 2) + 0.012 * u * u,
-                             lambda u: 0.036 - 0.008 * u * u, rx, ry, ang_m, 0.005, LENS, grp, seg=28)
-            brow_pts = [Vector((0.231 * math.cos(-math.pi / 2 + u * ang_m), 0.221 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.039 - 0.008 * u * u)) for u in [(-1 + 2 * i / 14) for i in range(15)]]
-            wear_curved_lathe(f"{pre}_brow", brow_pts, [(0.007, 0.0055)] * 15, FRAME, grp, seg=6, caps=(True, True))
-            rbox(f"{pre}_nosepad", (0.022, 0.012, 0.014), HEAD_C + Vector((0, -0.214, gz - 0.008)), FRAME, grp, b=0.4, seg=1)
-            Mv = T(face_pt(0, gz, 0.03)) @ R((math.pi / 2, 0, 0))
-            glint(f"{pre}_glint", Mv, grp, w=0.07, h=0.01, at=(-0.06, 0.008), out=0.0)
+            # Cyberpunk wraparound visor: one angular shield (straight brow, chevron lower edge with a nose notch),
+            # a flat sharp-edged top bar, a thin neon underline and angular temple pods with a neon strip
+            ang_m = 1.1
+            rx, ry = 0.229, 0.219
+            lo = lambda u: -0.037 + 0.017 * max(0.0, 1 - abs(u) / 0.16) + 0.024 * max(0.0, abs(u) - 0.5) / 0.5
+            hi = lambda u: 0.031 - 0.005 * abs(u)
+            wear_wrap_shield(f"{pre}_shield", lo, hi, rx, ry, ang_m, 0.005, LENS, grp, seg=32)
+            def edge(fn, k, n=17):
+                return [Vector((k * rx * math.cos(-math.pi / 2 + u * ang_m), k * ry * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + fn(u)))
+                        for u in [(-1 + 2 * i / (n - 1)) for i in range(n)]]
+            wear_ribbon(f"{pre}_bar", edge(lambda u: hi(u) + 0.004, 1.02), 0.011, 0.007, FRAME, grp, up=(0, 0, 1))
+            wear_ribbon(f"{pre}_neon", edge(lambda u: lo(u) + 0.002, 1.026, n=25), 0.0035, 0.003, NEON, grp, up=(0, 0, 1))
+            for side in (-1, 1):  # split HUD scan line across the lens, broken at the nose
+                hud = [p for p in edge(lambda u: 0.006 - 0.004 * abs(u), 1.024, n=21) if 0.12 < side * (p.x / rx) < 0.85]
+                wear_ribbon(f"{pre}_hud{side}", hud, 0.0018, 0.002, NEON, grp, up=(0, 0, 1))
             for side in (-1, 1):
                 end_a = -math.pi / 2 + side * ang_m
-                temples(pre, grp, side, T((0.228 * math.cos(end_a), 0.218 * math.sin(end_a), HEAD_C.z + gz + 0.024)), 0.0, dz=0.0, width=0.013, thick=0.006, material=FRAME)
+                px, py = 1.03 * rx * math.cos(end_a), 1.03 * ry * math.sin(end_a)
+                rbox(f"{pre}_pod{side}", (0.012, 0.05, 0.03), (px + side * 0.004, py + 0.012, HEAD_C.z + gz + 0.008), FRAME, grp, b=0.15, seg=0,
+                     rot=(0, 0, side * (math.pi / 2 - ang_m)), taper=(1.0, 0.7))
+                rbox(f"{pre}_podneon{side}", (0.003, 0.034, 0.004), (px + side * 0.011, py + 0.012, HEAD_C.z + gz + 0.012), NEON, grp, b=0.0, seg=0,
+                     rot=(0, 0, side * (math.pi / 2 - ang_m)))
+                temples(pre, grp, side, T((px, py + 0.03, HEAD_C.z + gz + 0.01)), 0.0, dz=0.0, width=0.011, thick=0.005, material=FRAME)
             return
         if name == "cyber":
             # Narrow angular neon slit in a heavy sculpted brow bar, with chunky ear pods
