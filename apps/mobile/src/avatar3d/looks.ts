@@ -29,6 +29,9 @@ export function lensLook(material: string, lens: string | undefined): Look | und
   return { color: lens, tint: DARK_LENS.has(material) ? LENS_TINT.dark : LENS_TINT.tinted };
 }
 
+/** Bottom fabric materials (build_assets.py): greyscale weave tiles painted with the chosen bottom colour. */
+export const BOTTOM_FABRICS: readonly string[] = ['bottom_denim', 'bottom_knit', 'bottom_twill', 'bottom_ripstop', 'bottom_tartan'];
+
 /** Trim material prefix (build_assets.py `sub`) → trim item. */
 const TRIM_PREFIX: Record<string, TrimItem> = { hair2: 'hair', top2: 'top', bottom2: 'bottom', hat2: 'hat', extra2: 'accessory' };
 
@@ -49,7 +52,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
   };
   return (name) => {
     if (main[name]) return { color: main[name] };
-    if (name === 'bottom_denim') return { color: main.bottom }; // jeans: twill texture + wash multiply the bottom colour
+    if (BOTTOM_FABRICS.includes(name)) return { color: main.bottom }; // fabric texture + baked shading multiply the bottom colour
     if (name.startsWith('lens_')) return lensLook(name, cfg.lens);
     const [prefix, rest] = name.split('_', 2) as [string, string | undefined];
     const item = TRIM_PREFIX[prefix];
@@ -64,7 +67,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
 export const FINISH_MATERIALS: Record<FinishItem, readonly string[]> = {
   hair: ['hair'],
   top: ['top'],
-  bottom: ['bottom', 'bottom_denim'],
+  bottom: ['bottom', ...BOTTOM_FABRICS],
   shoes: ['shoe', 'shoe2'],
   hat: ['hat'],
   accessory: ['extra'],

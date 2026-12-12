@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AVATAR, DEFAULT_CAR, withCarAccent, withCarTint, withFinish, withLens, withTrim } from '@crewmap/shared/avatar';
-import { autoAccent, avatarFinishes, avatarLook, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
+import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
 
 function glbMaterials(file: string): string[] {
   const b = readFileSync(new URL(`../../assets/models/${file}`, import.meta.url));
@@ -21,10 +21,12 @@ describe('avatar looks', () => {
     }
   });
 
-  it('jeans denim takes the chosen bottom colour', () => {
+  it('bottom fabrics take the chosen bottom colour', () => {
     const look = avatarLook(DEFAULT_AVATAR);
-    expect(mats).toContain('bottom_denim');
-    expect(look('bottom_denim')?.color).toBe(look('bottom')?.color);
+    for (const n of BOTTOM_FABRICS) {
+      expect(mats, n).toContain(n);
+      expect(look(n)?.color).toBe(look('bottom')?.color);
+    }
   });
 
   it('trims keep built-in colours until chosen; ties and bands default to the auto accent', () => {
