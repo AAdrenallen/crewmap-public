@@ -2034,11 +2034,10 @@ def build_avatar():
                 # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
-                # chibi bare foot (MapleStory-like): one smooth surface (metaballs) whose front splits into a rounded
-                # big-toe lobe on the inside and one lobe for the other toes, with only a soft crease between them
-                blob(f"{pre}_foot{s}", [((x, FY + 0.006, 0.03), (0.029, 0.047, 0.017)), ((x, -0.046, 0.029), (0.029, 0.018, 0.0145)),  # heel-arch, ball
-                                        ((x - side * 0.0155, -0.0635, 0.029), (0.0095, 0.0145, 0.0095)),
-                                        ((x + side * 0.0095, -0.0605, 0.0285), (0.0145, 0.0125, 0.0092))], SKIN, piv, res=0.0022, tris=440)
+                # abstract bare foot: one flat smooth shape with a shoe-sole outline (narrow heel, wide ball, toe end
+                # angled so the big-toe side reaches furthest) and no separate toes
+                blob(f"{pre}_foot{s}", [((x, FY + 0.008, 0.029), (0.026, 0.044, 0.0145)), ((x - side * 0.002, -0.048, 0.028), (0.03, 0.022, 0.0125)),
+                                        ((x - side * 0.008, -0.064, 0.0272), (0.021, 0.0135, 0.0108))], SKIN, piv, res=0.0025, tris=360)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
