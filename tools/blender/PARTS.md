@@ -108,21 +108,21 @@ All hats carry baked soft shading (COLOR_0, 0.4–1.0, darker toward the head an
 - headband — a puffy ribbed sweatband across the forehead, a knot at the right side with two fluttering tails.
 
 ## glasses (18)
-All rims except wire/aviator/pixel/paper3d are moulded acetate (rounded squircle section, smooth); `frame` and `lens_*` carry baked COLOR_0 shading (frames lit front/top, lenses darker at the top).
-- round — big perfect circles, medium acetate rim, high keyhole bridge, clear lenses.
-- square — crisp horizontal rectangles, thin sides under a heavier straight top bar, clear lenses.
+All rims except round/wire/aviator/pixel/paper3d are moulded acetate (rounded squircle section, smooth); `frame` and `lens_*` carry baked COLOR_0 shading (frames lit front/top, lenses darker at the top).
+- round — Lennon: small perfect circles in hairline metal, low thin bridge, clear lenses.
+- square — crisp horizontal rectangles in a thin even rim, clear lenses.
 - shades — wayfarer trapezoid wider at the top, very thick brow, dark lenses with a white glint, metal corner pins.
 - visor — a single tall ski-style wrap shield, rounded brow rim, nose pad, a long glint.
-- boxed — oversized chunky square rims with a heavy brow, dark ROUND inset lenses (joke mismatch), glints.
-- wire — small horizontal ovals in hairline metal, double bridge (top bar meets the lens tops), nose pads.
+- boxed — oversized very thick chunky acetate square rims, small dark ROUND inset lenses (joke mismatch), glints.
+- wire — half-rim browline: a bold metal bar over the top of each lens only, rimless lower edge, nose pads.
 - aviator — slim metal teardrops sagging to the outer bottom, double bridge, tinted lenses.
-- slim — a narrow sporty strip: bold top bar, hairline lower edge, dark lenses with a thin glint.
-- cyber — a narrow angular neon slit between a heavy brow bar and a thin lower bar, ear pods.
+- slim — Y2K tiny narrow ovals, thin rim, dark lenses with a small glint.
+- cyber — single-eye scouter: an angular tinted HUD pane over the left eye on a boom arm from a chunky ear unit with a small neon LED.
 - heart — heart-shaped rims and pink lenses, a small centre dip at the bridge.
 - star — five-point star rims and amber lenses, playful.
 - paper3d — a folded papery 3D glasses frame, a thick centre nose block, red/cyan lenses.
 - monocle — a single round gold-rimmed lens on one eye with a chain hanging down.
-- nerd — tall thick rounded rectangles, extra-thick bridge wrapped in white tape, hinge rivets.
+- nerd — tall extra-thick rounded rectangles, bridge wrapped in a block of white tape, hinge rivets.
 - goggles — two round lenses in padded cups, a valve on each, a rubber head strap.
 - pixel — a blocky pixel-art frame, stepped rows, white pixel glints.
 - steampunk — brass tube lenses with riveted bezels, amber glass, strap and buckles.

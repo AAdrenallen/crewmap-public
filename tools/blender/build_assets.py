@@ -2578,20 +2578,16 @@ def build_avatar():
                 temples(pre, grp, side, T((px, py + 0.03, HEAD_C.z + gz + 0.01)), 0.0, dz=0.0, width=0.011, thick=0.005, material=FRAME)
             return
         if name == "cyber":
-            # Narrow angular neon slit in a heavy sculpted brow bar, with chunky ear pods
-            ang_m = 1.08
-            rx, ry = 0.23, 0.22
-            wear_wrap_shield(f"{pre}_lens", lambda u: -0.012 + 0.01 * math.exp(-(u / 0.2) ** 2) + 0.006 * abs(u),
-                             lambda u: 0.016 - 0.006 * abs(u), rx, ry, ang_m, 0.005, NEON, grp, seg=20)
-            brow_pts = [Vector((0.232 * math.cos(-math.pi / 2 + u * ang_m), 0.222 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz + 0.024 - 0.008 * abs(u))) for u in [(-1 + 2 * i / 10) for i in range(11)]]
-            wear_ribbon(f"{pre}_brow", brow_pts, 0.016, 0.012, FRAME, grp, up=(0, 0, 1))
-            low_pts = [Vector((0.232 * math.cos(-math.pi / 2 + u * ang_m), 0.222 * math.sin(-math.pi / 2 + u * ang_m), HEAD_C.z + gz - 0.018 + 0.006 * abs(u))) for u in [(-1 + 2 * i / 10) for i in range(11)]]
-            wear_ribbon(f"{pre}_chin", low_pts, 0.006, 0.01, FRAME, grp, up=(0, 0, 1))
-            for side in (-1, 1):
-                end_a = -math.pi / 2 + side * ang_m
-                p_end = Vector((0.23 * math.cos(end_a), 0.22 * math.sin(end_a), HEAD_C.z + gz + 0.012))
-                wear_ribbon(f"{pre}_arm{side}", [p_end, Vector((side * 0.216, -0.04, HEAD_C.z + gz + 0.012)), Vector((side * 0.216, 0.025, HEAD_C.z + gz + 0.01))], 0.018, 0.009, FRAME, grp, up=(0, 0, 1))
-                rbox(f"{pre}_pod{side}", (0.018, 0.042, 0.036), (side * 0.218, -0.005, HEAD_C.z + gz + 0.01), FRAME, grp, b=0.35, seg=1)
+            # Single-eye tech scouter: an angular tinted HUD pane over the left eye on a boom arm from a chunky ear unit
+            M = gM(1, dz=0.004, out=GO + 0.006) @ R((0, -0.12, 0))
+            pane = [(-0.044, -0.02), (0.036, -0.028), (0.046, 0.012), (0.034, 0.03), (-0.044, 0.024)]
+            lens(f"{pre}_lens", pane, M, RED3D, grp, k=1.0, thick=0.003)
+            wear_ribbon(f"{pre}_top", [M @ Vector((u, v + 0.003, 0)) for u, v in ((-0.046, 0.026), (0.034, 0.032), (0.049, 0.012))], 0.007, 0.007, FRAME, grp, up=(0, 0, 1))
+            p_lens = M @ Vector((0.048, 0.006, 0))
+            ear = Vector((0.222, -0.012, HEAD_C.z + gz + 0.006))
+            wear_ribbon(f"{pre}_arm", [p_lens, Vector((0.19, p_lens.y + 0.045, HEAD_C.z + gz + 0.012)), ear], 0.01, 0.014, FRAME, grp, up=(0, 0, 1))
+            rbox(f"{pre}_unit", (0.022, 0.056, 0.05), ear + Vector((0.004, 0.012, 0)), FRAME, grp, b=0.3, seg=1)
+            rbox(f"{pre}_led", (0.004, 0.012, 0.006), ear + Vector((0.016, 0.0, 0.012)), NEON, grp, b=0.0, seg=0)
             return
         if name == "goggles":
             # Flight goggles: TWO ROUND lenses in chunky padded cups, a vent valve on top of each, and a head strap
@@ -2665,25 +2661,25 @@ def build_avatar():
             if name == "boxed":
                 # Oversized chunky square frame, heavy brow, with dark ROUND inset lenses (the joke pair: lens != rim)
                 pts_sq = superellipse(0.056, 0.042, 6.0, 20)
-                roll_rim(f"{pre}_rim{side}", pts_sq, [0.017 if v > 0.03 else 0.012 for _, v in pts_sq], 0.011, FRAME, grp, M, sec=5)
-                lens(f"{pre}_lens{side}", superellipse(0.05, 0.038, 2.4, 16), M, LENS, grp, k=1.0, thick=0.005)
+                roll_rim(f"{pre}_rim{side}", pts_sq, [0.025 if v > 0.03 else 0.019 for _, v in pts_sq], 0.015, FRAME, grp, M, sec=5)
+                lens(f"{pre}_lens{side}", superellipse(0.041, 0.041, 2.0, 16), M, LENS, grp, k=1.0, thick=0.005)
                 glint(f"{pre}_glint{side}", M, grp, w=0.03, h=0.008, at=(-0.014, 0.01))
-                temples(pre, grp, side, M, 0.066, width=0.014, thick=0.006)
+                temples(pre, grp, side, M, 0.074, width=0.016, thick=0.007)
                 continue
             if name == "round":
-                # Big perfect circles in moulded acetate with a high keyhole bridge
-                pts = superellipse(0.046, 0.046, 2.0, 20)
-                roll_rim(f"{pre}_rim{side}", pts, 0.008, 0.008, FRAME, grp, M)
-                lm, edge, tw = CLEAR, 0.052, 0.009
-            elif name == "wire":
-                # Small horizontal ovals in hairline metal, nose pads, a double bridge
-                pts, lm, edge, tw = superellipse(0.038, 0.03, 2.0, 18), CLEAR, 0.04, 0.005
+                # Lennon: small perfect circles in hairline metal, a low thin bridge
+                pts = superellipse(0.035, 0.035, 2.0, 20)
                 rim(f"{pre}_rim{side}", pts, M, 0.0026, FRAME, grp)
+                lm, edge, tw = CLEAR, 0.036, 0.005
+            elif name == "wire":
+                # Half-rim browline: a bold metal bar over the top only, rimless lower edge, nose pads
+                pts, lm, edge, tw = superellipse(0.042, 0.029, 2.6, 18), CLEAR, 0.044, 0.005
+                tube(f"{pre}_rim{side}", [M @ Vector((0.044 * math.cos(t), 0.0305 * math.sin(t) ** 0.6, 0)) for t in [math.pi * k / 10 for k in range(11)]], 0.0042, FRAME, grp, res=1)
                 ellip(f"{pre}_pad{side}", (0.003, 0.004, 0.006), M @ Vector((-side * 0.033, -0.006, -0.008)), FRAME, grp, seg=6, rings=4)
             elif name == "square":
                 # Crisp horizontal rectangles, thin sides under a straight heavier top bar
-                pts = superellipse(0.05, 0.032, 9.0, 24)
-                roll_rim(f"{pre}_rim{side}", pts, [0.009 if v > 0.025 else 0.0055 for _, v in pts], 0.007, FRAME, grp, M, sec=5, sq=3.5)
+                pts = superellipse(0.05, 0.029, 9.0, 24)
+                roll_rim(f"{pre}_rim{side}", pts, 0.0045, 0.0055, FRAME, grp, M, sec=5, sq=3.5)
                 lm, edge, tw = CLEAR, 0.055, 0.008
             elif name == "shades":
                 # Wayfarer: trapezoid wider at the top, thick brow, dark lenses with a glint, metal corner pins
@@ -2697,12 +2693,12 @@ def build_avatar():
                 rim(f"{pre}_rim{side}", pts, M, 0.0032, FRAME, grp)
                 lm, edge, tw = TINT, 0.048, 0.005
             elif name == "slim":
-                # Narrow sporty half-rim strip: bold top bar, hairline lower edge, close to the face
+                # Y2K: tiny narrow ovals, thin rim, dark lenses
                 M = gM(side, dz=0.003)
-                pts = mirror([(u, v - 0.1 * u) for u, v in superellipse(0.05, 0.015, 3.5, 20)], side)
-                roll_rim(f"{pre}_rim{side}", pts, [0.0075 if v > -0.1 * u else 0.0022 for u, v in pts], 0.006, FRAME, grp, M, sec=5)
-                glint(f"{pre}_glint{side}", M, grp, w=0.022, h=0.004, at=(-0.01, 0.002))
-                lm, edge, tw = LENS, 0.053, 0.009
+                pts = superellipse(0.033, 0.014, 2.0, 20)
+                roll_rim(f"{pre}_rim{side}", pts, 0.004, 0.005, FRAME, grp, M, sec=5)
+                glint(f"{pre}_glint{side}", M, grp, w=0.014, h=0.003, at=(-0.008, 0.002))
+                lm, edge, tw = LENS, 0.036, 0.006
             elif name == "heart":
                 pts = heart(0.05, n=24)
                 roll_rim(f"{pre}_rim{side}", pts, 0.0085, 0.008, FRAME, grp, M, sec=5)
@@ -2714,7 +2710,7 @@ def build_avatar():
             elif name == "nerd":
                 # Tall thick rounded rectangles, extra-thick bridge wrapped in white tape, rivets on the hinges
                 pts = superellipse(0.05, 0.044, 3.4, 20)
-                roll_rim(f"{pre}_rim{side}", pts, 0.013, 0.01, FRAME, grp, M, sec=5)
+                roll_rim(f"{pre}_rim{side}", pts, 0.016, 0.012, FRAME, grp, M, sec=5)
                 ellip(f"{pre}_riv{side}", (0.0035, 0.0025, 0.0035), M @ Vector((side * 0.06, 0.03, 0.006)), METAL, grp, seg=6, rings=4)
                 lm, edge, tw = CLEAR, 0.062, 0.011
             else:  # catEye: almond lenses with bold upswept outer wings
@@ -2731,20 +2727,21 @@ def build_avatar():
             for sx in (-1, 1):
                 rbox(f"{pre}_sbuck{sx}", (0.012, 0.022, 0.038), HEAD_C + Vector((sx * 0.214, -0.02, gz)), GOLD, grp, b=0.3, seg=1)
             return
-        if name in ("aviator", "wire"):
-            bridge(pre, grp, r=0.0028, lift=0.012, half=0.034 if name == "wire" else 0.026)
-            bz = 0.027 if name == "wire" else 0.032  # top bar meets the lens tops on both sides
-            tube(f"{pre}_brow", [face_pt(-0.06, gz + bz, GO), face_pt(0, gz + bz + 0.002, GO + 0.004), face_pt(0.06, gz + bz, GO)], 0.0026, FRAME, grp, res=2)
+        if name == "aviator":
+            bridge(pre, grp, r=0.0028, lift=0.012)
+            tube(f"{pre}_brow", [face_pt(-0.06, gz + 0.032, GO), face_pt(0, gz + 0.034, GO + 0.004), face_pt(0.06, gz + 0.032, GO)], 0.0026, FRAME, grp, res=2)
+        elif name == "wire":
+            bridge(pre, grp, r=0.0035, lift=0.02, half=0.031)
         elif name == "slim":
-            bridge(pre, grp, r=0.0035, lift=0.008)
+            bridge(pre, grp, r=0.003, lift=0.006, half=0.041)
         elif name == "round":
-            bridge(pre, grp, r=0.0045, lift=0.026, half=0.03)
+            bridge(pre, grp, r=0.0026, lift=0.012, half=0.039)
         elif name == "boxed":
             bridge(pre, grp, r=0.007, lift=0.022, half=0.03)
         else:
             bridge(pre, grp, r=0.0075 if name == "nerd" else 0.0045, material=FRAME, lift=0.012 if name == "nerd" else 0.014, half=0.03 if name == "nerd" else 0.026)
         if name == "nerd":
-            rbox(f"{pre}_tape", (0.026, 0.024, 0.026), face_pt(0, gz + 0.012, GO + 0.004), WHITE, grp, b=0.35, seg=1)
+            rbox(f"{pre}_tape", (0.03, 0.03, 0.034), face_pt(0, gz + 0.012, GO + 0.004), WHITE, grp, b=0.15, seg=1)
 
     for name in glasses:
         manifest["glasses"].append(name)
