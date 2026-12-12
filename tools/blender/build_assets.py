@@ -2001,11 +2001,11 @@ def build_avatar():
                 # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
-                # cartoon bare foot: a shorter foot whose front is a row of flat toe pads half sunk into it, so the tip
-                # outline is scalloped (big toe largest and on the inside, the others stepping down and back)
-                ellip(f"{pre}_foot{s}", (0.031, 0.055, 0.019), (x, FY + 0.002, 0.031), SKIN, piv, seg=14, rings=8)
-                for k, (dx, r, dy) in enumerate(((-0.0175, 0.008, 0.0), (-0.0055, 0.0064, 0.0014), (0.0048, 0.006, 0.0036), (0.0142, 0.0055, 0.0064), (0.022, 0.0048, 0.0098))):
-                    ellip(f"{pre}_toe{s}{k}", (r, r * 1.45, r * 0.78), (x + side * dx, -0.0695 + dy, 0.0285 - 0.0006 * k), SKIN, piv, seg=8, rings=4)
+                # chibi bare foot (MapleStory-like): a soft flat paddle; the front splits into a rounded big-toe lobe on the
+                # inside, slightly ahead, and one rounded lobe for the other toes, leaving a small notch between them
+                ellip(f"{pre}_foot{s}", (0.03, 0.054, 0.018), (x, FY + 0.002, 0.03), SKIN, piv, seg=14, rings=8)
+                ellip(f"{pre}_bigtoe{s}", (0.0105, 0.0155, 0.0098), (x - side * 0.0135, -0.064, 0.0285), SKIN, piv, seg=10, rings=6)
+                ellip(f"{pre}_toes{s}", (0.0165, 0.0135, 0.0105), (x + side * 0.0085, -0.0615, 0.0285), SKIN, piv, seg=12, rings=6)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
