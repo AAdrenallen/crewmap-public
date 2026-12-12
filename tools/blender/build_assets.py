@@ -2001,10 +2001,16 @@ def build_avatar():
                 # open sandal: footbed, bare foot with toes, crossed instep straps + ankle strap with a buckle
                 L = 0.156
                 sole(f"{pre}_sole{s}", x, 0.08, L, 0.02, SHOE, piv, spring=0.004)
-                ellip(f"{pre}_foot{s}", (0.031, 0.062, 0.02), (x, FY + 0.004, 0.032), SKIN, piv, seg=12, rings=6)
-                # five neat graduated toes tucked into the front of the foot along a curved line (big toe largest, slightly apart)
-                for k, (dx, r, dy) in enumerate(((-0.019, 0.0078, 0.0), (-0.0075, 0.0058, 0.002), (0.0015, 0.0052, 0.0045), (0.0098, 0.0047, 0.0075), (0.0172, 0.0042, 0.011))):
-                    ellip(f"{pre}_toe{s}{k}", (r, r * 1.15, r * 0.85), (x + side * dx, -0.0745 + dy, 0.0315 - 0.0008 * k), SKIN, piv, seg=8, rings=5)
+                # cartoon bare foot: one soft shape that widens and flattens toward the front, three short ink creases hint at toes
+                fsz, fc = Vector((0.031, 0.062, 0.02)), Vector((x, FY + 0.004, 0.032))
+                fwide = lambda c: Vector((c.x * (1 + 0.22 * max(0.0, -c.y)), c.y, c.z * (1 - 0.15 * max(0.0, -c.y))))
+                ellip(f"{pre}_foot{s}", tuple(fsz), tuple(fc), SKIN, piv, seg=14, rings=8, deform=fwide)
+                for k, ux in enumerate((side * 0.18, -side * 0.1, -side * 0.34)):  # big-toe gap on the inside; each crease runs from the toe tip back over the top, like a toe gap
+                    pts = []
+                    for el in (0.12, 0.34, 0.56):
+                        q = fwide(Vector((ux, -math.cos(el), math.sin(el))).normalized())
+                        pts.append(fc + Vector((q.x * fsz.x, q.y * fsz.y, q.z * fsz.z)) * 1.003)
+                    tube(f"{pre}_crease{s}{k}", pts, 0.00075, INK, piv, radii=[0.5, 1.0, 0.45], res=1, bev=1)
                 for k, (y, rx, rz) in enumerate(((-0.054, 0.028, 0.026), (-0.024, 0.033, 0.03))):  # hug the foot
                     strap(f"{pre}_x{s}{k}", arc(x, y, 0.022, rx, rz, n=11), 0.016, 0.005, SHOE2, piv, up=(0, 0, 1))
                 o = lathe(f"{pre}_ankle{s}", [(0.046, 0.0355), (0.048, 0.0375), (0.056, 0.0375), (0.058, 0.0355)], SHOE2, piv, seg=14,
