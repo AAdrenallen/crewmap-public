@@ -12,10 +12,13 @@ repo is a snapshot made by `bash tools/publish-public.sh`.
 | T4 training script | this branch, `tools/dashcam/train_colab.py` (identical to the one run on the L4) | done |
 | T4 model | Drive only: `MyDrive/crewmap-t4/run3/` (`pothole.onnx`, `metrics.json`, `golden/`, `mvp/`, `run3.log`) | trained, **not verified against the ship gate**, not in git |
 | T5 app feature, T6 icon atlas, T7 licences, replay salvage | nowhere | not started |
+| T8 own Mapbox key, T9 friend's voice in the app (queued on Colab, then moved to Claude) | nowhere | not started |
+| T9 voice model (run on Colab as the new T5) | Drive only: `MyDrive/crewmap-voice` (`REPORT.md`, `onnx_mixed/`, `styles/`, `samples/`) | EN WER 3.75 %, similarity 0.689; FR/RU INT8 drift (use FP32 there) |
 | Voice outputs | Drive only: `MyDrive/crewmap-voice` | never goes to GitHub (owner rule) |
 
 Known risk: at 60 min the run's pothole AP50 was 0.33; the original ship gate wants mAP50 ≥ 0.45. Phase 1
-decides with real numbers before any app code is written.
+decides with real numbers before any app code is written. T8 and T9 (Phases 9–10) do not depend on the model and
+can run first if the ship gate fails.
 
 ## Coverage of the Colab task list (`tools/colab/PROMPT.md`)
 
@@ -36,6 +39,8 @@ because it was done separately.
 | G1–G4 gate after every task | — | Gates |
 | R second-model review after every gate | — | Gates |
 | F final report | — | Phase 8 |
+| T8 own Mapbox key in one screen (queued after T7 on Colab; moved to Claude on 2026-12-11) | not started | Phase 9 |
+| T9 friend's voice for fixed nav/alert lines (model done on Colab; app side moved to Claude) | not started | Phase 10 |
 
 ## Model contract (from the `train_colab.py` docstring; the app must match it exactly)
 
@@ -192,11 +197,54 @@ Follow `tools/colab/PROMPT.md` T5 (spec of record), with these corrections:
 Commits pushed and the `verify-native` run URL; the model's metrics and the ship decision; whether the feature
 shipped; battery numbers; every review finding and what was done; everything left out and why (nothing faked).
 
-## Voice (separate, private)
+## Phase 9. T8: own Mapbox key in one screen
 
-Inventory `MyDrive/crewmap-voice` with the owner first. The friend's voice model and clips stay on Drive or on
-the phone: never in git, the public repo, CI or any other service. Only after the owner says how it should be
-used, plan its integration as its own task.
+Why: the app uses the owner's public key (`apps/mobile/src/core/mapbox.ts:22`, from `app.config` extra
+`mapboxPublicToken`). If it hits its quota or is revoked, a user must be able to switch to their own free Mapbox key
+in one screen. A key cannot be made for them: Mapbox needs each person's own account.
+
+- **Storage:** `platform.keys` (`SecureKeyStore` in `packages/platform/src/contracts.ts`, Keychain/Keystore via
+  expo-secure-store). Key name `mapbox.userToken`. Never log it or put it in the crew doc, backups or diagnostics.
+- **Token source** (`mapbox.ts`): replace the `MAPBOX_TOKEN` constant with a module `let`, `mapboxToken()` and
+  `loadMapboxToken()` (the user's key if saved and it starts with `pk.`, else the app key). Update every
+  `MAPBOX_TOKEN` / `hasMapboxToken` use in `apps/mobile/src`.
+- **Map:** `CrewMapView.tsx` calls `Mapbox.setAccessToken` once at module load. Call `loadMapboxToken()` during
+  engine boot, before any MapView mounts (hold the map for that one secure-store read if needed), then
+  `Mapbox.setAccessToken(mapboxToken())`. A changed key applies from the next start; say so in one short line.
+- **Trouble:** in `getJson`, a 401 or 429 from api.mapbox.com sets a store flag `mapboxKeyTrouble`
+  (`'invalid' | 'quota'`), shown as a small map banner with a button to the key screen. Never retry in a loop.
+- **Screen** `apps/mobile/src/app/settings/mapbox-key.tsx`, from Settings → Help and from the banner:
+  1. Get a free key: `Linking.openURL('https://account.mapbox.com/access-tokens/')`.
+  2. Paste: the clipboard helper onboarding already uses; trim; accept only `pk.` + base64url characters.
+  3. Check: one real `GET https://api.mapbox.com/geocoding/v5/mapbox.places/Paris.json?limit=1&access_token=<key>`,
+     counted by the existing API budget counter: 200 saves, 401/403 "invalid", 429 "over its limit", no network
+     "offline, try later".
+  4. Remove my key: delete it, back to the app key.
+  It shows which key is in use (app or own; at most `pk.…` + the last 4 characters).
+- en/fr/ru strings, minimal copy. Tests in `packages/shared`: key format (valid, `sk.` rejected, spaces trimmed,
+  junk rejected), HTTP code → message, token source picks the user's key and falls back after removal (fake
+  `SecureKeyStore`). No new dependencies, no `app.config.ts` token change.
+- **Accept:** G1–G4; a Maestro flow opens the screen; on the phone, a bad key shows "invalid" and a real key from the
+  owner's second Mapbox account (owner step) loads the map after a restart.
+
+## Phase 10. T9: the friend's voice for the fixed nav and alert lines
+
+Agreed on 2026-12-11: the friend's voice (his recordings, his permission) speaks the fixed lines (hazards, convoy
+alerts, arrived, distances, turn words) in en, fr, ru; street names and friends' names stay in the phone's voice,
+and a line with a name stays fully in the phone voice (no voice switch mid-sentence). The model is done (above).
+
+1. **Inventory with the owner** `MyDrive/crewmap-voice` (`REPORT.md`, `onnx_mixed/`, `styles/`, `samples/`). The
+   model and clips stay on Drive or on the phone: never in git, the public repo, CI or any other service.
+2. **Render on the PC** (CPU is enough): every fixed line key the app speaks, per language, with the Drive model
+   (INT8 for en, FP32 for fr/ru per the report), several takes each, keep the one Whisper transcribes exactly, same
+   sound chain as the emotes. Output to a git-ignored folder; print the per-language WER.
+3. **App side:** a voice pack the phone loads from its own storage (imported once from a file the owner copies
+   over), never bundled in the APK or the repo. Play a clip when the line has no name and the pack has it; else the
+   phone TTS as today. Test the line → clip choice in `packages/shared` (name present → TTS, clip missing → TTS).
+   Confirm the import route with the owner before building it.
+4. **Accept:** G1–G3 (no clip or model in any commit: `git ls-files | grep -iE '\.(m4a|wav|onnx)$'` shows only
+   existing files); on the phone, `scrcpy --no-video --record=tts.opus` during a replay captures the clip lines and
+   a named turn in the phone voice.
 
 ## Rules for every phase
 
