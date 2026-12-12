@@ -12,9 +12,8 @@ repo is a snapshot made by `bash tools/publish-public.sh`.
 | T4 training script | this branch, `tools/dashcam/train_colab.py` (identical to the one run on the L4) | done |
 | T4 model | Drive only: `MyDrive/crewmap-t4/run3/` (`pothole.onnx`, `metrics.json`, `golden/`, `mvp/`, `run3.log`) | trained, **not verified against the ship gate**, not in git |
 | T5 app feature, T6 icon atlas, T7 licences, replay salvage | nowhere | not started |
-| T8 own Mapbox key, T9 friend's voice in the app (queued on Colab, then moved to Claude) | nowhere | not started |
-| T9 voice model (run on Colab as the new T5) | Drive only: `MyDrive/crewmap-voice` (`REPORT.md`, `onnx_mixed/`, `styles/`, `samples/`) | EN WER 3.75 %, similarity 0.689; FR/RU INT8 drift (use FP32 there) |
-| Voice outputs | Drive only: `MyDrive/crewmap-voice` | never goes to GitHub (owner rule) |
+| T8 own Mapbox key, T9 the app's English voice for nav/alert lines (queued on Colab, then moved to Claude) | nowhere | not started |
+| The app's English voice: source recordings + the voice Colab built from them (run on Colab as the new T5) | owner's Drive; Colab outputs in `MyDrive/crewmap-voice` (`REPORT.md`, `onnx_mixed/`, `styles/`, `samples/`) | done: EN WER 3.75 % (INT8 3.81 %), speaker similarity 0.689 |
 
 Known risk: at 60 min the run's pothole AP50 was 0.33; the original ship gate wants mAP50 ≥ 0.45. Phase 1
 decides with real numbers before any app code is written. T8 and T9 (Phases 9–10) do not depend on the model and
@@ -40,7 +39,7 @@ because it was done separately.
 | R second-model review after every gate | — | Gates |
 | F final report | — | Phase 8 |
 | T8 own Mapbox key in one screen (queued after T7 on Colab; moved to Claude on 2026-12-11) | not started | Phase 9 |
-| T9 friend's voice for fixed nav/alert lines (model done on Colab; app side moved to Claude) | not started | Phase 10 |
+| T9 the app's English voice for the fixed nav/alert lines (voice built on Colab; app side moved to Claude) | not started | Phase 10 |
 
 ## Model contract (from the `train_colab.py` docstring; the app must match it exactly)
 
@@ -227,24 +226,26 @@ in one screen. A key cannot be made for them: Mapbox needs each person's own acc
 - **Accept:** G1–G4; a Maestro flow opens the screen; on the phone, a bad key shows "invalid" and a real key from the
   owner's second Mapbox account (owner step) loads the map after a restart.
 
-## Phase 10. T9: the friend's voice for the fixed nav and alert lines
+## Phase 10. T9: the app's English voice for the fixed nav and alert lines
 
-Agreed on 2026-12-11: the friend's voice (his recordings, his permission) speaks the fixed lines (hazards, convoy
-alerts, arrived, distances, turn words) in en, fr, ru; street names and friends' names stay in the phone's voice,
-and a line with a name stays fully in the phone voice (no voice switch mid-sentence). The model is done (above).
+The app's English voice (the one the English emotes use; rights settled by the owner) speaks the fixed English lines:
+hazards, convoy alerts, arrived, distances, turn words. Street names and friends' names stay in the phone's voice,
+and a line with a name stays fully in the phone voice (no voice switch mid-sentence). French and Russian stay as
+they are today. Colab already built the voice (status table above); this phase renders the lines and wires them in.
 
-1. **Inventory with the owner** `MyDrive/crewmap-voice` (`REPORT.md`, `onnx_mixed/`, `styles/`, `samples/`). The
-   model and clips stay on Drive or on the phone: never in git, the public repo, CI or any other service.
-2. **Render on the PC** (CPU is enough): every fixed line key the app speaks, per language, with the Drive model
-   (INT8 for en, FP32 for fr/ru per the report), several takes each, keep the one Whisper transcribes exactly, same
-   sound chain as the emotes. Output to a git-ignored folder; print the per-language WER.
-3. **App side:** a voice pack the phone loads from its own storage (imported once from a file the owner copies
-   over), never bundled in the APK or the repo. Play a clip when the line has no name and the pack has it; else the
-   phone TTS as today. Test the line → clip choice in `packages/shared` (name present → TTS, clip missing → TTS).
-   Confirm the import route with the owner before building it.
-4. **Accept:** G1–G3 (no clip or model in any commit: `git ls-files | grep -iE '\.(m4a|wav|onnx)$'` shows only
-   existing files); on the phone, `scrcpy --no-video --record=tts.opus` during a replay captures the clip lines and
-   a named turn in the phone voice.
+1. **Fetch from Drive** (Drive for desktop): the Colab voice in `MyDrive/crewmap-voice` (read `REPORT.md` first;
+   it says which model files and style to use) and the source recordings next to it. Copy them to a git-ignored
+   `tools/voice/out/` folder; the model files stay out of git (size), the rendered clips ship.
+2. **Render on the PC** (CPU is enough): every fixed English line key the app speaks, with the INT8 model if its
+   English WER stays within 1 point of FP32 (the report says +0.06), several takes each, keep the take Whisper
+   transcribes exactly, same sound chain and loudness as the emote clips. Print the WER per line; a line with no
+   exact take is left to the phone voice and listed.
+3. **App side:** bundle the clips under `apps/mobile/assets/voice/en/` next to the emote voice, add them to the
+   voice manifest, and play a clip when the English line has no name and a clip exists; else the phone TTS as
+   today. Test the line → clip choice in `packages/shared` (name present → TTS, clip missing → TTS, fr/ru → TTS).
+   Keep the added clips small (check the APK size before and after, note it in PROGRESS).
+4. **Accept:** G1–G4; on the phone, `scrcpy --no-video --record=tts.opus` during a replay captures the clip lines
+   and a named turn in the phone voice.
 
 ## Rules for every phase
 
