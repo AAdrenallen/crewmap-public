@@ -393,10 +393,11 @@ SHOULDER_Z = 0.53
 ARM_LEN = 0.19
 ARM_TILT = math.radians(9)
 # shoulder half-width, chest depth, waist half-width, hip half-width
-BODIES = {"slim": (0.112, 0.085, 0.092, 0.1), "regular": (0.128, 0.094, 0.106, 0.112), "broad": (0.152, 0.104, 0.128, 0.122), "curvy": (0.122, 0.098, 0.094, 0.134)}
+BODIES = {"slim": (0.104, 0.082, 0.086, 0.094), "regular": (0.128, 0.094, 0.106, 0.112), "broad": (0.164, 0.108, 0.13, 0.12), "curvy": (0.118, 0.098, 0.088, 0.144)}
 # Clothes are fitted per group of bodies (tag `_B<a>-<b>`): the largest torso of the group, sleeves on the group's mean
-# arm line (each arm stays inside its sleeve). Two groups keep avatar.glb lean; broad shoulders need their own.
-FIT_GROUPS = (("slim", "curvy", "regular"), ("broad",))
+# arm line (each arm stays inside its sleeve). One group per body: a shared fit widens every tee hem to the widest hips,
+# so slim, regular and curvy read the same under a top.
+FIT_GROUPS = (("slim",), ("regular",), ("broad",), ("curvy",))
 FITS = {"-".join(g): (*(max(BODIES[b][i] for b in g) for i in range(4)), sum(BODIES[b][0] for b in g) / len(g)) for g in FIT_GROUPS}
 
 
@@ -514,7 +515,7 @@ def build_avatar():
     # --- bodies: torso + arms + hands + legs (clothes layer over them)
     # Per body: arm girth, leg girth (legs stay inside the slimmest leggings, which every body shares), hand size, and
     # a chest cross-section that the fitted tops follow too (curvy bust, broad square pecs/lats).
-    LIMBS = {"slim": (0.76, 0.86, 0.88), "regular": (1.0, 1.0, 1.0), "broad": (1.32, 1.05, 1.14), "curvy": (0.9, 1.04, 0.94)}
+    LIMBS = {"slim": (0.7, 0.86, 0.86), "regular": (1.0, 1.0, 1.0), "broad": (1.38, 1.05, 1.18), "curvy": (0.88, 1.04, 0.94)}
 
     def chest_k(bn, a, z):
         side, front = math.cos(a) ** 2, max(0.0, -math.sin(a)) ** 2
@@ -1323,6 +1324,7 @@ def build_avatar():
             zc = max(0.271, z)
             _, rx, ry = prof_at(own, zc)
             _, gx, gy = prof_at(cov, zc)
+            gx = max(gx, LEG_X + 0.094)  # the widest pants' leg tops (baggy, set out 14 mm; boardshorts) stay under the hem
             k = smooth(0.38, 0.33, z)
             out.append((z, rx + max(0.0, gx - rx) * k, ry + max(0.0, gy - ry) * k))
         return out
@@ -1711,8 +1713,9 @@ def build_avatar():
         # joggers: soft knit, tapering hard into a tall elastic cuff, the leg blousing over it
         "joggers": [(0.085, 0.046), (0.095, 0.056), (0.11, 0.061), (0.14, 0.06), (0.2, 0.06), (0.31, 0.067)],
         "cargo": [(0.05, 0.059), (0.1, 0.062), (0.2, 0.064), (0.31, 0.069)],
-        # bootcut denim: fitted knee, the hem kicking out over the shoe and nearly to the floor
-        "bootcut": [(0.018, 0.071), (0.045, 0.065), (0.09, 0.054), (0.13, 0.05), (0.17, 0.051), (0.22, 0.055), (0.31, 0.063)],
+        # bootcut denim (70s): fitted to the knee, then one straight cone kicking out over the shoe to the floor (flares
+        # stay tight lower down and open in a curved bell)
+        "bootcut": [(0.012, 0.085), (0.05, 0.074), (0.09, 0.063), (0.135, 0.051), (0.17, 0.049), (0.22, 0.054), (0.31, 0.063)],
         # skinny denim: narrowest leg, cropped above the ankle
         "skinny": [(0.082, 0.04), (0.11, 0.042), (0.15, 0.045), (0.2, 0.05), (0.31, 0.06)],
         # baggy: wide straight leg puddling over the shoes
@@ -1792,6 +1795,8 @@ def build_avatar():
                         rbox(f"{tg}_kbuck{int(bz * 1000)}", (0.014, 0.014, 0.016), (kwb + 0.004, -0.036, bz), GOLD, grp, b=0.2, seg=0)
             if name == "overalls":
                 bib = torso_prof(sw, d, ww, hw, t=0.028, z0=0.28, z1=0.5)
+                # never inside the loosest top's shell (it widens over the hips toward the hem)
+                bib = [(z, max(rx, tp[1] + 0.012), max(ry, tp[2] + 0.01)) for (z, rx, ry), tp in zip(bib, shell_prof(bn, 0.026, [p[0] for p in bib]))]
                 denim_wash(lathe(f"{tg}_bib", bib, DENIM, grp, seg=24, caps=(False, False), drop=lambda c, sw=sw: c.z > 0.34 and (c.y > -0.02 or abs(c.x) > sw * 0.55)), 0.0)
                 fy = prof_at(bib, 0.49)[2]
                 for side in (-1, 1):
@@ -1860,13 +1865,16 @@ def build_avatar():
                 cx = x + side * 0.016
             elif name == "flares":
                 fold = lambda a, z: 1 + 0.035 * math.cos(6 * a) * max(0.0, (0.07 - z) / 0.058)
+            elif name == "bootcut":
+                # the wide hem breaking softly on the shoe
+                fold = lambda a, z: 1 + 0.03 * math.cos(4 * a + 0.5) * max(0.0, (0.065 - z) / 0.052)
             elif name == "capri":
                 # side slit at the hem
                 drop = lambda c, side=side: c.x * side > 0.042 and abs(c.y) < 0.012 and c.z < 0.14
             elif name == "boardshorts":
                 # V notch at the outer hem
                 drop = lambda c, side=side: c.x * side > 0.06 and abs(c.y) < 0.02 and c.z < 0.17
-            seg = 20 if name in ("jeans", "palazzo", "flares", "baggy", "chinos") else 18 if name in ("bootcut", "harem", "joggers", "boardshorts") else 16
+            seg = 20 if name in ("jeans", "palazzo", "flares", "baggy", "chinos", "bootcut") else 18 if name in ("harem", "joggers", "boardshorts") else 16
             leg = lathe(f"{pre}_{s}", legs, BM, piv, seg=seg, M=T((cx, 0, 0)), wave=fold, caps=(False, False), drop=drop)
             if BM is DENIM:
                 denim_wash(leg, x)
@@ -1904,7 +1912,7 @@ def build_avatar():
                     ellip(f"{pre}_snap{k}{s}", (0.004, 0.006, 0.006), (x + nx * (pr + 0.025) - ny * k * 0.026 * side, ny * (pr + 0.025) + nx * k * 0.026 * side, 0.226), METAL, piv, seg=8, rings=4)
                 ring(f"{pre}_knee{s}", 0.0628, 0.0032, (x, 0, 0.13), RIP, piv, n=16)
             elif name == "bootcut":
-                denim_wash(lathe(f"{pre}_hem{s}", [(end - 0.001, r0 + 0.002), (end + 0.003, r0 + 0.0045), (end + 0.011, r0 + 0.004), (end + 0.014, r0 + 0.0015)], DENIM, piv, seg=18, M=T((x, 0, 0)), caps=(False, False)), x)
+                denim_wash(lathe(f"{pre}_hem{s}", [(end - 0.001, r0 + 0.002), (end + 0.003, r0 + 0.0045), (end + 0.011, r0 + 0.004), (end + 0.014, r0 + 0.0015)], DENIM, piv, seg=20, M=T((x, 0, 0)), caps=(False, False)), x)
             elif name == "skinny":
                 # tiny rolled hem and ripped knees (frayed white threads across a washed knee)
                 denim_wash(lathe(f"{pre}_roll{s}", [(end - 0.003, r0 + 0.002), (end + 0.001, r0 + 0.006), (end + 0.01, r0 + 0.006), (end + 0.013, r0 + 0.002)], DENIM, piv, seg=16, M=T((x, 0, 0)), caps=(False, False)), x)
@@ -3051,14 +3059,16 @@ def build_avatar():
                     a = (u - 0.5) * 2 * (1.75 - 0.5 * acc_ss(0.0, 0.35, v) - 0.15 * v)
                     w = sw * 0.92 + 0.17 * v
                     fold = 0.02 * math.cos(u * 6 * math.pi) * (0.2 + 0.8 * v)
-                    return Vector((math.sin(a) * w * 1.08, y0 - (1 - math.cos(a)) * 0.1 * (1 - 0.3 * v) + 0.09 * v + fold, 0.588 - 0.47 * v + 0.016 * v * v * math.sin(u * 6 * math.pi)))
+                    hood = 0.06 * max(0.0, math.cos(a)) ** 0.5 * (1 - acc_ss(0.0, 0.45, v))  # stands off the upper back, over a hoodie's hood
+                    return Vector((math.sin(a) * w * 1.08, y0 - (1 - math.cos(a)) * 0.1 * (1 - 0.3 * v) + 0.09 * v + fold + hood, 0.588 - 0.47 * v + 0.016 * v * v * math.sin(u * 6 * math.pi)))
                 acc_sheet(f"{tg}_cloth", 16, 10, cfn, EXTRA, grp, (0, 0, 0.35), kf=lambda u, v: 0.9 - (0.26 * v + 0.06) * (0.5 - 0.5 * math.cos(u * 6 * math.pi)))
                 ry0 = d * 0.74 + PROUD + 0.006
-                acc_sheet(f"{tg}_collar", 12, 3, lambda u, v, ry0=ry0: Vector((math.sin((u - 0.5) * 2.3) * (ry0 + 0.1 * v) * 1.3, math.cos((u - 0.5) * 2.3) * (ry0 + 0.1 * v) + 0.06 * v, 0.565 + 0.17 * v)),
+                # collar rises from the cape's top edge (clear of a hood) and fans wide, its points showing beside the head
+                acc_sheet(f"{tg}_collar", 12, 3, lambda u, v, ry0=ry0: Vector((math.sin((u - 0.5) * 2.5) * (ry0 + 0.078 + 0.08 * v) * 1.3, math.cos((u - 0.5) * 2.5) * (ry0 + 0.078 + 0.06 * v) + 0.04 * v, 0.566 + 0.17 * v)),
                           EXTRA, grp, (0, 0, 0.62), kf=lambda u, v: 0.74 + 0.26 * v)
                 for side in (-1, 1):
                     cl = acc_body(fit, side * sw * 0.55, 0.56, PROUD + 0.006)
-                    lathe(f"{tg}_clasp{side}", [(0.0, 0.0), (0.0, 0.016), (0.004, 0.015), (0.007, 0.0)], EXT2G, grp, seg=12, M=T(cl) @ R((math.pi / 2, 0, 0)))
+                    lathe(f"{tg}_clasp{side}", [(0.0, 0.0), (0.0, 0.022), (0.005, 0.021), (0.009, 0.012), (0.01, 0.0)], EXT2G, grp, seg=12, M=T(cl) @ R((math.pi / 2, 0, 0)))
                     corner = cfn(0.0 if side < 0 else 1.0, 0.0)
                     acc_tube(f"{tg}_tie{side}", [corner, corner.lerp(cl, 0.5) + Vector((0, 0, 0.012)), cl], 0.0035, EXT2G, grp, res=3, bev=0)
                 acc_tube(f"{tg}_cord", [acc_body(fit, -sw * 0.55, 0.555, PROUD + 0.01), acc_body(fit, 0, 0.535, PROUD + 0.01), acc_body(fit, sw * 0.55, 0.555, PROUD + 0.01)], 0.003, EXT2G, grp, res=3, bev=0)
@@ -3148,9 +3158,10 @@ def build_avatar():
             # Pirate patch: a domed shield over one eye, two dark straps round the head meeting at the back
             def pfn(u, v):
                 a = 2 * math.pi * u
-                ex = 0.05 * sgnpow(math.cos(a), 0.85) * v
-                ez = (0.058 if math.sin(a) > 0 else 0.054) * sgnpow(math.sin(a), 0.85) * v
-                return face_on(EYE_X + ex, EYE_Z + 0.006 + ez, 0.003 + 0.017 * acc_ss(1.0, 0.72, v))
+                # wide and domed enough to cover the lash flick and the catch-lights (they stand 0.022 off the skin)
+                ex = 0.058 * sgnpow(math.cos(a), 0.85) * v
+                ez = (0.062 if math.sin(a) > 0 else 0.056) * sgnpow(math.sin(a), 0.85) * v
+                return face_on(EYE_X + ex, EYE_Z + 0.006 + ez, 0.003 + 0.027 * acc_ss(1.0, 0.6, v))
             acc_sheet(f"{pre}_patch", 20, 4, pfn, EXTRA, hg, HEAD_C, closed_u=True, kf=lambda u, v: 0.4 if v > 0.9 else 0.52)
             for k, keys in enumerate((((0.26, 0.2), (0.0, 0.42), (-0.6, 0.62), (-1.6, 0.6), (-2.4, 0.45), (-math.pi, 0.3)),
                                       ((0.66, 0.06), (1.2, 0.2), (1.62, 0.4), (2.2, 0.4), (2.75, 0.33), (math.pi, 0.3)))):
@@ -3175,7 +3186,8 @@ def build_avatar():
                 ellip(f"{pre}_ball{side}", (0.028,) * 3, (side * 0.163, -0.076, hz + 0.345), EXT2G, hg, seg=12, rings=8)
         elif name == "tail":
             # Devil tail: a thick S-curve from the small of the back swinging out past the hip, a spade tip
-            keys = [(0.0, back - 0.03, 0.31), (0.02, back + 0.05, 0.27), (0.07, back + 0.12, 0.26), (0.13, back + 0.15, 0.31), (0.165, back + 0.13, 0.39), (0.16, back + 0.09, 0.46), (0.142, back + 0.062, 0.5)]
+            # the end curls out past the hip and hand so the spade also shows from the front
+            keys = [(0.0, back - 0.03, 0.31), (0.03, back + 0.05, 0.27), (0.1, back + 0.1, 0.25), (0.18, back + 0.1, 0.27), (0.235, back + 0.06, 0.32), (0.252, back + 0.02, 0.39), (0.238, back - 0.012, 0.44)]
             spine = acc_spline(keys, 3)
             wear_curved_lathe(f"{pre}_tail", spine, [0.021 - 0.013 * k / (len(spine) - 1) for k in range(len(spine))], EXTRA, grp, seg=10, caps=(True, False))
             spade = [(0.0, -0.01), (0.016, -0.002), (0.03, 0.016), (0.034, 0.03), (0.022, 0.042), (0.008, 0.054), (0.0, 0.07),
@@ -3209,8 +3221,10 @@ def build_avatar():
             arch = ((0.0, 0.03), (0.05, 0.1), (0.11, 0.15), (0.18, 0.18), (0.25, 0.175), (0.3, 0.145))
             coverts = ((0.27, 0.07), (0.21, 0.0), (0.14, -0.04), (0.07, -0.04))
             for side in (-1, 1):
-                s_ax = Vector((side * math.cos(0.2), math.sin(0.2), 0))
-                h_ax = Vector((0, 0.18, 1)).normalized()
+                # span raised 0.2 rad so the tips lift out past the shoulders and read from the front too
+                s_ax = Vector((side * math.cos(0.2) * math.cos(0.2), math.sin(0.2) * math.cos(0.2), math.sin(0.2)))
+                h_ax = Vector((0, 0.18, 1))
+                h_ax = (h_ax - s_ax * h_ax.dot(s_ax)).normalized()
                 n_ax = s_ax.cross(h_ax).normalized()
                 org = Vector((side * 0.03, back - 0.01, 0.5))
                 M = Matrix(((s_ax.x, h_ax.x, n_ax.x, org.x), (s_ax.y, h_ax.y, n_ax.y, org.y), (s_ax.z, h_ax.z, n_ax.z, org.z), (0, 0, 0, 1)))

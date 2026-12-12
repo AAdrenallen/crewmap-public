@@ -5,10 +5,10 @@ Each line is one part id. The 2–3 features are what the part must read as in a
 Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `accent` material).
 
 ## body (4) — torso + limbs, the skeleton every outfit wraps
-- slim — narrow flat ribcage, thin straight arms and legs, small hands; every top fits this torso (`_Bslim`).
+- slim — narrow shoulders and flat ribcage, thin straight arms and legs, small hands; every top fits this torso (`_Bslim`).
 - regular — balanced shoulders, medium limbs, the default proportions.
-- broad — wide square chest with pecs, thick arms with bicep/forearm swell, bigger hands; tops follow the square chest.
-- curvy — bust, pinched waist, full hips, softer arms and fuller thighs; tops follow the bust and waist.
+- broad — extra-wide shoulders, a square chest with pecs, thick arms with bicep/forearm swell, bigger hands; tops follow the square chest.
+- curvy — bust, pinched waist, wide full hips, softer arms and fuller thighs; tops (and every outfit, fitted per body) follow the bust, waist and hips.
 
 ## hair (25) — one sculpted mass per style (smooth hairline, clump grooves, rolled hem) + lofted extras; baked COLOR_0 shade
 - buzz — tight round cap, crisp squared lineup at the temples, no grooves.
@@ -66,7 +66,7 @@ Fitted per body (`_B<body>`); fabric = greyscale knit tile on `top` (UV scale pe
 - skirt — short skater skirt: wide circle flare from the waist into soft round flutes, thick hem lip, no leg split.
 - joggers — soft knit, tapering hard into a tall ribbed elastic cuff with the leg blousing over it, drawcord with aglets; no side stripe.
 - cargo — ripstop grid fabric, relaxed straight leg, big bellows pockets angled forward with flap and two snaps, knee seam, drawcord ankle.
-- bootcut — denim, fitted knee, the hem kicking out over the shoe nearly to the floor; plain outseam.
+- bootcut — 70s denim, fitted to the knee, then one straight cone kicking wide over the shoe to the floor; plain outseam.
 - skinny — denim, narrowest leg, cropped above the ankle with a tiny roll, ripped knees (white threads).
 - baggy — wide straight leg (set apart so the split shows) with heavy stacked rolls puddling on the shoe.
 - leggings — second-skin knit with a front sheen highlight, calf/knee shaped, raised flatlock seam spiralling down the inner front, no hem.
@@ -139,7 +139,7 @@ All rims except round/wire/aviator/pixel/paper3d are moulded acetate (rounded sq
 - scarf — two stacked ribbed knit rolls round the neck; two hanging ends of unequal length with dark bands and a fringe.
 - headphones — a padded arched band with a dark crown cushion; metal sliders; big round cups with plush dark pads.
 - chain — chunky gold links alternating flat/upright, dipping to a domed medallion with a raised rim.
-- cape — a tall flared collar standing behind the head; a full drape with deep folds flaring to the calves + waved hem; gold clasps tied to its corners.
+- cape — a tall flared collar fanning out behind the head (points show beside it from the front, clear of a hood); a full drape with deep folds flaring to the calves + waved hem; big gold clasps on the chest tied to its corners.
 - earrings — big gold hoops hanging from a gem stud at each lobe; a gem drop inside each hoop.
 - bandana — a cowboy neckerchief: a big draped triangle with a darker border, a band round the neck, a front knot with two tails.
 - mask — a taut pleated panel from the nose bridge to under the chin (three pleats, darker hem); ear loops round the ears.
@@ -153,11 +153,11 @@ All rims except round/wire/aviator/pixel/paper3d are moulded acetate (rounded sq
 - bowTie — two big puffy pinched loops round a wrapped knot; folds darker towards the knot.
 - tie — a tapered Windsor knot + a long blade widening down the chest to a pointed tip; diagonal stripes.
 - pearls — a graduated strand of nineteen pearls (biggest at the front) + a centre drop pearl.
-- wings — feathered wings swept out behind the shoulders and cupped back: an arched leading edge, six round-tipped primaries, a lighter covert row.
+- wings — feathered wings swept out behind the shoulders and cupped back: an arched leading edge, six round-tipped primaries, a lighter covert row; raised so the tips show past the shoulders from the front.
 - halo — a thick tilted ring floating above the head with a thin golden inner band.
 - antennae — two tapering stalks arching out and forward from the crown; big glossy bobbles.
-- tail — a thick devil tail curving from the small of the back out past the hip; a spade tip.
-- eyePatch — a dark flat shield over one eye; two dark straps round the head meeting at the back.
+- tail — a thick devil tail curving from the small of the back out past the hip and hand; the spade tip shows from the front.
+- eyePatch — a domed shield over one eye, covering its lashes and catch-lights; two dark straps round the head meeting at the back.
 - blush — a soft oval on each cheek with three darker hatch strokes.
 - horns — thick ridged bases at the brow corners sweeping out, up and back to sharp tips.
 
