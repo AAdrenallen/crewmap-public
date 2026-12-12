@@ -151,3 +151,20 @@ Every feature must survive in silhouette OR as a contrasting trim (a `*2_*` / `a
 - eyePatch — a patch over one eye with a band across the face.
 - blush — two round soft marks on the cheeks.
 - horns — two small curved horns rising from the top sides of the head.
+
+## rides (15) — vehicles the avatar rides; read from a 3/4 front view at map scale
+- compact — a short rounded hatchback body; rounded headlights + a 2-slat front grille; a small rear lip spoiler.
+- hatchback — a sporty hot-hatch; a hood vent + swept headlights over a 3-slat grille; a contrasting rear wing + diffuser fins.
+- suv — a tall rugged 4×4; a bull bar + tall 4-slat grille + side steps; a roof rack with crossbars and a light bar; a spare wheel on the tail.
+- sports — a low-slung mid-engine coupe; sculpted front fender arches + side intakes; a wide GT wing on struts + rear louvers + quad exhausts.
+- van — a tall retro camper van; a flat cab-over nose; a roof camper pod; a sliding-door track/seam and a rear barn-door seam.
+- pickup — a crew-cab 4×4 with a real open cargo bed; a ribbed bed liner + tailgate; a chrome roll bar + twin spotlights over the cab.
+- convertible — a classic roadster with an open recessed cockpit; bucket seats + headrests; a raked chrome windscreen + chrome roll hoops + a steering wheel.
+- motorcycle — a café/sport bike; a sculpted fuel tank + flyscreen; twin forks + a finned engine + a megaphone exhaust + spoked wheels.
+- hotdog — a wienermobile: a split toasted bun around a long sausage; sear marks + a mustard zigzag + a ketchup line; a kart chassis with fenders + nudge bars.
+- skateboard — a concave popsicle deck with upswept kicktails; a dark grip-tape top + a centre graphic; trucks (hangers, kingpins, bolts) + conical urethane wheels.
+- scooter — a flat sculpted deck + a raked gusset neck; a twin front fork + a double clamp; core-spoked wheels + an LED headlight + bar grips.
+- rocket — a retro-atomic fuselage; a stepped nose + a chrome spire tip; four delta fins + a thruster bell with a flame + a cockpit saddle/grab handle.
+- cart — a tapered wire-grid shopping cart (narrower at the front); a folding child seat + rear flap; corner bumpers + a push handle + four swivel casters.
+- bathtub — a roll-top Victorian clawfoot tub; gold clawfoot lion-paw feet; a gooseneck tap with twin knobs; a bubble top + a yellow ducky.
+- carpet — a billowing Persian magic carpet; curled front corners; a braided gold trim with tassels + an inner medallion frame.
