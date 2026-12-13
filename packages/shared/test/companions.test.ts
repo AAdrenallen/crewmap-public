@@ -125,8 +125,8 @@ describe('drive-along session', () => {
     expect(tick({ ...j, heard: { a: t0 + DRIVE_ALONG.maxSessionMs } }, 'me', t0 + DRIVE_ALONG.maxSessionMs + 1, null).end).toBe('max');
   });
   it('live period follows driving', () => {
-    expect(livePeriodMs(true)).toBeLessThanOrEqual(2000);
-    expect(livePeriodMs(false)).toBeGreaterThan(livePeriodMs(true));
+    expect(DRIVE_ALONG.live.minGapMs).toBeLessThanOrEqual(1000);
+    expect(livePeriodMs()).toBeGreaterThan(DRIVE_ALONG.live.heartbeatStillMs);
   });
 });
 

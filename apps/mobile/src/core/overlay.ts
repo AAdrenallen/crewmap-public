@@ -17,6 +17,8 @@ export const OVERLAY = {
 let launchedAt: number | null = null;
 let visible = false;
 let lastPush = 0;
+/** Last snapshot sent: the native side rebuilds its whole view per update, so an unchanged one is not sent. */
+let lastSent = '';
 let pending: ReturnType<typeof setTimeout> | null = null;
 let tripM = 0;
 let lastFix: { lat: number; lng: number } | null = null;
@@ -72,7 +74,11 @@ function push(): void {
   pending = null;
   if (!visible) return;
   lastPush = Date.now();
-  platform.navOverlay.update(snapshot(useApp.getState()));
+  const snap = snapshot(useApp.getState());
+  const json = JSON.stringify(snap);
+  if (json === lastSent) return;
+  lastSent = json;
+  platform.navOverlay.update(snap);
 }
 
 function schedule(): void {
@@ -86,6 +92,7 @@ function hide(): void {
   pending = null;
   if (visible) platform.navOverlay.hide();
   visible = false;
+  lastSent = '';
 }
 
 function end(): void {
@@ -99,6 +106,7 @@ function onAppState(st: AppStateStatus): void {
   if (Date.now() - launchedAt > OVERLAY.maxDurationMs) return end();
   if (!useApp.getState().settings.navOverlay || !platform.navOverlay.canDraw()) return;
   visible = platform.navOverlay.show();
+  lastSent = ''; // a freshly shown overlay needs a full snapshot
   push();
 }
 

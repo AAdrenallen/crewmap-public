@@ -268,7 +268,7 @@ export function tick(s: DriveAlongSession, me: string, now: number, parkedSince:
   return { session, end: null };
 }
 
-/** Live presence period for me right now. */
-export function livePeriodMs(meDriving: boolean): number {
-  return meDriving ? DRIVE_ALONG.liveDrivingMs : DRIVE_ALONG.liveIdleMs;
+/** Live presence period while I am not driving (driving uses the dead-reckoning gate, DRIVE_ALONG.live). */
+export function livePeriodMs(): number {
+  return DRIVE_ALONG.liveIdleMs;
 }

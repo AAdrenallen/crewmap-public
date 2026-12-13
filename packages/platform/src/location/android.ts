@@ -40,8 +40,9 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, 
 
 /**
  * Adaptive sampling (docs/BATTERY.md). expo-location maps Lowest → PRIORITY_LOW_POWER (Wi-Fi/cell, no GNSS),
- * Balanced/Low → BALANCED, High+ → HIGH_ACCURACY; it sets maxUpdateDelay = interval, and `deferredUpdatesInterval`
- * only batches JS delivery while backgrounded. Still: no GNSS at all — movement is detected by activity transitions
+ * Balanced/Low → BALANCED, High+ → HIGH_ACCURACY. Our patch (patches/expo-location@58.0.22.patch) sets
+ * maxUpdateDelay = `deferredUpdatesInterval` while backgrounded, so the fused provider batches fixes in hardware
+ * and wakes the CPU once per batch; on resume it re-requests immediate delivery and flushes. Still: no GNSS at all — movement is detected by activity transitions
  * and a re-armed "here" geofence (tracking.ts), this request only keeps the foreground service and a coarse heartbeat.
  */
 export const PROFILES: Record<SamplingProfile, Location.LocationTaskOptions> = {

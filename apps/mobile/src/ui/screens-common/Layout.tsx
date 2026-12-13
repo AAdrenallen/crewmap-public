@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { platform } from '@crewmap/platform';
-import { palette, useTheme } from '../theme';
+import { elevation, palette, useTheme } from '../theme';
 import { Icon, IconTile, type IconName } from './Icon';
 
 export { ScreenHeader } from '../kit';
@@ -18,7 +18,7 @@ export function Group({ title, children }: { title?: string; children: ReactNode
   return (
     <View>
       {title && <SectionLabel>{title}</SectionLabel>}
-      <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }]}>{children}</View>
+      <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }, !th.dark && elevation.low]}>{children}</View>
     </View>
   );
 }
@@ -113,8 +113,8 @@ export function EmptyState({ icon, title, action }: { icon: IconName; title: str
 }
 
 const styles = StyleSheet.create({
-  section: { fontSize: 12.5, fontWeight: '700', letterSpacing: 0.8, marginLeft: 16, marginBottom: 6, marginTop: 6 },
-  group: { borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
+  section: { fontSize: 12, fontWeight: '700', letterSpacing: 0.9, marginLeft: 16, marginBottom: 7, marginTop: 6 },
+  group: { borderRadius: 20, overflow: 'hidden', borderWidth: 1 },
   row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 14, gap: 12, minHeight: 56 },
   rowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, paddingRight: 14 },
   rowLabel: { flex: 1, fontSize: 16, fontWeight: '600' },

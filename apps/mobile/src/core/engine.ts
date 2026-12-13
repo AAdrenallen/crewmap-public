@@ -28,7 +28,8 @@ import { createRelayPool } from './relayPool';
 import * as db from './db';
 import { Emotes } from './emotes';
 import { Hazards } from './hazards';
-import { Navigator, refreshVoices } from './nav';
+import { DashcamController } from './dashcam';
+import { loadVoices, Navigator, refreshVoices } from './nav';
 import { startWazeNotices } from './wazeNotice';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
@@ -36,6 +37,7 @@ import { startCheckInReceiver, updateCheckInWait, useCheckIn } from './checkIn';
 import { startSosReceiver, useSos } from './sos';
 import { startDelayOutbox } from './outbox';
 import { loadLastCenter } from './lastCenter';
+import { clearMapboxToken, loadMapboxToken } from './mapbox';
 import { resetExplore } from './explore';
 import { startOfflineMaps, wipeOfflinePacks } from './offlineMaps';
 import { loadApiBudget } from './apiBudget';
@@ -60,6 +62,7 @@ class Engine {
   tracking!: Tracking;
   nav!: Navigator;
   hazards!: Hazards;
+  dashcam!: DashcamController;
   emotes!: Emotes;
   chat!: Chat;
   companions!: Companions;
@@ -91,6 +94,7 @@ class Engine {
     await db.openDb();
     this.me = await loadOrCreateIdentity();
     await loadLastCenter();
+    await loadMapboxToken();
     void loadApiBudget();
     // D52: the old global stats visibility / per-friend precision move into the crews (crews.load), then leave settings.
     const { settings, legacy: legacySharing } = splitLegacySharing(await db.kvGet<Partial<Settings> & LegacySharingSettings>('settings', {}));
@@ -113,6 +117,9 @@ class Engine {
     startWazeNotices();
     startOfflineMaps();
     this.hazards = new Hazards(this.net, this.me);
+    this.dashcam = new DashcamController((fix) => {
+      void this.hazards?.report('pothole', { lat: fix.lat, lng: fix.lng, heading: fix.heading });
+    });
     this.emotes = new Emotes(this.net);
     this.chat = new Chat(this.crews, this.me);
     registerRideCards((th, tx) => this.chat.send(th, tx), () => this.crews.rideCardTargets());
@@ -211,8 +218,9 @@ class Engine {
     void this.hazards.start().catch((e: unknown) => {
       if (__DEV__) console.warn('hazards start failed', e);
     });
+    this.dashcam.start();
     void platform.wake.register().catch(() => false);
-    void refreshVoices().catch(() => undefined);
+    void loadVoices().catch(() => undefined);
     await this.crews.rotateIfStale();
     await this.maintenance();
     this.purgeTimer = setInterval(() => void this.maintenance(), 6 * 3600_000);
@@ -370,6 +378,7 @@ class Engine {
     this.windowTimer = null;
     this.radioUntil = 0;
     this.hazards.stop();
+    this.dashcam.reset();
     this.emotes.stop();
     this.chat.stop();
     this.companions.stop();
@@ -625,6 +634,7 @@ class Engine {
     for (const id of this.crews.ids) await this.crews.leave(id).catch(() => undefined);
     await this.tracking.stop().catch(() => undefined);
     this.hazards.stop();
+    this.dashcam.reset();
     this.emotes.stop();
     this.chat.stop();
     this.crews.stop();
@@ -653,10 +663,28 @@ class Engine {
     } catch { /* ignore */ }
     sweepTempCache(true);
     clearErrors();
+    await clearMapboxToken().catch(() => undefined);
     await deleteIdentity();
     this.running = false;
     this.booted = null;
-    useApp.getState().set({ me: null, circle: null, crews: [], crewFilter: null, sharing: {}, allFriends: {}, friends: {}, onboarded: false, places: [], hazards: [], emotes: [], emoteDigest: {}, chatUnread: {}, nav: null });
+    useApp.getState().set({
+      me: null,
+      circle: null,
+      crews: [],
+      crewFilter: null,
+      sharing: {},
+      allFriends: {},
+      friends: {},
+      onboarded: false,
+      places: [],
+      hazards: [],
+      emotes: [],
+      emoteDigest: {},
+      chatUnread: {},
+      nav: null,
+      mapboxKeyTrouble: null,
+      customMapboxKey: false,
+    });
   }
 }
 

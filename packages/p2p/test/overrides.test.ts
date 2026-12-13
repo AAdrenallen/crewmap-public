@@ -49,6 +49,17 @@ describe('per-friend overrides: resolution (D52)', () => {
     expect(r.battery).toBe(false);
     expect(r.stats).toBe(crewPol.stats);
   });
+  it('a location chosen for a crewmate beats the crew trip-only timing', () => {
+    const tripCrew: SharingPolicy = { ...DEFAULT_SHARING, location: 'approx', tripOnly: true };
+    expect(resolveShare(tripCrew, { location: 'exact' }).tripOnly).toBeUndefined();
+    expect(resolveShare(tripCrew, { location: 'exact', tripOnly: true }).tripOnly).toBe(true);
+    expect(resolveShare(tripCrew, { battery: false }).tripOnly).toBe(true);
+    // A narrower (legacy) location keeps the crew timing: it must never widen when I'm seen.
+    expect(resolveShare(tripCrew, { location: 'city' }).tripOnly).toBe(true);
+    const plan = planPresence(['a', 'b'], tripCrew, { a: { location: 'exact' } }, () => true, false);
+    expect(plan.tiers.map((t) => [t.view.location, t.members])).toEqual([['exact', ['a']]]);
+  });
+
   it('cleanOverride drops unset fields; empty = crew default', () => {
     expect(cleanOverride({})).toBeNull();
     expect(cleanOverride({ location: undefined, battery: true })).toEqual({ battery: true });
@@ -137,6 +148,78 @@ describe('per-friend overrides on the wire (3 peers)', () => {
     expect(f.prec).toBe('p');
     expect(f.bat).toBe(64);
     expect(bookF.isPaused(me!.id.deviceId)).toBe(false);
+  });
+
+  it('hidden from one crewmate never shows "paused" to the rest, and a tier that arrives before its key is kept', async () => {
+    const net = new TestNet();
+    const { ids, log } = crew(3);
+    const [me, hidden, full] = ids.map((id) => phone(net, id, log));
+    const pks = new Map([hidden!, full!].map((x) => [x.id.deviceId, x.id.boxPk]));
+    const pub = new PresencePublisher(me!.router, () => [hidden!.id.deviceId, full!.id.deviceId]);
+    const bookH = new PresenceBook(hidden!.router, hidden!.id);
+    const bookF = new PresenceBook(full!.router, full!.id);
+    const fullEvents: unknown[] = [];
+    bookF.on((e) => fullEvents.push(e));
+    // Capture what reached `full`, to replay it out of order into a fresh book.
+    const got: Record<string, Parameters<Parameters<Router['on']>[1]>[0][]> = { 'tier-key': [], 'presence-tier': [] };
+    for (const k of ['tier-key', 'presence-tier'] as const) full!.router.on(k, (m) => got[k]!.push(m));
+    await pub.publish(here, { ghost: false, policy: DEFAULT_SHARING, overrides: { [hidden!.id.deviceId]: { location: 'hidden' as const } }, boxPkOf: (id: string) => pks.get(id) ?? null });
+    await tick();
+    expect(bookH.isPaused(me!.id.deviceId)).toBe(true);
+    expect(bookH.get(me!.id.deviceId)).toBeNull();
+    expect(bookF.get(me!.id.deviceId)!.prec).toBe('p');
+    expect(fullEvents.some((e) => (e as { ghost?: boolean }).ghost)).toBe(false);
+    // Catch-up delivers the tier update before its key: still shown once the key lands.
+    const handlers = new Map<string, (m: unknown) => void>();
+    const fake = { on: (k: string, h: (m: unknown) => void) => (handlers.set(k, h), () => undefined) } as unknown as Router;
+    const late = new PresenceBook(fake, full!.id);
+    handlers.get('presence-tier')!(got['presence-tier']![0]);
+    expect(late.get(me!.id.deviceId)).toBeNull();
+    handlers.get('tier-key')!(got['tier-key']![0]);
+    expect(late.get(me!.id.deviceId)!.prec).toBe('p');
+  });
+
+  it('a crewmate hidden by override is told "paused" once, never again at my trip start or end', async () => {
+    const net = new TestNet();
+    const { ids, log } = crew(4);
+    const [me, a, b, c] = ids.map((id) => phone(net, id, log));
+    const pks = new Map([a!, b!, c!].map((x) => [x.id.deviceId, x.id.boxPk]));
+    const pub = new PresencePublisher(me!.router, () => [a!.id.deviceId, b!.id.deviceId, c!.id.deviceId]);
+    const bookB = new PresenceBook(b!.router, b!.id);
+    let told = 0;
+    b!.router.on('presence', () => told++);
+    const s = {
+      ghost: false,
+      policy: { ...DEFAULT_SHARING, tripOnly: true },
+      overrides: { [a!.id.deviceId]: { location: 'exact' as const }, [b!.id.deviceId]: { location: 'hidden' as const } },
+      boxPkOf: (id: string) => pks.get(id) ?? null,
+    };
+    for (const [i, onTrip] of [false, true, false, true].entries()) {
+      await pub.publish({ ...here, t: here.t + i }, { ...s, onTrip });
+      await tick();
+    }
+    expect(told).toBe(1);
+    expect(bookB.isPaused(me!.id.deviceId)).toBe(true);
+  });
+
+  it('trip-only crew with one crewmate hidden: their "paused" never changes at trip start or end', async () => {
+    const net = new TestNet();
+    const { ids, log } = crew(3);
+    const [me, a, b] = ids.map((id) => phone(net, id, log));
+    const pks = new Map([a!, b!].map((x) => [x.id.deviceId, x.id.boxPk]));
+    const pub = new PresencePublisher(me!.router, () => [a!.id.deviceId, b!.id.deviceId]);
+    const seen: string[] = [];
+    b!.router.on('presence', () => seen.push('p'));
+    b!.router.on('presence-tier', () => seen.push('t'));
+    let toA = 0;
+    a!.router.on('presence', () => toA++);
+    const s = { ghost: false, policy: { ...DEFAULT_SHARING, tripOnly: true }, overrides: { [b!.id.deviceId]: { location: 'hidden' as const } }, boxPkOf: (id: string) => pks.get(id) ?? null };
+    for (const [i, onTrip] of [false, true, false, true, false].entries()) {
+      await pub.publish({ ...here, t: here.t + i }, { ...s, onTrip });
+      await tick();
+    }
+    expect(seen.filter((x) => x === 'p')).toHaveLength(1);
+    expect(toA).toBe(3); // "not on a trip" at each trip end; on a trip A reads the tier
   });
 
   it('trip-only: off a trip friends see "not on a trip" and no position; on a trip the position is back', async () => {

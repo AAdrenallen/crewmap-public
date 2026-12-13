@@ -96,6 +96,9 @@ export function resolveShare(pol: SharingPolicy, ov: UserOverride | null | undef
   if (ov.checkIn !== undefined) out.checkIn = ov.checkIn;
   if (ov.rideCard !== undefined) out.rideCard = ov.rideCard;
   if (ov.tripOnly !== undefined) out.tripOnly = ov.tripOnly;
+  // A location chosen for this crewmate (at least the crew's) is what they get, always: the crew's "only on trips"
+  // doesn't narrow it. A narrower legacy override keeps the crew timing (it must never widen when I'm seen).
+  else if (ov.location !== undefined && LOC_RANK[ov.location] >= LOC_RANK[pol.location]) delete out.tripOnly;
   return out;
 }
 

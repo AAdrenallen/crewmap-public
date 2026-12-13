@@ -136,11 +136,17 @@ export const ARRIVAL_THRESHOLDS = {
   maxAccuracyM: 100,
   /** Treat a fix as inside if its accuracy circle mostly overlaps the radius. */
   accuracyFactor: 0.5,
+  /** A parked phone stops reporting (distance filters, still sampling): a pending arrival completes on time alone
+   *  when the last fix inside was this slow (a drive-by keeps sending fixes, which reset it). */
+  settleMaxMps: 3,
+  /** ...and it was not a lone coarse fix: at least this many fixes inside, or one at least this accurate. */
+  settleMinFixes: 2,
+  settleAccM: 30,
 } as const;
 
 export type ArrivalEvent = { placeId: string; kind: 'arrive' | 'leave'; t: number };
 
-type PlaceState = { inside: boolean; candidateSince: number | null };
+type PlaceState = { inside: boolean; candidateSince: number | null; settled?: boolean; hits?: number };
 
 /**
  * Arrival/leave with hysteresis (F6): evaluated on the arriving friend's own phone, from OS geofence hints and
@@ -169,16 +175,42 @@ export class ArrivalDetector {
     this.state.set(placeId, { inside, candidateSince: null });
   }
 
-  onFix(fix: LatLng & { t: number; accuracy: number }): ArrivalEvent[] {
+  /** Places I'm inside (persisted so a restart at home is not an arrival). */
+  insideIds(): string[] {
+    return [...this.state].filter(([, s]) => s.inside).map(([id]) => id);
+  }
+
+  /**
+   * Completes dwells by the clock: no new fix comes once a phone is parked, so the enter/exit dwell would otherwise
+   * wait for the next app open. Only an arrival whose last fix was slow, or a leave whose last fix was moving, completes this way.
+   */
+  tick(now: number, graceMs = 0): ArrivalEvent[] {
+    const out: ArrivalEvent[] = [];
+    for (const [id, s] of this.state) {
+      if (s.candidateSince === null || !s.settled) continue;
+      // graceMs: fixes may still be on their way (background batching), so wait out the batch window too.
+      if (now - s.candidateSince < (s.inside ? this.th.exitDwellS : this.th.enterDwellS) * 1000 + graceMs) continue;
+      s.inside = !s.inside;
+      s.candidateSince = null;
+      out.push({ placeId: id, kind: s.inside ? 'arrive' : 'leave', t: now });
+    }
+    return out;
+  }
+
+  onFix(fix: LatLng & { t: number; accuracy: number; speed?: number | null }): ArrivalEvent[] {
     if (fix.accuracy > this.th.maxAccuracyM) return [];
     const out: ArrivalEvent[] = [];
+    const slow = (fix.speed ?? 0) <= this.th.settleMaxMps;
     for (const p of this.places) {
       const s = this.state.get(p.id) ?? { inside: false, candidateSince: null };
       const d = haversineM(fix, p);
       const slack = fix.accuracy * this.th.accuracyFactor;
       if (!s.inside) {
         if (d <= p.radiusM + slack) {
+          if (s.candidateSince === null) s.hits = 0;
           s.candidateSince ??= fix.t;
+          s.hits = (s.hits ?? 0) + 1;
+          s.settled = slow && (s.hits >= this.th.settleMinFixes || fix.accuracy <= this.th.settleAccM);
           if ((fix.t - s.candidateSince) / 1000 >= this.th.enterDwellS) {
             s.inside = true;
             s.candidateSince = null;
@@ -187,6 +219,8 @@ export class ArrivalDetector {
         } else s.candidateSince = null;
       } else if (d > p.radiusM + this.th.exitMarginM + slack) {
         s.candidateSince ??= fix.t;
+        // A lone jittery fix at home is slow; really leaving is moving (and walking away keeps sending fixes).
+        s.settled = !slow;
         if ((fix.t - s.candidateSince) / 1000 >= this.th.exitDwellS) {
           s.inside = false;
           s.candidateSince = null;

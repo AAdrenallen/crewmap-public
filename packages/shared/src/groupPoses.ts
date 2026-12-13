@@ -11,7 +11,6 @@
 
 export const POSE_HEADINGS = 16;
 export const POSE_FRONT = 8;
-export const POSE_FRAMES = 3;
 export const POSE_ACTIONS = 8;
 export const POSE_MIN = 2;
 export const POSE_MAX = 8;

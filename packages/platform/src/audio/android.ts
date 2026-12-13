@@ -65,16 +65,19 @@ export const androidAudio: AudioService = {
   playClip: async (uri, opts) => {
     const vol = Math.min(1, Math.max(0.05, opts.volume ?? (opts.duckUnderVoice ? 0.35 : 1)));
     const rate = opts.rate ? Math.min(2, Math.max(0.5, opts.rate)) : 1;
-    // Prefer native SoundPool (24-voice polyphonic PCM mixer: overlapping emotes stack additively and never cut each other out).
-    if (!opts.once && typeof native.soundPlay === 'function') {
+    // Prefer native SoundPool for overlapping emotes, except one-off / ducked spoken clips.
+    if (!opts.once && !opts.duckOthers && typeof native.soundPlay === 'function') {
       try {
         if (await native.soundPlay(uri, vol, rate, opts.duckUnderVoice)) return;
       } catch {
         // Fall through to expo-audio player (e.g. remote URI or pre-rebuild binary).
       }
     }
-    // Configure mixWithOthers once so starting overlapping clips never triggers audio-focus re-negotiation that pauses active clips.
-    if (!clipModeReady && speaking === 0 && !recorder && !recordStarting) {
+    if (opts.duckOthers) {
+      speaking++;
+      await voiceMode().catch(() => undefined);
+    } else if (!clipModeReady && speaking === 0 && !recorder && !recordStarting) {
+      // Configure mixWithOthers once so starting overlapping clips never triggers audio-focus re-negotiation that pauses active clips.
       clipModeReady = true;
       await setAudioModeAsync({ interruptionMode: 'mixWithOthers', playsInSilentMode: true, shouldPlayInBackground: true }).catch(() => {
         clipModeReady = false;
@@ -86,28 +89,32 @@ export const androidAudio: AudioService = {
       player.shouldCorrectPitch = false;
       player.setPlaybackRate(rate);
     }
-    await new Promise<void>((resolve) => {
-      let done = false;
-      let safety: ReturnType<typeof setTimeout> | null = null;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        if (safety) clearTimeout(safety);
-        sub.remove();
-        try {
-          player.remove();
-        } catch {
-          // already released
-        }
-        resolve();
-      };
-      const sub = player.addListener('playbackStatusUpdate', (s) => {
-        if (s.didJustFinish) finish();
+    try {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        let safety: ReturnType<typeof setTimeout> | null = null;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (safety) clearTimeout(safety);
+          sub.remove();
+          try {
+            player.remove();
+          } catch {
+            // already released
+          }
+          resolve();
+        };
+        const sub = player.addListener('playbackStatusUpdate', (s) => {
+          if (s.didJustFinish) finish();
+        });
+        player.play();
+        // Safety net: clips are ≤ 5 s.
+        safety = setTimeout(finish, 6500);
       });
-      player.play();
-      // Safety net: clips are ≤ 5 s.
-      safety = setTimeout(finish, 6500);
-    });
+    } finally {
+      if (opts.duckOthers) speaking = Math.max(0, speaking - 1);
+    }
   },
   record: async (maxMs, onStart) => {
     if (recorder) await finishRecording();

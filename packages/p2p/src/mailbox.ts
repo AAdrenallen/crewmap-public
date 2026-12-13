@@ -1,4 +1,4 @@
-import { canonical, mergeLogs, replay, type CircleOp, type CircleState } from './crypto/circle';
+import { canonical, mergeLogs, replay, type CircleOp } from './crypto/circle';
 import { openFrom, sealTo } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
 import { fromUtf8, hex, sodium, u32be, unb64, utf8, concat } from './crypto/sodium';
@@ -132,14 +132,6 @@ export function absorbLog(ours: CircleOp[], received: CircleOp[], me: DeviceIden
   try {
     const merged = ours.length === 0 ? (replay(candidate, me), candidate) : mergeLogs(ours, candidate, me);
     return merged === ours ? null : merged;
-  } catch {
-    return null;
-  }
-}
-
-export function stateOrNull(ops: CircleOp[], me: DeviceIdentity): CircleState | null {
-  try {
-    return replay(ops, me);
   } catch {
     return null;
   }

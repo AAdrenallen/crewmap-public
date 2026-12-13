@@ -39,8 +39,17 @@ internal class EmoteSoundPool(private val ctx: Context) {
   init {
     pool.setOnLoadCompleteListener { _, sampleId, status ->
       val ok = status == 0
-      if (ok) ready[sampleId] = true
-      val list = waiters.remove(sampleId)
+      // Same lock as play(): a load finishing before its waiter is queued must still see it.
+      val list = synchronized(this@EmoteSoundPool) {
+        if (ok) {
+          ready[sampleId] = true
+        } else {
+          // A failed id must not stay cached: later plays would queue waiters that never fire.
+          loaded.entries.removeIf { it.value == sampleId }
+          pool.unload(sampleId)
+        }
+        waiters.remove(sampleId)
+      }
       list?.forEach { cb -> cb(ok) }
     }
   }

@@ -43,8 +43,6 @@ export const MEMORY_LIMITS = {
   storeCapBytes: 120 * 1024 * 1024,
 } as const;
 
-export const PHOTO_MIME = 'image/jpeg';
-
 const HASH_RE = /^[0-9a-f]{32}$/;
 const ID_RE = /^[\w.:-]{1,80}$/;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

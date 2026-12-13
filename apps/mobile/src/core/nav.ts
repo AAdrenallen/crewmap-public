@@ -1,6 +1,8 @@
 import { AppState } from 'react-native';
+import { Asset } from 'expo-asset';
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
+import { selectVoiceClipId, type EnVoiceClipId } from '@crewmap/shared/voiceClip';
 import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute } from '@crewmap/shared/navigation';
 import { haversineM } from '@crewmap/shared/geo';
 import { TtlCache } from '@crewmap/shared/ttlCache';
@@ -23,6 +25,23 @@ import { etaCalibrationFactor, loadEtaCalibration, recordEtaCalibration } from '
 import { laneMarkingsFor } from './laneMarkings';
 import { roadWarnings } from './roadWarnings';
 import { ghostStart, ghostStop, ghostTick } from './ghost';
+import { EN_VOICE_CLIP_IDS, EN_VOICE_CLIPS } from './voiceEnAssets';
+
+const voiceUriCache = new Map<number, Promise<string>>();
+let speechQueue: Promise<void> = Promise.resolve();
+
+function resolveVoiceClipUri(mod: number): Promise<string> {
+  let p = voiceUriCache.get(mod);
+  if (!p) {
+    p = (async () => {
+      const a = Asset.fromModule(mod);
+      if (!a.localUri) await a.downloadAsync();
+      return a.localUri ?? a.uri;
+    })();
+    voiceUriCache.set(mod, p);
+  }
+  return p;
+}
 
 const STORED_ROUTE_KEY = 'navStoredRoute';
 
@@ -60,6 +79,8 @@ export async function setRouteOptions(o: RouteOptions): Promise<void> {
   await db.kvSet(ROUTE_OPTIONS_KEY, o);
 }
 
+const MISSING_VOICES_KEY = 'missingVoices';
+
 /** Re-check which system voices are installed (call at nav start; cheap). */
 export async function refreshVoices(): Promise<void> {
   for (const l of ['en', 'fr', 'ru'] as const) {
@@ -68,6 +89,17 @@ export async function refreshVoices(): Promise<void> {
     if (st === 'missing') missingVoices.add(l);
     else if (st !== null) missingVoices.delete(l);
   }
+  await db.kvSet(MISSING_VOICES_KEY, [...missingVoices]);
+}
+
+/**
+ * App start: the last check from storage. Asking the system binds the TTS service for the whole process life (tens
+ * of MB, also in headless background launches), so it is only done when nothing is stored; nav start refreshes it.
+ */
+export async function loadVoices(): Promise<void> {
+  const known = await db.kvGet<Lang[] | null>(MISSING_VOICES_KEY, null);
+  if (!known) return refreshVoices();
+  for (const l of known) missingVoices.add(l);
 }
 
 /**
@@ -85,7 +117,23 @@ export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'tes
   const fix = useApp.getState().fix;
   const fallback: SpeechLang = fix && !inQuebec(fix.lat, fix.lng) ? 'en' : 'fr';
   const segs = buildUtteranceSegments(text, names, voice, fallback, s.namesOwnVoice, missingVoices);
-  void platform.audio.speakSegments(segs);
+  const lower = text.toLowerCase();
+  const hasDynamicNames = names.some((n) => n.trim().length > 0 && lower.includes(n.trim().toLowerCase()));
+  const clipId = selectVoiceClipId({ lang: voice, text, hasDynamicNames, availableIds: EN_VOICE_CLIP_IDS }) as EnVoiceClipId | null;
+  speechQueue = speechQueue
+    .then(async () => {
+      if (clipId) {
+        try {
+          const uri = await resolveVoiceClipUri(EN_VOICE_CLIPS[clipId]);
+          await platform.audio.playClip(uri, { duckUnderVoice: false, duckOthers: true, volume: 1, once: true });
+          return;
+        } catch {
+          // Fall back to system TTS when asset resolution or playback fails.
+        }
+      }
+      await platform.audio.speakSegments(segs);
+    })
+    .catch(() => undefined);
 }
 
 /** Spoken confirmation of a one-tap report, so the driver never has to look back at the screen. */

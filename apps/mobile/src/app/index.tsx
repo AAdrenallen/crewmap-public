@@ -1,5 +1,6 @@
+import { frameClock } from '../ui/map/frameClock';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Alert, BackHandler, StyleSheet, Text, View, type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
+import { Alert, BackHandler, Pressable, StyleSheet, Text, View, type LayoutChangeEvent, type LayoutRectangle } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -105,6 +106,9 @@ const NavFooterSlot = memo(function NavFooterSlot({
   );
 });
 
+/** Routes presented as form sheets over the home map (_layout.tsx): the map stays visible behind them. */
+const MAP_SHEETS = new Set(['friend', 'emote', 'hazard', 'poi', 'place', 'parked']);
+
 export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -121,9 +125,21 @@ export default function Home() {
   const friendCount = useApp((s) => Object.keys(s.friends).length);
   const navActive = useApp((s) => s.nav?.active === true);
   const [routine, clearRoutine] = useRoutineSuggestion();
+  const [routineShare, setRoutineShare] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setRoutineShare([]);
+    if (routine) void engine.companions.rememberedEtaTargets(routine).then((r) => live && setRoutineShare(r.map((x) => x.name))).catch(() => undefined);
+    return () => { live = false; };
+  }, [routine]);
   const driving = useApp((s) => s.driving || s.nav?.active === true);
   const ghost = useApp((s) => s.settings.ghost);
   const exploreMap = useApp((s) => s.settings.exploreMap);
+  const mapboxKeyTrouble = useApp((s) => s.mapboxKeyTrouble);
+  const [troubleDismissed, setTroubleDismissed] = useState<'invalid' | 'quota' | null>(null);
+  useEffect(() => {
+    if (!mapboxKeyTrouble) setTroubleDismissed(null);
+  }, [mapboxKeyTrouble]);
   useApp((s) => s.settings.lang);
   // Speed-aware HUD: moving hides secondary controls and enlarges the primary ones; a stop reveals more.
   const motion = useMotion();
@@ -220,16 +236,31 @@ export default function Home() {
     ],
     [layout, lay.gutterL, chromeBottom],
   );
-  const onViewport = useCallback(
-    (b: Parameters<NonNullable<Parameters<typeof CrewMapView>[0]['onViewport']>>[0]) => {
-      if (engine.hazards) engine.hazards.viewport = b;
-    },
-    [],
-  );
-
   // Hardware back while guiding on Home asks before ending; when a child screen (like /drive-along) is open, back closes that screen instead.
   const segments = useSegments();
   const homeFocused = (segments as string[]).length === 0;
+  // The map stays mounted under pushed screens: only a visible map counts as "map open" for the hazard cycle (30 s vs 5 min).
+  // Form sheets (see _layout.tsx) leave it visible behind them.
+  const mapVisible = homeFocused || MAP_SHEETS.has((segments as string[])[0] ?? '');
+  const lastViewport = useRef<Parameters<NonNullable<Parameters<typeof CrewMapView>[0]['onViewport']>>[0] | null>(null);
+  const mapVisibleRef = useRef(mapVisible);
+  mapVisibleRef.current = mapVisible;
+  const onViewport = useCallback(
+    (b: Parameters<NonNullable<Parameters<typeof CrewMapView>[0]['onViewport']>>[0]) => {
+      lastViewport.current = b;
+      if (engine.hazards && mapVisibleRef.current) engine.hazards.viewport = b;
+    },
+    [],
+  );
+  useEffect(() => {
+    if (engine.hazards) engine.hazards.viewport = mapVisible ? lastViewport.current : null;
+  }, [mapVisible]);
+  // Map covered by a screen without a map of its own: no marker or puck redraws at all (/route renders its own map).
+  const anyMap = mapVisible || (segments as string[])[0] === 'route';
+  useEffect(() => {
+    frameClock.pause('map', !anyMap);
+    return () => frameClock.pause('map', false);
+  }, [anyMap]);
   useEffect(() => {
     if (!navActive || !homeFocused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -348,6 +379,30 @@ export default function Home() {
         {!driving && <CrewFilterMenu />}
         <FreeDriveBar motion={motion} />
         <FollowBanner />
+        {mapboxKeyTrouble && troubleDismissed !== mapboxKeyTrouble && (
+          <View style={[styles.troubleBanner, { backgroundColor: th.danger }]} testID="mapbox-key-trouble-banner">
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/settings/mapbox-key' as never)}
+              style={styles.troubleBody}
+            >
+              <Icon name="warning" size={18} color="#FFFFFF" />
+              <Text style={[type.small, { color: '#FFFFFF', flexShrink: 1 }]} numberOfLines={2}>
+                {t(`mapboxKey.trouble.${mapboxKeyTrouble}`)}
+              </Text>
+            </Pressable>
+            <Pressable
+              testID="mapbox-key-trouble-dismiss"
+              accessibilityRole="button"
+              accessibilityLabel={t('common.close')}
+              hitSlop={8}
+              onPress={() => setTroubleDismissed(mapboxKeyTrouble)}
+              style={styles.troubleClose}
+            >
+              <Icon name="close" size={16} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        )}
       </View>
 
       {!driving && (
@@ -519,16 +574,37 @@ export default function Home() {
       <MeetupCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
       <RegroupCards top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
       {routine && (
-        <Toast
-          testID="routine-suggestion"
-          icon="pin"
-          message={t('routine.heading', { place: routine.name })}
-          onPress={() => {
-            clearRoutine();
-            router.push({ pathname: '/route', params: { name: routine.name, lat: String(routine.lat), lng: String(routine.lng) } });
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4,
+            left: lay.gutterL,
+            maxWidth: wide ? lay.panelW : '80%',
+            gap: 6,
           }}
-          style={{ position: 'absolute', top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, left: lay.gutterL, maxWidth: wide ? lay.panelW : '80%' }}
-        />
+        >
+          <Toast
+            testID="routine-suggestion"
+            icon="pin"
+            message={t('routine.heading', { place: routine.name })}
+            onPress={() => {
+              clearRoutine();
+              router.push({ pathname: '/route', params: { name: routine.name, lat: String(routine.lat), lng: String(routine.lng) } });
+            }}
+          />
+          {routineShare.length > 0 && (
+            <Toast
+              testID="routine-share-eta"
+              icon="share"
+              message={t('routine.shareWith', { names: routineShare.join(', ') })}
+              onPress={() => {
+                clearRoutine();
+                router.push({ pathname: '/route', params: { name: routine.name, lat: String(routine.lat), lng: String(routine.lng), share: '1' } });
+              }}
+            />
+          )}
+        </View>
       )}
       {!!pinFor && (
         <Toast
@@ -653,4 +729,16 @@ const styles = StyleSheet.create({
   },
   endBtn: { borderRadius: radius.m, paddingHorizontal: 18, minHeight: 48, justifyContent: 'center' },
   moment: { position: 'absolute', left: 14, maxWidth: '76%' },
+  troubleBanner: {
+    marginHorizontal: 14,
+    marginTop: 6,
+    borderRadius: radius.m,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 12,
+    paddingRight: 6,
+    minHeight: 44,
+  },
+  troubleBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 },
+  troubleClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
 });

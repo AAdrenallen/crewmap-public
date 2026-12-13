@@ -10,8 +10,6 @@
 /** Free open-data feeds (D64) are counted too, never capped: `overpass`, `regie`, `mtmd`, `ocm`. */
 export type ApiKind = 'directions' | 'matrix' | 'mapMatching' | 'search' | 'geocode' | 'routingEngine' | 'overpass' | 'regie' | 'mtmd' | 'ocm' | 'eccc' | 'cbsa' | 'wiki' | 'weather' | 'civic' | 'hydro';
 
-export const API_KINDS: readonly ApiKind[] = ['directions', 'matrix', 'mapMatching', 'search', 'geocode', 'routingEngine', 'overpass', 'regie', 'mtmd', 'ocm', 'eccc', 'cbsa', 'wiki', 'weather', 'civic', 'hydro'];
-
 export const API_BUDGET = {
   /** Units per local day (matrix: elements). `routingEngine` is the optional self-hosted router: free, never capped. */
   softCap: { directions: 150, matrix: 300, mapMatching: 150, search: 100, geocode: 100, routingEngine: Infinity, overpass: Infinity, regie: Infinity, mtmd: Infinity, ocm: Infinity, eccc: Infinity, cbsa: Infinity, wiki: Infinity, weather: Infinity, civic: Infinity, hydro: Infinity } as Record<ApiKind, number>,

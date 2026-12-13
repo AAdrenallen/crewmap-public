@@ -1,6 +1,8 @@
 import Constants from 'expo-constants';
+import { platform } from '@crewmap/platform';
 import { apiKindOf, apiUnitsOf } from '@crewmap/shared/apiBudget';
 import { dedupeNearby, type LatLng } from '@crewmap/shared/geo';
+import { classifyMapboxHttpError, validateMapboxToken } from '@crewmap/shared/mapboxKey';
 import { parseMatchLimits, type MatchResponse } from '@crewmap/shared/speedLimits';
 import { parseWalk, walkingUrl, type WalkRoute } from '@crewmap/shared/parking';
 import { TtlCache } from '@crewmap/shared/ttlCache';
@@ -18,9 +20,72 @@ import {
 } from '@crewmap/shared/navigation';
 import { meetCategoryUrl, meetMatrixUrl, parseMeetCategory, parseMeetMatrix, type MbMatrixResponse, type MeetPoi } from '@crewmap/shared/meetup';
 import { countRequest, countSaved } from './apiBudget';
+import { recordError } from './errorLog';
+import { useApp } from './store';
 
-export const MAPBOX_TOKEN: string = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
-export const hasMapboxToken = (): boolean => MAPBOX_TOKEN.startsWith('pk.');
+const USER_TOKEN_KEY = 'mapbox.userToken';
+const DEFAULT_MAPBOX_TOKEN: string = (Constants.expoConfig?.extra?.mapboxPublicToken as string | undefined) ?? '';
+
+let activeToken = DEFAULT_MAPBOX_TOKEN;
+let customToken = false;
+const tokenListeners = new Set<(token: string) => void>();
+
+export const mapboxToken = (): string => activeToken;
+export const hasMapboxToken = (): boolean => activeToken.startsWith('pk.');
+
+export function onMapboxTokenChange(cb: (token: string) => void): () => void {
+  tokenListeners.add(cb);
+  return () => tokenListeners.delete(cb);
+}
+
+function setActiveToken(token: string, isCustom: boolean): void {
+  const changed = activeToken !== token || customToken !== isCustom;
+  activeToken = token;
+  customToken = isCustom;
+  useApp.setState((s) => ({
+    customMapboxKey: isCustom,
+    mapboxTokenRev: changed ? s.mapboxTokenRev + 1 : s.mapboxTokenRev,
+  }));
+  for (const cb of tokenListeners) {
+    try {
+      cb(token);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+/** Load any user-configured Mapbox token from Keychain/Keystore before map mount. */
+export async function loadMapboxToken(): Promise<void> {
+  const saved = await platform.keys.get(USER_TOKEN_KEY).catch(() => null);
+  const parsed = saved ? validateMapboxToken(saved) : null;
+  if (parsed?.ok) {
+    setActiveToken(parsed.token, true);
+  } else {
+    setActiveToken(DEFAULT_MAPBOX_TOKEN, false);
+  }
+  // A build without a token renders a grey map and skips search/ETAs; make it visible in Diagnostics after boot.
+  if (!hasMapboxToken()) recordError('js', new Error('Mapbox token missing from the build config (grey map)'));
+}
+
+/** Validate and save a personal Mapbox public token into Keychain/Keystore (iOS & Android). */
+export async function saveMapboxToken(
+  raw: string,
+): Promise<{ ok: true; token: string } | { ok: false; reason: 'empty' | 'prefix' | 'whitespace' | 'short' }> {
+  const v = validateMapboxToken(raw);
+  if (!v.ok) return v;
+  await platform.keys.set(USER_TOKEN_KEY, v.token);
+  setActiveToken(v.token, true);
+  useApp.setState({ mapboxKeyTrouble: null });
+  return v;
+}
+
+/** Clear the custom Mapbox token and restore the built-in key. */
+export async function clearMapboxToken(): Promise<void> {
+  await platform.keys.remove(USER_TOKEN_KEY);
+  setActiveToken(DEFAULT_MAPBOX_TOKEN, false);
+  useApp.setState({ mapboxKeyTrouble: null });
+}
 
 const API = 'https://api.mapbox.com';
 
@@ -34,7 +99,12 @@ async function getJson<T>(url: string): Promise<T> {
   const to = setTimeout(() => ctl.abort(), HTTP_TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: ctl.signal });
-    if (!res.ok) throw new Error(`Mapbox ${res.status}`);
+    if (!res.ok) {
+      const trouble = classifyMapboxHttpError(res.status);
+      if (trouble) useApp.getState().set({ mapboxKeyTrouble: trouble });
+      throw new Error(`Mapbox ${res.status}`);
+    }
+    if (useApp.getState().mapboxKeyTrouble !== null) useApp.getState().set({ mapboxKeyTrouble: null });
     return (await res.json()) as T;
   } finally {
     clearTimeout(to);
@@ -43,7 +113,7 @@ async function getJson<T>(url: string): Promise<T> {
 
 /** Directions `driving-traffic` with alternatives, banner/voice instructions and maxspeed/congestion annotations. */
 export async function directions(from: LatLng, to: LatLng, bearing: number | null, lang: 'en' | 'fr' | 'ru', exclude: RouteExclude[] = []): Promise<NavRoute[]> {
-  const url = directionsUrl({ coordinates: [from, to], alternatives: true, bearing, language: lang, exclude }, MAPBOX_TOKEN);
+  const url = directionsUrl({ coordinates: [from, to], alternatives: true, bearing, language: lang, exclude }, mapboxToken());
   const res = await getJson<MbDirectionsResponse>(url);
   if (res.code !== 'Ok') throw new Error(res.message ?? res.code);
   return res.routes.map((r, i) => parseMapboxRoute(r, `${res.uuid ?? Date.now()}-${i}`));
@@ -54,14 +124,14 @@ let queryN = 0;
 /** One discovery Directions call (silent vias with radiuses/bearings), parsed like `directions`. */
 export async function directionsQuery(q: RouteQuery, lang: 'en' | 'fr' | 'ru'): Promise<NavRoute[]> {
   const n = queryN++;
-  const res = await getJson<MbDirectionsResponse>(directionsUrl(queryToRequest(q, lang), MAPBOX_TOKEN));
+  const res = await getJson<MbDirectionsResponse>(directionsUrl(queryToRequest(q, lang), mapboxToken()));
   if (res.code !== 'Ok') return [];
   return res.routes.map((r, i) => parseMapboxRoute(r, `${res.uuid ?? Date.now()}-q${n}-${i}`));
 }
 
 /** Snaps probe points onto the road network in one Matrix call (road name + snap distance per point). */
 export async function snapToRoads(points: LatLng[]): Promise<(Snapped | null)[]> {
-  return parseSnap(await getJson<Parameters<typeof parseSnap>[0]>(snapUrl(points, MAPBOX_TOKEN))).slice(0, points.length);
+  return parseSnap(await getJson<Parameters<typeof parseSnap>[0]>(snapUrl(points, mapboxToken()))).slice(0, points.length);
 }
 
 /**
@@ -77,7 +147,7 @@ export async function matrixFrom(me: LatLng, friends: LatLng[]): Promise<{ durat
   for (let i = 0; i < Math.min(friends.length, 24); i += TRAFFIC_MATRIX_DESTS) {
     const chunk = friends.slice(i, Math.min(i + TRAFFIC_MATRIX_DESTS, 24));
     const coords = [me, ...chunk].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
-    const url = `${API}/directions-matrix/v1/mapbox/driving-traffic/${coords}?sources=0&annotations=duration,distance&access_token=${MAPBOX_TOKEN}`;
+    const url = `${API}/directions-matrix/v1/mapbox/driving-traffic/${coords}?sources=0&annotations=duration,distance&access_token=${mapboxToken()}`;
     const res = await getJson<{ code: string; durations?: (number | null)[][]; distances?: (number | null)[][] }>(url);
     const d = res.durations?.[0]?.slice(1) ?? [];
     const m = res.distances?.[0]?.slice(1) ?? [];
@@ -87,6 +157,25 @@ export async function matrixFrom(me: LatLng, friends: LatLng[]): Promise<{ durat
     }
   }
   return { durationS, distanceM };
+}
+
+const etaCache = new TtlCache<number | null>(5 * 60_000, 50);
+
+/**
+ * Drive time from me to one place (place / POI screens). Re-opening a screen, or a store change re-running its
+ * effect, reused nothing and billed a Matrix element each time: cached 5 min per destination and ~1 km start cell.
+ */
+export async function etaTo(me: LatLng, dest: LatLng): Promise<number | null> {
+  const key = `${me.lat.toFixed(2)},${me.lng.toFixed(2)}>${dest.lat.toFixed(5)},${dest.lng.toFixed(5)}`;
+  const now = Date.now();
+  const hit = etaCache.get(key, now);
+  if (hit !== undefined) {
+    countSaved('matrix');
+    return hit;
+  }
+  const s = (await matrixFrom(me, [dest])).durationS[0] ?? null;
+  etaCache.set(key, s, now);
+  return s;
 }
 
 export interface SearchResult {
@@ -120,7 +209,7 @@ export async function searchForward(q: string, near: LatLng | null, lang: 'en' |
 
 async function searchForwardNet(q: string, near: LatLng | null, lang: 'en' | 'fr' | 'ru'): Promise<SearchResult[]> {
   // Proximity bias ranks local results first without blocking US/cross-border destinations.
-  const p = new URLSearchParams({ q, access_token: MAPBOX_TOKEN, language: lang, limit: '8' });
+  const p = new URLSearchParams({ q, access_token: mapboxToken(), language: lang, limit: '8' });
   if (near) p.set('proximity', `${near.lng},${near.lat}`);
   const res = await getJson<{
     features: { id?: string; properties: { mapbox_id: string; name: string; full_address?: string; place_formatted?: string; poi_category?: string[] }; geometry: { coordinates: [number, number] } }[];
@@ -140,12 +229,12 @@ async function searchForwardNet(q: string, near: LatLng | null, lang: 'en' | 'fr
 
 /** Walking route to the parked car (D67): Directions `walking`, one route, overview geometry only. */
 export async function walkingRoute(from: LatLng, to: LatLng, lang: 'en' | 'fr' | 'ru'): Promise<WalkRoute | null> {
-  return parseWalk(await getJson<unknown>(walkingUrl(from, to, MAPBOX_TOKEN, lang)));
+  return parseWalk(await getJson<unknown>(walkingUrl(from, to, mapboxToken(), lang)));
 }
 
 /** City name for a coordinate (Geocoding v6 reverse, temporary API — 100k/month free). Cached by the caller. */
 export async function reverseCity(p: LatLng): Promise<string | null> {
-  const url = `${API}/search/geocode/v6/reverse?longitude=${p.lng}&latitude=${p.lat}&types=place&limit=1&access_token=${MAPBOX_TOKEN}`;
+  const url = `${API}/search/geocode/v6/reverse?longitude=${p.lng}&latitude=${p.lat}&types=place&limit=1&access_token=${mapboxToken()}`;
   const res = await getJson<{ features: { properties: { name: string } }[] }>(url);
   return res.features[0]?.properties.name ?? null;
 }
@@ -160,7 +249,7 @@ export async function matchLimits(fixes: { lat: number; lng: number; t: number; 
   const pts = fixes.slice(-10);
   const coords = pts.map((p) => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`).join(';');
   const ts = pts.map((p) => Math.floor(p.t / 1000)).join(';');
-  const url = `${API}/matching/v5/mapbox/driving/${coords}?annotations=maxspeed&overview=false&timestamps=${ts}&tidy=true&access_token=${MAPBOX_TOKEN}`;
+  const url = `${API}/matching/v5/mapbox/driving/${coords}?annotations=maxspeed&overview=false&timestamps=${ts}&tidy=true&access_token=${mapboxToken()}`;
   const res = await getJson<MatchResponse>(url);
   const per = parseMatchLimits(res, pts.length);
   return { last: per[per.length - 1] ?? null, points: pts.map((p, i) => ({ lat: p.lat, lng: p.lng, heading: p.heading ?? null, kph: per[i] ?? null })) };
@@ -171,12 +260,12 @@ export async function matchLimits(fixes: { lat: number; lng: number; t: number; 
  * billed elements are people × candidates. Null when the response is unusable (the caller falls back to estimates).
  */
 export async function meetMatrix(people: LatLng[], candidates: LatLng[]): Promise<ReturnType<typeof parseMeetMatrix>> {
-  return parseMeetMatrix(await getJson<MbMatrixResponse>(meetMatrixUrl(people, candidates, MAPBOX_TOKEN)), people.length, candidates.length);
+  return parseMeetMatrix(await getJson<MbMatrixResponse>(meetMatrixUrl(people, candidates, mapboxToken())), people.length, candidates.length);
 }
 
 /** Named places (cafés, restaurants) around the fair centre: one Search Box category request. */
 export async function meetPlaces(centre: LatLng, radiusM: number, lang: 'en' | 'fr' | 'ru'): Promise<MeetPoi[]> {
-  return parseMeetCategory(await getJson<unknown>(meetCategoryUrl(centre, radiusM, MAPBOX_TOKEN, lang)));
+  return parseMeetCategory(await getJson<unknown>(meetCategoryUrl(centre, radiusM, mapboxToken(), lang)));
 }
 
 /**
@@ -186,7 +275,7 @@ export async function meetPlaces(centre: LatLng, radiusM: number, lang: 'en' | '
 export async function driveTimeS(from: LatLng, to: LatLng, departAt: number | null): Promise<number | null> {
   const coords = [from, to].map((p) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
   const when = departAt !== null ? `&depart_at=${new Date(departAt).toISOString().slice(0, 19)}Z` : '';
-  const url = `${API}/directions/v5/mapbox/driving-traffic/${coords}?alternatives=false&overview=false&steps=false${when}&access_token=${MAPBOX_TOKEN}`;
+  const url = `${API}/directions/v5/mapbox/driving-traffic/${coords}?alternatives=false&overview=false&steps=false${when}&access_token=${mapboxToken()}`;
   const res = await getJson<{ code: string; routes?: { duration?: number }[] }>(url);
   const d = res.routes?.[0]?.duration;
   return res.code === 'Ok' && typeof d === 'number' && Number.isFinite(d) ? d : null;

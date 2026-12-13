@@ -71,6 +71,16 @@ export const LICENSE_ROWS: { asset: string; source: string; licence: string }[] 
     "licence": "Shown with \"Waze\" attribution; see docs/RESEARCH.md"
   },
   {
+    "asset": "Glare-proof hazard map pins apps/mobile/assets/hazards/*@3x.png",
+    "source": "Rendered procedurally by apps/mobile/assets/hazards/generate.mjs",
+    "licence": "Original work"
+  },
+  {
+    "asset": "English friend-voice nav clips apps/mobile/assets/voice/en/*.m4a",
+    "source": "Synthesised by tools/voice/render-en-clips.mjs with local Supertonic-3 ONNX weights (MIT) and consented friend voice style",
+    "licence": "Original work (inference weights under MIT, not bundled)"
+  },
+  {
     "asset": "App icon, adaptive icon, splash, favicon",
     "source": "Rendered from the avatar kit by tools/blender/icon.py",
     "licence": "Original work"

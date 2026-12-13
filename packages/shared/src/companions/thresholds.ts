@@ -1,7 +1,8 @@
 /** Drive-along and friend-alert tunables (D31). One place, covered by tests. */
 export const DRIVE_ALONG = {
-  /** Live presence period while both ends are driving. */
-  liveDrivingMs: 1500,
+  /** Live presence while driving (D-R gate, motion.ts): send when the companion's dead-reckoned view drifts this far, at most
+   *  every minGapMs; heartbeats keep the marker alive within FRIEND_MOTION's 6 s extrapolation and the 15 s stale mark. */
+  live: { minGapMs: 1000, errM: 5, errDeg: 15, headingMinMps: 5, heartbeatMovingMs: 3000, heartbeatStillMs: 5000 },
   /** Live presence period while joined but not driving (parked, waiting at a regroup point). */
   liveIdleMs: 10_000,
   /** An unanswered invite lapses after this. */

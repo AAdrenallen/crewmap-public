@@ -85,10 +85,51 @@ index 8f1305480086c5cfe3464e3380ea7e7cbe83a08f..790b6a87a4f8ddf2e272d200aa97807b
      const val META_DATA_FOREGROUND_SERVICE_ICON_KEY: String =
        "expo.modules.location.foreground_service_icon"
 diff --git a/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt b/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
-index 8c129fc7605d217fd73c6648c0168a142857a1cc..bdd7f182a5b28ddb3c19960b744f2b1ac47a2d75 100644
+index 8c129fc7605d217fd73c6648c0168a142857a1cc..672fccf542a2ed8bd73c695953eca7e983cf22de 100644
 --- a/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
 +++ b/android/src/main/java/expo/modules/location/taskConsumers/LocationTaskConsumer.kt
-@@ -189,8 +189,16 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+@@ -157,7 +157,7 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+       Log.w(TAG, "Could not find a location task for the location update")
+       return
+     }
+-    mLocationRequest = LocationHelpers.prepareLocationRequest(LocationOptions(task.options))
++    mLocationRequest = batchedRequest(task)
+     mPendingIntent = preparePendingIntent()
+ 
+     val locationRequest = mLocationRequest ?: run {
+@@ -176,6 +176,31 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+     }
+   }
+ 
++  /**
++   * crewmap patch: in the background, let the fused provider batch fixes in hardware for `deferredUpdatesInterval`
++   * (maxUpdateDelay) instead of waking the app processor on every fix; the foreground gets every fix at once.
++   */
++  private fun batchedRequest(task: TaskInterface): LocationRequest {
++    val base = LocationHelpers.prepareLocationRequest(LocationOptions(task.options))
++    val deferred = (task.options["deferredUpdatesInterval"] as? Number)?.toLong() ?: 0L
++    if (!mIsHostPaused || deferred <= base.intervalMillis) return base
++    return LocationRequest.Builder(base).setMaxUpdateDelayMillis(deferred).build()
++  }
++
++  /** Re-issues the request when the batching mode changes (same PendingIntent: replaces the previous request). */
++  private fun reapplyBatching() {
++    val task = mTask ?: return
++    val intent = mPendingIntent ?: return
++    val next = batchedRequest(task)
++    if (next.maxUpdateDelayMillis == mLocationRequest?.maxUpdateDelayMillis) return
++    mLocationRequest = next
++    try {
++      mLocationClient.requestLocationUpdates(next, intent)
++    } catch (e: SecurityException) {
++      Log.w(TAG, "Location request has been rejected.", e)
++    }
++  }
++
+   private fun stopLocationUpdates() {
+     mPendingIntent?.let {
+       mLocationClient.removeLocationUpdates(it)
+@@ -189,8 +214,16 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
        return
      }
      if (!isForegrounded) {
@@ -107,7 +148,7 @@ index 8c129fc7605d217fd73c6648c0168a142857a1cc..bdd7f182a5b28ddb3c19960b744f2b1a
      }
      val task = mTask ?: run {
        Log.w(TAG, "Location task is null")
-@@ -276,6 +284,11 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+@@ -276,6 +309,11 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
      mServiceConnection = null
    }
  
@@ -119,3 +160,21 @@ index 8c129fc7605d217fd73c6648c0168a142857a1cc..bdd7f182a5b28ddb3c19960b744f2b1a
    private fun hasLocationPermission(): Boolean {
      return listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any {
        ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+@@ -390,6 +428,9 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+ 
+   override fun onHostResume() {
+     mIsHostPaused = false
++    // Hand over whatever the provider batched while we were in the background, before the request is replaced.
++    if (mTask != null) runCatching { mLocationClient.flushLocations() }
++    reapplyBatching()
+     if (mTask != null && mService?.isPromoted != true) {
+       maybeStartForegroundService(isForegrounded = true)
+     }
+@@ -398,6 +439,7 @@ class LocationTaskConsumer(context: Context, taskManagerUtils: TaskManagerUtilsI
+ 
+   override fun onHostPause() {
+     mIsHostPaused = true
++    reapplyBatching()
+   }
+ 
+   override fun onHostDestroy() {

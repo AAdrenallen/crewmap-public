@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -29,7 +30,7 @@ export default function EditPlace() {
   const th = useTheme();
   const mapLook = useMapAppearance();
   const me = useApp((s) => s.me);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const existing = useApp((s) => s.places.find((p) => p.id === params.id));
   const [name, setName] = useState(existing?.name ?? (params.name ?? '').slice(0, PLACE_NAME_MAX));
   const [type, setType] = useState<PlaceType>(existing?.type ?? 'home');

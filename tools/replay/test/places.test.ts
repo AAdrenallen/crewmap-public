@@ -42,6 +42,34 @@ describe('F6 arrival / leave notifications (replay)', () => {
     expect([...leave, ...after].map((e) => e.kind)).toEqual(['leave']);
   });
 
+  it('parked phone that stops reporting (distance filter) still arrives on time; a drive-by gap does not', () => {
+    const det = new ArrivalDetector([work]);
+    // Last fixes rolling in slowly, then silence: the dwell completes on the clock.
+    expect(det.onFix({ ...PLACES.work, t: T0, accuracy: 12, speed: 2 })).toEqual([]);
+    expect(det.tick(T0 + 61_000, 60_000)).toEqual([]); // still inside a background batch window
+    expect(det.tick(T0 + 30_000)).toEqual([]);
+    expect(det.tick(T0 + 61_000).map((e) => e.kind)).toEqual(['arrive']);
+    expect(det.insideIds()).toEqual(['work']);
+    // A fast fix inside followed by a GPS gap is a drive-by, not an arrival.
+    const det2 = new ArrivalDetector([work]);
+    det2.onFix({ ...PLACES.work, t: T0, accuracy: 12, speed: 15 });
+    expect(det2.tick(T0 + 120_000)).toEqual([]);
+    // A restart at home is not an arrival.
+    const det3 = new ArrivalDetector([work]);
+    det3.seed('work', true);
+    expect(det3.onFix({ ...PLACES.work, t: T0, accuracy: 10, speed: 0 })).toEqual([]);
+    expect(det3.tick(T0 + 120_000)).toEqual([]);
+    // One lone coarse fix inside a nearby place, then silence, is not an arrival.
+    const det4 = new ArrivalDetector([work]);
+    det4.onFix({ ...destination(PLACES.work, 0, 170), t: T0, accuracy: 80, speed: null });
+    expect(det4.tick(T0 + 600_000)).toEqual([]);
+    det4.onFix({ ...destination(PLACES.work, 0, 160), t: T0 + 30_000, accuracy: 80, speed: null });
+    expect(det4.tick(T0 + 600_000).map((e) => e.kind)).toEqual(['arrive']);
+    // One slow jittery fix just outside, then silence, is not a leave.
+    det3.onFix({ ...destination(PLACES.work, 90, 260), t: T0 + 130_000, accuracy: 20, speed: 0 });
+    expect(det3.tick(T0 + 400_000)).toEqual([]);
+  });
+
   it('a drive-by through the radius does not count as arriving', () => {
     const path = straight(destination(PLACES.work, 270, 1500), 90, 3000, 20);
     const d = synthesize({ path, startAt: T0, phases: [{ kind: 'ramp', toKph: 60, mps2: 3 }, { kind: 'cruise', seconds: 170, kph: 60 }] });

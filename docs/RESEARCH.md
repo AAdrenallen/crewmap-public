@@ -314,3 +314,11 @@ Rejected / deferred:
   "condamnations") are offence lists, not ratings: not shown.
 - OSM opening_hours / website / phone / wheelchair: belongs in D64's `osmPois.ts` query; left to that work.
 - School-zone / construction speed data: no free QC/ON feed beyond what OSM maxspeed:conditional already gives.
+
+## Walk distance (step counter × learnt stride, 2026-12-11)
+- Fitbit/Google: distance = steps × stride; default stride from height and sex (community-measured ≈ 0.415 × height men, 0.413 women); GPS distance replaces it during GPS activities, and GPS runs auto-update the running stride. https://support.google.com/fitbit/answer/14237111
+- Apple: the watch "learns your stride length at different speeds" on outdoor walks/runs with GPS. https://support.apple.com/105048
+  Patents describe how: a GPS calibration factor per step-frequency band, averaged per band (US10352724, https://patents.google.com/patent/US10352724); calibration only on stretches at a consistent cadence with reliable location (US8187182, US10001386); a step-frequency filter plus an adaptive GNSS speed filter for pace (US11131562).
+- Research: step length is close to linear in step frequency, often scaled by height (Alvarez, Renaudin, Zhang; Tian L = K·h·f), ~6 cm mean error with accelerometer features (https://pmc.ncbi.nlm.nih.gov/articles/PMC5038701, https://pmc.ncbi.nlm.nih.gov/articles/PMC8159098).
+- Samsung Health / Huawei Health: no public description found beyond "steps × stride, adjustable stride"; assumed the same model.
+- CrewMap (`packages/shared/src/stats/core.ts`): hardware counter (sensor hub, no GPS cost) × population stride-vs-cadence line × a factor learnt per cadence band (Apple-style), calibrated on ≥ 60 s steady-cadence stretches with every fix ≤ 20 m; GPS and steps fused per segment by inverse variance; run/walk by cadence. We have no height, so the prior is population-only until the first calibration.

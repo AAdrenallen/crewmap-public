@@ -10,6 +10,8 @@ import type { Profile } from './store';
  * Typed access to the circle's CRDT document. Only shared data lives here: profiles, shared places, friend reports,
  * stats summaries the owner allowed, arrival subscriptions, and owner-signed config. Private places never do.
  */
+const CHANGE_COALESCE_MS = 150;
+
 export class CircleDoc {
   readonly doc = new Y.Doc();
   readonly profiles = this.doc.getMap<Profile>('profiles');
@@ -82,9 +84,22 @@ export class CircleDoc {
     });
   }
 
+  /**
+   * Coalesced: a sync burst (a catch-up replays dozens of updates) ran every listener's full rebuild (friends, places,
+   * hazards) once per update; now once, CHANGE_COALESCE_MS after the first update of the burst.
+   */
   onChange(cb: () => void): () => void {
-    const h = () => cb();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const h = () => {
+      timer ??= setTimeout(() => {
+        timer = null;
+        cb();
+      }, CHANGE_COALESCE_MS);
+    };
     this.doc.on('update', h);
-    return () => this.doc.off('update', h);
+    return () => {
+      this.doc.off('update', h);
+      if (timer) clearTimeout(timer);
+    };
   }
 }

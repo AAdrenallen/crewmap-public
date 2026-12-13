@@ -57,7 +57,7 @@ const LEGACY_STING: Record<string, Sting> = {
 };
 const stingOf = (p: EmotePreset): Sting => LEGACY_STING[PRESET_FALLBACK[p]] ?? 'pop';
 /** High-energy emotes jump straight from calm on tap 1 to full hype on tap 2; other emotes cross-blend on tap 2 and hit full hype on tap 3+. */
-const HYPE_PRESETS = new Set<EmotePreset>(['hurryUp', 'honkHonk', 'onMyWay']);
+const HYPE_PRESETS = new Set<EmotePreset>(['hurryUp', 'honkHonk', 'onMyWay', 'snowball', 'sleigh']);
 function hypeBlend(p: EmotePreset, streakCount: number): number {
   if (streakCount <= 1) return 0;
   if (streakCount === 2) return HYPE_PRESETS.has(p) ? 1 : 0.55;
@@ -657,7 +657,7 @@ export class Emotes {
     streakCount: number,
     opts: { driving: boolean; volume: number; rate: number; chorusMs: number },
   ): Promise<void> {
-    const list = VOICE_LINES[lang()][PRESET_FALLBACK[p]];
+    const list = VOICE_LINES[lang()][p];
     if (!list.length) return;
     const blend = list.length > 1 ? hypeBlend(p, streakCount) : 0;
     const fire = (uri: string, vol: number, delayMs: number) => {

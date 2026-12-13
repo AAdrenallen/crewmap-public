@@ -48,7 +48,7 @@ import { bearingDeg, slicePolyline } from '@crewmap/shared/geo';
 import type { NavRoute } from '@crewmap/shared/navigation';
 import type { Place } from '@crewmap/shared/places';
 import type { BBox } from '@crewmap/shared/geo';
-import { hasMapboxToken, MAPBOX_TOKEN } from '../../core/mapbox';
+import { mapboxToken, onMapboxTokenChange } from '../../core/mapbox';
 import { useApp, type AppState as StoreState } from '../../core/store';
 import { useActiveInterval } from '../useActiveInterval';
 import { palette } from '../theme';
@@ -58,7 +58,7 @@ import { ExploreLayers, ExploreStreetLayers } from './ExploreLayers';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
 import { POI_LABEL_FILTER } from './poiLabels';
-import { setMapBearing, setMapZoom, useMapBearing } from './mapBearing';
+import { setMapBearing, setMapBounds, setMapZoom, useFrameHeading, useMapBearing } from './mapBearing';
 import { CompanionRoutes } from './CompanionRoutes';
 import { FollowedDrive } from './FollowedDrive';
 import { useDriveAlong } from '../../core/companions';
@@ -72,11 +72,10 @@ import { CLUSTER, clusterCrew, clusterTap, isSameSpot, sameSpotForZoom } from '@
 import { ClusterMarker, ClusterSheet, type CrewCluster } from './CrewClusters';
 import { getLastCenter } from '../../core/lastCenter';
 import { finite } from '../../core/errorScrub';
-import { onMapboxImageMissing, onMapboxLoadingError, recordError } from '../../core/errorLog';
+import { onMapboxImageMissing, onMapboxLoadingError } from '../../core/errorLog';
 
-Mapbox.setAccessToken(MAPBOX_TOKEN);
-// A build without the token renders a grey map and skips search/ETAs; make it visible in Diagnostics, not silent.
-if (!hasMapboxToken()) recordError('js', new Error('Mapbox token missing from the build config (grey map)'));
+Mapbox.setAccessToken(mapboxToken());
+onMapboxTokenChange((token) => Mapbox.setAccessToken(token));
 // No Mapbox telemetry: privacy, and no background event uploads (CPU, radio).
 Mapbox.setTelemetryEnabled(false);
 
@@ -272,11 +271,6 @@ export function useMapAppearance(): ResolvedMapAppearance {
     () => resolveMapAppearance(mapTheme, mapCustomLevel, mapCustomTone, sunPreset),
     [mapTheme, mapCustomLevel, mapCustomTone, sunPreset],
   );
-}
-
-/** Light preset from settings (`adaptive` follows local sun once a minute; `light` = day; `dark` = night; `custom` = chosen level). */
-export function useMapLightPreset(): 'day' | 'night' | 'dawn' | 'dusk' {
-  return useMapAppearance().lightPreset;
 }
 
 /** Optional custom-mood atmosphere + `slot="bottom"` ground tint (always keeps its ShapeSource mounted to avoid rnmapbox unmount races). */
@@ -478,19 +472,30 @@ const HazardLayers = memo(function HazardLayers({
   );
 });
 
-const FriendMarker = memo(function FriendMarker({
-  f,
-  bearing,
-  onPress,
-}: {
-  f: StoreState['friends'][string];
-  bearing: number;
-  onPress: (id: string) => void;
-}) {
+/** Position shell: the only part that changes per frame-clock tick (just the native MarkerView coordinate). */
+const FriendMarker = memo(function FriendMarker({ f, onPress }: { f: StoreState['friends'][string]; onPress: (id: string) => void }) {
   const p = f.presence!;
   // Tweened between presence updates (dead reckoning on their speed/heading, corrections blended).
   const pose = useFriendPose({ key: p.t, lat: p.lat, lng: p.lng, spd: p.spd, hdg: p.hdg });
   const coord = useMemo(() => [pose.lng, pose.lat], [pose.lng, pose.lat]);
+  const heading = useFrameHeading(pose.heading);
+  return (
+    <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
+      <FriendMarkerBody f={f} heading={heading} onPress={onPress} />
+    </MarkerView>
+  );
+});
+
+const FriendMarkerBody = memo(function FriendMarkerBody({
+  f,
+  heading,
+  onPress,
+}: {
+  f: StoreState['friends'][string];
+  heading: number | null;
+  onPress: (id: string) => void;
+}) {
+  const p = f.presence!;
   // Driving: a bigger touch target; the label carries the routed drive time (primary friend metric).
   const driving = useApp((s) => s.driving || s.nav?.active === true);
   const eta = f.etaS !== null && !f.paused ? formatMinutes(f.etaS) : null;
@@ -502,29 +507,22 @@ const FriendMarker = memo(function FriendMarker({
   const label = `${order !== null ? `${order}. ` : ''}${[f.profile.name, eta, once].filter(Boolean).join(' · ')}`;
   const handlePress = useCallback(() => onPress(f.profile.deviceId), [onPress, f.profile.deviceId]);
   return (
-    <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
-      <View
-        accessible
-        accessibilityLabel={f.profile.name}
-        onTouchEnd={handlePress}
-        style={[styles.marker, driving && styles.markerDrive]}
-      >
-        <MapSprite
-          avatar={f.profile.avatar}
-          car={f.profile.car}
-          driving={p.act === 'automotive'}
-          walking={p.act === 'walking' || p.act === 'running'}
-          heading={pose.heading}
-          bearing={bearing}
-          bumpKey={p.act === 'automotive' ? undefined : p.t}
-        />
-        <View style={styles.nameChip}>
-          <Text style={styles.name} numberOfLines={1}>
-            {label}
-          </Text>
-        </View>
+    <View accessible accessibilityLabel={f.profile.name} onTouchEnd={handlePress} style={[styles.marker, driving && styles.markerDrive]}>
+      <MapSprite
+        avatar={f.profile.avatar}
+        car={f.profile.car}
+        driving={p.act === 'automotive'}
+        walking={p.act === 'walking' || p.act === 'running'}
+        heading={heading}
+        bearing={0}
+        bumpKey={p.act === 'automotive' ? undefined : p.t}
+      />
+      <View style={styles.nameChip}>
+        <Text style={styles.name} numberOfLines={1}>
+          {label}
+        </Text>
       </View>
-    </MarkerView>
+    </View>
   );
 });
 
@@ -536,13 +534,10 @@ const FriendMarkers = memo(function FriendMarkers({
   hidden: ReadonlySet<string>;
 }) {
   const friends = useApp((s) => s.friends);
-  const bearing = useMapBearing((s) => s.bearing);
   return (
     <>
       {Object.values(friends).map((f) =>
-        f.presence && !f.paused && !hidden.has(f.profile.deviceId) ? (
-          <FriendMarker key={f.profile.deviceId} f={f} bearing={bearing} onPress={onPress} />
-        ) : null,
+        f.presence && !f.paused && !hidden.has(f.profile.deviceId) ? <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} /> : null,
       )}
     </>
   );
@@ -561,7 +556,7 @@ const SelfLocation = memo(function SelfLocation() {
   );
 });
 
-/** Own sprite, positioned from the same smoothed pose as the camera (≤ 10 Hz, this component only); hidden when posing in a group cluster. */
+/** Own sprite, positioned from the same smoothed pose as the camera (≤ 8 Hz, this component only); hidden when posing in a group cluster. */
 const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean }) {
   const pose = useSelfPose((s) => s.pose);
   const camBearing = useSelfPose((s) => s.bearing);
@@ -575,13 +570,12 @@ const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean 
     const c = s.nav?.active ? s.nav.progress?.estimate?.confidence : undefined;
     return c === undefined ? null : Math.round(c * 10) / 10;
   });
-  const bearing = useMapBearing((s) => s.bearing);
-  if (!pose || !me || clustered) return null;
   // Heading-up follow: the native camera bearing is the provider bearing (course moving, compass stopped), so draw
-  // the car relative to it instead
-  // of the (polled, up to CAMERA_POLL_MS stale) camera bearing, which would show it sideways mid-turn.
+  // the car relative to it instead of the (polled, up to CAMERA_POLL_MS stale) camera bearing, which would show it
+  // sideways mid-turn. Snapped to the sheet frame so the 8 Hz pose tick does not re-render the sprite.
   const headingUp = (driving || navigating) && camBearing !== null;
-  const shownBearing = headingUp ? camBearing! : bearing;
+  const heading = useFrameHeading(pose?.heading ?? null, headingUp ? camBearing : null);
+  if (!pose || !me || clustered) return null;
   return (
     <MarkerView coordinate={[pose.lng, pose.lat]} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
       <View style={estimated === null ? styles.marker : [styles.marker, { opacity: 0.4 + 0.35 * estimated }]} testID={estimated === null ? undefined : 'self-estimated'}>
@@ -591,8 +585,8 @@ const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean 
           car={me.car}
           driving={driving}
           walking={walking}
-          heading={pose.heading}
-          bearing={shownBearing}
+          heading={heading}
+          bearing={0}
           size={72}
           bumpKey={driving ? undefined : fixT}
         />
@@ -950,6 +944,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
         setExploreZoom(zoom);
         const [ne, sw] = b;
+        setMapBounds({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
         cb.current.onViewport?.({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
       })
       .catch(() => undefined);
@@ -970,9 +965,11 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     if (s.nav && pick) s.set({ nav: { ...s.nav, route: pick.route } });
   }, []);
 
+  const tokenRev = useApp((s) => s.mapboxTokenRev);
   return (
     <View style={StyleSheet.absoluteFill}>
       <MapView
+        key={tokenRev}
         ref={mapRef}
         style={StyleSheet.absoluteFill}
         styleURL="mapbox://styles/mapbox/standard"

@@ -32,7 +32,8 @@ export function scrub(text: string, names: readonly string[] = []): string {
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<email>')
     // Decimal numbers with 3+ fraction digits look like lat/lng (also inside arrays like [-73.5673, 45.5017]).
     .replace(/-?\d{1,3}\.\d{3,}/g, '<num>')
-    // Long hex / base64-ish tokens: keys, ids.
+    // Long hex / base64-ish tokens and dot-separated Mapbox tokens (`pk.*.*`, `sk.*.*`).
+    .replace(/\b(?:pk|sk)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?\b/g, '<mapbox-token>')
     .replace(/\b[A-Za-z0-9_-]{24,}\b/g, '<id>')
     .replace(/"([^"\n]*)"|'([^'\n]*)'|“([^”\n]*)”/g, (m, a?: string, b?: string, c?: string) => {
       const v = a ?? b ?? c ?? '';

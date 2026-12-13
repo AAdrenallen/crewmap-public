@@ -176,21 +176,6 @@ export function roadPenaltyS(route: NavRoute, rc: RecommendConfig = CANDIDATES.r
   return ((c.minorRoadM ?? 0) / 1000) * rc.minorKmS + ((c.tertiaryRoadM ?? 0) / 1000) * rc.tertiaryKmS + (c.leftTurns ?? 0) * rc.leftTurnS + (c.noRedRightTurns ?? 0) * rc.noRedRightS + closed;
 }
 
-/** Road-group models for a recommendation: preview samples + habit drives of the candidates, crew multipliers as prior. */
-export function classModelsFor(cands: RouteCandidate[], input: RecommendInput, cfg: CandidateConfig = CANDIDATES): ClassModels {
-  if (input.models) return input.models;
-  const obs = sampleObs(input.samples);
-  const skip = new Set(input.samples.flatMap((s) => (s.tripId ? [s.tripId] : [])));
-  const seen = new Set<string>();
-  for (const c of cands) {
-    if (seen.has(c.route.id)) continue;
-    seen.add(c.route.id);
-    obs.push(...habitObs(c.route, input.traces ?? [], controlDelayS(c.route, cfg.recommend), input.now, skip, cfg).bias);
-  }
-  const crew = input.crew ?? [];
-  return fitClassModels(obs, crew.length ? { peak: crewPrior(crew, 'peak'), other: crewPrior(crew, 'other') } : undefined);
-}
-
 /**
  *  - expectedS = (live + control allowance) × learned correction (what the trip should take). The correction is the
  *    road-group model's factor for the route (1 without drives), refined by drives of this very route (preview

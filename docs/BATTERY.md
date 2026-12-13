@@ -55,8 +55,10 @@ activity interval, "here" fence), `apps/mobile/src/core/engine.ts` (radio govern
   screen/GPU share belongs to the CPU/RAM pass.
 
 ## Remaining gaps
-- expo-location forces maxUpdateDelay = interval, so no hardware batching. True batching (and PASSIVE when still)
-  needs a small native location module or a patch.
+- Hardware batching: `patches/expo-location@58.0.22.patch` sets maxUpdateDelay = `deferredUpdatesInterval` while
+  backgrounded (walking 60 s, still 15 min); driving/navigating stay real-time for speed alerts. iOS: the task
+  consumer already buffers to `deferredUpdatesInterval` (one JS wake per batch); CoreLocation hardware deferral is a
+  no-op since iOS 13, so that is the ceiling there. PASSIVE when still is still open.
 - The location FGS also runs while still. It keeps the process alive for AR/geofence handling. Dropping it needs
   Kotlin-side headless restart on transition/geofence PendingIntents.
 - A 20–30 min unplugged batterystats window before/after, and the in-app 8 h Transport benchmark.

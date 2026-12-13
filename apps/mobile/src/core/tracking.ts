@@ -1,5 +1,6 @@
+import { DeadReckonGate } from '@crewmap/shared/motion';
 import { AppState } from 'react-native';
-import { platform, LocationRequestGate, ProfileGovernor, type ActivityReading, type Fix, type SamplingProfile } from '@crewmap/platform';
+import { platform, LocationRequestGate, ProfileGovernor, type ActivityReading, type Fix, type SamplingProfile, type StepCounter } from '@crewmap/platform';
 import {
   DrivingPipeline,
   RoadDepartureDetector,
@@ -11,7 +12,7 @@ import {
   type Trip,
 } from '@crewmap/shared/driving';
 import type { RoughCell } from '@crewmap/shared/insight';
-import { haversineM } from '@crewmap/shared/geo';
+import { haversineM, type LatLng } from '@crewmap/shared/geo';
 import {
   addDriveSample,
   driveSample,
@@ -26,7 +27,7 @@ import {
   type ArrivalEvent,
   type Place,
 } from '@crewmap/shared/places';
-import { cellKey, StayDetector, WalkTracker } from '@crewmap/shared/stats';
+import { cellKey, StayDetector, StrideModel, WalkTracker, type StrideState, type WalkSummary } from '@crewmap/shared/stats';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
 import { BATTERY_PUBLISH_GAP_MS, batteryChanged, presenceFreshAt, utf8, type Presence } from '@crewmap/p2p';
@@ -60,6 +61,15 @@ import { isCopilotPassenger, presenceFix } from './copilotGate';
 export const DRIVE_SAMPLES_KEY = 'routeDrives';
 export const LAST_PREVIEW_KEY = 'routeLastPreview';
 const LIMIT_CACHE_KEY = 'limitCache.v1';
+const ARRIVALS_INSIDE_KEY = 'arrivalsInside';
+const STRIDE_KEY = 'strideModel.v1';
+const LEGACY_STRIDE_KEY = 'walkStrideM';
+/** A fix older than this when processed is not paired with the step count. */
+const STEP_PAIR_MS = 3000;
+/** Walking profile's background batch window (platform location profiles' deferredUpdatesInterval). */
+const WALKING_BATCH_MS = 60_000;
+/** More places than the smallest OS cap (iOS 20): register the nearest, re-sorted after this move. */
+const FENCE_RESORT_M = 2000;
 
 /** Presence cadence by state while a friend has the app open (docs/BATTERY.md). */
 const PRESENCE_EVERY_MS: Record<SamplingProfile, number> = {
@@ -70,11 +80,15 @@ const PRESENCE_EVERY_MS: Record<SamplingProfile, number> = {
 };
 /** ...and while nobody is watching (viewer demand, protocol 4): a friend opening the app gets a fresh one at once. */
 const PRESENCE_UNWATCHED_MS: Record<SamplingProfile, number> = {
-  navigating: 4000,
+  // Nobody has the app open: the ETA rides along at the driving cadence (a viewer opening the app gets one at once).
+  navigating: 15_000,
   driving: 15_000,
   walking: 120_000,
   still: 900_000,
 };
+/** Watched driving presence: extra sends on dead-reckoning drift (heartbeats stay PRESENCE_EVERY_MS). */
+const WATCHED_LIVE = { minGapMs: 2000, errM: 10, errDeg: 20, headingMinMps: 5, heartbeatMovingMs: Infinity, heartbeatStillMs: Infinity };
+const motionFix = (f: Fix) => ({ t: f.t, lat: f.lat, lng: f.lng, speed: f.speed, heading: f.heading });
 const SIGNIFICANT_MOVE_M = 100;
 /** Housekeeping tick (trip end, heartbeat presence, ETAs, friends near): slower while still. */
 const TICK_MS: Record<SamplingProfile, number> = {
@@ -110,7 +124,8 @@ export class Tracking {
   /** D105 battery-saver ghost heartbeat. */
   private hb: GhostHeartbeat;
   private arrivals = new ArrivalDetector([]);
-  private walks = new WalkTracker();
+  private readonly stride = new StrideModel();
+  private readonly walks = new WalkTracker(this.stride);
   private stays = new StayDetector();
   private moments = new ProximityMoments();
   private near = new ProximityMoments({ friendsNearM: 500 });
@@ -225,6 +240,9 @@ export class Tracking {
 
   async start(): Promise<void> {
     this.running = true;
+    // Before any fix can start a walk (queued background batches are delivered at subscribe).
+    if (!this.walks.active)
+      this.stride.load(await db.kvGet<StrideState | number | null>(STRIDE_KEY, null).catch(() => null) ?? (await db.kvGet<number | null>(LEGACY_STRIDE_KEY, null).catch(() => null)));
     platform.wake.setSharingEnabled(true);
     let activitySeen = false;
     const onActivity = (a: ActivityReading): void => {
@@ -232,7 +250,8 @@ export class Tracking {
       this.pipeline.activity(a);
       checkInActivity(a);
       this.activityConfidence = a.confidence;
-      useApp.getState().set({ activity: a.activity });
+      // Android repeats the same activity every ~10 s: re-setting it would notify every store subscriber.
+      if (useApp.getState().activity !== a.activity) useApp.getState().set({ activity: a.activity });
       void this.hb.onMoving(a.activity === 'automotive' || a.activity === 'walking' || a.activity === 'running' || a.activity === 'cycling');
       void this.adaptProfile().then(() => this.retryPendingOnDelivery());
     };
@@ -251,8 +270,17 @@ export class Tracking {
         if (e.kind === 'enter' && Date.now() - this.lastGeofenceSetAt < 5000) return;
         // Left where we stopped: a paused iOS request must come back now, not after ~500 m of significant change.
         if (e.id === HERE_FENCE.id) this.resumeLocation();
-        void platform.location.current(this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined).then(async (f) => {
-          if (f) await this.onFixes([f]);
+        // Fences registered together fire together: one GNSS fix answers all of them, and a fix this fresh was already
+        // run through onFixes (arrivals included).
+        const last = useApp.getState().fix;
+        const fresh = !!last && Date.now() - last.t < 15_000 && last.accuracy <= 50;
+        const first = !this.fenceFix;
+        this.fenceFix ??= (fresh
+          ? Promise.resolve(null)
+          : platform.location.current(this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined)
+        ).finally(() => (this.fenceFix = null));
+        void this.fenceFix.then(async (f) => {
+          if (f && first) await this.onFixes([f]);
           // Left the "here" fence but the classifier still says still: re-arm it where we are now.
           if (e.id === HERE_FENCE.id && this.profile === 'still') await this.armHere(true);
         });
@@ -291,6 +319,8 @@ export class Tracking {
     );
     this.battery = await platform.power.battery();
     await startCheckIn(this.net, () => this.relevantPlaces(), () => this.beforeSend());
+    for (const id of await db.kvGet<string[]>(ARRIVALS_INSIDE_KEY, []).catch(() => [])) this.arrivals.seed(id, true);
+
     this.gov.set('still', Date.now());
     await this.applyProfile('still', true);
     await this.registerGeofences();
@@ -326,6 +356,8 @@ export class Tracking {
     this.departure.reset();
     this.stopImu?.();
     this.stopImu = null;
+    this.steps?.stop();
+    this.steps = null;
     for (const trip of this.pipeline.flush()) await this.onTripEnded(trip);
     await platform.location.stopBackground();
     await platform.motion.stopActivity().catch(() => undefined);
@@ -336,7 +368,12 @@ export class Tracking {
   async registerGeofences(): Promise<void> {
     const places = this.relevantPlaces();
     this.arrivals.setPlaces(places);
-    const fences = places.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, radiusM: p.radiusM }));
+    // Arrivals are decided in software for every place on every fix; OS fences only wake us, and the OS caps them
+    // (iOS 20, Android 100), so the nearest go first.
+    const at = useApp.getState().fix;
+    this.fenceCenter = at ? { lat: at.lat, lng: at.lng } : null;
+    const near = at ? [...places].sort((a, b) => haversineM(at, a) - haversineM(at, b)) : places;
+    const fences = near.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, radiusM: p.radiusM }));
     if (this.here)
       fences.unshift({
         id: HERE_FENCE.id,
@@ -514,6 +551,13 @@ export class Tracking {
   private async onFixes(fixes: Fix[]): Promise<void> {
     if (fixes.length === 0) return;
     this.retryPendingOnDelivery();
+    // A batch can follow a long silence: complete any dwell that was due before its first fix.
+    await this.arrivalEvents(this.arrivals.tick(fixes[0]!.t));
+    const lastFix = fixes[fixes.length - 1]!;
+    if (!this.fenceCenter || haversineM(this.fenceCenter, lastFix) > FENCE_RESORT_M) {
+      this.fenceCenter = { lat: lastFix.lat, lng: lastFix.lng };
+      if (this.relevantPlaces().length > 20) void this.registerGeofences();
+    }
     const st = useApp.getState();
     // Read the crew docs once per batch, not per fix.
     let shared: Place[] | null = null;
@@ -530,7 +574,7 @@ export class Tracking {
       exploreFix(f);
       checkInFix(f);
       sosFix(f);
-      for (const e of this.arrivals.onFix(f)) await this.onArrival(e);
+      await this.arrivalEvents(this.arrivals.onFix(f));
       // On iOS without CoreMotion activity updates, infer walking cleanly from pedestrian GPS speed (0.7–3.0 m/s).
       const onFoot =
         st.activity === 'walking' ||
@@ -541,8 +585,15 @@ export class Tracking {
           f.speed !== null &&
           f.speed >= 0.7 &&
           f.speed <= 3.0);
-      const walk = this.walks.onFix(f, onFoot);
-      if (walk) await db.saveWalk(walk);
+      // The counter reads "now": only a fresh fix is paired with it; older (batched) fixes wait in the open stretch.
+      const walk = this.walks.onFix(f, onFoot, this.steps?.read() ?? null, Date.now() - f.t < STEP_PAIR_MS);
+      // Hardware step counter only while a walk is tracked (health-app style distance; ~free on the sensor hub).
+      if (this.walks.active && !this.steps) this.steps = platform.motion.startSteps();
+      if (!this.walks.active && this.steps) {
+        this.steps.stop();
+        this.steps = null;
+      }
+      if (walk) await this.saveWalk(walk);
       const stay = this.stays.onFix(f);
       if (stay) void this.recordVisit(stay);
       if (this.pipeline.state === 'driving' && st.settings.moments && st.me) {
@@ -587,6 +638,10 @@ export class Tracking {
 
   private tick(): void {
     for (const trip of this.pipeline.tick(Date.now())) void this.onTripEnded(trip);
+    // Backgrounded walking fixes arrive up to a batch window late: never complete a dwell they could contradict.
+    // (Still: moving away changes the profile and brings fresh fixes, so no 15 min wait on every parked arrival.)
+    const grace = AppState.currentState !== 'active' && this.profile === 'walking' ? WALKING_BATCH_MS : 0;
+    void this.arrivalEvents(this.arrivals.tick(Date.now(), grace));
     parkingTick(Date.now());
     if (AppState.currentState !== 'active' && this.profile === 'still' && this.pipeline.state === 'idle' && !this.hb.minimal) {
       void this.hb.refresh();
@@ -653,7 +708,7 @@ export class Tracking {
     const gap = level === 'ok' ? 30_000 : 90_000;
     if (f.t - this.lastLimitAt < gap) return;
     this.lastLimitAt = f.t;
-    if (known !== null || level === 'off') {
+    if (known !== null || level === 'off' || cache.recentMiss(f, f.t)) {
       if (known !== null) countSaved('mapMatching');
       else if (st.limitKph !== null) useApp.getState().set({ limitKph: null });
       return;
@@ -662,6 +717,7 @@ export class Tracking {
       const m = await matchLimits(this.recent);
       for (const p of m.points) if (cache.put(p, p.heading, p.kph, f.t)) this.limitsDirty = true;
       this.saveLimits(cache, f.t);
+      if (m.last === null) cache.noteMiss(f, f.t);
       useApp.getState().set({ limitKph: m.last });
     } catch {
       // keep the previous limit
@@ -738,6 +794,11 @@ export class Tracking {
     await this.maybePresence(fix);
   }
 
+  private fenceFix: Promise<Fix | null> | null = null;
+  private fenceCenter: LatLng | null = null;
+  private steps: StepCounter | null = null;
+  private readonly watchGate = new DeadReckonGate(WATCHED_LIVE);
+
   private async maybePresence(own: Fix, opts?: { batteryPush?: boolean }): Promise<void> {
     if (!this.net.started) return;
     let f = presenceFix(own);
@@ -770,7 +831,10 @@ export class Tracking {
     // Never during an alert burst: a car stopped after a crash is exactly what friends must see.
     const held =
       !bursting && (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
-    const timeOrMoveDue = !held && (since >= every || (moved && since > 15_000));
+    // Watched while driving: also send when the viewer's dead-reckoned marker drifts (turns, stops).
+    const driftDue =
+      !held && watched && (this.profile === 'driving' || this.profile === 'navigating') && this.watchGate.due(motionFix(f), now);
+    const timeOrMoveDue = !held && (since >= every || (moved && since > 15_000) || driftDue);
     // Use push-cached this.battery (updated by onBattery listener) instead of polling native battery/network IPC at 1 Hz.
     if (this.battery.level === null) {
       this.battery = await platform.power.battery().catch(() => this.battery);
@@ -822,6 +886,7 @@ export class Tracking {
     this.lastPresenceAt = now;
     this.lastPresencePos = f;
     this.lastPresenceFix = f;
+    this.watchGate.sent(motionFix(f), now);
     this.lastPresenceBat = { ...this.battery };
     await this.net.publishPresence(p).catch(() => undefined);
   }
@@ -953,6 +1018,20 @@ export class Tracking {
       addDriveSample(await db.kvGet<DriveSample[]>(DRIVE_SAMPLES_KEY, []), sample),
     );
     await db.kvSet(LAST_PREVIEW_KEY, null);
+  }
+
+  /** Walk distance is already GPS + steps fused per segment; the stride model it taught is kept. */
+  private async saveWalk(walk: WalkSummary): Promise<void> {
+    void db.kvSet(STRIDE_KEY, this.stride.toJSON()).catch(() => undefined);
+    const { steps: _steps, ...row } = walk;
+    await db.saveWalk(row);
+  }
+
+  /** Arrival/leave events from fixes or the dwell clock: persist who is inside (restart ≠ arrival), then send. */
+  private async arrivalEvents(evs: ArrivalEvent[]): Promise<void> {
+    if (evs.length === 0) return;
+    void db.kvSet(ARRIVALS_INSIDE_KEY, this.arrivals.insideIds()).catch(() => undefined);
+    for (const e of evs) await this.onArrival(e);
   }
 
   /** F6: arrival/leave on my own phone → send to subscribers over P2P (suppressed in ghost mode). */

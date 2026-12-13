@@ -405,3 +405,47 @@ export class BearingSelector {
     return this.settling;
   }
 }
+
+/**
+ * When to send a live position: the receiver dead-reckons with FRIEND_MOTION, so the sender runs the same predictor
+ * on what it already sent and transmits only when that prediction drifts from the real fix (turns, braking, starts),
+ * or a heartbeat is due. Straight cruising sends at the heartbeat; turns at up to 1 / minGapMs.
+ */
+export interface LiveSendConfig {
+  minGapMs: number;
+  errM: number;
+  errDeg: number;
+  /** Heading drift is checked only at or above this speed (m/s). */
+  headingMinMps: number;
+  heartbeatMovingMs: number;
+  heartbeatStillMs: number;
+}
+
+export class DeadReckonGate {
+  private shadow = new MotionSmoother(FRIEND_MOTION);
+  private lastAt = -Infinity;
+
+  constructor(private readonly cfg: LiveSendConfig) {}
+
+  due(f: MotionFix, now: number): boolean {
+    const gap = now - this.lastAt;
+    if (gap < this.cfg.minGapMs) return false;
+    const moving = (f.speed ?? 0) >= FRIEND_MOTION.minSpeedMps;
+    if (gap >= (moving ? this.cfg.heartbeatMovingMs : this.cfg.heartbeatStillMs)) return true;
+    const shown = this.shadow.sample(f.t);
+    if (!shown) return true;
+    if (haversineM(shown, f) > this.cfg.errM) return true;
+    // GPS course is noise below a walking-to-cycling pace: compare headings only above headingMinMps.
+    return (f.speed ?? 0) >= this.cfg.headingMinMps && f.heading !== null && shown.heading !== null && Math.abs(angleDiffDeg(shown.heading, f.heading)) > this.cfg.errDeg;
+  }
+
+  sent(f: MotionFix, now: number): void {
+    this.lastAt = now;
+    this.shadow.push(f, f.t);
+  }
+
+  reset(): void {
+    this.shadow = new MotionSmoother(FRIEND_MOTION);
+    this.lastAt = -Infinity;
+  }
+}

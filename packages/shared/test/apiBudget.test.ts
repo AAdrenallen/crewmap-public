@@ -96,6 +96,15 @@ describe('speed-limit cache', () => {
     expect(c.put(P(0, 0), 90, 80, T0 + 2000 + 86_400_000)).toBe(true);
   });
 
+  it('remembers road cells with no posted limit for an hour, in memory only', () => {
+    const c = new LimitCache();
+    c.noteMiss(P(0, 0), T0);
+    expect(c.recentMiss(P(1, 1), T0 + 60_000)).toBe(true);
+    expect(c.recentMiss(P(500, 0), T0 + 60_000)).toBe(false);
+    expect(c.recentMiss(P(0, 0), T0 + LIMIT_CACHE.missTtlMs)).toBe(false);
+    expect(new LimitCache(JSON.parse(JSON.stringify(c))).recentMiss(P(0, 0), T0)).toBe(false);
+  });
+
   it('reads each matched point limit from the leg that ends at it', () => {
     const res = {
       tracepoints: [{ matchings_index: 0, waypoint_index: 0 }, null, { matchings_index: 0, waypoint_index: 1 }, { matchings_index: 0, waypoint_index: 2 }],

@@ -69,6 +69,9 @@ export const REPLY_TO: Record<EmotePreset, EmotePreset> = {
   chargeUp: 'thanks',
   driveSafe: 'thanks',
   thanks: 'missYou',
+  snowball: 'cocoa',
+  sleigh: 'thanks',
+  cocoa: 'snowball',
 };
 
 export interface SentLog {

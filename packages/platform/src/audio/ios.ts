@@ -141,15 +141,18 @@ export const iosAudio: AudioService = {
       .map((v) => ({ name: v.name, locale: v.language, quality: v.quality === Speech.VoiceQuality.Enhanced ? 500 : 300, network: false }));
   },
   playClip: async (uri, opts) => {
-    if (activeClips >= MAX_CONCURRENT_CLIPS) return;
+    if (!opts.duckOthers && activeClips >= MAX_CONCURRENT_CLIPS) return;
     // Increment before any await so burst taps cannot bypass MAX_CONCURRENT_CLIPS or race scheduleRelax.
     activeClips++;
+    if (opts.duckOthers) speaking++;
     cancelRelax();
     try {
       const vol = Math.min(1, Math.max(0.05, opts.volume ?? (opts.duckUnderVoice ? 0.35 : 1)));
       const rate = opts.rate ? Math.min(2, Math.max(0.5, opts.rate)) : 1;
       const bg = AppState.currentState !== 'active';
-      if ((!clipModeReady || bg) && speaking === 0 && !recorder && !recordStarting) {
+      if (opts.duckOthers) {
+        await voiceMode().catch(() => undefined);
+      } else if ((!clipModeReady || bg) && speaking === 0 && !recorder && !recordStarting) {
         clipModeReady = !bg;
         await setAudioModeAsync({
           interruptionMode: 'mixWithOthers',
@@ -197,7 +200,8 @@ export const iosAudio: AudioService = {
       });
     } finally {
       activeClips = Math.max(0, activeClips - 1);
-      if (activeClips === 0) scheduleRelax(1500);
+      if (opts.duckOthers) speaking = Math.max(0, speaking - 1);
+      if (activeClips === 0 && speaking === 0) scheduleRelax(opts.duckOthers ? 250 : 1500);
     }
   },
   record: async (maxMs, onStart) => {

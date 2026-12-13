@@ -16,6 +16,8 @@
 | Fuel stations and EV chargers | OpenStreetMap via Overpass API (runtime, cached on device) | ODbL 1.0 — "© OpenStreetMap contributors, ODbL" shown on each point |
 | EV chargers (optional, only with a key) | Open Charge Map API (runtime) | Open-licence records only (CC BY 4.0 and other open licences); provider and licence shown per record |
 | Waze alerts | waze.com Live Map (runtime, not bundled) | Shown with "Waze" attribution; see docs/RESEARCH.md |
+| Glare-proof hazard map pins `apps/mobile/assets/hazards/*@3x.png` | Rendered procedurally by `apps/mobile/assets/hazards/generate.mjs` | Original work |
+| English friend-voice nav clips `apps/mobile/assets/voice/en/*.m4a` | Synthesised by `tools/voice/render-en-clips.mjs` with local Supertonic-3 ONNX weights (MIT) and consented friend voice style | Original work (inference weights under MIT, not bundled) |
 | App icon, adaptive icon, splash, favicon | Rendered from the avatar kit by `tools/blender/icon.py` | Original work |
 
 No third-party 3D assets (Kenney/Quaternius) are used; if added later, list them here with their CC0 licence.

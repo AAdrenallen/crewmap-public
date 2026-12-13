@@ -9,6 +9,7 @@ import type { AggSet, Period, SharedStats } from '@crewmap/shared/stats';
 import type { EmoteMessage } from '@crewmap/shared/emotes';
 import { NO_RIDE_MUTES, type RideMutes } from '@crewmap/shared/rideMutes';
 import type { Fix } from '@crewmap/platform';
+import type { MapboxKeyTrouble } from '@crewmap/shared/mapboxKey';
 import type { SosMutes, SosRecipientPrefs } from '@crewmap/shared/safety';
 
 export interface Profile {
@@ -63,6 +64,7 @@ export interface IncomingEmote {
   quip?: { id: string; meta: QuipMeta; imageUri?: string };
 }
 
+export type AppThemeId = 'electric' | 'frost' | 'ember' | 'pine' | 'midnight' | 'festive';
 export type MapTheme = 'adaptive' | 'light' | 'dark' | 'custom';
 export type MapCustomLevel = 'dawn' | 'golden' | 'dusk' | 'twilight' | 'midnight';
 export type MapCustomTone = 'default' | 'faded' | 'monochrome';
@@ -126,6 +128,8 @@ export interface Settings {
   navOverlay: boolean;
   /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
   exploreMap: boolean;
+  /** Selectable UI colour theme across the app shell (electric, frost, ember, pine, midnight, festive). */
+  appTheme?: AppThemeId;
   /** Map lighting: follow local sun (adaptive), always light, always dark, or custom evening mood. */
   mapTheme: MapTheme;
   /** Evening/twilight level when `mapTheme === 'custom'`. */
@@ -147,6 +151,10 @@ export interface Settings {
   /** Dead-zone SMS fallback (D106): opt-in; local only, never shared. */
   smsFallback: boolean;
   emergencyPhone: string;
+  /** T4 dashcam pothole detector (opt-in; foreground driving + battery/thermal gated). */
+  dashcamEnabled: boolean;
+  /** Pause dashcam inference unless plugged into a charger (default on for battery longevity). */
+  dashcamChargingOnly: boolean;
 }
 
 export type VoiceMode = 'on' | 'alerts' | 'off';
@@ -228,6 +236,9 @@ export interface AppState {
   places: Place[];
   settings: Settings;
   online: boolean;
+  mapboxKeyTrouble: MapboxKeyTrouble | null;
+  customMapboxKey: boolean;
+  mapboxTokenRev: number;
   set: (p: Partial<AppState>) => void;
   patchSettings: (p: Partial<Settings>) => void;
   patchFriend: (id: string, p: Partial<FriendView>) => void;
@@ -303,6 +314,7 @@ export const useApp = create<AppState>((set) => ({
     mapPois: true,
     navOverlay: true,
     exploreMap: false,
+    appTheme: 'electric',
     mapTheme: 'adaptive',
     mapCustomLevel: 'dusk',
     mapCustomTone: 'default',
@@ -314,8 +326,13 @@ export const useApp = create<AppState>((set) => ({
     sosDndAsked: false,
     smsFallback: false,
     emergencyPhone: '',
+    dashcamEnabled: false,
+    dashcamChargingOnly: true,
   },
   online: true,
+  mapboxKeyTrouble: null,
+  customMapboxKey: false,
+  mapboxTokenRev: 0,
   set: (p) => set(p),
   patchSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
   patchFriend: (id, p) =>

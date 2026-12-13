@@ -12,11 +12,11 @@ export function eventPenalty(e: RiskyEvent, th: ScoreTh = DRIVING_THRESHOLDS.sco
     case 'cornering':
       return th.cornering[e.severity];
     case 'speeding': {
-      const dur = e.tEnd !== undefined ? (e.tEnd - e.t) / 1000 : 0;
+      const dur = e.tEnd !== undefined ? Math.max(0, (e.tEnd - e.t) / 1000) : 0;
       return th.speedingBase[e.severity] + th.speedingPerS[e.severity] * dur;
     }
     case 'phoneHandling':
-      return th.phoneBase + th.phonePerS * e.value;
+      return th.phoneBase + th.phonePerS * Math.max(0, e.value);
     case 'lateNight':
       return th.lateNight;
     case 'crash':
@@ -38,18 +38,6 @@ export function tripScore(
   if (passenger) return null;
   const raw = events.reduce((sum, e) => sum + eventPenalty(e, th), 0);
   const exposure = Math.max(1, distanceM / 1000 / th.exposureKm);
-  const p = raw / exposure;
+  const p = Math.max(0, raw) / exposure;
   return Math.round(100 * Math.exp(-p / th.decay));
-}
-
-/** Distance-weighted average of trip scores, ignoring passenger trips. */
-export function aggregateScore(trips: { score: number | null; distanceM: number }[]): number | null {
-  let w = 0;
-  let s = 0;
-  for (const t of trips) {
-    if (t.score === null) continue;
-    w += t.distanceM;
-    s += t.score * t.distanceM;
-  }
-  return w === 0 ? null : Math.round(s / w);
 }

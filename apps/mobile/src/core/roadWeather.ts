@@ -31,9 +31,17 @@ export type RouteNotice =
   | { kind: 'weather'; zone: RoadWeatherZone; distanceM: number; credit: string }
   | { kind: 'border'; office: string; minutes: number; distanceM: number; credit: string };
 
+/** A hung request must not stall the hazard cycle that awaits it (no reschedule until it settles). */
+const TIMEOUT_MS = 12_000;
 const http: HttpGet = async (url, headers) => {
-  const res = await fetch(url, { headers: headers ?? {} });
-  return { status: res.status, headers: res.headers, json: () => res.json(), text: () => res.text() };
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const res = await fetch(url, { headers: headers ?? {}, signal: ctl.signal }).catch((e: unknown) => {
+    clearTimeout(to);
+    throw e;
+  });
+  const done = <T,>(p: Promise<T>) => p.finally(() => clearTimeout(to));
+  return { status: res.status, headers: res.headers, json: () => done(res.json()), text: () => done(res.text()) };
 };
 
 /**

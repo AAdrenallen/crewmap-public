@@ -60,7 +60,7 @@ function TrafficBar({ r, fallback }: { r: NavRoute; fallback: string }) {
 
 /** Route preview with alternatives (traffic-aware ETAs), editable origin + swap, then Go → turn-by-turn. */
 export default function RoutePreview() {
-  const { name, lat, lng, fromName, fromLat, fromLng, with: withIds } = useLocalSearchParams<{
+  const { name, lat, lng, fromName, fromLat, fromLng, with: withIds, share } = useLocalSearchParams<{
     name: string;
     lat: string;
     lng: string;
@@ -68,6 +68,7 @@ export default function RoutePreview() {
     fromLat?: string;
     fromLng?: string;
     with?: string;
+    share?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -361,6 +362,7 @@ export default function RoutePreview() {
             label={t('nav.go')}
             onPress={() => {
               engine.nav.start();
+              if (share === '1') void engine.companions.shareToRemembered();
               router.replace('/');
             }}
           />

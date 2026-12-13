@@ -22,10 +22,6 @@ export function cellOf(lat: number, lng: number): Cell {
   return { x: Math.floor((lng + 180) / CELL_DEG), y: Math.floor((lat + 90) / CELL_DEG) };
 }
 export const cellKey = (c: Cell): number => c.y * X_SPAN + c.x;
-export function keyCell(k: number): Cell {
-  const x = k % X_SPAN;
-  return { x, y: (k - x) / X_SPAN };
-}
 export const cellLng = (x: number): number => x * CELL_DEG - 180;
 export const cellLat = (y: number): number => y * CELL_DEG - 90;
 

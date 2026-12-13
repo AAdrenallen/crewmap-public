@@ -46,6 +46,8 @@ class RouteWeather {
     const gen = this.gen;
     const ctrl = new AbortController();
     this.inflight = ctrl;
+    // A hung request would keep `busy` set (no refetch this route) and stall the hazard cycle awaiting it.
+    const timeout = setTimeout(() => ctrl.abort(), 12_000);
     try {
       const pts = sampleRoute(route, alongM, now);
       const res = await fetch(openMeteoUrl(pts), { signal: ctrl.signal });
@@ -70,6 +72,7 @@ class RouteWeather {
       // offline or feed down: back off before retrying and keep the last answer
       if (gen === this.gen) this.failedAt = now;
     } finally {
+      clearTimeout(timeout);
       if (this.inflight === ctrl) this.inflight = null;
       if (gen === this.gen) this.busy = false;
     }

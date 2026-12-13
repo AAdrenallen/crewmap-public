@@ -5,7 +5,7 @@ import { useRouter } from 'expo-router';
 import { t } from '@crewmap/shared/i18n';
 import { loadParking, useParking } from '../../core/parking';
 import { useApp } from '../../core/store';
-import { useMapBearing } from './mapBearing';
+import { useFrameHeading } from './mapBearing';
 import { ParkedSprite } from './Sprites';
 
 const ANCHOR = { x: 0.5, y: 0.6 };
@@ -36,7 +36,7 @@ const ParkedCarVisible = memo(function ParkedCarVisible({
   car: NonNullable<ReturnType<typeof useApp.getState>['me']>['car'];
 }) {
   const router = useRouter();
-  const bearing = useMapBearing((s) => s.bearing);
+  const heading = useFrameHeading(spot.heading);
   const coord = useMemo(() => [spot.lng, spot.lat], [spot.lng, spot.lat]);
   const walkShape = useMemo(
     () => (walk ? { type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: walk.line.map((p) => [p.lng, p.lat]) } } : null),
@@ -51,7 +51,7 @@ const ParkedCarVisible = memo(function ParkedCarVisible({
       )}
       <MarkerView coordinate={coord} allowOverlap anchor={ANCHOR}>
         <Pressable testID="parked-car" accessibilityRole="button" accessibilityLabel={t('park.marker')} onPress={() => router.push('/parked')} style={styles.hit} hitSlop={8}>
-          <ParkedSprite car={car} heading={spot.heading} bearing={bearing} size={44} />
+          <ParkedSprite car={car} heading={heading} bearing={0} size={44} />
         </Pressable>
       </MarkerView>
     </>

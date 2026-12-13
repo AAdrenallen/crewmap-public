@@ -5,12 +5,12 @@ import { afterTransition } from '../../ui/afterTransition';
 import Animated, { cancelAnimation, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { filterTrips, groupByDay, NO_FILTER, tripToGpx, type ScoreBand, type TripFilter } from '@crewmap/shared/driving';
+import { groupByDay, monthStart, NO_FILTER, tripToGpx, tripWhere, type ScoreBand, type TripFilter } from '@crewmap/shared/driving';
 import { formatClock, formatKm, formatMinutes, formatSpeed } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
 import * as db from '../../core/db';
 import { useApp } from '../../core/store';
-import { Bouncy, Card, Chip, IconButton, Toast } from '../../ui/kit';
+import { Bouncy, Button, Card, Chip, IconButton, Toast } from '../../ui/kit';
 import { dateLocale, Glyph, RouteThumb, scoreColor } from '../../ui/charts';
 import { useTheme } from '../../ui/theme';
 import { useAppActive } from '../../ui/useActiveInterval';
@@ -19,6 +19,8 @@ import { ScreenHeader } from '../../ui/kit';
 import { Icon } from '../../ui/kitIcons';
 
 const UNDO_MS = 5000;
+/** Drives per page; older ones load with "Show more" (nothing is ever dropped). */
+const PAGE = 40;
 const BANDS: Exclude<ScoreBand, 'none'>[] = ['great', 'good', 'fair', 'poor'];
 
 /** Draws the stored ~40-point polyline; no per-row database access. */
@@ -59,6 +61,11 @@ export default function Trips() {
   const th = useTheme();
   const l = lang();
   const [trips, setTrips] = useState<db.TripListItem[] | null>(null);
+  const [totals, setTotals] = useState({ count: 0, distanceM: 0 });
+  const [anyTrips, setAnyTrips] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** Bumped per filter load: an older load or "Show more" that resolves late is dropped. */
+  const gen = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<TripFilter>(NO_FILTER);
   const [menu, setMenu] = useState<db.TripListItem | null>(null);
@@ -66,15 +73,35 @@ export default function Trips() {
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tripStartedAt = useApp((s) => s.tripStartedAt);
 
+  // First page + totals for the current filter, all in SQL (a long history never loads at once).
   const load = useCallback(async () => {
     try {
-      const x = await db.tripList();
-      setTrips(x.sort((a, b) => b.startedAt - a.startedAt));
+      const my = ++gen.current;
+      const where = tripWhere(filter, Date.now());
+      const [page, tot, all] = await Promise.all([db.tripList({ where, limit: PAGE }), db.tripTotals(where), db.tripTotals(tripWhere(NO_FILTER, 0))]);
+      if (my !== gen.current) return;
+      setTrips(page);
+      setTotals(tot);
+      setAnyTrips(all.count > 0);
     } catch {
       setTrips((p) => p ?? []);
     }
-  }, []);
+  }, [filter]);
   useEffect(() => afterTransition(() => void load()), [load, tripStartedAt]);
+  const loadMore = async () => {
+    if (!trips || loadingMore) return;
+    setLoadingMore(true);
+    const my = gen.current;
+    try {
+      const more = await db.tripList({ where: tripWhere(filter, Date.now()), limit: PAGE, offset: trips.length });
+      if (my !== gen.current) return;
+      setTrips((p) => [...(p ?? []), ...more.filter((x) => !p?.some((y) => y.id === x.id))]);
+    } catch {
+      // keep what is shown; the button stays for a retry
+    } finally {
+      setLoadingMore(false);
+    }
+  };
   useEffect(() => {
     let live = true;
     const cancel = afterTransition(() => {
@@ -88,18 +115,18 @@ export default function Trips() {
   }, [load]);
   useEffect(() => () => void (undoTimer.current && clearTimeout(undoTimer.current)), []);
 
-  const shown = useMemo(() => filterTrips(trips ?? [], filter, Date.now()), [trips, filter]);
+  const shown = useMemo(() => trips ?? [], [trips]);
   const sections = useMemo(
     () => groupByDay(shown).map((g) => ({ key: g.key, t: g.t, distanceM: g.distanceM, data: g.trips })),
     [shown],
   );
-  const totalM = useMemo(() => shown.reduce((a, x) => a + x.distanceM, 0), [shown]);
 
   const remove = async (item: db.TripListItem) => {
     setMenu(null);
     const d = await db.deleteTrip(item.id).catch(() => null);
     if (!d) return;
     setTrips((p) => (p ? p.filter((x) => x.id !== item.id) : p));
+    setTotals((x) => ({ count: Math.max(0, x.count - 1), distanceM: Math.max(0, x.distanceM - item.distanceM) }));
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setUndo(d);
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
@@ -127,12 +154,13 @@ export default function Trips() {
       <Card style={styles.summary}>
         <View style={{ flex: 1 }}>
           <Text style={[styles.meta, { color: th.textSoft }]}>{t('trips.total')}</Text>
-          <Text testID="trips-total" style={[styles.big, { color: th.text }]}>{formatKm(totalM / 1000, l)}</Text>
+          <Text testID="trips-total" style={[styles.big, { color: th.text }]}>{formatKm(totals.distanceM / 1000, l)}</Text>
         </View>
-        <Text style={[styles.big, { color: th.accent }]}>{shown.length}</Text>
+        <Text style={[styles.big, { color: th.accent }]}>{totals.count}</Text>
       </Card>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-        {(['week', 'month', 'all'] as const).map((p) => chip(t(`trips.${p}`), filter.period === p, () => setFilter({ ...filter, period: p }), p))}
+        {(['week', 'month', 'all'] as const).map((p) => chip(t(`trips.${p}`), filter.month === null && filter.period === p, () => setFilter({ ...filter, period: p, month: null }), p))}
+        {chip(t('trips.date'), filter.month !== null, () => setFilter({ ...filter, month: filter.month === null ? monthStart(Date.now()) : null }), 'date')}
         <View style={{ width: 8 }} />
         {(['all', 'driver', 'passenger'] as const).map((r) =>
           chip(r === 'all' ? t('trips.roleAll') : t(`trips.${r}`), filter.role === r, () => setFilter({ ...filter, role: r }), `r-${r}`),
@@ -140,6 +168,19 @@ export default function Trips() {
         <View style={{ width: 8 }} />
         {BANDS.map((b) => chip(t(`band.${b}`), filter.band === b, () => setFilter({ ...filter, band: filter.band === b ? null : b }), `b-${b}`))}
       </ScrollView>
+      {filter.month !== null && (
+        <View style={styles.monthRow}>
+          <IconButton testID="trips-month-prev" icon="chevronLeft" tone="plain" label={t('trips.prevMonth')} onPress={() => setFilter({ ...filter, month: monthStart(filter.month!, -1) })} />
+          <Text testID="trips-month" style={[styles.title, { color: th.text, textTransform: 'capitalize' }]}>
+            {new Date(filter.month).toLocaleDateString(dateLocale(l), { month: 'long', year: 'numeric' })}
+          </Text>
+          {filter.month < monthStart(Date.now()) ? (
+            <IconButton testID="trips-month-next" icon="chevronRight" tone="plain" label={t('trips.nextMonth')} onPress={() => setFilter({ ...filter, month: monthStart(filter.month!, 1) })} />
+          ) : (
+            <View style={styles.monthSpacer} />
+          )}
+        </View>
+      )}
     </View>
   );
 
@@ -160,8 +201,13 @@ export default function Trips() {
             void load().finally(() => setRefreshing(false));
           }} />}
           contentContainerStyle={{ ...pageX(lay), gap: 10, paddingTop: 16, paddingBottom: insets.bottom + 96, flexGrow: 1 }}
-          ListHeaderComponent={trips.length > 0 ? header : undefined}
-          ListEmptyComponent={<EmptyState icon="car" title={trips.length === 0 ? t('trips.empty') : t('trips.noMatch')} />}
+          ListHeaderComponent={anyTrips ? header : undefined}
+          ListEmptyComponent={<EmptyState icon="car" title={anyTrips ? t('trips.noMatch') : t('trips.empty')} />}
+          ListFooterComponent={
+            trips.length < totals.count ? (
+              <Button testID="trips-more" kind="secondary" label={t('trips.more')} disabled={loadingMore} onPress={() => void loadMore()} />
+            ) : undefined
+          }
           renderSectionHeader={({ section }) => (
             <View style={styles.day}>
               <Text style={[styles.dayText, { color: th.textSoft }]}>{new Date(section.t).toLocaleDateString(dateLocale(l), { weekday: 'long', day: 'numeric', month: 'long' })}</Text>
@@ -238,6 +284,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '700' },
   meta: { fontWeight: '600', fontSize: 13.5 },
   evs: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  monthRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  monthSpacer: { width: 44 },
   scrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end', paddingHorizontal: 16 },
   menu: { borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   menuRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingHorizontal: 20 },

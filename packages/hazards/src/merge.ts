@@ -52,10 +52,15 @@ export interface MergedHazard extends Hazard {
  */
 export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
   const live = all.filter((h) => h.expiresAt > now);
-  // Deterministic order: authority, reliability, recency.
+  // Deterministic order: authority, reliability, recency, id, confirmations, expiry.
   live.sort(
     (a, b) =>
-      SOURCE_RANK[b.source] - SOURCE_RANK[a.source] || b.reliability - a.reliability || b.reportedAt - a.reportedAt || a.id.localeCompare(b.id),
+      SOURCE_RANK[b.source] - SOURCE_RANK[a.source] ||
+      b.reliability - a.reliability ||
+      b.reportedAt - a.reportedAt ||
+      a.id.localeCompare(b.id) ||
+      b.confirmations - a.confirmations ||
+      b.expiresAt - a.expiresAt,
   );
   const clusters: MergedHazard[] = [];
   const members: Hazard[][] = [];

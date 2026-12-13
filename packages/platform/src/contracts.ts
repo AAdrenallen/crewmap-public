@@ -82,6 +82,13 @@ export interface MotionService {
    * TYPE_LINEAR_ACCELERATION (accelerometer minus low-pass gravity as fallback); older ones expo-sensors DeviceMotion.
    */
   startImu(hz: number, cb: (t: number, magnitude: number) => void): () => void;
+  /** Steps counted from now (hardware pedometer); used for walk distance like the health apps do. */
+  startSteps(): StepCounter;
+}
+
+export interface StepCounter {
+  read(): number | null;
+  stop(): void;
 }
 
 // --- Geofencing --------------------------------------------------------------------------------------------------
@@ -147,7 +154,11 @@ export interface AudioService {
   /** Play a short clip (emote). When `duckUnderVoice`, it plays quietly and never interrupts speech. */
   /** `rate` (0.5-2) changes speed and pitch together (no pitch correction), for escalating layers. */
   /** `once`: a one-off file (walkie clip, D110): skips the SoundPool cache (keyed by path) and resolves when playback ends. */
-  playClip(uri: string, opts: { duckUnderVoice: boolean; volume?: number; rate?: number; once?: boolean }): Promise<void>;
+  /** `duckOthers`: ducks other apps' audio and keeps background playback active, for spoken navigation clips (T9). */
+  playClip(
+    uri: string,
+    opts: { duckUnderVoice: boolean; duckOthers?: boolean; volume?: number; rate?: number; once?: boolean },
+  ): Promise<void>;
   /** Record up to `maxMs`; resolves with a file URI. */
   /** Records up to maxMs; `onStart` fires the moment the microphone is really recording (the UI countdown starts there). */
   record(maxMs: number, onStart?: () => void): Promise<{ uri: string; durationMs: number; bytes: number }>;

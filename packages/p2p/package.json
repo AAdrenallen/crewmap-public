@@ -11,12 +11,13 @@
   },
   "dependencies": {
     "@crewmap/shared": "workspace:*",
-    "yjs": "^13.6.33",
-    "nostr-tools": "^2.26.1"
+    "nostr-tools": "^2.26.1",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "libsodium-wrappers-sumo": "^0.8.4",
+    "@crewmap/relay": "workspace:*",
     "@types/libsodium-wrappers-sumo": "^0.8.2",
-    "@crewmap/relay": "workspace:*"
+    "fast-check": "^3.23.2",
+    "libsodium-wrappers-sumo": "^0.8.4"
   }
 }

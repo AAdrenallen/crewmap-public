@@ -56,7 +56,10 @@ export class ViewerDemand {
     this.renew = null;
     void this.send(open);
     if (open) {
-      this.router.wakePeers(this.members());
+      // A peer with the app open is awake and hears the watch message: a push would only cost it a headless sync. Only a
+      // claim renewed in the last 30 s counts (an app killed by the OS never says it stopped watching).
+      const t = this.now();
+      this.router.wakePeers(this.members().filter((id) => (this.until.get(id) ?? 0) - WATCH_TTL_MS <= t - 30_000));
       this.renew = setInterval(() => void this.send(true), WATCH_RENEW_MS);
     }
   }

@@ -5,7 +5,7 @@ import { t } from '@crewmap/shared/i18n';
 import { useGhost } from '../../core/ghost';
 import { useApp } from '../../core/store';
 import { radius, useTheme } from '../theme';
-import { useMapBearing } from './mapBearing';
+import { useFrameHeading } from './mapBearing';
 import { ParkedSprite } from './Sprites';
 
 const ANCHOR = { x: 0.5, y: 0.6 };
@@ -33,7 +33,7 @@ const GhostCarVisible = memo(function GhostCarVisible({
   car: NonNullable<ReturnType<typeof useApp.getState>['me']>['car'];
 }) {
   const th = useTheme();
-  const bearing = useMapBearing((s) => s.bearing);
+  const frameHeading = useFrameHeading(heading);
   return (
     <MarkerView coordinate={[lng, lat]} allowOverlap allowOverlapWithPuck anchor={ANCHOR}>
       <View
@@ -43,7 +43,7 @@ const GhostCarVisible = memo(function GhostCarVisible({
         pointerEvents="none"
         style={[styles.wrap, { backgroundColor: th.accentSoft, opacity: GHOST_OPACITY }]}
       >
-        <ParkedSprite car={car} heading={heading} bearing={bearing} size={SIZE} />
+        <ParkedSprite car={car} heading={frameHeading} bearing={0} size={SIZE} />
       </View>
     </MarkerView>
   );

@@ -19,6 +19,8 @@ export interface WalkSummary {
   endedAt: number;
   distanceM: number;
   kind: 'walk' | 'run';
+  /** Steps counted during the walk (hardware counter), when available. */
+  steps?: number;
 }
 
 /** A stay of ≥ 10 min somewhere. `city` from reverse geocoding (cached), `placeKey` a ~150 m cell or saved place id. */
@@ -278,54 +280,308 @@ export function leaderboard(entries: { id: string; stats: SharedStats }[], metri
 
 // --- Walks and stays --------------------------------------------------------------------------------------------------
 
+/**
+ * Walk distance the way the health apps do it (docs/RESEARCH.md "Walk distance"): the hardware step counter
+ * (sensor hub, ~free) × a stride that depends on cadence, learnt per user from GPS. Apple keeps a GPS calibration
+ * factor per step-frequency band (US10352724) and calibrates only on steady-cadence stretches with good GPS
+ * (US8187182); Fitbit starts from ~0.415 × height. We start from a population stride-vs-cadence line, learn a factor
+ * per band, and fuse GPS and steps per segment by inverse variance, so neither a coarse fix nor a stale stride
+ * dominates. No extra GPS is ever requested for this.
+ */
+export const WALK = {
+  /** Fixes worse than this are ignored for distance (time still counts). */
+  maxFixAccM: 100,
+  /** A segment between two fixes this good is counted in full when there are no steps. */
+  goodSegAccM: 30,
+  /** Population prior: stride (m) = a + b × cadence (steps/s); ≈0.57 m at 1.5, 0.78 at 1.8, 1.45 at 2.8 (jog). */
+  priorA: -0.45,
+  priorB: 0.68,
+  strideMinM: 0.3,
+  strideMaxM: 1.9,
+  /** Cadence band edges (steps/s): slow walk, walk, brisk, power walk, jog, run. */
+  bands: [1.4, 1.7, 2.0, 2.4, 2.8],
+  cadenceMin: 0.8,
+  cadenceMax: 3.8,
+  /** Calibration stretch: ≥ this long and steps, both ends and every fix in it ≤ calibAccM, cadence within ±15 %. */
+  calibMinS: 60,
+  calibMinSteps: 60,
+  calibAccM: 20,
+  calibCadenceTol: 0.15,
+  /** EMA weight of a new calibration factor (adapts to shoes, injuries, age); a band needs this weight to be used. */
+  factorAlpha: 0.3,
+  bandMinWeight: 2,
+  /** Relative distance error of steps × stride: band calibrated, only an overall factor, prior only. */
+  relErrBand: 0.04,
+  relErrGlobal: 0.07,
+  relErrPrior: 0.12,
+  /** Cadence at or above which a walk counts as a run (health apps classify by cadence, not GPS speed). */
+  runCadence: 2.5,
+} as const;
+
+export interface StrideState {
+  /** Per band: learnt factor over the prior and its (capped) weight. */
+  f: number[];
+  w: number[];
+}
+
+/** Per-user stride by cadence: the prior line × a GPS-learnt factor per cadence band (overall factor as fallback). */
+export class StrideModel {
+  readonly f: number[];
+  readonly w: number[];
+
+  constructor(st?: StrideState | number | null) {
+    const n = WALK.bands.length + 1;
+    this.f = Array(n).fill(1);
+    this.w = Array(n).fill(0);
+    this.load(st);
+  }
+
+  /** Replace the learnt state in place (shared with a running WalkTracker). A number is a pre-cadence single stride
+   *  (m, learnt at walking pace): it seeds the walking band at weight 1, i.e. the overall factor. Corrupt = prior. */
+  load(st: StrideState | number | null | undefined): void {
+    const n = this.f.length;
+    if (typeof st === 'number') {
+      if (!Number.isFinite(st)) return;
+      // From the prior each time: a re-start before the first saved walk must not learn the same seed twice.
+      this.f.fill(1);
+      this.w.fill(0);
+      this.learn(1.8, st);
+      return;
+    }
+    if (!st || !Array.isArray(st.f) || !Array.isArray(st.w) || st.f.length !== n || st.w.length !== n || ![...st.f, ...st.w].every((x) => Number.isFinite(x))) return;
+    this.f.splice(0, n, ...st.f);
+    this.w.splice(0, n, ...st.w);
+  }
+
+  static band(cadence: number): number {
+    let i = 0;
+    while (i < WALK.bands.length && cadence >= WALK.bands[i]!) i++;
+    return i;
+  }
+
+  private static prior(cadence: number): number {
+    return WALK.priorA + WALK.priorB * cadence;
+  }
+
+  private global(): number | null {
+    const W = this.w.reduce((a, b) => a + b, 0);
+    return W > 0 ? this.f.reduce((a, f, i) => a + f * this.w[i]!, 0) / W : null;
+  }
+
+  /** Stride (m) at a cadence and its relative error. */
+  stride(cadence: number): { m: number; rel: number } {
+    const b = StrideModel.band(cadence);
+    const g = this.global();
+    const [k, rel] = this.w[b]! >= WALK.bandMinWeight ? [this.f[b]!, WALK.relErrBand] : g !== null ? [g, WALK.relErrGlobal] : [1, WALK.relErrPrior];
+    return { m: Math.min(WALK.strideMaxM, Math.max(WALK.strideMinM, StrideModel.prior(cadence) * k)), rel };
+  }
+
+  /** A clean GPS stretch: measured stride at this cadence. Returns false when it was implausible and ignored. */
+  learn(cadence: number, strideM: number): boolean {
+    if (cadence < WALK.cadenceMin || cadence > WALK.cadenceMax || strideM < WALK.strideMinM || strideM > WALK.strideMaxM) return false;
+    const k = strideM / StrideModel.prior(cadence);
+    if (!(k > 0.5 && k < 2)) return false;
+    const b = StrideModel.band(cadence);
+    this.f[b] = this.w[b] === 0 ? k : this.f[b]! + WALK.factorAlpha * (k - this.f[b]!);
+    this.w[b] = Math.min(10, this.w[b]! + 1);
+    return true;
+  }
+
+  toJSON(): StrideState {
+    return { f: this.f, w: this.w };
+  }
+}
+
+type WalkFix = { t: number; lat: number; lng: number; speed: number | null; accuracy?: number };
+
+/**
+ * GPS waiting for the steps that cover it. The step counter is read when a fix is processed, and lags (non-wakeup
+ * sensor, deferred fix batches), so GPS segments are held until a reading adds steps, then fused as one stretch.
+ */
+interface Span {
+  /** Counter reading and fix time at the start of the stretch. */
+  steps: number;
+  t: number;
+  gpsM: number;
+  gatedM: number;
+  /** Summed GPS variance (m²) and the worst fix accuracy in the stretch. */
+  varM2: number;
+  worst: number;
+}
+
+interface Calib {
+  t0: number;
+  steps0: number;
+  gpsM: number;
+}
+
 /** Detects walks/runs from fixes + activity: on-foot activity at 0.5–4.5 m/s for ≥ 3 min and ≥ 200 m. */
 export class WalkTracker {
-  private cur: { start: number; last: number; dist: number; prev: { lat: number; lng: number }; runS: number; totS: number; idleSince: number | null } | null = null;
+  private cur: {
+    start: number;
+    last: number;
+    dist: number;
+    /** Last fix used for distance (good enough). */
+    prev: { lat: number; lng: number; acc: number };
+    runS: number;
+    totS: number;
+    steps: number;
+    stepS: number;
+    idleSince: number | null;
+    /** Null until the step counter first reports during this walk. */
+    span: Span | null;
+    lastSteps: number | null;
+    calib: Calib | null;
+  } | null = null;
 
-  onFix(f: { t: number; lat: number; lng: number; speed: number | null }, onFoot: boolean): WalkSummary | null {
+  constructor(private readonly model: StrideModel = new StrideModel()) {}
+
+  /** A walk is being tracked (the app counts steps meanwhile). */
+  get active(): boolean {
+    return this.cur !== null;
+  }
+
+  /**
+   * `steps`: the step counter's running total since the walk started, read now (null = no counter). `fresh`: the fix
+   * is recent enough to pair with that reading; a stale (batched) fix only adds GPS to the open stretch.
+   */
+  onFix(f: WalkFix, onFoot: boolean, steps: number | null = null, fresh = true): WalkSummary | null {
     const v = f.speed ?? 0;
+    const acc = f.accuracy ?? 0;
     const moving = onFoot && v >= 0.5 && v <= 4.5;
     if (!this.cur) {
-      if (moving) this.cur = { start: f.t, last: f.t, dist: 0, prev: f, runS: 0, totS: 0, idleSince: null };
+      if (moving && acc <= WALK.maxFixAccM)
+        this.cur = { start: f.t, last: f.t, dist: 0, prev: { lat: f.lat, lng: f.lng, acc }, runS: 0, totS: 0, steps: 0, stepS: 0, idleSince: null, span: null, lastSteps: null, calib: null };
       return null;
     }
-    const dt = (f.t - this.cur.last) / 1000;
+    const c = this.cur;
+    if (steps !== null) c.lastSteps = steps;
+    const dt = (f.t - c.last) / 1000;
     if (moving) {
-      this.cur.dist += haversineM(this.cur.prev, f);
-      this.cur.totS += dt;
-      if (v > 2.5) this.cur.runS += dt;
-      this.cur.last = f.t;
-      this.cur.prev = f;
-      this.cur.idleSince = null;
+      if (acc <= WALK.maxFixAccM) this.segment(f, acc, fresh ? steps : null);
+      c.totS += dt;
+      if (v > 2.5) c.runS += dt;
+      c.last = f.t;
+      c.idleSince = null;
       return null;
     }
-    this.cur.idleSince ??= f.t;
-    if (!onFoot || f.t - this.cur.idleSince > 120_000) return this.close();
+    c.idleSince ??= f.t;
+    if (!onFoot || f.t - c.idleSince > 120_000) return this.close();
     return null;
+  }
+
+  private segment(f: WalkFix, acc: number, steps: number | null): void {
+    const c = this.cur!;
+    const p = c.prev;
+    const gps = haversineM(p, f);
+    const worst = Math.max(acc, p.acc);
+    // Coarse fixes count only the move beyond their own uncertainty (no phantom metres from Wi-Fi jitter).
+    const gated = worst <= WALK.goodSegAccM ? gps : Math.max(0, gps - worst);
+    c.prev = { lat: f.lat, lng: f.lng, acc };
+    if (!c.span) {
+      c.dist += gated;
+      if (steps !== null) c.span = { steps, t: f.t, gpsM: 0, gatedM: 0, varM2: 0, worst: 0 };
+      return;
+    }
+    const sp = c.span;
+    sp.gpsM += gps;
+    sp.gatedM += gated;
+    sp.varM2 += Math.max(1, Math.hypot(acc, p.acc) / 2) ** 2;
+    sp.worst = Math.max(sp.worst, worst);
+    if (steps === null) return;
+    const ds = steps - sp.steps;
+    const sec = (f.t - sp.t) / 1000;
+    const cad = sec > 0 ? ds / sec : 0;
+    // No new steps yet (lag) or an impossible cadence (a lagging burst): keep holding.
+    if (ds <= 0 || cad < WALK.cadenceMin || cad > WALK.cadenceMax) return;
+    this.fuse(sp, ds, sec, cad);
+    c.span = { steps, t: f.t, gpsM: 0, gatedM: 0, varM2: 0, worst: 0 };
+  }
+
+  /** One stretch: GPS and steps × stride fused by inverse variance; a clean steady stretch teaches the model. */
+  private fuse(sp: Span, ds: number, sec: number, cad: number): void {
+    const c = this.cur!;
+    const st = this.model.stride(cad);
+    const dSteps = ds * st.m;
+    const vs = Math.max(0.25, st.rel * dSteps) ** 2;
+    const vg = sp.varM2;
+    // No usable fix in the stretch (all over the accuracy gate): steps alone.
+    c.dist += vg > 0 ? (sp.gatedM / vg + dSteps / vs) / (1 / vg + 1 / vs) : dSteps;
+    c.steps += ds;
+    c.stepS += sec;
+    this.calibrate(sp, ds, sec, cad);
+  }
+
+  private calibrate(sp: Span, ds: number, sec: number, cad: number): void {
+    const c = this.cur!;
+    if (sp.worst > WALK.calibAccM) {
+      c.calib = null;
+      return;
+    }
+    let k = c.calib;
+    if (k && k.t0 < sp.t) {
+      const sofar = (sp.steps - k.steps0) / ((sp.t - k.t0) / 1000);
+      if (Math.abs(cad - sofar) > sofar * WALK.calibCadenceTol) k = null;
+    }
+    k ??= { t0: sp.t, steps0: sp.steps, gpsM: 0 };
+    k.gpsM += sp.gpsM;
+    const n = sp.steps + ds - k.steps0;
+    const total = (sp.t - k.t0) / 1000 + sec;
+    if (total >= WALK.calibMinS && n >= WALK.calibMinSteps) {
+      this.model.learn(n / total, k.gpsM / n);
+      c.calib = null;
+    } else c.calib = k;
   }
 
   close(): WalkSummary | null {
     const c = this.cur;
     this.cur = null;
-    if (!c || c.last - c.start < 180_000 || c.dist < 200) return null;
-    return { startedAt: c.start, endedAt: c.last, distanceM: c.dist, kind: c.runS > c.totS / 2 ? 'run' : 'walk' };
+    if (!c) return null;
+    // Flush the open stretch: by close the walker has stopped, so the latest reading covers it.
+    if (c.span) {
+      const sp = c.span;
+      const ds = c.lastSteps !== null ? c.lastSteps - sp.steps : 0;
+      const sec = (c.last - sp.t) / 1000;
+      const cad = sec > 0 ? ds / sec : 0;
+      if (ds > 0 && cad >= WALK.cadenceMin && cad <= WALK.cadenceMax) {
+        this.cur = c;
+        this.fuse(sp, ds, sec, cad);
+        this.cur = null;
+      } else c.dist += sp.gatedM;
+    }
+    if (c.last - c.start < 180_000 || c.dist < 200) return null;
+    const cadence = c.stepS > 0 ? c.steps / c.stepS : null;
+    const run = cadence !== null && c.steps >= WALK.calibMinSteps ? cadence >= WALK.runCadence : c.runS > c.totS / 2;
+    return { startedAt: c.start, endedAt: c.last, distanceM: c.dist, kind: run ? 'run' : 'walk', ...(c.steps > 0 ? { steps: c.steps } : {}) };
   }
 }
 
-/** Detects stays (≥ 10 min within 120 m) → visits. */
+/** Stay tuning: a coarse fix never breaks a stay unless it is clearly outside; the visit is the accuracy-weighted centre. */
+export const STAY = { radiusM: 120, minMs: 10 * 60_000, maxFixAccM: 250 } as const;
+
+/** Detects stays (≥ 10 min within 120 m) → visits, like iOS visits: anchored on the accuracy-weighted centre. */
 export class StayDetector {
-  private anchor: { lat: number; lng: number; t: number } | null = null;
+  private anchor: { lat: number; lng: number; t: number; w: number } | null = null;
   private emitted = false;
 
-  onFix(f: { t: number; lat: number; lng: number }): { lat: number; lng: number; t: number } | null {
-    if (!this.anchor || haversineM(this.anchor, f) > 120) {
-      this.anchor = { lat: f.lat, lng: f.lng, t: f.t };
+  onFix(f: { t: number; lat: number; lng: number; accuracy?: number }): { lat: number; lng: number; t: number } | null {
+    const acc = Math.max(5, f.accuracy ?? 20);
+    if (acc > STAY.maxFixAccM) return null;
+    const w = 1 / (acc * acc);
+    // Outside only when even the fix's uncertainty can't put it inside.
+    if (!this.anchor || haversineM(this.anchor, f) - acc > STAY.radiusM) {
+      this.anchor = { lat: f.lat, lng: f.lng, t: f.t, w };
       this.emitted = false;
       return null;
     }
-    if (!this.emitted && f.t - this.anchor.t >= 10 * 60_000) {
+    const a = this.anchor;
+    const k = w / (a.w + w);
+    a.lat += (f.lat - a.lat) * k;
+    a.lng += (f.lng - a.lng) * k;
+    a.w += w;
+    if (!this.emitted && f.t - a.t >= STAY.minMs) {
       this.emitted = true;
-      return { ...this.anchor };
+      return { lat: a.lat, lng: a.lng, t: a.t };
     }
     return null;
   }

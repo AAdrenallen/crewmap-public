@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../ui/useCoarseFix';
 import { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -21,7 +22,7 @@ export default function ParkedSheet() {
   useBackClose(close);
   const spot = useParking((s) => s.state.spot);
   const walking = useParking((s) => s.walk !== null);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const crew = useApp((s) => s.circle);
   const [note, setNote] = useState(spot?.note ?? '');
   const [shared, setShared] = useState(false);
@@ -57,7 +58,7 @@ export default function ParkedSheet() {
                 disabled={!fix}
                 onPress={() => {
                   if (!fix) return;
-                  void walkToParked(fix).then(close);
+                  void walkToParked(useApp.getState().fix ?? fix).then(close);
                 }}
               />
             )}

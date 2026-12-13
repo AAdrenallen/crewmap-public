@@ -58,6 +58,12 @@
     "./offline": "./src/offline/index.ts",
     "./alertBubble": "./src/alertBubble.ts",
     "./crew": "./src/crew/pulseWidget.ts",
-    "./trips": "./src/trips/index.ts"
+    "./trips": "./src/trips/index.ts",
+    "./mapboxKey": "./src/mapboxKey.ts",
+    "./voiceClip": "./src/voiceClip.ts",
+    "./dashcam": "./src/dashcam/index.ts"
+  },
+  "devDependencies": {
+    "fast-check": "^3.23.2"
   }
 }

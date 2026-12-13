@@ -3,13 +3,11 @@ import type { ImuSample, LocationSample, Trip } from '@crewmap/shared/driving';
 import {
   detectStops,
   INSIGHT,
-  learnStopDelays,
   leaveBy,
   roughnessCells,
   type LeaveByAdvice,
   type PastTrip,
   type RoughCell,
-  type StopDelayModel,
   type StopObs,
 } from '@crewmap/shared/insight';
 import type { Place } from '@crewmap/shared/places';
@@ -161,10 +159,4 @@ export async function recordTripInsights(
     (h) => (h.type === 'pothole' || h.type === 'hazard') && haversineM(h, top) < 150,
   );
   return alreadyKnown ? null : { lat: top.lat, lng: top.lng };
-}
-
-/** Loads the learned on-device stop-delay model (D63). */
-export async function loadStopDelayModel(): Promise<StopDelayModel> {
-  const obs = await db.kvGet<StopObs[]>(STOP_OBS_KEY, []).catch(() => []);
-  return learnStopDelays(obs);
 }

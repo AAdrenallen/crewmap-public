@@ -230,12 +230,29 @@ export async function tripSummaries(since = 0): Promise<TripSummary[]> {
 
 export type TripListItem = TripSummary & { thumb: LatLng[] };
 
+export interface TripQuery {
+  /** SQL filter over trips (tripWhere). */
+  where?: { sql: string; args: number[] };
+  limit?: number;
+  offset?: number;
+}
+
+/** Count and distance of every trip matching `where` (the list itself is paged). */
+export async function tripTotals(where: { sql: string; args: number[] }): Promise<{ count: number; distanceM: number }> {
+  const r = await the().getFirstAsync<{ n: number; d: number | null }>(`SELECT COUNT(*) AS n, SUM(distance_m) AS d FROM trips WHERE ${where.sql}`, ...where.args);
+  return { count: r?.n ?? 0, distanceM: r?.d ?? 0 };
+}
+
 /** Summaries plus the stored thumbnail polyline in one query; never reads the full points column. */
-export async function tripList(): Promise<TripListItem[]> {
+export async function tripList(q: TripQuery = {}): Promise<TripListItem[]> {
   const rows = await the().getAllAsync<{
     id: string; started_at: number; ended_at: number; distance_m: number; duration_s: number; top_kph: number;
     avg_kph: number; score: number | null; passenger: number; events: string; poly: string | null;
-  }>('SELECT id, started_at, ended_at, distance_m, duration_s, top_kph, avg_kph, score, passenger, events, poly FROM trips ORDER BY started_at DESC');
+  }>(
+    `SELECT id, started_at, ended_at, distance_m, duration_s, top_kph, avg_kph, score, passenger, events, poly FROM trips${q.where ? ` WHERE ${q.where.sql}` : ''} ORDER BY started_at DESC${q.limit ? ' LIMIT ? OFFSET ?' : ''}`,
+    ...(q.where?.args ?? []),
+    ...(q.limit ? [q.limit, q.offset ?? 0] : []),
+  );
   return rows.map((r) => {
     const counts: TripSummary['events'] = {};
     for (const e of JSON.parse(r.events) as { kind: keyof TripSummary['events'] }[]) counts[e.kind] = (counts[e.kind] ?? 0) + 1;
@@ -315,13 +332,6 @@ export async function saveVisit(v: Visit & { lat: number; lng: number }): Promis
 export async function visits(): Promise<Visit[]> {
   const rows = await the().getAllAsync<{ t: number; place_key: string; city: string | null }>('SELECT t, place_key, city FROM visits');
   return rows.map((r) => ({ t: r.t, placeKey: r.place_key, city: r.city }));
-}
-
-export async function appendHistory(points: { t: number; lat: number; lng: number; accuracy: number; speed: number | null }[]): Promise<void> {
-  if (points.length === 0) return;
-  await tx(async () => {
-    for (const p of points) await the().runAsync('INSERT OR IGNORE INTO history (t, lat, lng, acc, speed) VALUES (?, ?, ?, ?, ?)', p.t, p.lat, p.lng, p.accuracy, p.speed);
-  });
 }
 
 /** Retention purge (X2): drop raw history, trips, walks, visits, geocache & bench older than retention in one transaction. */
@@ -465,10 +475,6 @@ export async function geocachePut(key: string, city: string | null, t: number): 
 
 export async function benchAppend(kind: string, t: number, json: unknown): Promise<void> {
   await the().runAsync('INSERT INTO bench (t, kind, json) VALUES (?, ?, ?)', t, kind, JSON.stringify(json));
-}
-
-export async function benchRows(kind: string, since: number): Promise<{ t: number; json: string }[]> {
-  return the().getAllAsync('SELECT t, json FROM bench WHERE kind = ? AND t >= ? ORDER BY t', kind, since);
 }
 
 /** Account + data deletion (X2): wipe every table. Keys are removed separately from secure storage. */

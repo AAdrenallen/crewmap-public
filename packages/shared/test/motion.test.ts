@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { angleDiffDeg, destination, haversineM, normalizeDeg } from '../src/geo';
-import { BearingSelector, CompassFilter, FRIEND_MOTION, MotionSmoother, SELF_MOTION, type MotionConfig } from '../src/motion';
+import { BearingSelector, CompassFilter, DeadReckonGate, FRIEND_MOTION, MotionSmoother, SELF_MOTION, type MotionConfig } from '../src/motion';
 
 const A = { lat: 45.65, lng: -74.33 };
 
@@ -242,5 +242,36 @@ describe('derived friend speed', () => {
     m.push({ t: 1050, lat: 45.5091, lng: -73.5664, speed: null, heading: null }, 1050);
     const p = m.predict(1050 + 12_000)!;
     expect(haversineM(p, { lat: 45.5091, lng: -73.5664 })).toBeLessThan(70 * 12 + 1);
+  });
+});
+
+describe('DeadReckonGate', () => {
+  const cfg = { minGapMs: 1000, errM: 5, errDeg: 15, headingMinMps: 5, heartbeatMovingMs: 3000, heartbeatStillMs: 5000 };
+  const at = (t: number, eastM: number, hdg = 90, speed = 20) => ({ t, lat: 0, lng: eastM / 111_320, speed, heading: hdg });
+
+  it('cruising straight sends only at the heartbeat; a turn or a stop sends at once', () => {
+    const g = new DeadReckonGate(cfg);
+    let sends = 0;
+    const feed = (f: ReturnType<typeof at>) => {
+      if (g.due(f, f.t)) {
+        g.sent(f, f.t);
+        sends++;
+      }
+    };
+    for (let s = 0; s <= 10; s++) feed(at(s * 1000, s * 20));
+    expect(sends).toBeLessThanOrEqual(5); // was 7–8 at a fixed 1.5 s
+    const before = sends;
+    feed(at(11_000, 220, 180)); // sharp turn
+    expect(sends).toBe(before + 1);
+    expect(g.due(at(11_500, 220, 180), 11_500)).toBe(false); // min gap
+  });
+
+  it('stopped holds the still heartbeat', () => {
+    const g = new DeadReckonGate(cfg);
+    const f0 = at(0, 0, 90, 0);
+    expect(g.due(f0, 0)).toBe(true);
+    g.sent(f0, 0);
+    expect(g.due(at(4000, 0, 90, 0), 4000)).toBe(false);
+    expect(g.due(at(5000, 0, 90, 0), 5000)).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View, useWindowDi
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EMOTE_EMOJI, EMOTE_LIMITS, type EmoteMessage, type EmotePreset } from '@crewmap/shared/emotes';
+import { DRIVING_SAFE, EMOTE_EMOJI, EMOTE_LIMITS, HOLIDAY_PRESETS, type EmoteMessage, type EmotePreset } from '@crewmap/shared/emotes';
 import { EMOTE_SUGGEST, emoteStreakDays, orderGrid, rankFavourites, recentChips, suggestEmotes, type FriendNow } from '@crewmap/shared/emoteSuggest';
 import { agoParts, formatCountdown, startOfDay, type FriendEvent } from '@crewmap/shared/friend';
 import { t } from '@crewmap/shared/i18n';
@@ -305,6 +305,31 @@ export default function EmotePicker() {
           />
         </View>
       )}
+      <SectionLabel>{t('emote.holidayPack')}</SectionLabel>
+      <View style={styles.holidayRow}>
+        {(driving ? HOLIDAY_PRESETS.filter((p) => DRIVING_SAFE.includes(p)) : HOLIDAY_PRESETS).map((p) => (
+          <Bouncy
+            key={p}
+            testID={`emote-holiday-${p}`}
+            accessibilityLabel={t(`emote.${p}`)}
+            disabled={off}
+            onPress={() => send(p)}
+            style={[
+              styles.holidayCard,
+              {
+                backgroundColor: p === 'snowball' ? (th.dark ? '#0C2438' : '#E0F2FE') : p === 'sleigh' ? (th.dark ? '#2D1116' : '#FEE2E2') : th.dark ? '#2B1911' : '#FEF3C7',
+                borderColor: p === 'snowball' ? '#38BDF8' : p === 'sleigh' ? '#F87171' : '#F59E0B',
+                opacity: off ? 0.4 : 1,
+              },
+            ]}
+          >
+            <EmoteArt preset={p} size={32} />
+            <Text style={[styles.holidayLabel, { color: th.text }]} numberOfLines={1}>
+              {t(`emote.${p}`)}
+            </Text>
+          </Bouncy>
+        ))}
+      </View>
       <SectionLabel>{driving ? t('emote.drivingSet') : t('emote.quick')}</SectionLabel>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} snapToInterval={CHIP_W + 8} decelerationRate="fast">
         {suggested.map((p) => (
@@ -355,13 +380,13 @@ export default function EmotePicker() {
                 onLongPress={() => void togglePin(id, p)}
                 style={[styles.cell, { opacity: off ? 0.4 : 1 }]}
               >
-                <View style={[styles.orb, { backgroundColor: th.card, borderColor: pinned ? palette.brand : th.border }]}>
+                <View style={[styles.orb, { backgroundColor: th.card, borderColor: pinned ? th.accent : th.border }]}>
                   <Text style={styles.emoji}>{EMOTE_EMOJI[p]}</Text>
                 </View>
                 <Text style={[styles.label, { color: th.text }]} numberOfLines={2}>
                   {t(`emote.${p}`)}
                 </Text>
-                {(pinned || favs.includes(p)) && <View style={[styles.favDot, { backgroundColor: pinned ? palette.brand : th.textFaint }]} />}
+                {(pinned || favs.includes(p)) && <View style={[styles.favDot, { backgroundColor: pinned ? th.accent : th.textFaint }]} />}
               </Bouncy>
             </View>
           );
@@ -461,6 +486,9 @@ const styles = StyleSheet.create({
   favDot: { position: 'absolute', top: 2, right: 10, width: 9, height: 9, borderRadius: 4.5 },
   sidePop: { position: 'absolute', fontSize: 44, lineHeight: 50 },
   banner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 48, borderRadius: 24 },
+  holidayRow: { flexDirection: 'row', gap: 8 },
+  holidayCard: { flex: 1, minHeight: 72, borderRadius: 20, borderWidth: 1.5, paddingVertical: 8, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  holidayLabel: { fontSize: 12, fontWeight: '800', textAlign: 'center' },
   record: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderRadius: 999, minHeight: 62, borderWidth: 1.5 },
   recLabel: { fontSize: 16, fontWeight: '700' },
 });

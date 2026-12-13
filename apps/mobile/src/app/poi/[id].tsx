@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -6,7 +7,7 @@ import { haversineM } from '@crewmap/shared/geo';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatMinutes } from '@crewmap/shared/units';
 import { engine } from '../../core/engine';
-import { hasMapboxToken, matrixFrom } from '../../core/mapbox';
+import { etaTo, hasMapboxToken } from '../../core/mapbox';
 import { useApp } from '../../core/store';
 import { useBackClose } from '../../ui/useBackClose';
 import { Badge, Button, Card, EmptyState, H, Icon, SectionLabel, T, type IconName } from '../../ui/kit';
@@ -23,7 +24,7 @@ export default function PoiSheet() {
   const live = useApp((s) => s.pois.find((x) => x.id === id));
   const allPois = useApp((s) => s.pois);
   const preferredGrade = useApp((s) => s.settings.fuelGrade);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const last = useRef<Poi | null>(null);
   if (live) last.current = live;
   const p = live ?? last.current;
@@ -44,8 +45,8 @@ export default function PoiSheet() {
     const f = useApp.getState().fix;
     if (!p || !f || !hasMapboxToken()) return;
     let alive = true;
-    matrixFrom(f, [p]).then(
-      (m) => alive && setEtaS(m.durationS[0] ?? null),
+    etaTo(f, p).then(
+      (s) => alive && setEtaS(s),
       () => undefined,
     );
     return () => {

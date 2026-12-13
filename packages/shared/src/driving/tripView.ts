@@ -40,8 +40,10 @@ export interface TripFilter {
   role: TripRole;
   /** null = every band. */
   band: ScoreBand | null;
+  /** Local start of a calendar month; when set it replaces `period`. */
+  month: number | null;
 }
-export const NO_FILTER: TripFilter = { period: 'all', role: 'all', band: null };
+export const NO_FILTER: TripFilter = { period: 'all', role: 'all', band: null, month: null };
 
 interface Filterable {
   startedAt: number;
@@ -49,12 +51,44 @@ interface Filterable {
   score: number | null;
 }
 
-/** `week` = last 7 days, `month` = last 30 days (rolling, relative to `now`). */
+/** Local start of the month containing `t`, shifted by `delta` months. */
+export function monthStart(t: number, delta = 0): number {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth() + delta, 1).getTime();
+}
+
+/** `week` = last 7 days, `month` = last 30 days (rolling, relative to `now`); a picked month is [start, next start). */
+export function tripRange(f: TripFilter, now: number): { from: number; to: number } {
+  if (f.month !== null) return { from: f.month, to: monthStart(f.month, 1) };
+  return { from: f.period === 'week' ? now - 7 * 86_400_000 : f.period === 'month' ? now - 30 * 86_400_000 : 0, to: Number.MAX_SAFE_INTEGER };
+}
+
+/** Score range per band, [min, max) (scoreBand's thresholds). */
+const BAND_RANGE: Record<Exclude<ScoreBand, 'none'>, [number, number]> = { great: [90, 1e9], good: [75, 90], fair: [60, 75], poor: [-1e9, 60] };
+
+/** The same filter as SQL over the trips table (started_at, passenger, score), so the list can page in the database. */
+export function tripWhere(f: TripFilter, now: number): { sql: string; args: number[] } {
+  const { from, to } = tripRange(f, now);
+  const parts = ['started_at >= ?', 'started_at < ?'];
+  const args = [from, to];
+  if (f.role !== 'all') {
+    parts.push('passenger = ?');
+    args.push(f.role === 'passenger' ? 1 : 0);
+  }
+  if (f.band === 'none') parts.push('score IS NULL');
+  else if (f.band) {
+    parts.push('score >= ? AND score < ?');
+    args.push(...BAND_RANGE[f.band]);
+  }
+  return { sql: parts.join(' AND '), args };
+}
+
 export function filterTrips<T extends Filterable>(trips: T[], f: TripFilter, now: number): T[] {
-  const from = f.period === 'week' ? now - 7 * 86_400_000 : f.period === 'month' ? now - 30 * 86_400_000 : 0;
+  const { from, to } = tripRange(f, now);
   return trips.filter(
     (x) =>
       x.startedAt >= from &&
+      x.startedAt < to &&
       (f.role === 'all' || (f.role === 'passenger') === x.passenger) &&
       (f.band === null || scoreBand(x.score) === f.band),
   );

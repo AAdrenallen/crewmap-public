@@ -1,3 +1,4 @@
+import { startSteps } from './steps';
 import { PermissionsAndroid } from 'react-native';
 import { DeviceMotion } from 'expo-sensors';
 import type { Activity } from '@crewmap/shared/driving';
@@ -29,6 +30,7 @@ export const androidMotion: MotionService = {
     const sub = native.addListener('onActivity', (e) => cb({ t: e.t, activity: asActivity(e.activity), confidence: e.confidence }));
     return () => sub.remove();
   },
+  startSteps,
   startImu: (hz, cb) => {
     // D108: native linear acceleration, hardware-batched, one bridge event per ~250 ms; old binaries keep DeviceMotion.
     const attempt = <T>(f: () => T, fallback: T): T => {

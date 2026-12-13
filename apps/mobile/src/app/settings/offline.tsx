@@ -25,6 +25,7 @@ export default function OfflineMaps() {
   const lay = useLayoutMode();
   const insets = useSafeAreaInsets();
   const look = useMapAppearance();
+  const tokenRev = useApp((s) => s.mapboxTokenRev);
   const regions = useOffline((s) => s.regions);
   const policy = useOffline((s) => s.policy);
   const running = useOffline((s) => s.running);
@@ -63,6 +64,7 @@ export default function OfflineMaps() {
       <ScreenHeader title={t('offline.title')} />
       <View style={[styles.map, { borderColor: th.border }]}>
         <MapView
+          key={tokenRev}
           style={{ flex: 1 }}
           styleURL={OFFLINE_MAPS.styleURL}
           scaleBarEnabled={false}

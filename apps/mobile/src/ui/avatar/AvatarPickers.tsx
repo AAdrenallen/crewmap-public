@@ -15,22 +15,6 @@ import { groupOf, hasLens, hasTrim, isLight, PART_GROUPS, partOptions, RIDE_ICON
  * `<prefix>-opt-<value>`, `<prefix>-car-<model>` (the editor uses prefix `avatar`, onboarding `onb`).
  */
 
-export function Swatches({ colors, selected, onPick }: { colors: readonly string[]; selected: string; onPick: (c: string) => void }) {
-  const th = useTheme();
-  return (
-    <View style={styles.wrap}>
-      {colors.map((c) => {
-        const on = selected === c;
-        return (
-          <Bouncy key={c} haptic="select" accessibilityRole="button" accessibilityLabel={c} accessibilityState={{ selected: on }} onPress={() => onPick(c)} style={[styles.swatch, { borderColor: on ? th.accent : 'transparent' }]}>
-            <View style={[styles.swatchInner, { backgroundColor: c, borderColor: th.border }]}>{on && <Icon name="check" color={isLight(c) ? '#111111' : '#FFFFFF'} size={20} strokeWidth={3} />}</View>
-          </Bouncy>
-        );
-      })}
-    </View>
-  );
-}
-
 /** Part tabs, wrapped (not a sideways scroller: every category stays visible). */
 export function PartTabs<K extends string>({ tabs, active, onPick, testPrefix }: { tabs: readonly K[]; active: K; onPick: (k: K) => void; testPrefix: string }) {
   return (

@@ -205,3 +205,53 @@ Fix the subagent line (open question 2 is still open; pick one and delete the ot
 | L7 | **Agent worktrees start at a stale commit: an agent's first step is `git merge --ff-only main`** (or `git rebase main`), and before reporting it rebases again so `land.sh` sees no conflict. | Wave 1 (2026-12-02): all 5 worktree agents found an old base (one had no `tools/`); D103 needed a rebase after D102 landed. `agents.mjs check` run before that rebase recorded a false first-pass failure: the lead runs `check` only after a successful land. |
 | L11 | **Run adversarial verification on native clamps, SQLite column names, WebRTC glare, and Three.js disposal before shipping.** | 2026-12-03 adversarial sweep caught: `db.ts` `SELECT k, v FROM kv` (columns are `key, value`, aborting retention purge), `AlertBubble.kt` clamping persistent bubble to 15 s, `PostcardDiorama3D` leaking cloned Three.js materials, and a naive `rtc/android.ts` `disconnect()` cleanup that would have broken offer/glare. Guarded in `tools/loop/perf-hygiene.mjs` (checks 4 & 5). |
 | L12 | **Expo re-embeds `app.config` during the native build (Gradle / xcodebuild), not only at prebuild: every env var the config reads (`APP_VARIANT`, `MAPBOX_PUBLIC_TOKEN`, `IOS_BUILD_NUMBER`) must be set for the native build step too.** Check the built artefact, not the prebuild. | iOS 1.0.11 shipped an empty token (grey map, no search/ETAs) and the dev identity; local preview APKs embedded `app.crewmap`. Guard: `tools/release/check-embedded-config.mjs` runs in the iOS workflow and in `publish-preview.sh` (+ `tools/test/check-embedded-config.test.mjs`). |
+
+## Fix regressions as properties
+
+Past pure-logic bug fixes, each turned into a fast-check property (fixed seed `20261212`, < 1 s per file) that fails
+against the pre-fix source (`git checkout <fix>^ -- <file>`, re-run, restore) and passes now. Files:
+`packages/shared/test/fixes.property.test.ts`, `packages/p2p/test/fixes.property.test.ts`,
+`packages/hazards/test/fixes.property.test.ts`. New pure-logic fixes add a property here.
+
+| Fix commit | Bug | Property (test file › name) |
+|---|---|---|
+| b0a88f8 | `destination` returned lng outside [-180, 180) for unwrapped input | shared › destination keeps lng in [-180, 180) |
+| b0a88f8 | `polylineChunks` with a negative pad shrank boxes below the line | shared › polylineChunks boxes contain every point |
+| b0a88f8 | `decodePolyline` decoded a half point from a truncated string | shared › decodePolyline on a truncated string |
+| b0a88f8 | polyline codec broke on deltas ≥ 2^30 (signed shifts) | shared › encode/decode round-trips deltas >= 2^30 |
+| b0a88f8 | `coarsen` gave NaN / out-of-range for bad cell size or unwrapped lng | shared › coarsen is finite and in range |
+| 8445219 | road departure fired on a held GPS fix with falling speeds | shared › swerve-and-stop whose position never moves |
+| 151bb79 | a pothole before a normal stop at a light confirmed a crash (15 s window) | shared › spike followed by a stop 6.5–15 s later |
+| abc6134 | ghost: several unclean matching drives gave no personal best | shared › none clean, the fastest one is picked |
+| e03f8c0 | convoy spot lost the flagging car's driver id | shared › parseOp round-trips sourceCarDriverId |
+| f1e1ce8 | postcard bounds cropped the drive at some orbit headings | shared › every sample lies inside the inscribed circle |
+| 2b98fb8 | a coarse (Wi-Fi / cell) passenger fix unpaired co-pilot | shared › a coarse fix never counts as divergence |
+| 68c0f69 | driver kept streaming co-pilot after the passenger went silent | shared › copilot-ping parses and the driver stops |
+| d5e5cf3 | short crossing aliases (`a10`) never matched | shared › a short alias matches as a whole word |
+| d5e5cf3 | `Mo-Fr 07:00-09:00, 15:00-17:00` (comma-space) misparsed | shared › comma-space list of time ranges |
+| d5e5cf3 | one failed slice of the Montréal sign query dropped the whole guard | hazards › a sign in a successful slice is found |
+| fa94844 | convoy member never "caught up" when the time gap was unknown | shared › flagged off-route is "caught up" |
+| fa94844 | anyone could remove a shared place from a list | shared › only audience members can remove |
+| 1a88ce4 | "I'm OK" on the crash notice before the ask was ignored | shared › answering before the ask comes up |
+| 29150cf | outbox sent beacons before older full rows (a stop before its start) | p2p › rows go out in the order they were stranded |
+| 29150cf | SMS fallback body ended on a dangling "Last position:" colon | p2p › the body never ends on a dangling colon |
+| c0e871a | iOS SMS URI used `?body=` (Messages needs `&body=`) | p2p › iOS gets `&body=` |
+| 6ecd4ab | mailbox kept unbounded incomplete batches | p2p › never holds more than 16 incomplete batches |
+
+| a2ff06d | `coarsen` sized longitude cells from the raw latitude, so points in one latitude band used different grids (re-coarsening moved the point) | shared `fixes.a.property.test.ts` › coarsening is idempotent |
+| cc31fbf | `formatAge` returned hard-coded English ("now", "min") in every locale | shared `fixes.a.property.test.ts` › a Russian age never contains Latin letters |
+| 5b1e85c | `sunTimes` used the UTC day, so far from Greenwich solar noon could be ~a day away from `t` | `packages/shared/test/fixes.b.property.test.ts` > solar noon lies within half a day of t at any longitude |
+| 6ef1d13 | current-lane estimate assumed a symmetric two-way road without OSM layout (wrong on divided boulevards) | `packages/shared/test/fixes.b.property.test.ts` > an ordinary street without OSM layout never gets a lane estimate, whatever the sideways offset |
+| e3209da | friend marker stopped extrapolating at 6 s (`FRIEND_MOTION.maxExtrapolateMs`), so the car froze between late updates | `packages/shared/test/fixes.f.property.test.ts` > a friend driving straight keeps moving 6-10 s after the last presence |
+| 0758164 | same fix re-sent by a still phone: an older `seen` copy arriving last replaced the newer check-in | `packages/p2p/test/fixes.f.property.test.ts` > the same fix re-sent keeps the latest check-in, whatever order the copies arrive in |
+Sweep 2026-12-12 (chunks a-f, 75 more fix commits): 6 more properties above, 69 skipped (native, UI, build, docs, features, perf with same output, helpers created by the fix). Per-chunk skip reasons: `docs/fix-properties/*.md`. Open: 237cee5, a2dac15, d60258e, e3d1079 are newer than the `fix-properties` base (ArrivalDetector settle, `fuseWalkDistance` cadence, `resolveShare` override, DeadReckonGate heading); b9bedce (Mapbox token scrub) needs fast-check in apps/mobile.
+
+Skipped (13; no pure-logic failing input):
+- b0a88f8 letterbox: allocation/perf change, same output.
+- b0a88f8 `haversineM` / `bboxOf` clamps: no in-range input fails before the fix (cos never reaches 0 in floats).
+- abc6134 walkie `maxClipBytes` 24 → 36 KB: tunable for a bitrate change; 4 s at 32 kbps fit the old limit too.
+- fa94844 gpsLoss frozen timestamp: needs the full estimator + route harness; covered by `test/gpsLoss.test.ts`.
+- 6ecd4ab hazards `trustVerified`, p2p `sync` `skipInitialLoad`: perf / new option, no wrong output before.
+- c0e871a iOS splash freeze, ToastAndroid crashes, walkie codec: native/iOS only.
+- d5e5cf3 native co-pilot bubble, 055634f crewmate visibility/relays: app wiring and live transports.
+- fc8f0c5 camera followPadding crash, db70c3a sprite sheets, 05195e5 release keep rules: native/UI/build only.

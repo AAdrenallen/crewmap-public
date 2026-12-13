@@ -76,6 +76,7 @@ loop reads.
 | 6 | 2026-12-01 | #2 Offline map regions (D79) | unverified (Vitest `packages/shared/test/offlineMaps.test.ts`: tile math, caps, corridor coverage, Wi-Fi/charger policy, stale packs; no device run) | this commit | Read the native module, not the JS typings: three typed methods are missing or broken on Android, which decided the design |
 | 7 | 2026-12-01 | Full-screen crewmate SOS, per-sender SOS mute, receiver-side DND request (D80) | unverified (Vitest `packages/shared/test/sosMute.test.ts`: expiry, silent path, suggestion threshold; Kotlin not built here, needs a new dev client) | this commit | Make every new native call optional in the typed module so a JS bundle on an old binary falls back instead of dropping a safety alert |
 | 8 | 2026-12-01 | Competitive research + claimed-done audit (`docs/COMPETITIVE.md`), backlog #17–#31, owner-preference model | docs and tooling only (`node tools/check-docs.mjs` ok, `pnpm test:tools`) | this commit | Grep every claim before ranking: the audit found wording drift (#4, multi-stop), not missing features |
+| 9 | 2026-12-12 | D132 remembered ETA recipients; then 4 parallel cleanup agents (speed, dead code, bug-fix properties, invariants) and 6 chunk agents over the remaining fix commits | verified: `pnpm verify` green on `integration/cleanup-2026-12-12`; perf 823 -> 53 ms route overlap, verify 28.3 -> 17.6 s; 24 exports + 1 i18n key removed; 28 fix properties (each fails on pre-fix source); 20 invariants held, 3 counterexamples (H5, S4, E2) | branches in PROGRESS "Status 2026-12-12" | Pure-logic fixes were few: 69 of 75 older fix commits had no testable pre-fix failure. Merging parallel branches exposed a conflict-marker commit on main and a test that imported an export the dead-code agent removed |
 
 ## Metrics: is the loop making the coding better?
 `node tools/loop/metrics.mjs [--batches 5]` (run by `pnpm loop`) reads git history only and writes `.cache/loop-metrics.tsv`.
@@ -156,6 +157,10 @@ Every iteration must edit this list. Seeded from `docs/LEARNINGS.md`.
     back to the next agent. Choose models from `agents.mjs suggest`, not from habit.
 20. **Isolate, don't attribute.** Nothing in a shared checkout records which agent wrote a hunk, so a warning cannot
     stop a sweep and a classifier would only guess. Feature agents get worktrees and `land.sh` does the merge.
+
+21. **Every pure-logic bug fix ships with a fast-check property that fails on the pre-fix source** (seed 20261212, < 1 s), added to the fix table at the end of `docs/LEARNINGS.md`. Native, UI and build fixes are exempt; say why in the table's skipped list.
+22. **Parallel cleanup agents need a merge check, not just their own green verify.** Run `pnpm verify` on the merged branch: here it caught a test depending on an export another agent deleted, and conflict markers already committed on main. Agents also need the toolchain on PATH (worktrees have no `.tools`); say where node is in the prompt.
+23. **Property tests found 3 real counterexamples in 20 invariants** (hazard merge tie, score above 100 on a backwards clock, newest ETA target evicted on equal timestamps). Invariant checks beat bug-archaeology: more yield per agent than mining old fixes.
 
 ### Meta-lessons iteration 1 (2026-12-01, review of iterations 0–4)
 What the parallel agents got wrong, the evidence, and the guardrail that now catches it:

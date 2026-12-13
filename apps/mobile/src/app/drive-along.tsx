@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../ui/useCoarseFix';
 import { TipBanner } from '../ui/shell/TipBanner';
 import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -32,7 +33,7 @@ export default function DriveAlongScreen() {
   const live = useCompanionLive((s) => s.live);
   const friends = useApp((s) => s.allFriends);
   const crews = useApp((s) => s.crews);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const navEta = useApp((s) => s.nav?.progress?.eta ?? null);
   const navDest = useApp((s) => (s.nav?.active ? s.nav.destination : null));
   const meId = engine.me.deviceId;

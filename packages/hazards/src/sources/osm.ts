@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { BBox } from '@crewmap/shared/geo';
 import { HealthTracker } from '../health';
-import { OSM_OVERPASS_ENDPOINTS, OverpassCells, overpassUrl } from './overpass';
+import { OSM_OVERPASS_ENDPOINTS, OverpassCells } from './overpass';
 import { feedExpiry, type FetchContext, type Hazard, type HazardSource, type HttpGet } from '../types';
 
 /**
@@ -35,8 +35,6 @@ export function osmQuery(b: BBox): string {
     `node(r.e:"device")->.d;(node["highway"="speed_camera"](${box});.d;);out body;.e out body;`
   );
 }
-
-export const osmUrl = (endpoint: string, b: BBox) => overpassUrl(endpoint, osmQuery(b));
 
 const CARDINAL = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 

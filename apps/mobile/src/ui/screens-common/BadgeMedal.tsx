@@ -35,5 +35,3 @@ export function BadgeMedal({ id, size = 64, locked }: { id: string; size?: numbe
     </View>
   );
 }
-
-export const BADGE_IDS = Object.keys(BADGE);

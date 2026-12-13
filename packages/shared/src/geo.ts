@@ -18,7 +18,7 @@ export function haversineM(a: LatLng, b: LatLng): number {
   const dLng = (b.lng - a.lng) * RAD;
   const s =
     Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.sin(dLng / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(s)));
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.min(1, Math.sqrt(Math.max(0, s))));
 }
 
 /** Initial bearing a→b in degrees [0, 360). */
@@ -48,9 +48,11 @@ export function destination(from: LatLng, bearing: number, distanceM: number): L
   const θ = bearing * RAD;
   const φ1 = from.lat * RAD;
   const λ1 = from.lng * RAD;
-  const φ2 = Math.asin(Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ));
-  const λ2 = λ1 + Math.atan2(Math.sin(θ) * Math.sin(δ) * Math.cos(φ1), Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2));
-  return { lat: φ2 / RAD, lng: ((λ2 / RAD + 540) % 360) - 180 };
+  const sinPhi2 = Math.max(-1, Math.min(1, Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ)));
+  const φ2 = Math.asin(sinPhi2);
+  const λ2 = λ1 + Math.atan2(Math.sin(θ) * Math.sin(δ) * Math.cos(φ1), Math.cos(δ) - Math.sin(φ1) * sinPhi2);
+  const degLng = ((((λ2 / RAD + 180) % 360) + 360) % 360) - 180;
+  return { lat: φ2 / RAD, lng: degLng === 180 ? -180 : degLng };
 }
 
 /** Local equirectangular projection around `origin`, metres. Accurate to <0.1% for spans < 50 km. */
@@ -191,7 +193,7 @@ const CHUNK_SEGMENTS = 32;
 
 export function polylineChunks(line: LatLng[], padM: number): PolylineChunks {
   const chunks: PolylineChunks['chunks'] = [];
-  const pad = padM + 50;
+  const pad = Math.max(0, padM + 50);
   for (let lo = 0; lo < line.length - 1; lo += CHUNK_SEGMENTS) {
     const hi = Math.min(line.length - 1, lo + CHUNK_SEGMENTS);
     let south = Infinity;
@@ -206,7 +208,8 @@ export function polylineChunks(line: LatLng[], padM: number): PolylineChunks {
       if (p.lng > east) east = p.lng;
     }
     const dLat = pad / (EARTH_RADIUS_M * RAD);
-    const dLng = pad / (EARTH_RADIUS_M * RAD * Math.cos(((south + north) / 2) * RAD));
+    const cosMid = Math.max(1e-6, Math.cos(((south + north) / 2) * RAD));
+    const dLng = pad / (EARTH_RADIUS_M * RAD * cosMid);
     chunks.push({ lo, hi, box: { south: south - dLat, west: west - dLng, north: north + dLat, east: east + dLng } });
   }
   return { padM, chunks };
@@ -240,7 +243,8 @@ export function bboxOf(points: LatLng[], padM = 0): BBox {
   }
   if (padM > 0) {
     const dLat = padM / (EARTH_RADIUS_M * RAD);
-    const dLng = padM / (EARTH_RADIUS_M * RAD * Math.cos(((south + north) / 2) * RAD));
+    const cosMid = Math.max(1e-6, Math.cos(((south + north) / 2) * RAD));
+    const dLng = padM / (EARTH_RADIUS_M * RAD * cosMid);
     south -= dLat;
     north += dLat;
     west -= dLng;
@@ -253,10 +257,6 @@ export function bboxContains(b: BBox, p: LatLng): boolean {
   return p.lat >= b.south && p.lat <= b.north && p.lng >= b.west && p.lng <= b.east;
 }
 
-export function bboxIntersects(a: BBox, b: BBox): boolean {
-  return a.west <= b.east && b.west <= a.east && a.south <= b.north && b.south <= a.north;
-}
-
 /** Decode a Google/Mapbox encoded polyline (precision 5 or 6). */
 export function decodePolyline(str: string, precision = 6): LatLng[] {
   const factor = 10 ** precision;
@@ -265,19 +265,26 @@ export function decodePolyline(str: string, precision = 6): LatLng[] {
   let lat = 0;
   let lng = 0;
   while (index < str.length) {
+    let truncated = false;
     for (const which of [0, 1] as const) {
       let result = 0;
       let shift = 0;
-      let byte: number;
-      do {
-        byte = str.charCodeAt(index++) - 63;
+      while (true) {
+        if (index >= str.length) {
+          truncated = true;
+          break;
+        }
+        const byte = str.charCodeAt(index++) - 63;
         result |= (byte & 0x1f) << shift;
         shift += 5;
-      } while (byte >= 0x20);
-      const delta = result & 1 ? ~(result >> 1) : result >> 1;
+        if (byte < 0x20) break;
+      }
+      if (truncated) break;
+      const delta = result & 1 ? ~(result >>> 1) : result >>> 1;
       if (which === 0) lat += delta;
       else lng += delta;
     }
+    if (truncated) break;
     out.push({ lat: lat / factor, lng: lng / factor });
   }
   return out;
@@ -289,11 +296,11 @@ export function encodePolyline(points: LatLng[], precision = 6): string {
   let pLat = 0;
   let pLng = 0;
   const enc = (v: number) => {
-    let s = v < 0 ? ~(v << 1) : v << 1;
+    let s = (v < 0 ? ~(v << 1) : v << 1) >>> 0;
     let r = '';
     while (s >= 0x20) {
       r += String.fromCharCode((0x20 | (s & 0x1f)) + 63);
-      s >>= 5;
+      s >>>= 5;
     }
     return r + String.fromCharCode(s + 63);
   };
@@ -309,30 +316,48 @@ export function encodePolyline(points: LatLng[], precision = 6): string {
 
 /** Round a coordinate to a grid of `cellM` metres — used for "approximate" sharing. */
 export function coarsen(p: LatLng, cellM: number): LatLng {
+  const safeLat = Number.isFinite(p.lat) ? Math.max(-90, Math.min(90, p.lat)) : 0;
+  const normLng = Number.isFinite(p.lng) ? ((((p.lng + 180) % 360) + 360) % 360) - 180 : 0;
+  const safeLng = normLng === 180 ? -180 : normLng;
+  if (!Number.isFinite(cellM) || cellM <= 0) return { lat: safeLat, lng: safeLng };
   const dLat = cellM / (EARTH_RADIUS_M * RAD);
-  const lat = Math.floor(p.lat / dLat) * dLat + dLat / 2;
-  // Size longitude cells from the cell's centre latitude so every point in a latitude band shares one grid.
-  const dLng = cellM / (EARTH_RADIUS_M * RAD * Math.cos(lat * RAD));
-  return { lat, lng: Math.floor(p.lng / dLng) * dLng + dLng / 2 };
+  const rawLat = Math.floor(safeLat / dLat) * dLat + dLat / 2;
+  const lat = Math.max(-90, Math.min(90, rawLat));
+  // Size longitude cells from the cell's centre latitude, guarded against cos(±90°) -> 0 at the poles.
+  const cosLat = Math.max(1e-6, Math.cos(lat * RAD));
+  const dLng = cellM / (EARTH_RADIUS_M * RAD * cosLat);
+  const rawLng = Math.floor(safeLng / dLng) * dLng + dLng / 2;
+  const lng = ((((rawLng + 180) % 360) + 360) % 360) - 180;
+  return { lat, lng: lng === 180 ? -180 : lng };
 }
 
 /** Drops search hits that repeat an earlier one (same accent/case-insensitive name within `radiusM`). Keeps order. */
 export function dedupeNearby<T extends LatLng & { name: string }>(items: T[], radiusM = 150): T[] {
-  const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const normKey = (s: string) =>
+    (/[^\x20-\x7e]/.test(s) ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s).toLowerCase().trim();
+  const maxDLat = radiusM / (EARTH_RADIUS_M * RAD);
+  const byName = new Map<string, T[]>();
   const out: T[] = [];
-  const keys: string[] = [];
   for (const it of items) {
-    const k = key(it.name);
+    const k = normKey(it.name);
+    let bucket = byName.get(k);
+    if (!bucket) {
+      bucket = [it];
+      byName.set(k, bucket);
+      out.push(it);
+      continue;
+    }
     let dup = false;
-    for (let i = 0; i < out.length; i++) {
-      if (keys[i] === k && haversineM(out[i]!, it) <= radiusM) {
+    for (let i = 0; i < bucket.length; i++) {
+      const prev = bucket[i]!;
+      if (Math.abs(prev.lat - it.lat) <= maxDLat && haversineM(prev, it) <= radiusM) {
         dup = true;
         break;
       }
     }
     if (!dup) {
+      bucket.push(it);
       out.push(it);
-      keys.push(k);
     }
   }
   return out;

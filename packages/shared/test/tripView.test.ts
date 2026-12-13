@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { filterTrips, groupByDay, indexAtTime, replayAt, scoreBand, simplifyToCount, speedSeries, tripToGpx, NO_FILTER } from '../src/driving/tripView';
+import { DatabaseSync } from 'node:sqlite';
+import { filterTrips, monthStart, tripWhere, groupByDay, indexAtTime, replayAt, scoreBand, simplifyToCount, speedSeries, tripToGpx, NO_FILTER } from '../src/driving/tripView';
 import { formatSpeed } from '../src/units';
 import type { Trip, TripPoint } from '../src/driving/types';
 
@@ -30,6 +31,35 @@ describe('tripView', () => {
     expect(filterTrips(t, { ...NO_FILTER, period: 'month' }, now)).toHaveLength(2);
     expect(filterTrips(t, { ...NO_FILTER, role: 'passenger' }, now)).toHaveLength(1);
     expect(filterTrips(t, { ...NO_FILTER, band: 'poor' }, now)).toHaveLength(1);
+    expect(filterTrips(t, { ...NO_FILTER, month: monthStart(now - 60 * 86_400_000) }, now)).toHaveLength(1);
+  });
+  it('SQL filter selects exactly what filterTrips keeps', () => {
+    const now = new Date(2026, 11, 11, 12).getTime();
+    const db = new DatabaseSync(':memory:');
+    db.exec('CREATE TABLE trips (id INTEGER, started_at INTEGER, passenger INTEGER, score INTEGER)');
+    const rows = [
+      [1, now - 3_600_000, 0, 95],
+      [2, now - 10 * 86_400_000, 1, null],
+      [3, new Date(2026, 10, 30, 23).getTime(), 0, 75],
+      [4, new Date(2026, 11, 1, 0).getTime(), 0, 74],
+      [5, new Date(2025, 0, 5).getTime(), 1, 59],
+    ] as const;
+    for (const r of rows) db.prepare('INSERT INTO trips VALUES (?, ?, ?, ?)').run(...r);
+    const list = rows.map(([id, startedAt, p, score]) => ({ id, startedAt, passenger: p === 1, score }));
+    const filters = [
+      NO_FILTER,
+      { ...NO_FILTER, period: 'week' as const },
+      { ...NO_FILTER, period: 'month' as const, role: 'driver' as const },
+      { ...NO_FILTER, month: monthStart(now) },
+      { ...NO_FILTER, month: monthStart(now, -1), band: 'good' as const },
+      { ...NO_FILTER, band: 'none' as const },
+      { ...NO_FILTER, band: 'poor' as const, role: 'passenger' as const },
+    ];
+    for (const f of filters) {
+      const w = tripWhere(f, now);
+      const got = (db.prepare(`SELECT id FROM trips WHERE ${w.sql} ORDER BY id`).all(...w.args) as { id: number }[]).map((r) => r.id);
+      expect(got, JSON.stringify(f)).toEqual(filterTrips(list, f, now).map((x) => x.id));
+    }
   });
   it('groups by local day with totals', () => {
     const d = (day: number, h: number) => new Date(2026, 4, day, h).getTime();

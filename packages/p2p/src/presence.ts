@@ -4,7 +4,7 @@ import type { Router, Incoming } from './router';
 import type { DeviceIdentity } from './crypto/identity';
 import { b64, concat, fromUtf8, sodium, unb64, utf8 } from './crypto/sodium';
 import { openJson, sealJson } from './companions';
-import { DEFAULT_SHARING, mergePresence, planPresence, presenceForView, type PresenceTier, type SharingPolicy, type UserOverride } from './sharing';
+import { applyTripOnly, DEFAULT_SHARING, mergePresence, resolveShare, planPresence, presenceForView, type PresenceTier, type SharingPolicy, type UserOverride } from './sharing';
 import { protocolStamp, type PeerProtocol } from './protocol';
 
 /** What a phone shares about itself. Compact keys keep relay events small. */
@@ -66,6 +66,9 @@ export class PresencePublisher {
   private readonly tierKeys = new Map<string, { sig: string; key: Uint8Array }>();
   /** The hidden marker last sent ('ghost' / 'trip'), so a change of reason is announced again. */
   private ghostAnnounced: 'ghost' | 'trip' | null = null;
+  /** Members told "paused" one by one and the reason they were told, so one is re-told only when their own reason
+   *  changes: a re-send when someone else's view changes would time my trips to a crewmate who never sees them. */
+  private ghostTold = new Map<string, 'ghost' | 'trip'>();
 
   constructor(
     private readonly router: Router,
@@ -76,14 +79,44 @@ export class PresencePublisher {
     const friends = this.members();
     // Alone in this crew: nobody can read it, so the radio stays off.
     if (friends.length === 0) return;
-    if (s.ghost) return this.announceGhost(raw.t, 'ghost');
+    if (s.ghost) {
+      this.ghostTold.clear();
+      return this.announceGhost(raw.t, 'ghost');
+    }
     const boxPkOf = s.boxPkOf ?? (() => null);
     const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id), s.onTrip ?? true);
     const base = presenceForView(raw, plan.base);
     if (base) {
       this.ghostAnnounced = null;
+      this.ghostTold.clear();
       await this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...protocolStamp() })));
-    } else await this.announceGhost(raw.t, plan.offTrip ? 'trip' : 'ghost');
+    } else {
+      // Hidden by their own override: always plain "paused" (never trip timing), and the rest of the crew is told
+      // one by one so a per-crewmate setting never hides me from everyone else.
+      const pol = s.policy ?? DEFAULT_SHARING;
+      const always = new Set(friends.filter((f) => resolveShare(pol, s.overrides?.[f]).location === 'hidden'));
+      if (plan.tiers.length === 0 && always.size === 0) return this.announceGhost(raw.t, plan.offTrip ? 'trip' : 'ghost');
+      this.ghostAnnounced = null;
+      const tiered = new Set(plan.tiers.flatMap((t) => t.members));
+      const told = new Map<string, 'ghost' | 'trip'>();
+      for (const f of friends) {
+        if (tiered.has(f)) continue;
+        // A member capped out of a tier (older build, no box key) is hidden only by someone else's override: no "paused".
+        if (!always.has(f) && applyTripOnly(resolveShare(pol, s.overrides?.[f]), s.onTrip ?? true).location !== 'hidden') continue;
+        told.set(f, !always.has(f) && plan.offTrip ? 'trip' : 'ghost');
+      }
+      const fresh = [...told].filter(([f, why]) => this.ghostTold.get(f) !== why);
+      this.ghostTold = told;
+      await Promise.all(
+        fresh.map(([f, why]) => {
+          const pk = boxPkOf(f);
+          const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() };
+          // Sealed to them when they can open it; an older build or keyless member gets it plain (it says only "paused").
+          const sealed = pk && (s.canTier?.(f) ?? true);
+          return this.router.sendTo(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg)));
+        }),
+      );
+    }
     for (const tier of plan.tiers) {
       const p = presenceForView(raw, tier.view);
       if (!p) continue;
@@ -165,19 +198,28 @@ export function nextStay(
  */
 export class PresenceBook {
   private readonly keys = new Map<string, Uint8Array>();
-  private readonly tierKeys = new Map<string, Uint8Array>();
+  /** Current and previous tier key per sender: a late durable copy of an old key must not lock out the new one. */
+  private readonly tierKeys = new Map<string, Uint8Array[]>();
   private readonly latest = new Map<string, FriendPresence>();
   private readonly paused = new Set<string>();
   private readonly offTrip = new Set<string>();
   private readonly tierAt = new Map<string, number>();
   private readonly ghostAt = new Map<string, number>();
   private readonly listeners = new Set<(p: FriendPresence | { deviceId: string; ghost: true }) => void>();
+  /** The newest tier update we could not open yet (its key arrives separately, possibly later on catch-up). */
+  private readonly pendingTier = new Map<string, Incoming>();
 
   constructor(router: Router, me?: DeviceIdentity) {
     if (me) {
       router.on('tier-key', (m) => {
         const v = openJson(me, m.payload) as { k?: unknown } | null;
-        if (v && typeof v.k === 'string') this.tierKeys.set(m.sender, unb64(v.k));
+        if (!v || typeof v.k !== 'string') return;
+        const k = unb64(v.k);
+        const have = (this.tierKeys.get(m.sender) ?? []).filter((x) => b64(x) !== v.k);
+        this.tierKeys.set(m.sender, [k, ...have].slice(0, 2));
+        const waiting = this.pendingTier.get(m.sender);
+        this.pendingTier.delete(m.sender);
+        if (waiting) this.openSecret(waiting, this.tierKeys.get(m.sender), true);
       });
       router.on('presence-tier', (m) => this.openSecret(m, this.tierKeys.get(m.sender), true));
     }
@@ -186,7 +228,15 @@ export class PresenceBook {
       this.keys.set(m.sender, unb64(k));
     });
     router.on('presence', (m) => {
-      const p = JSON.parse(fromUtf8(m.payload)) as Presence;
+      let p: Presence;
+      try {
+        p = JSON.parse(fromUtf8(m.payload)) as Presence;
+      } catch {
+        // A "paused" sealed to me alone (hidden by my crewmate's per-friend setting); others can't open it.
+        const v = me ? (openJson(me, m.payload) as Presence | null) : null;
+        if (!v?.ghost || typeof v.t !== 'number') return;
+        p = v;
+      }
       if (p.ghost) {
         // When a crew is tripOnly (off === 'trip') but this peer has a direct presence-tier override, ignore stale/same-fix broadcast ghost.
         if (p.off === 'trip' && (this.tierAt.get(m.sender) ?? -1) >= p.t) return;
@@ -205,16 +255,27 @@ export class PresenceBook {
     router.on('presence-precise', (m) => this.openSecret(m, this.keys.get(m.sender), false));
   }
 
-  private openSecret(m: Incoming, key: Uint8Array | undefined, isTier: boolean): void {
-    if (!key || m.payload.length < 24 + 16) return;
-    try {
-      const plain = sodium().crypto_secretbox_open_easy(m.payload.subarray(24), m.payload.subarray(0, 24), key);
-      const p = JSON.parse(fromUtf8(plain)) as Presence;
+  private openSecret(m: Incoming, key: Uint8Array | Uint8Array[] | undefined, isTier: boolean): void {
+    if (m.payload.length < 24 + 16) return;
+    const keys = key === undefined ? [] : Array.isArray(key) ? key : [key];
+    for (const k of keys) {
+      let p: Presence;
+      try {
+        p = JSON.parse(fromUtf8(sodium().crypto_secretbox_open_easy(m.payload.subarray(24), m.payload.subarray(0, 24), k))) as Presence;
+      } catch {
+        continue;
+      }
       if (isTier) this.tierAt.set(m.sender, Math.max(this.tierAt.get(m.sender) ?? -1, p.t));
       this.accept(m, p);
-    } catch {
-      // Key rotated away from us (we were moved down a tier): ignore.
+      return;
     }
+    // No key yet, or rotated away from us (moved down a tier) / its new key still on the way: keep the newest.
+    if (isTier) this.keepPending(m);
+  }
+
+  private keepPending(m: Incoming): void {
+    const cur = this.pendingTier.get(m.sender);
+    if (!cur || cur.receivedAt <= m.receivedAt) this.pendingTier.set(m.sender, m);
   }
 
   private accept(m: Incoming, p: Presence): void {

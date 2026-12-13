@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { WIKI_LICENCE } from '@crewmap/hazards';
@@ -6,7 +7,7 @@ import { haversineM } from '@crewmap/shared/geo';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatClock, formatDistance, formatMinutes } from '@crewmap/shared/units';
 import { engine } from '../../core/engine';
-import { matrixFrom } from '../../core/mapbox';
+import { etaTo } from '../../core/mapbox';
 import { useWikiSummary } from '../../core/placeInfo';
 import { useApp } from '../../core/store';
 import { computeTripInsight, type DoorToDoorInsight } from '../../core/tripInsights';
@@ -27,7 +28,7 @@ export default function PlaceSheet() {
   const p = useApp((s) => s.places.find((x) => x.id === id));
   const mine = useApp((s) => !!p && p.owner === s.me?.deviceId);
   const owner = useApp((s) => (p ? s.friends[p.owner]?.profile.name : undefined));
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const places = useApp((s) => s.places);
   const myId = useApp((s) => s.me?.deviceId);
   const allFriends = useApp((s) => s.allFriends);
@@ -39,8 +40,8 @@ export default function PlaceSheet() {
     const f = useApp.getState().fix;
     if (!p || !f) return;
     let live = true;
-    matrixFrom(f, [p]).then(
-      (m) => live && setEtaS(m.durationS[0] ?? null),
+    etaTo(f, p).then(
+      (s) => live && setEtaS(s),
       () => undefined,
     );
     computeTripInsight(f, p, places).then(

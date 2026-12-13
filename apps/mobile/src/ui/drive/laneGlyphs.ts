@@ -1,9 +1,8 @@
 /** Pure geometry for the lane strip: each lane is a mini road segment with every allowed movement drawn from one stem. */
-import { ANGLE, headPts, type Pt } from './maneuverGeom';
+import { headPts, type Pt } from './maneuverGeom';
 
 /** Lane cell in glyph units (strip = count cells side by side). */
 export const CELL = { w: 36, h: 52 } as const;
-export const LANE_PAD = 2;
 const SX = CELL.w / 2;
 const STEM_BOTTOM = 42;
 const BRANCH_Y = 27;
@@ -62,8 +61,6 @@ export function turnShape(d: string): TurnShape {
   const h = headPath(SX + sgn * 10, 31, sgn * 160);
   return { line, head: h.d, pts: [[SX, 36], [SX, 21], [SX + sgn * 10, 21], [SX + sgn * 10, 28], ...h.pts] };
 }
-
-export const INDICATION_ANGLE: Record<string, number> = { ...ANGLE };
 
 /** Is this lane a turn-only pocket (turns, no straight/none)? */
 export function isTurnOnly(directions: readonly string[]): boolean {

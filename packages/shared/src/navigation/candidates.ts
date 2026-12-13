@@ -190,7 +190,8 @@ function cellOf(p: LatLng, gridM: number): [number, number] {
 
 /** Grid footprint of a polyline, for fast "is this point on that route" tests. */
 export class Footprint {
-  private readonly cells = new Set<string>();
+  /** Occupied cells as row → columns (numeric keys: no string allocation per lookup). */
+  private readonly rows = new Map<number, Set<number>>();
   readonly pts: LatLng[];
   readonly lengthM: number;
   constructor(line: LatLng[], readonly gridM: number = CANDIDATES.gridM) {
@@ -198,12 +199,19 @@ export class Footprint {
     this.pts = resample(line, gridM / 2);
     for (const p of this.pts) {
       const [y, x] = cellOf(p, gridM);
-      this.cells.add(`${y}:${x}`);
+      let row = this.rows.get(y);
+      if (!row) this.rows.set(y, (row = new Set()));
+      row.add(x);
     }
   }
   covers(p: LatLng): boolean {
-    const [y, x] = cellOf(p, this.gridM);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.cells.has(`${y + dy}:${x + dx}`)) return true;
+    const g = this.gridM;
+    const y = Math.floor((p.lat * M_PER_DEG) / g);
+    const x = Math.floor((p.lng * M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)) / g);
+    for (let dy = -1; dy <= 1; dy++) {
+      const row = this.rows.get(y + dy);
+      if (row && (row.has(x - 1) || row.has(x) || row.has(x + 1))) return true;
+    }
     return false;
   }
 }

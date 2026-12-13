@@ -10,6 +10,8 @@ export const LIMIT_CACHE = {
   cellM: 60,
   ttlMs: 60 * 86_400_000,
   maxEntries: 4000,
+  /** A cell the matcher answered with no posted limit is not asked again for this long (kept in memory only). */
+  missTtlMs: 3_600_000,
 };
 
 const M_PER_DEG = 111_195;
@@ -30,6 +32,7 @@ export interface LimitEntry {
 
 export class LimitCache {
   private readonly map = new Map<string, LimitEntry>();
+  private readonly misses = new Map<string, number>();
 
   constructor(stored: unknown = [], private readonly cfg = LIMIT_CACHE) {
     if (Array.isArray(stored))
@@ -55,6 +58,19 @@ export class LimitCache {
     this.map.set(k, { k, kph, at: now });
     while (this.map.size > this.cfg.maxEntries) this.map.delete(this.map.keys().next().value as string);
     return true;
+  }
+
+  /** The matcher found no posted limit here: roads without one were re-queried every 30 s for the whole drive. */
+  noteMiss(p: LatLng, now: number): void {
+    const k = limitKey(p, null, this.cfg.cellM);
+    this.misses.delete(k);
+    this.misses.set(k, now);
+    if (this.misses.size > 500) this.misses.delete(this.misses.keys().next().value as string);
+  }
+
+  recentMiss(p: LatLng, now: number): boolean {
+    const at = this.misses.get(limitKey(p, null, this.cfg.cellM));
+    return at !== undefined && now - at < this.cfg.missTtlMs;
   }
 
   get size(): number {

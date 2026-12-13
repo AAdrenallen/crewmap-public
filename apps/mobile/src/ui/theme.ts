@@ -1,5 +1,5 @@
 import { Platform, useColorScheme, type TextStyle, type ViewStyle } from 'react-native';
-import { useApp } from '../core/store';
+import { useApp, type AppThemeId } from '../core/store';
 
 /** Core palette. Brand indigo, warm accents for social moments; calm, high-contrast palette while driving (F2). */
 export const palette = {
@@ -46,66 +46,232 @@ export interface Theme {
   dark: boolean;
 }
 
-const light: Omit<Theme, 'driving' | 'dark'> = {
-  bg: palette.paperSoft,
-  card: palette.paper,
-  cardAlt: '#EDF0F6',
-  text: '#0B0F1A',
-  textSoft: '#4B5468',
-  textFaint: '#8A93A8',
-  border: '#DFE3EC',
-  separator: 'rgba(11,15,26,0.08)',
-  accent: palette.brand,
-  accentSoft: palette.brandSoft,
-  onAccent: '#FFFFFF',
-  glass: 'rgba(255,255,255,0.94)',
-  scrim: 'rgba(11,15,26,0.45)',
-  danger: palette.danger,
-  ok: palette.ok,
-  warn: palette.warn,
+export type AppThemeLabelKey =
+  | 'set.themeElectric'
+  | 'set.themeFrost'
+  | 'set.themeEmber'
+  | 'set.themePine'
+  | 'set.themeMidnight'
+  | 'set.themeFestive';
+
+export interface AppThemeMeta {
+  id: AppThemeId;
+  labelKey: AppThemeLabelKey;
+  swatch: readonly [string, string, string];
+}
+
+export const APP_THEMES: readonly AppThemeMeta[] = [
+  { id: 'electric', labelKey: 'set.themeElectric', swatch: ['#3B5BFF', '#7480FF', '#0B0F1A'] },
+  { id: 'frost', labelKey: 'set.themeFrost', swatch: ['#0284C7', '#38BDF8', '#07131E'] },
+  { id: 'ember', labelKey: 'set.themeEmber', swatch: ['#D9480F', '#FB923C', '#140B07'] },
+  { id: 'pine', labelKey: 'set.themePine', swatch: ['#047857', '#34D399', '#07140F'] },
+  { id: 'midnight', labelKey: 'set.themeMidnight', swatch: ['#6D28D9', '#A78BFA', '#05050A'] },
+  { id: 'festive', labelKey: 'set.themeFestive', swatch: ['#C81E1E', '#16A34A', '#13090B'] },
+] as const;
+
+type ThemeSpec = {
+  lightAccent: string;
+  lightSoft: string;
+  lightBg: string;
+  lightCardAlt: string;
+  lightBorder: string;
+  darkAccent: string;
+  darkOnAccent: string;
+  darkSoft: string;
+  darkBg: string;
+  darkCard: string;
+  darkCardAlt: string;
+  darkBorder: string;
+  driveAccent: string;
+  driveOnAccent: string;
+  driveSoft: string;
 };
 
-const dark: Omit<Theme, 'driving' | 'dark'> = {
-  bg: palette.ink,
-  card: palette.inkSoft,
-  cardAlt: '#1F2638',
-  text: '#F4F6FC',
-  textSoft: '#A8B0C4',
-  textFaint: '#6B7489',
-  border: '#2A3247',
-  separator: 'rgba(255,255,255,0.08)',
-  accent: '#7480FF',
-  accentSoft: 'rgba(116,128,255,0.18)',
-  onAccent: '#FFFFFF',
-  glass: 'rgba(21,27,43,0.94)',
-  scrim: 'rgba(0,0,0,0.6)',
-  danger: '#FF6369',
-  ok: '#3DD68C',
-  warn: '#FFB224',
+const SPECS: Record<AppThemeId, ThemeSpec> = {
+  electric: {
+    lightAccent: '#3351F5',
+    lightSoft: '#ECEFFF',
+    lightBg: '#F3F5FA',
+    lightCardAlt: '#EBF0F8',
+    lightBorder: '#DCE2EE',
+    darkAccent: '#8B96FF',
+    darkOnAccent: '#080B14',
+    darkSoft: 'rgba(139,150,255,0.18)',
+    darkBg: '#0B0F1A',
+    darkCard: '#141B2D',
+    darkCardAlt: '#1D263C',
+    darkBorder: '#2A344D',
+    driveAccent: '#7DD3FC',
+    driveOnAccent: '#05070D',
+    driveSoft: 'rgba(125,211,252,0.16)',
+  },
+  frost: {
+    lightAccent: '#0369A1',
+    lightSoft: '#E3F2FD',
+    lightBg: '#F1F7FB',
+    lightCardAlt: '#E5EFF7',
+    lightBorder: '#D4E4F0',
+    darkAccent: '#38BDF8',
+    darkOnAccent: '#05131E',
+    darkSoft: 'rgba(56,189,248,0.18)',
+    darkBg: '#07131E',
+    darkCard: '#0E1F2E',
+    darkCardAlt: '#162C3F',
+    darkBorder: '#213B52',
+    driveAccent: '#7DD3FC',
+    driveOnAccent: '#05070D',
+    driveSoft: 'rgba(125,211,252,0.18)',
+  },
+  ember: {
+    lightAccent: '#C2410C',
+    lightSoft: '#FFF0E8',
+    lightBg: '#FAF5F2',
+    lightCardAlt: '#F3EAE4',
+    lightBorder: '#E9DCD4',
+    darkAccent: '#FB923C',
+    darkOnAccent: '#180B04',
+    darkSoft: 'rgba(251,146,60,0.18)',
+    darkBg: '#140B07',
+    darkCard: '#20130E',
+    darkCardAlt: '#2D1B14',
+    darkBorder: '#3F271E',
+    driveAccent: '#FDBA74',
+    driveOnAccent: '#140804',
+    driveSoft: 'rgba(253,186,116,0.18)',
+  },
+  pine: {
+    lightAccent: '#047857',
+    lightSoft: '#E3F8F0',
+    lightBg: '#F2F8F5',
+    lightCardAlt: '#E6F1EC',
+    lightBorder: '#D4E6DD',
+    darkAccent: '#34D399',
+    darkOnAccent: '#05150F',
+    darkSoft: 'rgba(52,211,153,0.18)',
+    darkBg: '#07140F',
+    darkCard: '#0E2019',
+    darkCardAlt: '#162D24',
+    darkBorder: '#213E32',
+    driveAccent: '#6EE7B7',
+    driveOnAccent: '#04120C',
+    driveSoft: 'rgba(110,231,183,0.18)',
+  },
+  midnight: {
+    lightAccent: '#6D28D9',
+    lightSoft: '#EFEAFF',
+    lightBg: '#F4F3FA',
+    lightCardAlt: '#EAE7F5',
+    lightBorder: '#DBD6EC',
+    darkAccent: '#A78BFA',
+    darkOnAccent: '#0D061A',
+    darkSoft: 'rgba(167,139,250,0.2)',
+    darkBg: '#05050A',
+    darkCard: '#10101B',
+    darkCardAlt: '#1A1A2B',
+    darkBorder: '#2B2B42',
+    driveAccent: '#C4B5FD',
+    driveOnAccent: '#090614',
+    driveSoft: 'rgba(196,181,253,0.18)',
+  },
+  festive: {
+    lightAccent: '#C81E1E',
+    lightSoft: '#FEECEC',
+    lightBg: '#FAF4F4',
+    lightCardAlt: '#F2E7E8',
+    lightBorder: '#E8D5D6',
+    darkAccent: '#F87171',
+    darkOnAccent: '#1A0507',
+    darkSoft: 'rgba(248,113,113,0.2)',
+    darkBg: '#13090B',
+    darkCard: '#1F1013',
+    darkCardAlt: '#2C181C',
+    darkBorder: '#40242A',
+    driveAccent: '#FCA5A5',
+    driveOnAccent: '#140608',
+    driveSoft: 'rgba(252,165,165,0.18)',
+  },
 };
 
-const drive: Omit<Theme, 'driving' | 'dark'> = {
-  ...dark,
-  bg: '#05070D',
-  card: '#0E1220',
-  cardAlt: '#161C2E',
-  text: '#FFFFFF',
-  textSoft: '#B8C0D6',
-  border: '#2A3350',
-  accent: '#7DD3FC',
-  accentSoft: 'rgba(125,211,252,0.16)',
-  onAccent: '#05070D',
-  glass: 'rgba(14,18,32,0.96)',
-};
+function makeThemeSet(spec: ThemeSpec): { light: Theme; dark: Theme; drive: Theme } {
+  return {
+    light: {
+      bg: spec.lightBg,
+      card: '#FFFFFF',
+      cardAlt: spec.lightCardAlt,
+      text: '#0B0F1A',
+      textSoft: '#4B5468',
+      textFaint: '#7E889D',
+      border: spec.lightBorder,
+      separator: 'rgba(11,15,26,0.08)',
+      accent: spec.lightAccent,
+      accentSoft: spec.lightSoft,
+      onAccent: '#FFFFFF',
+      glass: 'rgba(255,255,255,0.95)',
+      scrim: 'rgba(11,15,26,0.45)',
+      danger: palette.danger,
+      ok: palette.ok,
+      warn: palette.warn,
+      driving: false,
+      dark: false,
+    },
+    dark: {
+      bg: spec.darkBg,
+      card: spec.darkCard,
+      cardAlt: spec.darkCardAlt,
+      text: '#F5F7FD',
+      textSoft: '#ACB5CA',
+      textFaint: '#727C94',
+      border: spec.darkBorder,
+      separator: 'rgba(255,255,255,0.09)',
+      accent: spec.darkAccent,
+      accentSoft: spec.darkSoft,
+      onAccent: spec.darkOnAccent,
+      glass: 'rgba(18,22,36,0.94)',
+      scrim: 'rgba(0,0,0,0.62)',
+      danger: '#FF6369',
+      ok: '#3DD68C',
+      warn: '#FFB224',
+      driving: false,
+      dark: true,
+    },
+    drive: {
+      bg: '#05070D',
+      card: '#0E1220',
+      cardAlt: '#161C2E',
+      text: '#FFFFFF',
+      textSoft: '#BCC5DC',
+      textFaint: '#79839D',
+      border: '#2A3350',
+      separator: 'rgba(255,255,255,0.1)',
+      accent: spec.driveAccent,
+      accentSoft: spec.driveSoft,
+      onAccent: spec.driveOnAccent,
+      glass: 'rgba(14,18,32,0.96)',
+      scrim: 'rgba(0,0,0,0.68)',
+      danger: '#FF6369',
+      ok: '#3DD68C',
+      warn: '#FFB224',
+      driving: true,
+      dark: true,
+    },
+  };
+}
 
-const LIGHT_THEME: Theme = { ...light, driving: false, dark: false };
-const DARK_THEME: Theme = { ...dark, driving: false, dark: true };
-const DRIVE_THEME: Theme = { ...drive, driving: true, dark: true };
+const THEMES: Record<AppThemeId, { light: Theme; dark: Theme; drive: Theme }> = {
+  electric: makeThemeSet(SPECS.electric),
+  frost: makeThemeSet(SPECS.frost),
+  ember: makeThemeSet(SPECS.ember),
+  pine: makeThemeSet(SPECS.pine),
+  midnight: makeThemeSet(SPECS.midnight),
+  festive: makeThemeSet(SPECS.festive),
+};
 
 export function useTheme(): Theme {
   const scheme = useColorScheme();
   const driving = useApp((s) => s.driving || s.nav?.active === true);
-  return driving ? DRIVE_THEME : scheme === 'dark' ? DARK_THEME : LIGHT_THEME;
+  const appTheme = useApp((s) => s.settings.appTheme ?? 'electric');
+  const set = THEMES[appTheme] ?? THEMES.electric;
+  return driving ? set.drive : scheme === 'dark' ? set.dark : set.light;
 }
 
 export const radius = { xs: 6, s: 10, m: 16, l: 24, xl: 32, pill: 999 } as const;

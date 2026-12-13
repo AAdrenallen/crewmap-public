@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../useCoarseFix';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { lang, t } from '@crewmap/shared/i18n';
@@ -57,7 +58,7 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
   const th = useTheme();
   const now = useNow();
   const places = useApp((s) => s.places);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const allFriends = useApp((s) => s.friends);
   const withFriend = useWithFriend(f);
   const events = useFriendPrefs((s) => s.events[id] ?? NO_EVENTS);

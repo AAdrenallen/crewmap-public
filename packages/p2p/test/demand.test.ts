@@ -23,7 +23,9 @@ function setup(protoOfPeer: PeerProtocol | null = { pv: PROTOCOL_VERSION, cp: LO
     const router = new Router({ self: ids[i]!, circle: () => st, pool: net.pool(ids[i]!.deviceId), publicRelays: ['wss://t'] });
     router.start(Math.floor(Date.now() / 1000) - 60);
     const other = ids[1 - i]!.deviceId;
-    return new ViewerDemand(router, () => [other], () => protoOfPeer, () => now);
+    const woke: string[][] = [];
+    router.wakePeers = (peers: string[]) => void woke.push(peers);
+    return Object.assign(new ViewerDemand(router, () => [other], () => protoOfPeer, () => now), { woke });
   };
   return { sender: mk(0), viewer: mk(1), advance: (ms: number) => (now += ms) };
 }
@@ -41,6 +43,15 @@ describe('viewer demand', () => {
     advance(WATCH_TTL_MS + 1);
     expect(sender.watched()).toBe(false);
     viewer.stop();
+  });
+
+  it('opening the app wakes only peers that are not already watching', async () => {
+    const { sender, viewer } = setup();
+    viewer.setForeground(true);
+    await tick();
+    expect(viewer.woke).toEqual([[expect.any(String)]]);
+    sender.setForeground(true);
+    expect(sender.woke).toEqual([[]]);
   });
 
   it('closing the app stops demand at once', async () => {

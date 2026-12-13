@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -18,7 +19,7 @@ export default function SharedPlaceEdit() {
   const insets = useSafeAreaInsets();
   const th = useTheme();
   const me = useApp((s) => s.me?.deviceId);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const friends = useApp((s) => s.allFriends);
   const info = me && id ? sharedInfo(engine.crews.collabStores(), id)[0] : undefined;
   const sp = info?.place;
@@ -55,7 +56,7 @@ export default function SharedPlaceEdit() {
           ))}
         </View>
       </View>
-      {fix && <Button testID="shared-here" kind="secondary" label={t('places.here')} onPress={() => setPos({ lat: fix.lat, lng: fix.lng })} />}
+      {fix && <Button testID="shared-here" kind="secondary" label={t('places.here')} onPress={() => { const f = useApp.getState().fix ?? fix; setPos({ lat: f.lat, lng: f.lng }); }} />}
       <Button testID="shared-save" label={t('places.save')} disabled={!validPlaceName(name)} onPress={save} />
     </KeyboardScroll>
   );

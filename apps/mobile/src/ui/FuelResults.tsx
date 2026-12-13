@@ -1,3 +1,4 @@
+import { useCoarseFix } from './useCoarseFix';
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { formatC10, FUEL_GRADES, POI_TUNING, rankFuel, type FuelSort } from '@crewmap/hazards';
@@ -18,7 +19,7 @@ const weekdayName = (w: number) => new Date(2026, 10, 29 + w, 12).toLocaleDateSt
 /** Fuel search (D64): stations around the user from the on-device caches, cheapest or nearest first, per grade. */
 export function FuelResults({ onPick }: { onPick: (name: string, lat: number, lng: number) => void }) {
   const th = useTheme();
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const grade = useApp((s) => s.settings.fuelGrade);
   const [sort, setSort] = useState<FuelSort>('price');
   const [rev, setRev] = useState(0);

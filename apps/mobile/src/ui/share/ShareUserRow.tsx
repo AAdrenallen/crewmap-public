@@ -33,6 +33,16 @@ export function ShareUserRow({ friendId, name }: { friendId: string; name: strin
   const edit = (p: Partial<SharingPolicy>) => {
     const next: UserOverride = { ...ov };
     for (const [k, v] of Object.entries(p)) (next as Record<string, unknown>)[k] = v;
+    // Hidden means hidden: no live drive or stop position either (check-in can be turned back on explicitly).
+    if (p.location === 'hidden') {
+      next.driveAlong = false;
+      next.checkIn = false;
+    } else if (p.location !== undefined && shown.location === 'hidden') {
+      // Back from hidden: drive-along and check-in return to the crew's choice.
+      const crew = mine[0]?.pol ?? DEFAULT_SHARING;
+      next.driveAlong = crew.driveAlong;
+      next.checkIn = crew.checkIn;
+    }
     void engine.crews.setOverride(friendId, next);
   };
   const on = (v: boolean) => t(v ? 'common.on' : 'common.off');

@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -114,7 +115,7 @@ export default function FriendSheet() {
   const meetInvites = useMeetup((s) => s.invites);
   const [rev, setRev] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'neutral' | 'danger' } | null>(null);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   // While moving: a compact card (drive-along, directions, emote) that closes itself when left alone.
   const compact = useFriendContext() === 'driveMoving';
   const [touch, setTouch] = useState(0);

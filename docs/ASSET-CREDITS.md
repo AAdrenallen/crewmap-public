@@ -10,8 +10,10 @@ All shipped 3D assets (`apps/mobile/assets/models/*.glb`) are original and gener
 
 ## Emote voice ("Crew Radio" announcer) and stings
 
-`apps/mobile/assets/emotes/voice/<lang>/*.ogg` are original lines (`tools/voice/lines.json`, written for CrewMap; no
-lines or audio from any game or real person) synthesised offline by `tools/voice/build.mjs`, then pitched down,
+`apps/mobile/assets/emotes/voice/<lang>/*.m4a` are original lines (`tools/voice/lines.json`, written for CrewMap; no
+lines or audio from any game or real person); every emote preset has its own lines. Missing lines are filled by
+`tools/voice/fill_missing.py` (the Piper voices below, best of several takes by a local Whisper `small` transcription
+check, tool only). Lines are synthesised offline by `tools/voice/build.mjs`, then pitched down,
 saturated, radio-EQ'd and given a short reverb. `apps/mobile/assets/emotes/sting/*.ogg` (horn, whoosh, pop, cheer)
 are procedural (ffmpeg `aevalsrc`/`anoisesrc`). Mono Opus 20 kbps, ~160 KB in total.
 
@@ -21,6 +23,7 @@ are procedural (ffmpeg `aevalsrc`/`anoisesrc`). Mono Opus 20 kbps, ~160 KB in to
 | Voice `en_US-norman-medium` | English lines | https://huggingface.co/rhasspy/piper-voices (dataset: LibriVox) | public domain dataset; model MIT (piper-voices) |
 | Voice `fr_FR-gilles-low` | French lines | https://huggingface.co/rhasspy/piper-voices | CC0 dataset; model MIT |
 | Voice `ru_RU-denis-medium` | Russian lines | https://huggingface.co/rhasspy/piper-voices (OHF-Voice voice-datasets) | CC0 dataset; model MIT |
+| piper-tts (Python) + faster-whisper `small` (Systran, from Hugging Face) | fill_missing.py synthesis + take selection (tool only) | https://github.com/OHF-Voice/piper1-gpl, https://huggingface.co/Systran/faster-whisper-small | GPL-3.0 (tool) / MIT |
 | espeak-ng (bundled in the Piper zip) | phonemisation for Piper (tool only) | https://github.com/espeak-ng/espeak-ng | GPL-3.0 (tool) |
 | ONNX Runtime (bundled in the Piper zip) | Piper inference (tool only) | https://github.com/microsoft/onnxruntime | MIT |
 | FFmpeg (BtbN `win64-lgpl` build) | post-processing and Opus encoding (tool only) | https://github.com/BtbN/FFmpeg-Builds | LGPL-2.1 (tool) |

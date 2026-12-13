@@ -110,22 +110,6 @@ export function deriveJoinCodeForTtl(code: string, now: number, ttlMs: number, c
   return deriveLongBucket(code, Math.floor(JOIN_CODE_WEEK_BUCKET_MS / 1000), Math.floor(now / JOIN_CODE_WEEK_BUCKET_MS), cost);
 }
 
-/** All candidate topic/key pairs a joiner checks (10m v1 buckets + 24h day buckets + 7d week buckets). */
-export function deriveJoinCodeCandidates(code: string, now: number, cost?: PwhashCost): JoinCodeKeys[] {
-  const shortKeys = joinCodeBuckets(now).map((b) => deriveJoinCode(code, b, cost));
-  const dayP = Math.floor(JOIN_CODE_DAY_BUCKET_MS / 1000);
-  const dayB = Math.floor(now / JOIN_CODE_DAY_BUCKET_MS);
-  const dayBuckets = [dayB, dayB - 1];
-  if (Math.floor((now + JOIN_CODE_SKEW_MS) / JOIN_CODE_DAY_BUCKET_MS) !== dayB) dayBuckets.push(dayB + 1);
-  const dayKeys = dayBuckets.map((b) => deriveLongBucket(code, dayP, b, cost));
-  const weekP = Math.floor(JOIN_CODE_WEEK_BUCKET_MS / 1000);
-  const weekB = Math.floor(now / JOIN_CODE_WEEK_BUCKET_MS);
-  const weekBuckets = [weekB, weekB - 1];
-  if (Math.floor((now + JOIN_CODE_SKEW_MS) / JOIN_CODE_WEEK_BUCKET_MS) !== weekB) weekBuckets.push(weekB + 1);
-  const weekKeys = weekBuckets.map((b) => deriveLongBucket(code, weekP, b, cost));
-  return [...shortKeys, ...dayKeys, ...weekKeys];
-}
-
 /** Async yielded candidate derivation so 6–9 consecutive 64 MiB Argon2id hashes never freeze the UI thread. */
 export async function deriveJoinCodeCandidatesAsync(code: string, now: number, cost?: PwhashCost): Promise<JoinCodeKeys[]> {
   const yieldFrame = () => new Promise<void>((r) => setTimeout(r, 0));

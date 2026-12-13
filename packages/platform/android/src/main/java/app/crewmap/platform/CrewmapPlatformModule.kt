@@ -65,7 +65,7 @@ class CrewmapPlatformModule : Module() {
       navTts = null
       soundPool?.release()
       soundPool = null
-      mediaBridge?.stopNow()
+      mediaBridge?.shutdown()
       mediaBridge = null
       imuStream?.stop()
       imuStream = null

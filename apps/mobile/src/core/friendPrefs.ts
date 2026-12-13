@@ -107,6 +107,7 @@ export function attachFriendLog(r: { on: (kind: 'arrival' | 'emote', h: (m: { se
         if (e.k && seenLog.has(`${m.sender}:${e.k}`)) return;
         if (e.k) {
           seenLog.add(`${m.sender}:${e.k}`);
+          // Re-sends arrive within minutes: the oldest keys can go (this grew by one per emote for the app's life).
           if (seenLog.size > 2000) {
             const oldest = seenLog.values().next().value;
             if (oldest !== undefined) seenLog.delete(oldest);

@@ -161,7 +161,7 @@ export function ControlGroup({ items }: { items: { icon: IconName; label: string
 
 export function Card({ children, style, flat }: { children: ReactNode; style?: StyleProp<ViewStyle>; flat?: boolean }) {
   const th = useTheme();
-  return <View style={[{ backgroundColor: th.card, borderRadius: radius.l, padding: space(4) }, flat ? { borderWidth: StyleSheet.hairlineWidth, borderColor: th.border } : elevation.low, style]}>{children}</View>;
+  return <View style={[{ backgroundColor: th.card, borderRadius: radius.l, padding: space(4), borderWidth: 1, borderColor: th.border }, !flat && !th.dark ? elevation.low : null, style]}>{children}</View>;
 }
 
 export function H({ children, style }: { children: ReactNode; style?: object }) {
@@ -412,7 +412,7 @@ export function ScreenHeader({ title, right, onBack, testID }: { title?: string;
 export function Sheet({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const th = useTheme();
   return (
-    <View style={[styles.sheet, { backgroundColor: th.card }, elevation.sheet, style]}>
+    <View style={[styles.sheet, { backgroundColor: th.card, borderTopWidth: 1, borderColor: th.border }, elevation.sheet, style]}>
       <View style={[styles.handle, { backgroundColor: th.border }]} />
       {children}
     </View>

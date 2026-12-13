@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../ui/useCoarseFix';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -64,7 +65,7 @@ export default function Search() {
   const [remote, setRemote] = useState<SearchResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   const me = useApp((s) => s.me);
   const places = useApp((s) => s.places);
   const friends = useApp((s) => s.friends);
@@ -227,7 +228,7 @@ export default function Search() {
           <Field testID="ask-note" label={t('ask.note')} hideLabel placeholder={t('ask.note')} icon="chat" value={note} onChangeText={setNote} maxLength={80} />
           {answerErr && <Text style={[type.small, { color: th.danger }]}>{t('friend.etaFailed')}</Text>}
           {!!fix && (
-            <ListItem testID="ask-here" title={t('ask.here')} leading={<IconTile icon="locate" color={th.accent} />} onPress={() => void reply(t('ask.hereName', { name: me?.name ?? '' }), fix.lat, fix.lng)} />
+            <ListItem testID="ask-here" title={t('ask.here')} leading={<IconTile icon="locate" color={th.accent} />} onPress={() => { const f = useApp.getState().fix ?? fix; void reply(t('ask.hereName', { name: me?.name ?? '' }), f.lat, f.lng); }} />
           )}
           <ListItem testID="ask-pin" title={t('ask.pin')} leading={<IconTile icon="pin" color={palette.pop} />} onPress={() => router.replace({ pathname: '/', params: { pinFor: answer, ...(note.trim() ? { pinNote: note.trim() } : {}) } })} />
         </View>

@@ -1,3 +1,4 @@
+import { DeadReckonGate } from '@crewmap/shared/motion';
 import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
@@ -84,6 +85,8 @@ import { getRouteOptions } from './nav';
 import { DRIVE_UX } from '../ui/drive/driveUx';
 import type { Crews } from './crews';
 import { isMuted } from './friendPrefs';
+import * as db from './db';
+import { etaTargetsFor, forgetEtaTarget, rememberEtaTarget, type EtaTargetMap } from '@crewmap/shared/insight';
 import { say, voiceLang } from './nav';
 import { notifyMode } from '../ui/drive/driveUx';
 import { friendContextNow } from './friendContext';
@@ -201,6 +204,7 @@ export class Companions {
   private offs: (() => void)[] = [];
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastLiveAt = 0;
+  private readonly liveGate = new DeadReckonGate(DRIVE_ALONG.live);
   private lastRelAt = 0;
   private lastRouteAt = 0;
   private lastRouteId: string | null = null;
@@ -210,6 +214,7 @@ export class Companions {
   private readonly locate = new LocateLimiter();
   private readonly etaSent = new Map<string, { eta: number; at: number }>();
   private etaSid = '';
+  private etaTargetChain: Promise<void> = Promise.resolve();
   /** "Let them know when I'm close" (D81): the crewmate I armed for this trip, with the threshold watch. */
   private near: { friendId: string; sid: string; watch: NearWatch; slip: SlipWatch | null } | null = null;
   private offeredFor: string | null = null;
@@ -325,6 +330,7 @@ export class Companions {
         .map(([id]) => this.crews.companionSend(id, 'drive-along', () => op)),
     );
     this.lastLiveAt = 0;
+    this.liveGate.reset();
     void this.onFix();
     return ok;
   }
@@ -346,6 +352,7 @@ export class Companions {
         .map((id) => this.crews.companionSend(id, 'drive-along', () => op)),
     );
     this.lastLiveAt = 0;
+    this.liveGate.reset();
     void this.onFix();
     const routed = inv.op.dest ? await this.startNav(inv.op.dest) : true;
     await sent;
@@ -741,6 +748,7 @@ export class Companions {
     if (!next) return this.setSession(null);
     if (op.op === 'accept' && s.members[from]?.state !== 'joined') {
       this.lastLiveAt = 0;
+      this.liveGate.reset();
       this.lastRouteAt = 0;
       this.lastRouteId = null;
     }
@@ -850,8 +858,10 @@ export class Companions {
       return void this.onFix();
     }
     const targets = liveTargets(s, this.me.deviceId);
-    if (targets.length && now - this.lastLiveAt >= livePeriodMs(st.driving)) {
+    const mf = { t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, heading: fix.heading };
+    if (targets.length && (st.driving ? this.liveGate.due(mf, now) : now - this.lastLiveAt >= livePeriodMs())) {
       this.lastLiveAt = now;
+      this.liveGate.sent(mf, now);
       const p: Presence = {
         lat: fix.lat,
         lng: fix.lng,
@@ -996,7 +1006,9 @@ export class Companions {
   /** Share my live ETA with a friend while navigating; it auto-updates until I arrive or stop. */
   async shareEta(friendId: string, on: boolean): Promise<boolean> {
     const cur = useDriveAlong.getState().etaOut;
+    const dest = useApp.getState().nav?.destination;
     if (!on) {
+      if (dest) void this.updateEtaTargets((m) => forgetEtaTarget(m, dest, friendId));
       useDriveAlong.setState({ etaOut: cur.filter((x) => x !== friendId) });
       this.etaSent.delete(friendId);
       this.polyRrSent.delete(friendId);
@@ -1011,8 +1023,40 @@ export class Companions {
       this.polyRrSent.delete(friendId);
     }
     this.etaSent.delete(friendId);
+    if (dest) void this.updateEtaTargets((m) => rememberEtaTarget(m, dest, friendId, Date.now()));
     await this.shareEtaTick();
     return true;
+  }
+
+  private updateEtaTargets(f: (m: EtaTargetMap) => EtaTargetMap): Promise<void> {
+    this.etaTargetChain = this.etaTargetChain
+      .then(async () => {
+        const cur = await db.kvGet<EtaTargetMap>('eta.targets', {}).catch(() => ({}) as EtaTargetMap);
+        await db.kvSet('eta.targets', f(cur)).catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return this.etaTargetChain;
+  }
+
+  /** People I shared my ETA with on an earlier trip to this place who may still receive it now (D132). */
+  async rememberedEtaTargets(dest: { lat: number; lng: number }): Promise<{ id: string; name: string }[]> {
+    const st = useApp.getState();
+    if (st.settings.ghost) return [];
+    await this.etaTargetChain;
+    const map = await db.kvGet<EtaTargetMap>('eta.targets', {}).catch(() => ({}) as EtaTargetMap);
+    return etaTargetsFor(map, dest, (id) => !!st.allFriends[id] && !isMuted(id) && this.availability(id, 'etaShare', 'eta-share') === 'ok').map((id) => ({
+      id,
+      name: st.allFriends[id]!.profile.name,
+    }));
+  }
+
+  /** Start the live ETA share to everyone remembered for the active destination; returns how many were started. */
+  async shareToRemembered(): Promise<number> {
+    const dest = useApp.getState().nav?.destination;
+    if (!dest) return 0;
+    let n = 0;
+    for (const { id } of await this.rememberedEtaTargets(dest)) if (await this.shareEta(id, true)) n++;
+    return n;
   }
 
   // --- "Let <name> know when I'm close" (D81) -------------------------------------------------------------------

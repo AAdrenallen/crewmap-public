@@ -76,7 +76,6 @@ export function startRegroup(id: string, starter: string, spot: RegroupSpot, mem
 }
 
 export const hereCount = (r: Regroup): number => r.members.filter((m) => m.state === 'here').length;
-export const isActive = (r: Regroup): boolean => !r.ended;
 
 function finish(r: Regroup, now: number): Regroup {
   if (r.ended) return r;
@@ -101,9 +100,6 @@ export function regroupReceive(r: Regroup, from: string, op: RegroupOp, now: num
   const next = { ...r, members: r.members.map((x) => (x === m ? patch : x)) };
   return { r: finish(next, now), changed: true };
 }
-
-/** My own answer (local apply, same rules as a received one). */
-export const regroupAnswerLocal = (r: Regroup, me: string, op: Exclude<RegroupOp, { op: 'start' | 'close' }>, now: number) => regroupReceive(r, me, op, now);
 
 /** Starter closes it. */
 export const closeRegroup = (r: Regroup, now: number): Regroup => (r.ended ? r : { ...r, ended: 'closed', endedAt: now });

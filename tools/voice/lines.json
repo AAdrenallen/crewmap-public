@@ -8,7 +8,17 @@
     "callMe": ["Call me.", "Call me!"],
     "honkHonk": ["Honk honk.", "Honk honk!"],
     "onMyWay": ["On my way.", "On my way!"],
-    "missYou": ["Miss you.", "Miss you!"]
+    "missYou": ["Miss you.", "Miss you!"],
+    "thinkingOfYou": ["Thinking of you.", "Thinking of you!"],
+    "imHere": ["I'm here.", "I'm here!"],
+    "needRide": ["Need a ride?", "Need a ride?!"],
+    "welcomeHome": ["Welcome home.", "Welcome home!"],
+    "chargeUp": ["Charge your phone.", "Charge your phone!"],
+    "driveSafe": ["Drive safe.", "Drive safe!"],
+    "thanks": ["Thanks.", "Thanks!"],
+    "snowball": ["Snowball!", "Blizzard incoming!"],
+    "sleigh": ["Sleigh drop!", "Special delivery!"],
+    "cocoa": ["Hot cocoa.", "Warm up with hot cocoa!"]
   },
   "fr": {
     "getMeFood": ["Apporte-moi à manger.", "Apporte-moi à manger !"],
@@ -18,7 +28,17 @@
     "callMe": ["Appelle-moi.", "Appelle-moi !"],
     "honkHonk": ["Pouet pouet.", "Pouet pouet !"],
     "onMyWay": ["J'arrive.", "J'arrive !"],
-    "missYou": ["Tu me manques.", "Tu me manques !"]
+    "missYou": ["Tu me manques.", "Tu me manques !"],
+    "thinkingOfYou": ["Je pense à toi.", "Je pense à toi !"],
+    "imHere": ["Je suis là.", "Je suis là !"],
+    "needRide": ["Besoin d'un lift ?", "Besoin d'un lift ?!"],
+    "welcomeHome": ["Bon retour.", "Bon retour !"],
+    "chargeUp": ["Recharge ton téléphone.", "Recharge ton téléphone !"],
+    "driveSafe": ["Conduis prudemment.", "Conduis prudemment !"],
+    "thanks": ["Merci.", "Merci !"],
+    "snowball": ["Boule de neige !", "Blizzard en approche !"],
+    "sleigh": ["Traîneau !", "Livraison des Fêtes !"],
+    "cocoa": ["Chocolat chaud.", "Un bon chocolat chaud !"]
   },
   "ru": {
     "getMeFood": ["Принеси поесть.", "Принеси поесть!"],
@@ -28,6 +48,16 @@
     "callMe": ["Позвони мне.", "Позвони мне!"],
     "honkHonk": ["Би-бип.", "Би-бип!"],
     "onMyWay": ["Уже еду.", "Уже еду!"],
-    "missYou": ["Скучаю.", "Скучаю!"]
+    "missYou": ["Скучаю.", "Скучаю!"],
+    "thinkingOfYou": ["Думаю о тебе.", "Думаю о тебе!"],
+    "imHere": ["Я на месте.", "Я на месте!"],
+    "needRide": ["Подвезти?", "Подвезти?!"],
+    "welcomeHome": ["С возвращением.", "С возвращением!"],
+    "chargeUp": ["Заряди телефон.", "Заряди телефон!"],
+    "driveSafe": ["Аккуратнее за рулём.", "Аккуратнее за рулём!"],
+    "thanks": ["Спасибо.", "Спасибо!"],
+    "snowball": ["Снежок!", "Надвигается метель!"],
+    "sleigh": ["Сани!", "Праздничная доставка!"],
+    "cocoa": ["Какао.", "Горячее какао!"]
   }
 }

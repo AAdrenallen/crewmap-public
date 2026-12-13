@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg';
-import { PRESET_FALLBACK, type EmotePreset } from '@crewmap/shared/emotes';
+import { HOLIDAY_PRESETS, PRESET_FALLBACK, type EmotePreset } from '@crewmap/shared/emotes';
 import { useAppActive } from '../useActiveInterval';
 
 type Motion = 'bounce' | 'wiggle' | 'pulse' | 'shake' | 'drive' | 'spin';
@@ -22,6 +22,9 @@ const MOTION: Record<EmotePreset | 'custom', Motion> = {
   chargeUp: 'pulse',
   driveSafe: 'drive',
   thanks: 'wiggle',
+  snowball: 'shake',
+  sleigh: 'drive',
+  cocoa: 'bounce',
   custom: 'spin',
 };
 
@@ -103,6 +106,37 @@ function Art({ preset }: { preset: EmotePreset | 'custom' }) {
           <Ellipse cx={20} cy={18} rx={5} ry={3} fill="#FFB3B3" />
         </G>
       );
+    case 'snowball':
+      return (
+        <G>
+          <Circle cx={34} cy={34} r={20} fill="#E0F2FE" />
+          <Circle cx={30} cy={30} r={16} fill="#FFFFFF" />
+          <Circle cx={24} cy={24} r={4} fill="#BAE6FD" />
+          <Circle cx={38} cy={38} r={3} fill="#BAE6FD" />
+          <Path d="M10 18l4-4m-4 0l4 4M50 12l4-4m-4 0l4 4M12 52l4-4m-4 0l4 4" stroke="#7DD3FC" strokeWidth={3} strokeLinecap="round" />
+        </G>
+      );
+    case 'sleigh':
+      return (
+        <G>
+          <Path d="M8 48h42c5 0 8-3 8-7" stroke="#FFC845" strokeWidth={4} strokeLinecap="round" fill="none" />
+          <Path d="M14 40v8M38 40v8" stroke="#FFC845" strokeWidth={3} strokeLinecap="round" />
+          <Path d="M10 26h28l6 14H14c-4 0-6-3-6-7v-7z" fill="#DC2626" />
+          <Rect x={16} y={16} width={14} height={12} rx={2} fill="#16A34A" />
+          <Rect x={21} y={16} width={4} height={12} fill="#FFC845" />
+        </G>
+      );
+    case 'cocoa':
+      return (
+        <G>
+          <Path d="M14 26h28v18c0 6-5 10-14 10s-14-4-14-10V26z" fill="#7C2D12" />
+          <Path d="M42 30h5c4 0 6 3 6 6s-2 6-6 6h-5" stroke="#7C2D12" strokeWidth={4} fill="none" />
+          <Ellipse cx={28} cy={26} rx={14} ry={5} fill="#451A03" />
+          <Rect x={20} y={22} width={7} height={5} rx={2} fill="#FFFBEB" />
+          <Rect x={29} y={23} width={7} height={5} rx={2} fill="#FFFBEB" />
+          <Path d="M22 14c0-3 3-4 3-7M31 15c0-3 3-4 3-7" stroke="#FDBA74" strokeWidth={2.5} strokeLinecap="round" fill="none" />
+        </G>
+      );
     default:
       return (
         <G>
@@ -142,7 +176,7 @@ export function EmoteArt({ preset, size = 56 }: { preset: EmotePreset | 'custom'
   return (
     <Animated.View style={style}>
       <Svg width={size} height={size} viewBox="0 0 64 64">
-        <Art preset={preset === 'custom' ? preset : PRESET_FALLBACK[preset]} />
+        <Art preset={preset === 'custom' || (HOLIDAY_PRESETS as readonly string[]).includes(preset) ? preset : PRESET_FALLBACK[preset]} />
       </Svg>
     </Animated.View>
   );

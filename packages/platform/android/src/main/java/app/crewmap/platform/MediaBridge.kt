@@ -74,6 +74,12 @@ internal class MediaBridge(private val ctx: Context) {
     refresh()
   }
 
+  /** Module destroyed (JS reload): also end the cover-art thread, which would otherwise leak one per reload. */
+  fun shutdown() {
+    stopNow()
+    io.shutdown()
+  }
+
   fun stopNow() {
     if (!running) return
     running = false
@@ -153,20 +159,21 @@ internal class MediaBridge(private val ctx: Context) {
     val bmp = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
     artUri = md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)?.takeIf { it.startsWith("http") || it.startsWith("file") }
     if (bmp != null) {
-      val copy = runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return artUri
-      io.execute {
+      // Scale straight to 160 px here (a private copy of a large cover was a full-size ARGB copy on the UI thread);
+      // the session owns `bmp`, so the small one is always a new bitmap we may recycle.
+      val h = (160f * bmp.height / bmp.width.coerceAtLeast(1)).toInt().coerceAtLeast(1)
+      val small = runCatching {
+        Bitmap.createScaledBitmap(bmp, 160, h, true).let { if (it === bmp) bmp.copy(Bitmap.Config.ARGB_8888, false) else it }
+      }.getOrNull() ?: return artUri
+      // After shutdown() (JS reload) a late publish must not throw RejectedExecutionException on the main thread.
+      runCatching { io.execute {
         val uri = runCatching {
-          val scaled = Bitmap.createScaledBitmap(copy, 160, (160f * copy.height / copy.width.coerceAtLeast(1)).toInt().coerceAtLeast(1), true)
-          try {
-            val f = File(ctx.cacheDir, "nowplaying-${key.hashCode().toUInt()}.jpg")
-            ctx.cacheDir.listFiles { x -> x.name.startsWith("nowplaying-") && x != f }?.forEach { it.delete() }
-            FileOutputStream(f).use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            "file://${f.absolutePath}"
-          } finally {
-            if (scaled !== copy) scaled.recycle()
-          }
+          val f = File(ctx.cacheDir, "nowplaying-${key.hashCode().toUInt()}.jpg")
+          ctx.cacheDir.listFiles { x -> x.name.startsWith("nowplaying-") && x != f }?.forEach { it.delete() }
+          FileOutputStream(f).use { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+          "file://${f.absolutePath}"
         }.getOrNull()
-        copy.recycle()
+        small.recycle()
         if (uri != null) {
           main.post {
             if (artKey == key && artUri != uri) {
@@ -176,7 +183,7 @@ internal class MediaBridge(private val ctx: Context) {
             }
           }
         }
-      }
+      } }.onFailure { small.recycle() }
     }
     return artUri
   }

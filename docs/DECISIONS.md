@@ -1476,3 +1476,9 @@ Decided after a five-way debate (battery minimalist, freshness advocate, iOS, An
   a user who declined had no way back. Settings → Sharing shows "Background sharing limited" with a one-tap fix only
   while one of them is missing (the exemption also exempts service starts from Android 12+ background limits).
 
+
+## D132 — Remembered ETA recipients per destination, one-tap offer on a trip start (2026-12-11)
+- **Problem**: sharing a live ETA needs several taps every drive, so people skip it on the trips (home, work) where it matters most.
+- **Chosen**: when I start or stop a live ETA share while navigating, the recipient is remembered per destination (~110 m cell, 20 places, least recently used drops, kv `eta.targets`, on this phone only). The routine suggestion shown at trip start adds "Go and share ETA with <names>" for the remembered people still allowed (not muted, not ghost, policy ok). It opens the route preview with `share=1`; Go then starts navigation and the existing share (`shareEta`), so no new message type. Stopping a share to one person forgets them for that place; arrival or cancel-all does not.
+- **Rejected**: auto-starting the share without a tap (a location share must be a deliberate act); a new per-place "always share" setting (more UI, same result).
+- Logic: `packages/shared/src/insight/etaTargets.ts` (tested); wiring: `companions.rememberedEtaTargets` / `shareToRemembered`, `app/index.tsx`, `app/route.tsx`.

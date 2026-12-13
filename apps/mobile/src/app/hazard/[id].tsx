@@ -1,3 +1,4 @@
+import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useRef, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -22,7 +23,7 @@ export default function HazardSheet() {
   const router = useRouter();
   const th = useTheme();
   const live = useApp((s) => s.hazards.find((x) => x.id === id));
-  const fix = useApp((s) => s.fix);
+  const fix = useCoarseFix();
   // A vote can drop the hazard from the list (down-voted away); keep showing it until the sheet closes.
   const last = useRef<MergedHazard | null>(null);
   if (live) last.current = live;

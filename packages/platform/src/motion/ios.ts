@@ -1,3 +1,4 @@
+import { startSteps } from './steps';
 import { DeviceMotion } from 'expo-sensors';
 import type { Activity } from '@crewmap/shared/driving';
 import type { ActivityReading, MotionService } from '../contracts';
@@ -44,6 +45,7 @@ export const iosMotion: MotionService = {
     });
     return () => sub.remove();
   },
+  startSteps,
   startImu: (hz, cb) => {
     const attempt = <T>(f: () => T, fallback: T): T => {
       try {

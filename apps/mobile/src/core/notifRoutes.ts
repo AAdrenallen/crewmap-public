@@ -18,7 +18,6 @@ export interface NotifData {
   placeName?: string;
 }
 
-export const DEFAULT_ACTION = 'expo.modules.notifications.actions.DEFAULT';
 export const ACTION = {
   reply: 'reply',
   markRead: 'markRead',

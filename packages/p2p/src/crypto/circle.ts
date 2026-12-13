@@ -257,8 +257,4 @@ export function mergeLogs(ours: CircleOp[], theirs: CircleOp[], self?: DeviceIde
   return opHash(theirs[i]!) < opHash(ours[i]!) ? theirs : ours;
 }
 
-export function circleIdBytes(circleId: string): Uint8Array {
-  return unb64(circleId);
-}
-
 export { concat, deviceIdOf };
