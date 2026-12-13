@@ -1441,7 +1441,7 @@ export const en = {
   'mapboxKey.trouble.invalid': 'Mapbox key rejected · Tap to update',
   'mapboxKey.trouble.quota': 'Mapbox quota reached · Tap to use your own key',
   'set.sub.more': 'More settings',
-  'set.sub.map': 'Map & display',
+  'set.sub.map': 'Customizations',
   'set.sub.driving': 'Driving & alerts',
   'set.sub.audio': 'Audio, chat & language',
   'set.sub.dashcam': 'Dashcam (potholes)',

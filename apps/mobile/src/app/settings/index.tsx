@@ -94,42 +94,15 @@ export default function Settings() {
           label={t('avatar.car')}
           onPress={() => router.push({ pathname: '/avatar', params: { tab: 'car' } })}
         />
-        <View style={styles.inset}>
-          <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.appTheme')}</Text>
-          <View style={styles.themeRow}>
-            {APP_THEMES.map((item) => {
-              const active = (s.appTheme ?? 'electric') === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  testID={`set-app-theme-${item.id}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={t(item.labelKey)}
-                  onPress={() => {
-                    platform.haptics.play('select');
-                    set({ appTheme: item.id });
-                  }}
-                  style={[
-                    styles.themeChip,
-                    {
-                      backgroundColor: active ? th.accentSoft : th.cardAlt,
-                      borderColor: active ? th.accent : th.border,
-                    },
-                  ]}
-                >
-                  <View style={styles.swatchDots}>
-                    <View style={[styles.dot, { backgroundColor: item.swatch[0] }]} />
-                    <View style={[styles.dot, { backgroundColor: item.swatch[1] }]} />
-                  </View>
-                  <Text numberOfLines={1} style={[styles.themeChipLabel, { color: active ? th.accent : th.text }]}>
-                    {t(item.labelKey)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
+        <ListRow
+          testID="set-sub-map"
+          icon="sparkle"
+          tint={th.accent}
+          label={t('set.sub.map')}
+          value={t(activeThemeKey)}
+          onPress={() => router.push('/settings/map' as never)}
+          last
+        />
       </Group>
 
       <Group title={t('set.sharing')} index={1}>
@@ -204,7 +177,6 @@ export default function Settings() {
 
       <Group title={t('set.sub.more')} index={3}>
         <ListRow testID="set-sos" icon="shield" tint={palette.warn} label={t('sosSet.title')} onPress={() => router.push('/settings/sos' as never)} />
-        <ListRow testID="set-sub-map" icon="pin" tint={th.accent} label={t('set.sub.map')} value={t(activeThemeKey)} onPress={() => router.push('/settings/map' as never)} />
         <ListRow testID="set-sub-driving" icon="car" tint={th.accent} label={t('set.sub.driving')} onPress={() => router.push('/settings/driving' as never)} />
         <ListRow testID="set-sub-audio" icon="volume" tint={palette.pop} label={t('set.sub.audio')} onPress={() => router.push('/settings/audio' as never)} />
         {s.dashcamEnabled && (
@@ -271,19 +243,6 @@ export default function Settings() {
 const styles = StyleSheet.create({
   inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
   inLabel: { fontSize: 13, fontWeight: '600' },
-  themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  themeChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1.5,
-  },
-  swatchDots: { flexDirection: 'row', gap: 3 },
-  dot: { width: 10, height: 10, borderRadius: 5 },
-  themeChipLabel: { fontSize: 12, fontWeight: '700' },
   verBox: { minHeight: 48, justifyContent: 'center' },
   ver: { textAlign: 'center', fontSize: 12, marginTop: 4 },
 });

@@ -123,7 +123,7 @@ export function IconButton({
 }) {
   const th = useTheme();
   const bg = tone === 'accent' || active ? th.accent : tone === 'danger' ? th.danger : tone === 'plain' ? 'transparent' : th.glass;
-  const fg = tone === 'accent' || tone === 'danger' || active ? th.onAccent : th.text;
+  const fg = tone === 'accent' || tone === 'danger' || active ? th.onAccent : tone === 'surface' ? th.accent : th.text;
   const s = Math.max(size, hit);
   return (
     <Bouncy
@@ -134,7 +134,19 @@ export function IconButton({
       onPress={onPress}
       scaleTo={0.9}
       accessibilityState={{ disabled: !!disabled, selected: !!active }}
-      style={[{ width: s, height: s, borderRadius: s / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: bg, opacity: disabled ? 0.4 : 1 }, tone === 'surface' ? elevation.mid : null]}
+      style={[
+        {
+          width: s,
+          height: s,
+          borderRadius: s / 2,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: bg,
+          opacity: disabled ? 0.4 : 1,
+        },
+        tone === 'surface' && !active ? { borderWidth: 1, borderColor: th.border } : null,
+        tone === 'surface' ? elevation.mid : null,
+      ]}
     >
       <Icon name={icon} size={22} color={fg} />
     </Bouncy>
@@ -145,12 +157,19 @@ export function IconButton({
 export function ControlGroup({ items }: { items: { icon: IconName; label: string; onPress: () => void; testID?: string; active?: boolean; badge?: number }[] }) {
   const th = useTheme();
   return (
-    <View style={[styles.group, { backgroundColor: th.glass, borderColor: th.separator }, elevation.mid]}>
+    <View style={[styles.group, { backgroundColor: th.glass, borderColor: th.border }, elevation.mid]}>
       {items.map((it, i) => (
         <View key={it.label}>
           {i > 0 && <View style={[styles.groupSep, { backgroundColor: th.separator }]} />}
-          <Bouncy testID={it.testID} accessibilityRole="button" accessibilityLabel={it.label} onPress={it.onPress} scaleTo={0.88} style={styles.groupItem}>
-            <Icon name={it.icon} size={22} color={it.active ? th.accent : th.text} />
+          <Bouncy
+            testID={it.testID}
+            accessibilityRole="button"
+            accessibilityLabel={it.label}
+            onPress={it.onPress}
+            scaleTo={0.88}
+            style={[styles.groupItem, it.active ? { backgroundColor: th.accent } : null]}
+          >
+            <Icon name={it.icon} size={22} color={it.active ? th.onAccent : th.accent} />
             {!!it.badge && <CountBadge n={it.badge} style={styles.groupBadge} />}
           </Bouncy>
         </View>

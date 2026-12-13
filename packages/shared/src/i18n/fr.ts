@@ -1443,7 +1443,7 @@ export const fr: Record<I18nKey, string> = {
   'mapboxKey.trouble.invalid': 'Clé Mapbox refusée · Toucher pour corriger',
   'mapboxKey.trouble.quota': 'Quota Mapbox atteint · Toucher pour utiliser ta clé',
   'set.sub.more': 'Autres réglages',
-  'set.sub.map': 'Carte et affichage',
+  'set.sub.map': 'Personnalisation',
   'set.sub.driving': 'Conduite et alertes',
   'set.sub.audio': 'Audio, chat et langue',
   'set.sub.dashcam': 'Dashcam (nids-de-poule)',

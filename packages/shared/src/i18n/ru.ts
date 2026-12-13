@@ -1431,7 +1431,7 @@ export const ru: Record<I18nKey, string> = {
   'mapboxKey.trouble.invalid': 'Ключ Mapbox отклонён · Нажмите, чтобы обновить',
   'mapboxKey.trouble.quota': 'Лимит Mapbox исчерпан · Нажмите, чтобы ввести свой ключ',
   'set.sub.more': 'Другие настройки',
-  'set.sub.map': 'Карта и вид',
+  'set.sub.map': 'Оформление',
   'set.sub.driving': 'Вождение и оповещения',
   'set.sub.audio': 'Звук, чат и язык',
   'set.sub.dashcam': 'Видеорегистратор (ямы)',
