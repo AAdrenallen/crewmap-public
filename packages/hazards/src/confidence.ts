@@ -38,9 +38,10 @@ export const TYPE_FAMILY: Record<HazardType, string> = {
 /** Probability that one report is right, before age decay. */
 export function reportProbability(h: Hazard): number {
   const base = CONFIDENCE.prior[h.source];
-  if (h.source === 'waze' || h.source === 'waze-paid') return Math.min(0.9, 0.4 + 0.05 * h.reliability);
-  if (h.source === 'friends') return Math.max(0.1, Math.min(0.95, base + 0.05 * (h.reliability - 6)));
-  if (h.source === 'anon') return Math.max(0.05, Math.min(0.6, base + 0.05 * (h.reliability - 4)));
+  const rel = Number.isFinite(h.reliability) ? h.reliability : 0;
+  if (h.source === 'waze' || h.source === 'waze-paid') return Math.max(0.05, Math.min(0.9, 0.4 + 0.05 * rel));
+  if (h.source === 'friends') return Math.max(0.1, Math.min(0.95, base + 0.05 * (rel - 6)));
+  if (h.source === 'anon') return Math.max(0.05, Math.min(0.6, base + 0.05 * (rel - 4)));
   return base;
 }
 

@@ -38,6 +38,8 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 | O2 | `fromWire(toWire(m)).preset === m.preset` for every `EmotePreset`; `comboPlan` offsets monotone | shared/emotes, emoteCombo | fast-check, 300 cases + proof | held |
 | D1 | `mayRunDashcam` is false iff any safety/battery/thermal/foreground/driving gate fails; debounce ≥ 2 frames | shared/dashcam | fast-check, 600 cases + proof | held |
 | D2 | `resolveShare` with `location: 'hidden'` always hides regardless of trip state; wider override clears crew `tripOnly` | p2p/sharing | fast-check, 1000 cases + proof | held |
+| U1 | `formatDistance`/`formatKm`/`formatNavDistance`/`formatSpeed`/`formatMinutes` never emit `NaN`, `Infinity`, or `-0.0` | shared/units | fast-check, 500 cases + proof | held (fixed 2026-12-12) |
+| F1 | `fuse()` keeps `confidence ∈ [0, 1]` and `fade ∈ [0.3, 1]` even with negative/NaN reliability or clock skew | hazards/confidence | fast-check, 500 cases + proof | held (fixed 2026-12-12) |
 
 ## Formal Proof Sketches (Algebraic & Inductive)
 

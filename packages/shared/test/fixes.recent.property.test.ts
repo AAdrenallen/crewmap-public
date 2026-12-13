@@ -7,6 +7,7 @@ import { coarsen, decodePolyline, destination, encodePolyline } from '../src/geo
 import { DeadReckonGate } from '../src/motion';
 import { ArrivalDetector, type Place } from '../src/places/core';
 import { StrideModel, WALK, WalkTracker } from '../src/stats/core';
+import { formatDistance, formatKm, formatMinutes, formatNavDistance, formatSpeed } from '../src/units';
 
 const SEED = 20261212;
 const O = { lat: 45.5017, lng: -73.5673 };
@@ -219,6 +220,19 @@ describe('recent bug fixes as fast-check properties (seed 20261212)', () => {
         expect(fires).toBe(n >= DASHCAM.confirmFrames ? 1 : 0);
       }),
       { seed: SEED, numRuns: 100 },
+    );
+  });
+
+  it('U1 units formatting: never emits NaN, Infinity, or negative "-0.0" for any float', () => {
+    fc.assert(
+      fc.property(fc.double({ min: -1e6, max: 1e9, noNaN: false }), fc.constantFrom<'en' | 'fr' | 'ru'>('en', 'fr', 'ru'), (v, l) => {
+        for (const s of [formatDistance(v, l), formatKm(v, l), formatNavDistance(v, l), formatSpeed(v, l), formatMinutes(v)]) {
+          expect(s.includes('NaN')).toBe(false);
+          expect(s.includes('Infinity')).toBe(false);
+          expect(s.startsWith('-')).toBe(false);
+        }
+      }),
+      { seed: SEED, numRuns: 500 },
     );
   });
 });

@@ -54,13 +54,13 @@ const FAM_ID: Record<string, number> = { enforcement: 1, camera: 2, accident: 3,
 
 export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
   const live = all.filter((h) => h.expiresAt > now);
-  // Deterministic order: authority, reliability, recency, id, confirmations, expiry.
+  // Deterministic order: authority, reliability, recency, id (fast ASCII code-unit compare), confirmations, expiry.
   live.sort(
     (a, b) =>
       SOURCE_RANK[b.source] - SOURCE_RANK[a.source] ||
       b.reliability - a.reliability ||
       b.reportedAt - a.reportedAt ||
-      a.id.localeCompare(b.id) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) ||
       b.confirmations - a.confirmations ||
       b.expiresAt - a.expiresAt,
   );
@@ -83,6 +83,8 @@ export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
     const winMs = WINDOW_MS[fam]!;
     const clat = Math.floor(h.lat / 0.01);
     const clng = Math.floor(h.lng / 0.015);
+    const cosLatM = Math.cos((h.lat * Math.PI) / 180) * 111_320;
+    const fastCap2 = (maxR * 1.03) * (maxR * 1.03);
     let i = -1;
     for (let dl = -1; dl <= 1; dl++) {
       for (let dg = -1; dg <= 1; dg++) {
@@ -92,15 +94,20 @@ export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
           const idx = bucket[k]!;
           if (i !== -1 && idx >= i) break; // bucket is in ascending cluster index order
           const m = clusters[idx]!;
+          const dLat = Math.abs(m.lat - h.lat);
+          const dLng = Math.abs(m.lng - h.lng);
           if (
-            Math.abs(m.lat - h.lat) <= 0.01 &&
-            Math.abs(m.lng - h.lng) <= 0.015 &&
+            dLat <= 0.01 &&
+            dLng <= 0.015 &&
             Math.abs(m.latestReportAt - h.reportedAt) <= winMs &&
-            headingsCompatible(m.heading, h.heading) &&
-            haversineM(m, h) <= maxR
+            headingsCompatible(m.heading, h.heading)
           ) {
-            i = idx;
-            break;
+            const dy = dLat * 111_320;
+            const dx = dLng * cosLatM;
+            if (dx * dx + dy * dy <= fastCap2 && haversineM(m, h) <= maxR) {
+              i = idx;
+              break;
+            }
           }
         }
       }

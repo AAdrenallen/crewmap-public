@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { fuse } from './confidence';
 import { mergeHazards } from './merge';
 import type { Hazard, HazardSourceId, HazardType } from './types';
 
@@ -105,6 +106,27 @@ describe('mergeHazards invariants (fast-check, seed fixed)', () => {
     };
     const b: Hazard = { ...a, confirmations: 3 };
     expect(mergeHazards([a, b], NOW)[0]!.confirmations).toBe(mergeHazards([b, a], NOW)[0]!.confirmations);
+  });
+
+  it('F1 fuse() always keeps confidence in [0, 1] and fade in [0.3, 1] even with negative/NaN reliability or clock skew', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SOURCES),
+        fc.integer({ min: -1e9, max: 1e9 }),
+        fc.double({ min: -100, max: 100, noNaN: false }),
+        fc.integer({ min: -5, max: 100 }),
+        (source, ageMs, reliability, confirmations) => {
+          const h: Hazard = {
+            id: `${source}:1`, source, type: 'police', subtype: null, lat: 45.5, lng: -73.5, heading: null, street: null,
+            reportedAt: NOW - ageMs, expiresAt: NOW + 60_000, reliability, confirmations,
+          };
+          const r = fuse([h], 'police', h.reportedAt, NOW);
+          expect(Number.isFinite(r.confidence) && r.confidence >= 0 && r.confidence <= 1).toBe(true);
+          expect(Number.isFinite(r.fade) && r.fade >= 0.3 - 1e-9 && r.fade <= 1).toBe(true);
+        },
+      ),
+      { seed: 20261212, numRuns: 500 },
+    );
   });
 });
 
