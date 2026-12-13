@@ -21,6 +21,8 @@ export default function Settings() {
   const lay = useLayoutMode();
   const th = useTheme();
   const s = useApp((x) => x.settings);
+  const crews = useApp((x) => x.crews);
+  const sharing = useApp((x) => x.sharing);
   const customMapboxKey = useApp((x) => x.customMapboxKey);
   const dashcamActive = useDashcam((x) => x.active);
   const dashcamFps = useDashcam((x) => x.fps);
@@ -91,8 +93,43 @@ export default function Settings() {
           tint={th.accent}
           label={t('avatar.car')}
           onPress={() => router.push({ pathname: '/avatar', params: { tab: 'car' } })}
-          last
         />
+        <View style={styles.inset}>
+          <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.appTheme')}</Text>
+          <View style={styles.themeRow}>
+            {APP_THEMES.map((item) => {
+              const active = (s.appTheme ?? 'electric') === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  testID={`set-app-theme-${item.id}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={t(item.labelKey)}
+                  onPress={() => {
+                    platform.haptics.play('select');
+                    set({ appTheme: item.id });
+                  }}
+                  style={[
+                    styles.themeChip,
+                    {
+                      backgroundColor: active ? th.accentSoft : th.cardAlt,
+                      borderColor: active ? th.accent : th.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.swatchDots}>
+                    <View style={[styles.dot, { backgroundColor: item.swatch[0] }]} />
+                    <View style={[styles.dot, { backgroundColor: item.swatch[1] }]} />
+                  </View>
+                  <Text numberOfLines={1} style={[styles.themeChipLabel, { color: active ? th.accent : th.text }]}>
+                    {t(item.labelKey)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
       </Group>
 
       <Group title={t('set.sharing')} index={1}>
@@ -106,6 +143,20 @@ export default function Settings() {
             onPress={() => void fixBackground()}
           />
         )}
+        {crews.map((c) => {
+          const loc = sharing[c.id]?.location ?? 'exact';
+          return (
+            <ListRow
+              key={c.id}
+              testID={`set-sharing-crew-${c.id}`}
+              icon="users"
+              tint={th.accent}
+              label={`${t('set.sharing')} · ${c.name}`}
+              value={t(`share.${loc}` as Parameters<typeof t>[0])}
+              onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: c.id } })}
+            />
+          );
+        })}
         <SwitchRow testID="set-ghost" icon="ghost" tint="#6E56CF" label={t('set.ghost')} value={s.ghost} onChange={(v) => set({ ghost: v })} />
         <SwitchRow
           testID="set-battery-heartbeat"
@@ -156,14 +207,16 @@ export default function Settings() {
         <ListRow testID="set-sub-map" icon="pin" tint={th.accent} label={t('set.sub.map')} value={t(activeThemeKey)} onPress={() => router.push('/settings/map' as never)} />
         <ListRow testID="set-sub-driving" icon="car" tint={th.accent} label={t('set.sub.driving')} onPress={() => router.push('/settings/driving' as never)} />
         <ListRow testID="set-sub-audio" icon="volume" tint={palette.pop} label={t('set.sub.audio')} onPress={() => router.push('/settings/audio' as never)} />
-        <ListRow
-          testID="set-sub-dashcam"
-          icon="camera"
-          tint={palette.warn}
-          label={t('set.sub.dashcam')}
-          value={dashcamSummary}
-          onPress={() => router.push('/settings/dashcam' as never)}
-        />
+        {s.dashcamEnabled && (
+          <ListRow
+            testID="set-sub-dashcam"
+            icon="camera"
+            tint={palette.warn}
+            label={t('set.sub.dashcam')}
+            value={dashcamSummary}
+            onPress={() => router.push('/settings/dashcam' as never)}
+          />
+        )}
         <ListRow testID="set-sub-privacy" icon="lock" tint={palette.grey} label={t('set.sub.privacy')} onPress={() => router.push('/settings/privacy' as never)} last />
       </Group>
 
@@ -218,6 +271,19 @@ export default function Settings() {
 const styles = StyleSheet.create({
   inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
   inLabel: { fontSize: 13, fontWeight: '600' },
+  themeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  themeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1.5,
+  },
+  swatchDots: { flexDirection: 'row', gap: 3 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  themeChipLabel: { fontSize: 12, fontWeight: '700' },
   verBox: { minHeight: 48, justifyContent: 'center' },
   ver: { textAlign: 'center', fontSize: 12, marginTop: 4 },
 });

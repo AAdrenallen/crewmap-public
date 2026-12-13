@@ -12,7 +12,7 @@ import { ConfirmSheet } from '../../ui/ConfirmSheet';
 import { Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Group, ListRow } from '../../ui/screens-common/Layout';
-import { palette, useTheme } from '../../ui/theme';
+import { useTheme } from '../../ui/theme';
 
 export default function PrivacySettings() {
   const router = useRouter();
@@ -78,13 +78,13 @@ export default function PrivacySettings() {
               options={['7', '30', '90', '365'].map((d) => ({ key: d, label: t('set.days', { n: d }) }))}
             />
           </View>
-          <ListRow icon="cloud" tint={palette.brand} label={t('set.backup')} onPress={busy ? undefined : () => void backup()} />
+          <ListRow icon="cloud" tint={th.accent} label={t('set.backup')} onPress={busy ? undefined : () => void backup()} />
           <View style={styles.inset}>
             <Field label={t('set.recoveryKey')} value={restoreKey} onChangeText={setRestoreKey} autoCapitalize="none" autoCorrect={false} />
           </View>
           <ListRow
             icon="download"
-            tint={palette.brand}
+            tint={th.accent}
             label={t('set.restore')}
             onPress={restoreKey.length < 40 || busy ? undefined : () => void restore()}
             last

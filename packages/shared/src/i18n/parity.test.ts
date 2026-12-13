@@ -18,4 +18,27 @@ describe('i18n key parity', () => {
       expect(bad).toEqual([]);
     });
   }
+
+  // Recursive-learning guard: dynamic `t(\`prefix.\${id}\`)` keys must never be dropped by dead-key sweeps.
+  it('retains all dynamically-referenced avatar, theme, and hazard-source keys', () => {
+    const required = [
+      'avatar.look',
+      'avatar.car',
+      'avatar.accent',
+      'avatar.trim',
+      'avatar.lens',
+      'hz.src.anon',
+      'set.themeElectric',
+      'set.themeFrost',
+      'set.themeEmber',
+      'set.themePine',
+      'set.themeMidnight',
+      'set.themeFestive',
+      'share.exact',
+      'share.approx',
+      'share.city',
+      'share.hidden',
+    ];
+    for (const k of required) expect(k in en, `missing dynamic i18n key: ${k}`).toBe(true);
+  });
 });

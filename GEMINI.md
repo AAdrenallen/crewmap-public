@@ -27,3 +27,4 @@ This file mirrors `CLAUDE.md` so **both Gemini and Claude** share the exact same
 - Blender: `D:\Tools\Blender\blender.exe`
 - Device runs always go through `bash tools/device/run-maestro.sh` (records `.cache/device-runs.tsv` and classifies failures via `tools/device/failure-sig.mjs`).
 - Privacy rule: never commit personal info, addresses, or `.secrets` / `.env` values. `tools/privacy/check.mjs` runs on every commit.
+- Recursive-learning i18n rule: never remove i18n keys during dead-code sweeps without auditing dynamic `t(\`prefix.${...}\`)` template call sites; keep all dynamic key families (`avatar.*`, `share.loc.*`, `set.theme*`, `hz.src.*`) guarded in `packages/shared/src/i18n/parity.test.ts`.

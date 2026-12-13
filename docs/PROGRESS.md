@@ -776,3 +776,4 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Unverified on a phone: D134 low-battery (< 5%) last-known broadcast, covered-MapView gating (`CrewMapView` memo fix), and iOS parity polish on physical devices.
 - Unverified on a phone: minimal-mode background wakeup cadence, covered walking-sprite pause, and iOS non-blocking toasts on physical devices.
 - Unverified on a phone: settings-to-UI decluttering on physical devices.
+- Unverified on a phone: main Settings page App Theme swatches, per-crew Location Sharing rows, and restored Avatar Look tab label on physical devices.
