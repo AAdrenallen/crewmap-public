@@ -298,6 +298,7 @@ export default function Home() {
     <View style={{ flex: 1 }}>
       <CrewMapView
         ref={map}
+        visible={mapVisible}
         onViewport={onViewport}
         ornaments={ornaments}
         onFriendPress={openFriend}

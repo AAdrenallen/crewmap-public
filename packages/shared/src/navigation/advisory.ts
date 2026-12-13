@@ -89,7 +89,10 @@ export function curveAdvisories(r: RouteLike, cfg = ADVISORY): CurveAdvisory[] {
     while (mi < maneuvers.length && maneuvers[mi]! <= s - cfg.maneuverClearM) mi++;
     const nearManeuver = mi < maneuvers.length && Math.abs(maneuvers[mi]! - s) < cfg.maneuverClearM;
     if (!nearManeuver && vKph < limit - cfg.belowLimitKph + 10) {
-      if (!zone) zone = { start: s - cfg.chordM, end: s + cfg.chordM, minR: radius, turn: 0, limit };
+      if (!zone) {
+        const prevEnd = out.length > 0 ? out[out.length - 1]!.endAlongM : 0;
+        zone = { start: Math.max(prevEnd, s - cfg.chordM), end: s + cfg.chordM, minR: radius, turn: 0, limit };
+      }
       zone.end = s + cfg.chordM;
       zone.minR = Math.min(zone.minR, radius);
       zone.limit = Math.max(zone.limit, limit);

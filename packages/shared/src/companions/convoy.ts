@@ -119,16 +119,17 @@ export class ConvoyTracker {
     const prev = this.tracks.get(id);
     // Same or older fix (re-fed after a line change, or out of order): nothing new.
     if (prev && fix.t <= prev.t) return prev.onRoute ? prev.alongM : null;
+    const spd = fix.spd !== null && Number.isFinite(fix.spd) && fix.spd >= 0 ? fix.spd : null;
     let pr: { distanceM: number; alongM: number } | null = null;
     if (prev?.onRoute) {
       const dtS = Math.max(0, (fix.t - prev.t) / 1000);
-      const ahead = CONVOY.windowAheadM + Math.max(prev.spd ?? 0, fix.spd ?? 0, 30) * dtS * 1.5;
+      const ahead = CONVOY.windowAheadM + Math.max(prev.spd ?? 0, spd ?? 0, 30) * dtS * 1.5;
       pr = this.projectWindow(fix, prev.alongM - CONVOY.windowBackM, prev.alongM + ahead);
       if (pr && pr.distanceM > CONVOY.onRouteM) pr = null;
     }
     pr ??= projectOnPolyline(fix, this.line, this.cum);
     const onRoute = pr.distanceM <= CONVOY.onRouteM;
-    this.tracks.set(id, { alongM: pr.alongM, t: fix.t, spd: fix.spd, onRoute });
+    this.tracks.set(id, { alongM: pr.alongM, t: fix.t, spd, onRoute });
     if (onRoute) {
       const h = this.hist.get(id) ?? [];
       h.push({ alongM: pr.alongM, t: fix.t });

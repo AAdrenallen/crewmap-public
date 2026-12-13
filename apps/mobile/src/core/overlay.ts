@@ -135,6 +135,8 @@ function startOverlay(): void {
   });
   AppState.addEventListener('change', onAppState);
   useApp.subscribe((s, prev) => {
+    if (!s.driving && prev.driving) return end();
+    if (launchedAt === null) return;
     if (s.fix && s.fix !== prev.fix && s.driving) {
       const p = { lat: s.fix.lat, lng: s.fix.lng };
       if (lastFix) tripM += haversineM(lastFix, p);
@@ -144,8 +146,7 @@ function startOverlay(): void {
       tripM = 0;
       lastFix = null;
     }
-    if (!s.driving && prev.driving) return end();
-    if (launchedAt !== null && Date.now() - launchedAt > OVERLAY.maxDurationMs) return end();
+    if (Date.now() - launchedAt > OVERLAY.maxDurationMs) return end();
     schedule();
   });
 }

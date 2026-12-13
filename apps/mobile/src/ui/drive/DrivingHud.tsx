@@ -5,6 +5,7 @@ import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop, Text as SvgText
 import { FRIEND_REPORT_TYPES, type FriendReportType } from '@crewmap/hazards';
 import { formatSpeed, kph, speedUnit } from '@crewmap/shared/units';
 import { curveAdvisories, nextAdvisory, type CurveAdvisory } from '@crewmap/shared/navigation/advisory';
+import { inQuebec } from '@crewmap/shared/navigation';
 import { lang, t } from '@crewmap/shared/i18n';
 import type { SpotHazardKind } from '@crewmap/shared/companions';
 import { useCompanionLive } from '../../core/companions';
@@ -18,21 +19,6 @@ import { Bouncy, Icon } from '../kit';
 
 const INK = '#0B0F1A';
 const SIGN_FONT = 'sans-serif-condensed';
-
-/** Rough Québec outline (lng, lat) — only used to pick the regional speed-limit sign style. */
-const QC: [number, number][] = [
-  [-74.75, 45.0], [-71.5, 45.0], [-70.0, 45.9], [-69.2, 47.45], [-67.8, 47.1], [-64.0, 48.0], [-57.1, 51.4], [-57.0, 60.5],
-  [-79.5, 62.6], [-79.5, 47.5], [-77.5, 46.1], [-75.8, 45.5], [-74.4, 45.3],
-];
-function inQuebec(lat: number, lng: number): boolean {
-  let inside = false;
-  for (let i = 0, j = QC.length - 1; i < QC.length; j = i++) {
-    const [xi, yi] = QC[i]!;
-    const [xj, yj] = QC[j]!;
-    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
 
 /** Regulatory speed-limit sign: Québec "VITESSE / MAXIMUM" with red ring, else the North-American "SPEED LIMIT". */
 const LimitSign = memo(function LimitSign({ limit, quebec }: { limit: number; quebec: boolean }) {

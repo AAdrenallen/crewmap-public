@@ -198,7 +198,7 @@ export class ArrivalDetector {
   }
 
   onFix(fix: LatLng & { t: number; accuracy: number; speed?: number | null }): ArrivalEvent[] {
-    if (fix.accuracy > this.th.maxAccuracyM) return [];
+    if (!Number.isFinite(fix.accuracy) || fix.accuracy < 0 || fix.accuracy > this.th.maxAccuracyM || !Number.isFinite(fix.t)) return [];
     const out: ArrivalEvent[] = [];
     const slow = (fix.speed ?? 0) <= this.th.settleMaxMps;
     for (const p of this.places) {

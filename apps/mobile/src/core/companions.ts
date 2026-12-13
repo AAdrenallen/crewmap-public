@@ -264,8 +264,8 @@ export class Companions {
     const st = useApp.getState();
     const fix = st.fix;
     const driving = st.driving || st.nav?.active === true;
-    // Early-out before allocating friends[]: ghost mode, parked, no fix, or passenger must never send or show pickup.
-    if (!fix || !driving || st.settings.ghost || isCopilotPassenger()) {
+    // Early-out before allocating friends[]: ghost mode, parked, no fix, passenger, or no active request & no nav dest.
+    if (!fix || !driving || st.settings.ghost || isCopilotPassenger() || (!this.pickupWatch.hasRequests() && !st.nav?.active)) {
       if (useDriveAlong.getState().pickup !== null) useDriveAlong.setState({ pickup: null });
       return;
     }

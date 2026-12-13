@@ -1,4 +1,14 @@
-import { haversineM, pointAlong, projectOnPolyline, type LatLng } from '../geo';
+import {
+  bboxContains,
+  bboxOf,
+  haversineM,
+  pointAlong,
+  polylineChunks,
+  projectNearPolyline,
+  type BBox,
+  type LatLng,
+  type PolylineChunks,
+} from '../geo';
 import { curveAdvisories } from './advisory';
 import type { NavRoute } from './route';
 import { SCHOOL_ZONE_DEFAULT, activeConditionalMaxspeed, isConditionalActive, parseConditionalMaxspeed } from './timeWindow';
@@ -132,13 +142,27 @@ export function parseRoadFeatures(json: unknown): RoadFeature[] | null {
   return out;
 }
 
+const routeIndexCache = new WeakMap<LatLng[], { box: BBox; chunks: PolylineChunks }>();
+
+function routeIndex(geometry: LatLng[]): { box: BBox; chunks: PolylineChunks } {
+  let idx = routeIndexCache.get(geometry);
+  if (!idx) {
+    idx = { box: bboxOf(geometry, ROAD_WARN.maxOffM), chunks: polylineChunks(geometry, ROAD_WARN.maxOffM) };
+    routeIndexCache.set(geometry, idx);
+  }
+  return idx;
+}
+
 /** Features that lie on the route, with their distance along it; same-kind neighbours merge into the first. */
 export function featureWarnings(route: Pick<NavRoute, 'geometry' | 'cum'>, features: readonly RoadFeature[]): RoadAhead[] {
+  if (route.geometry.length < 2 || features.length === 0) return [];
+  const { box, chunks } = routeIndex(route.geometry);
   const placed: RoadAhead[] = [];
   for (const f of features) {
     if (f.kind === 'signals') continue;
-    const pr = projectOnPolyline({ lat: f.lat, lng: f.lng }, route.geometry, route.cum);
-    if (pr.distanceM > ROAD_WARN.maxOffM) continue;
+    if (!bboxContains(box, f)) continue;
+    const pr = projectNearPolyline({ lat: f.lat, lng: f.lng }, route.geometry, route.cum, chunks);
+    if (!pr || pr.distanceM > ROAD_WARN.maxOffM) continue;
     const w: RoadAhead = { id: f.id, kind: f.kind, alongM: pr.alongM };
     if (f.cond) w.cond = f.cond;
     if (f.maxspeedCond) {
@@ -150,9 +174,11 @@ export function featureWarnings(route: Pick<NavRoute, 'geometry' | 'cum'>, featu
   }
   placed.sort((a, b) => a.alongM - b.alongM);
   const out: RoadAhead[] = [];
+  const lastByKind = new Map<RoadWarnKind, RoadAhead>();
   for (const w of placed) {
-    const prev = out.findLast((o) => o.kind === w.kind);
+    const prev = lastByKind.get(w.kind);
     if (prev && w.alongM - prev.alongM < ROAD_WARN.mergeM) continue;
+    lastByKind.set(w.kind, w);
     out.push(w);
   }
   return out;

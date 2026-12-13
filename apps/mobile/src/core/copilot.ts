@@ -261,16 +261,27 @@ export class Copilot {
   private bubbleGen = 0;
   private bubbleChain: Promise<void> = Promise.resolve();
 
-  /** The 5 s tick runs only while paired: driver heartbeat, passenger silence check (passenger pings every 25 s). */
+  private timerPeriod = 0;
+
+  /** Runs only while paired: driver 5 s heartbeat, passenger 25 s ping (5× fewer wakeups on the battery-saving passenger). */
   private arm(on: boolean): void {
-    if (on && !this.timer) {
-      this.timer = setInterval(() => this.tick(), COPILOT.heartbeatMs);
-      this.appSub = AppState.addEventListener('change', () => this.syncBubble());
+    if (on) {
+      const period = useCopilot.getState().role === 'passenger' ? COPILOT.pingMs : COPILOT.heartbeatMs;
+      if (this.timer && this.timerPeriod !== period) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+      if (!this.timer) {
+        this.timerPeriod = period;
+        this.timer = setInterval(() => this.tick(), period);
+      }
+      if (!this.appSub) this.appSub = AppState.addEventListener('change', () => this.syncBubble());
       this.syncBubble();
     }
     if (!on) {
       if (this.timer) clearInterval(this.timer);
       this.timer = null;
+      this.timerPeriod = 0;
       this.appSub?.remove();
       this.appSub = null;
       this.hideBubble();
@@ -350,7 +361,7 @@ export class Copilot {
     const now = Date.now();
     if (c.role === 'passenger' && now - c.syncAt > COPILOT.silenceMs) return this.end(true);
     // Passenger battery thrift: ping every 25 s (well inside driver's 60 s silence window; 5x fewer radio wakeups).
-    if (c.role === 'passenger' && c.peer && c.sid && now - this.lastPingAt >= 25_000) {
+    if (c.role === 'passenger' && c.peer && c.sid && now - this.lastPingAt >= COPILOT.pingMs - 1000) {
       this.lastPingAt = now;
       void this.sendLive(c.peer, { v: 1, op: 'copilot-ping', sid: c.sid, t: now });
     }

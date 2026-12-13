@@ -253,7 +253,7 @@ const HITBOX = { width: 24, height: 24 };
 const MARKER_ANCHOR = { x: 0.5, y: 0.85 };
 
 /** Resolved Mapbox Standard lighting, tone, atmosphere and tint from Settings. */
-export function useMapAppearance(): ResolvedMapAppearance {
+export function useMapAppearance(active = true): ResolvedMapAppearance {
   const mapTheme = useApp((s) => s.settings.mapTheme ?? 'adaptive');
   const mapCustomLevel = useApp((s) => s.settings.mapCustomLevel ?? 'dusk');
   const mapCustomTone = useApp((s) => s.settings.mapCustomTone ?? 'default');
@@ -264,9 +264,9 @@ export function useMapAppearance(): ResolvedMapAppearance {
   };
   const [sunPreset, setSunPreset] = useState(compute);
   useEffect(() => {
-    if (mapTheme === 'adaptive') setSunPreset(compute());
-  }, [hasFix, mapTheme]);
-  useActiveInterval(() => setSunPreset(compute()), PRESET_EVERY_MS, mapTheme === 'adaptive');
+    if (mapTheme === 'adaptive' && active) setSunPreset(compute());
+  }, [hasFix, mapTheme, active]);
+  useActiveInterval(() => setSunPreset(compute()), PRESET_EVERY_MS, mapTheme === 'adaptive' && active);
   return useMemo(
     () => resolveMapAppearance(mapTheme, mapCustomLevel, mapCustomTone, sunPreset),
     [mapTheme, mapCustomLevel, mapCustomTone, sunPreset],
@@ -606,10 +606,17 @@ interface Props {
   /** Where the Mapbox wordmark + (i) attribution sit (top-right, below the top chrome). Mapbox requires both to stay
    *  visible on the map at their native size; they may only be moved (docs.mapbox.com/help/getting-started/attribution). */
   ornaments?: { top: number; right: number };
+  /** False while covered by a pushed screen: pauses Mapbox follow-location, camera bridge polls, and compass heading. */
+  visible?: boolean;
+  /** Initial follow-camera state (false on route preview so followUserLocation doesn't start before bounds arrive). */
+  initialFollow?: boolean;
 }
 
 const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(props, ref) {
   const { overlay, ornaments } = props;
+  const visible = props.visible !== false;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
   const oTop = Math.round(ornaments?.top ?? 8);
   const oRight = Math.round(ornaments?.right ?? 8);
   const logoPos = useMemo(() => ({ top: oTop, right: oRight + ATTRIB_W }), [oTop, oRight]);
@@ -624,7 +631,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   const route = useApp((s) => s.nav?.route ?? null);
   const candidates = useApp((s) => s.nav?.candidates ?? null);
   const navigating = useApp((s) => s.nav?.active === true);
-  const [follow, setFollow] = useState(true);
+  const [follow, setFollow] = useState(props.initialFollow !== false);
   // Follow mode runs Mapbox's own 1 Hz HIGH_ACCURACY location request; it must not outlive the foreground (battery).
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   useEffect(() => {
@@ -727,12 +734,12 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     if (navigating) setFollow(true);
   }, [navigating]);
 
-  const appearance = useMapAppearance();
+  const appearance = useMapAppearance(visible);
   // Heading-up like Google Maps / Waze: the camera bearing follows the provider bearing (GPS course moving, compass
   // stopped; it arrives as "heading", so course mode would never rotate). Rotation stays native; JS feeds poses.
   const headingUp = navigating || driving;
   const trackMode = headingUp ? Mapbox.UserTrackingMode.FollowWithHeading : Mapbox.UserTrackingMode.Follow;
-  useSelfMotion(headingUp);
+  useSelfMotion(visible && headingUp);
 
   // While navigating, trees and facades go: they are the costliest Standard 3D layers per frame at driving pitch.
   // Buildings, landmarks and our raised bridge decks keep the 3D look.
@@ -928,7 +935,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   // A native observer reports at most every CAMERA_POLL_MS; viewport and sprite bearing are read then.
   const onSteady = useCallback((e: { nativeEvent: { lastGestureType?: string | null } }) => {
     if (e.nativeEvent.lastGestureType && followRef.current) setFollow(false);
-    if (AppState.currentState !== 'active') return;
+    if (AppState.currentState !== 'active' || !visibleRef.current) return;
     const m = mapRef.current;
     if (!m) return;
     const { width, height } = Dimensions.get('window');
@@ -986,7 +993,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         <MapMoodLayers appearance={appearance} />
         <Camera
           ref={cam}
-          followUserLocation={follow && hasFix && !previewBounds && appActive}
+          followUserLocation={visible && follow && hasFix && !previewBounds && appActive}
           bounds={previewBounds ?? undefined}
           {...(previewBounds ? { pitch: 0, heading: 0 } : {})}
           followUserMode={trackMode}

@@ -167,7 +167,7 @@ const M_PER_DEG = 111_195;
 
 /** Points every `stepM` along a polyline (always includes both ends). Single-pass O(N) walk. */
 export function resample(line: LatLng[], stepM: number): LatLng[] {
-  if (line.length < 2) return line.slice();
+  if (line.length < 2 || !Number.isFinite(stepM) || stepM <= 0) return line.slice();
   const cum = cumulativeDistances(line);
   const total = cum[cum.length - 1]!;
   const out: LatLng[] = [];
@@ -184,21 +184,25 @@ export function resample(line: LatLng[], stepM: number): LatLng[] {
   return out;
 }
 
-function cellOf(p: LatLng, gridM: number): [number, number] {
-  return [Math.floor((p.lat * M_PER_DEG) / gridM), Math.floor((p.lng * M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)) / gridM)];
-}
-
 /** Grid footprint of a polyline, for fast "is this point on that route" tests. */
 export class Footprint {
   /** Occupied cells as row → columns (numeric keys: no string allocation per lookup). */
   private readonly rows = new Map<number, Set<number>>();
+  private readonly cosLat0: number;
   readonly pts: LatLng[];
   readonly lengthM: number;
   constructor(line: LatLng[], readonly gridM: number = CANDIDATES.gridM) {
+    const g = Number.isFinite(gridM) && gridM > 0 ? gridM : CANDIDATES.gridM;
+    this.gridM = g;
     this.lengthM = polylineLengthM(line);
-    this.pts = resample(line, gridM / 2);
+    this.pts = resample(line, g / 2);
+    let latSum = 0;
+    for (const p of this.pts) latSum += p.lat;
+    const meanLat = this.pts.length > 0 ? latSum / this.pts.length : 0;
+    this.cosLat0 = Math.max(1e-6, Math.cos((meanLat * Math.PI) / 180));
     for (const p of this.pts) {
-      const [y, x] = cellOf(p, gridM);
+      const y = Math.floor((p.lat * M_PER_DEG) / g);
+      const x = Math.floor((p.lng * M_PER_DEG * this.cosLat0) / g);
       let row = this.rows.get(y);
       if (!row) this.rows.set(y, (row = new Set()));
       row.add(x);
@@ -207,7 +211,7 @@ export class Footprint {
   covers(p: LatLng): boolean {
     const g = this.gridM;
     const y = Math.floor((p.lat * M_PER_DEG) / g);
-    const x = Math.floor((p.lng * M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)) / g);
+    const x = Math.floor((p.lng * M_PER_DEG * this.cosLat0) / g);
     for (let dy = -1; dy <= 1; dy++) {
       const row = this.rows.get(y + dy);
       if (row && (row.has(x - 1) || row.has(x) || row.has(x + 1))) return true;
@@ -296,16 +300,29 @@ export function noBacktrack(route: NavRoute, dest: LatLng, cfg: CandidateConfig 
  * The fastest route always survives.
  */
 export function selectCandidates(found: FoundRoute[], dest: LatLng, cfg: CandidateConfig = CANDIDATES): FoundRoute[] {
-  const ok = found.filter((f) => f.route.geometry.length >= 2 && noBacktrack(f.route, dest, cfg));
-  if (ok.length === 0) return found.length > 0 ? [[...found].sort((a, b) => a.route.durationS - b.route.durationS)[0]!] : [];
+  const byTime = (a: FoundRoute, b: FoundRoute) => {
+    const da = Number.isFinite(a.route.durationS) ? a.route.durationS : Infinity;
+    const db = Number.isFinite(b.route.durationS) ? b.route.durationS : Infinity;
+    return da - db;
+  };
+  const ok = found.filter(
+    (f) =>
+      f.route.geometry.length >= 2 &&
+      Number.isFinite(f.route.durationS) &&
+      Number.isFinite(f.route.distanceM) &&
+      noBacktrack(f.route, dest, cfg),
+  );
+  if (ok.length === 0) return found.length > 0 ? [[...found].sort(byTime)[0]!] : [];
   const best = Math.min(...ok.map((f) => f.route.durationS));
   const shortest = Math.min(...ok.map((f) => f.route.distanceM));
-  const plausible = ok.filter((f) => {
+  const plausibleRaw = ok.filter((f) => {
     const k = f.source === 'learned' ? cfg.learnedRatio : 1;
     return f.route.durationS <= best * cfg.maxDurationRatio * k && f.route.distanceM <= shortest * cfg.maxDistanceRatio * k;
   });
+  // Fastest valid route always survives even if the fastest and shortest are mutually outside each other's ratios.
+  const fastestOk = [...ok].sort(byTime)[0]!;
+  const plausible = plausibleRaw.length > 0 ? plausibleRaw : [fastestOk];
   // Directions' own suggestions stay; routes the driver actually drives beat a near-identical computed variant.
-  const byTime = (a: FoundRoute, b: FoundRoute) => a.route.durationS - b.route.durationS;
   const fastest = [...plausible].sort(byTime)[0]!;
   // … then routes found by a previous search (stable candidate set), then new computed ones.
   const rank: Record<CandidateSource, number> = { base: 0, learned: 1, probe: 1, cache: 2, split: 3 };
@@ -340,25 +357,46 @@ export function endZoneM(lengthM: number, cfg: CandidateConfig = CANDIDATES): nu
   return Math.min(cfg.endZoneMaxM, Math.max(cfg.endClearM, cfg.endZoneFrac * lengthM));
 }
 
-function midSlice(line: LatLng[], cfg: CandidateConfig): LatLng[] {
-  const cum = cumulativeDistances(line);
-  const total = cum[cum.length - 1] ?? 0;
-  const z = endZoneM(total, cfg);
-  return total > 2 * z ? slicePolyline(line, cum, z, total - z) : [];
+const midCache = new WeakMap<LatLng[], Map<string, { mid: LatLng[]; len: number; fullLen: number; pts: LatLng[] }>>();
+
+function cachedMid(line: LatLng[], cfg: CandidateConfig): { mid: LatLng[]; len: number; fullLen: number; pts: LatLng[] } {
+  const key = `${cfg.endZoneMaxM}:${cfg.endClearM}:${cfg.endZoneFrac}:${cfg.gridM}`;
+  let byKey = midCache.get(line);
+  if (!byKey) {
+    byKey = new Map();
+    midCache.set(line, byKey);
+  }
+  let entry = byKey.get(key);
+  if (!entry) {
+    const cum = cumulativeDistances(line);
+    const fullLen = cum[cum.length - 1] ?? 0;
+    const z = endZoneM(fullLen, cfg);
+    const mid = fullLen > 2 * z ? slicePolyline(line, cum, z, fullLen - z) : [];
+    const len = mid.length >= 2 ? polylineLengthM(mid) : 0;
+    const pts = mid.length >= 2 ? resample(mid, cfg.gridM / 2) : [];
+    entry = { mid, len, fullLen, pts };
+    byKey.set(key, entry);
+  }
+  return entry;
 }
 
 /** Distinct on the middle of the routes (end zones ignored): another corridor, not just another last street. */
 export function isMidDistinct(a: LatLng[], b: LatLng[], cfg: CandidateConfig = CANDIDATES): boolean {
-  const ma = midSlice(a, cfg);
-  const mb = midSlice(b, cfg);
-  if (ma.length < 2 || mb.length < 2) return isDistinct(a, b, cfg);
-  const la = polylineLengthM(ma);
-  const lb = polylineLengthM(mb);
-  const ua = la - coveredLengthM(ma, [new Footprint(b, cfg.gridM)], cfg.gridM);
-  const ub = lb - coveredLengthM(mb, [new Footprint(a, cfg.gridM)], cfg.gridM);
-  const shorter = Math.min(la, lb);
-  const ratio = shorter > 0 ? Math.min(la - ua, lb - ub) / shorter : 1;
-  const need = Math.max(cfg.minUniqueM, cfg.minUniqueFrac * Math.min(polylineLengthM(a), polylineLengthM(b)));
+  const ma = cachedMid(a, cfg);
+  const mb = cachedMid(b, cfg);
+  if (ma.mid.length < 2 || mb.mid.length < 2) return isDistinct(a, b, cfg);
+  const fa = cachedFootprint(a, cfg.gridM);
+  const fb = cachedFootprint(b, cfg.gridM);
+  const step = cfg.gridM / 2;
+  let ca = 0;
+  for (const pt of ma.pts) if (fb.covers(pt)) ca++;
+  let cb = 0;
+  for (const pt of mb.pts) if (fa.covers(pt)) cb++;
+  const ua = ma.len - Math.min(ca * step, ma.len);
+  const ub = mb.len - Math.min(cb * step, mb.len);
+  const shorter = Math.min(ma.len, mb.len);
+  const ratio = shorter > 0 ? Math.min(ma.len - ua, mb.len - ub) / shorter : 1;
+  const need = Math.max(cfg.minUniqueM, cfg.minUniqueFrac * Math.min(ma.fullLen, mb.fullLen));
   return ratio < cfg.distinctOverlap || (ua >= need && ub >= need);
 }
 
@@ -468,7 +506,7 @@ const MAJOR = new Set(['motorway', 'trunk', 'primary']);
  * ("A-15, Montée Nord"), in driving order. A lone route gets its main road; nothing distinctive gives a letter.
  */
 export function labelCandidates(found: FoundRoute[], cfg: CandidateConfig = CANDIDATES): RouteCandidate[] {
-  const prints = found.map((f) => new Footprint(f.route.geometry, cfg.gridM));
+  const prints = found.map((f) => cachedFootprint(f.route.geometry, cfg.gridM));
   const names = refsByName(found.map((f) => f.route));
   const pairs: { i: number; key: string; w: number }[] = [];
   const roads = found.map((f) => roadsOf(f.route, names, cfg));
@@ -493,9 +531,16 @@ export function labelCandidates(found: FoundRoute[], cfg: CandidateConfig = CAND
       if (keys[si]!.keys.length === 0 || s.endAlongM - s.startAlongM < 1) return;
       const line = slicePolyline(r.geometry, r.cum, s.startAlongM, s.endAlongM);
       const len = s.endAlongM - s.startAlongM;
+      const step = cfg.gridM / 2;
+      const stepPts = resample(line, step);
+      const stepLen = polylineLengthM(line);
       let u = len;
       prints.forEach((p, j) => {
-        if (j !== i && !slowerTwin(i, j)) u = Math.min(u, len - coveredLengthM(line, [p], cfg.gridM));
+        if (j !== i && !slowerTwin(i, j)) {
+          let hits = 0;
+          for (const pt of stepPts) if (p.covers(pt)) hits++;
+          u = Math.min(u, len - Math.min(hits * step, stepLen));
+        }
       });
       const mid = midShare(s.startAlongM, s.endAlongM, total, cfg);
       for (const k of keys[si]!.keys) {

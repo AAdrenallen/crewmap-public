@@ -11,6 +11,16 @@ import { thinTrack } from '../src/memories/outings';
 import { LimitCache, limitKey } from '../src/speedLimits';
 import { RoadDepartureDetector } from '../src/driving/roadDeparture';
 import { formatDistance, formatKm, formatMinutes, formatNavDistance, formatSpeed } from '../src/units';
+import { Footprint, resample, selectCandidates, type FoundRoute } from '../src/navigation/candidates';
+import { curveAdvisories } from '../src/navigation/advisory';
+import { SosInbox } from '../src/safety/sos';
+import { CrashAlert } from '../src/safety/crashAlert';
+import { CheckInMonitor } from '../src/safety/checkIn';
+import { PickupWatcher } from '../src/companions/pickup';
+import { ConvoyTracker } from '../src/companions/convoy';
+import { etaDestKey } from '../src/insight/etaTargets';
+import { fairCentre } from '../src/meetup/fair';
+import { cumulativeDistances } from '../src/geo';
 
 const SEED = 20261212;
 const O = { lat: 45.5017, lng: -73.5673 };
@@ -304,5 +314,148 @@ describe('recent bug fixes as fast-check properties (seed 20261212)', () => {
       ),
       { seed: SEED, numRuns: 300 },
     );
+  });
+
+  it('K1 Footprint.covers & resample: covers every point on a route at any global lat/lng (incl. Vancouver) and terminates on stepM <= 0', () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: -70, max: 70, noNaN: true }),
+        fc.double({ min: -179, max: 179, noNaN: true }),
+        fc.double({ min: 0, max: 359, noNaN: true }),
+        fc.double({ min: 30, max: 500, noNaN: true }),
+        (lat, lng, brg, lenM) => {
+          const a = { lat, lng };
+          const b = destination(a, brg, lenM);
+          const mid = destination(a, brg, lenM / 2);
+          const fp = new Footprint([a, b], 25);
+          expect(fp.covers(a)).toBe(true);
+          expect(fp.covers(mid)).toBe(true);
+          expect(fp.covers(b)).toBe(true);
+          expect(resample([a, b], 0).length).toBe(2);
+          expect(resample([a, b], -10).length).toBe(2);
+          expect(resample([a, b], Number.NaN).length).toBe(2);
+        },
+      ),
+      { seed: SEED, numRuns: 400 },
+    );
+  });
+
+  it('K2 selectCandidates: never throws when fastest and shortest disagree or contain NaN, and fastest valid route survives', () => {
+    const mk = (id: string, durationS: number, distanceM: number): FoundRoute => {
+      const a = O;
+      const b = destination(O, 90, 500);
+      return {
+        source: 'base',
+        route: {
+          id,
+          durationS,
+          distanceM,
+          geometry: [a, b],
+          cum: cumulativeDistances([a, b]),
+          steps: [],
+          maxspeedKph: [],
+          congestion: [],
+          incidents: [],
+          summary: '',
+        },
+      };
+    };
+    const dest = destination(O, 90, 500);
+    // Exact counterexample: fastest is > 1.35× shortest AND shortest is > 1.45× fastest.
+    const out = selectCandidates([mk('fast', 100, 10_000), mk('short', 1000, 1_000)], dest);
+    expect(out.length).toBeGreaterThanOrEqual(1);
+    expect(out[0]!.route.id).toBe('fast');
+    // NaN duration/distance never throws.
+    expect(() => selectCandidates([mk('bad', Number.NaN, 1000), mk('good', 200, 1000)], dest)).not.toThrow();
+  });
+
+  it('K3 curveAdvisories: emitted zones are strictly non-overlapping and ascending', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.double({ min: -120, max: 120, noNaN: true }), { minLength: 5, maxLength: 20 }),
+        (turns) => {
+          const geom = [O];
+          let brg = 0;
+          for (const d of turns) {
+            brg = (brg + d + 360) % 360;
+            geom.push(destination(geom[geom.length - 1]!, brg, 40));
+          }
+          const cum = cumulativeDistances(geom);
+          const adv = curveAdvisories({ geometry: geom, cum, steps: [], maxspeedKph: geom.map(() => 90) });
+          for (let i = 1; i < adv.length; i++) {
+            expect(adv[i]!.startAlongM).toBeGreaterThanOrEqual(adv[i - 1]!.endAlongM);
+          }
+        },
+      ),
+      { seed: SEED, numRuns: 300 },
+    );
+  });
+
+  it('K4 SosInbox: stopped session never resurrects on delayed/replayed start or update; NaN clock is a safe no-op', () => {
+    const inbox = new SosInbox();
+    const start = { v: 1 as const, id: 's1', s: 'start' as const, t: 1000, until: 600_000, lat: O.lat, lng: O.lng, acc: 10, bat: 80 };
+    const upd = { ...start, s: 'update' as const, t: 2000 };
+    const stop = { ...start, s: 'stop' as const, t: 3000 };
+    expect(inbox.apply('alice', start, 1000)).toBe('new');
+    expect(inbox.apply('alice', stop, 3000)).toBe('stop');
+    expect(inbox.apply('alice', upd, 4000)).toBeNull();
+    expect(inbox.apply('alice', start, 5000)).toBeNull();
+    expect(inbox.apply('alice', start, Number.NaN)).toBeNull();
+  });
+
+  it('K5 NaN safety guards: CrashAlert, CheckInMonitor, ArrivalDetector, comboPlan, ConvoyTracker, PickupWatcher never fire/corrupt on NaN', () => {
+    const ca = new CrashAlert();
+    expect(ca.spike(Number.NaN, { optedIn: true })).toBe(false);
+    expect(ca.spike(1000, { optedIn: true })).toBe(true);
+    expect(ca.tick(Number.NaN)).toBe(false);
+    expect(ca.endsAt).not.toBeNull();
+
+    const ci = new CheckInMonitor();
+    expect(ci.tick(Number.NaN, () => ({ ask: true, reason: 'unknown' }))).toEqual([]);
+
+    const ad = new ArrivalDetector([
+      { id: 'home', owner: 'me', name: 'Home', ...O, radiusM: 100, type: 'home', color: '#000', icon: 'home', visibility: 'private', sharedWith: [] } as unknown as Place,
+    ]);
+    expect(ad.onFix({ ...O, t: 1000, accuracy: Number.NaN })).toEqual([]);
+    expect(ad.onFix({ ...O, t: Number.NaN, accuracy: 10 })).toEqual([]);
+
+    const cp = comboPlan(Number.NaN);
+    expect(Number.isFinite(cp.bursts) && Number.isFinite(cp.durationMs) && Number.isFinite(cp.intensity)).toBe(true);
+
+    const ct = new ConvoyTracker();
+    ct.setLine([O, destination(O, 90, 500)], 'lead');
+    ct.update('lead', { ...O, t: 1000, spd: Number.NaN });
+    const st = ct.standings(['lead'], new Set());
+    expect(st.every((r) => (r.gapS === null || Number.isFinite(r.gapS)) && (r.gapM === null || Number.isFinite(r.gapM)))).toBe(true);
+
+    const pw = new PickupWatcher();
+    pw.noteRequest('alex', 1000);
+    expect(pw.evaluate({ fix: { ...O, accuracy: 8, t: 1000 }, driving: true, passenger: false, dest: null, friends: [{ id: 'alex', ...O, t: 1000 }], now: Number.NaN }).notify).toEqual([]);
+  });
+
+  it('K6 PickupWatcher: leaving >= rearmM preserves a newer needRide request sent after arrival', () => {
+    const pw = new PickupWatcher();
+    pw.noteRequest('alex', 1000);
+    const f = { id: 'alex', ...O, t: 1000 };
+    expect(pw.evaluate({ fix: { ...O, accuracy: 8, t: 1000 }, driving: true, passenger: false, dest: null, friends: [f], now: 1000 }).notify.length).toBe(1);
+    // Newer request arrives while still nearby.
+    pw.noteRequest('alex', 2000);
+    // Driver moves >= 400 m away: newer request must stay alive (not wiped).
+    pw.evaluate({ fix: { ...destination(O, 90, 500), accuracy: 8, t: 3000 }, driving: true, passenger: false, dest: null, friends: [{ ...f, t: 3000 }], now: 3000 });
+    expect(pw.hasRequests()).toBe(true);
+  });
+
+  it('E3 & K7 etaDestKey negative-zero fixed point & fairCentre([]) finite', () => {
+    fc.assert(
+      fc.property(fc.double({ min: -89, max: 89, noNaN: true }), fc.double({ min: -179, max: 179, noNaN: true }), (lat, lng) => {
+        const k = etaDestKey({ lat, lng });
+        expect(k.includes('-0.000')).toBe(false);
+        const [a, b] = k.split(',').map(Number);
+        expect(etaDestKey({ lat: a!, lng: b! })).toBe(k);
+      }),
+      { seed: SEED, numRuns: 500 },
+    );
+    const fc0 = fairCentre([]);
+    expect(Number.isFinite(fc0.centre.lat) && Number.isFinite(fc0.centre.lng) && fc0.radiusM === 0).toBe(true);
   });
 });

@@ -277,7 +277,7 @@ export class Tracking {
         const first = !this.fenceFix;
         this.fenceFix ??= (fresh
           ? Promise.resolve(null)
-          : platform.location.current(this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined)
+          : platform.location.current(this.profile === 'still' || this.profile === 'walking' ? { coarse: true, timeoutMs: 8000 } : undefined)
         ).finally(() => (this.fenceFix = null));
         void this.fenceFix.then(async (f) => {
           if (f && first) await this.onFixes([f]);
@@ -328,9 +328,13 @@ export class Tracking {
     const last = platform.motion.lastActivity();
     if (!activitySeen && last && last.activity !== 'still' && last.activity !== 'unknown' && Date.now() - last.t < 120_000)
       onActivity(last);
-    // Show our own marker right away; a still phone can go minutes without a new fix.
+    // Show our own marker right away; try the OS's free lastKnown() first so cold/headless boots don't force a GNSS lock.
     if (!useApp.getState().fix) {
-      const f = await platform.location.current().catch(() => null);
+      const f =
+        (await platform.location.lastKnown(15 * 60_000).catch(() => null)) ??
+        (await platform.location
+          .current(AppState.currentState !== 'active' || this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined)
+          .catch(() => null));
       if (f && !useApp.getState().fix) useApp.getState().set({ fix: f });
     }
   }
@@ -556,7 +560,8 @@ export class Tracking {
     const lastFix = fixes[fixes.length - 1]!;
     if (!this.fenceCenter || haversineM(this.fenceCenter, lastFix) > FENCE_RESORT_M) {
       this.fenceCenter = { lat: lastFix.lat, lng: lastFix.lng };
-      if (this.relevantPlaces().length > 20) void this.registerGeofences();
+      const fenceCap = platform.os === 'ios' ? 20 : 90;
+      if (this.relevantPlaces().length > fenceCap) void this.registerGeofences();
     }
     const st = useApp.getState();
     // Read the crew docs once per batch, not per fix.
@@ -668,6 +673,7 @@ export class Tracking {
   refreshEtas(): Promise<void> {
     const screenOn = platform.screen.current().interactive;
     const view: EtaView = !screenOn ? 'off' : AppState.currentState === 'active' ? 'map' : overlayShowing() ? 'overlay' : 'off';
+    if (view === 'off') return Promise.resolve();
     const fix = useApp.getState().fix;
     const navEtaToMe = new Map<string, number>();
     if (fix)
@@ -691,6 +697,7 @@ export class Tracking {
 
   private async maybeLimit(f: Fix): Promise<void> {
     const st = useApp.getState();
+    if (!st.nav?.active && (this.pipeline.state !== 'driving' || !hasMapboxToken())) return;
     const cache = await this.limitCache();
     if (st.nav?.active) {
       // Every store set runs every subscriber: skip when unchanged (this runs per fix).
@@ -701,7 +708,6 @@ export class Tracking {
       this.saveLimits(cache, f.t);
       return;
     }
-    if (this.pipeline.state !== 'driving' || !hasMapboxToken()) return;
     const known = cache.get(f, f.heading, f.t);
     if (known !== null && known !== st.limitKph) useApp.getState().set({ limitKph: known });
     const level = budgetLevel('mapMatching');
@@ -743,8 +749,8 @@ export class Tracking {
       // current() can fall back to the OS cache of any age: keep whichever is newer.
       if (live && (!fix || live.t > fix.t)) fix = live;
     }
-    // iOS: an old fix on a wake means CoreLocation may have paused the request; resume it (rate-limited).
-    if (stored && now - stored.t > 30 * 60_000) this.resumeLocation(now);
+    // iOS: an old fix on a wake means CoreLocation may have paused the request; skip when stationary & vouched for.
+    if (stored && now - stored.t > 30 * 60_000 && !(this.profile === 'still' && this.stillVouched())) this.resumeLocation(now);
     if (!fix) return;
     // Only a tight newer fix enters the full fix path (visits, arrivals, here fence); a coarse one is published only,
     // so it can never reset a stay in progress or fake a visit.

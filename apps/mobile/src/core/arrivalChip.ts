@@ -32,6 +32,10 @@ const line = (r: ChipRow) => (r.min > 0 ? t('chip.row', { name: r.name, time: fo
 
 function sync(): void {
   if (isBackgroundQuietDriving()) {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
     if (pending) {
       clearTimeout(pending);
       pending = null;

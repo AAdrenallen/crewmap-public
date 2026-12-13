@@ -22,7 +22,7 @@
  *   etaFactor(ctx, cal): number                    — 1 below ETA_CALIBRATION.minSamples, else clamped 0.8–1.3
  *   calibrateEta(expectedS, ctx, cal): number      — expectedS × etaFactor
  */
-import { haversineM, projectOnSegment, type LatLng } from '../geo';
+import { bboxContains, bboxOf, haversineM, polylineChunks, projectNearPolyline, type BBox, type LatLng, type PolylineChunks } from '../geo';
 import type { RiskyEvent, RiskyEventKind } from '../driving/types';
 import { tripScore } from '../driving/score';
 import { timeBucket } from './recommend';
@@ -137,11 +137,18 @@ export function navPathLengthM(samples: readonly LatLng[]): number {
   return d;
 }
 
-function distToLineM(p: LatLng, line: readonly LatLng[]): number {
-  if (line.length === 1) return haversineM(p, line[0]!);
-  let best = Infinity;
-  for (let i = 1; i < line.length; i++) best = Math.min(best, projectOnSegment(p, line[i - 1]!, line[i]!).distanceM);
-  return best;
+interface IndexedLine {
+  line: LatLng[];
+  cum: number[];
+  box: BBox;
+  chunks: PolylineChunks | null;
+}
+
+function distToIndexedLineM(p: LatLng, idx: IndexedLine): number {
+  if (idx.line.length === 1) return haversineM(p, idx.line[0]!);
+  if (!idx.chunks || !bboxContains(idx.box, p)) return Infinity;
+  const pr = projectNearPolyline(p, idx.line, idx.cum, idx.chunks);
+  return pr ? pr.distanceM : Infinity;
 }
 
 function speedKphOf(s: NavSample, prev: NavSample | undefined): number {
@@ -161,8 +168,16 @@ export interface StopContext {
  * `onRouteStopMinS` elsewhere).
  */
 export function detectNavStops(samples: readonly NavSample[], ctx: StopContext, cfg = NAV_SUMMARY): NavStop[] {
-  const lines = ctx.routes.map((r) => r.geometry).filter((g) => g.length > 0);
+  const lines: IndexedLine[] = ctx.routes
+    .filter((r) => r.geometry.length > 0)
+    .map((r) => ({
+      line: r.geometry,
+      cum: r.cum,
+      box: bboxOf(r.geometry, cfg.offRouteM),
+      chunks: r.geometry.length >= 2 ? polylineChunks(r.geometry, cfg.offRouteM) : null,
+    }));
   const controls: LatLng[] = ctx.routes.flatMap((r) => r.trafficControls ?? []);
+  const ctrlLatMargin = (cfg.controlNearM + 5) / 111_195;
   const stops: NavStop[] = [];
   let i = 0;
   while (i < samples.length) {
@@ -182,9 +197,15 @@ export function detectNavStops(samples: readonly NavSample[], ctx: StopContext, 
     const c = { lat: run.reduce((a, s) => a + s.lat, 0) / run.length, lng: run.reduce((a, s) => a + s.lng, 0) / run.length };
     if (haversineM(c, ctx.destination) <= cfg.arrivalRadiusM) continue;
     if (run.some((s) => haversineM(s, run[0]!) > cfg.creepMaxM)) continue;
-    const offRoute = lines.length === 0 || lines.every((l) => distToLineM(c, l) > cfg.offRouteM);
+    const offRoute = lines.length === 0 || lines.every((l) => distToIndexedLineM(c, l) > cfg.offRouteM);
     if (!offRoute) {
-      const nearControl = controls.some((k) => haversineM(c, k) <= cfg.controlNearM);
+      const ctrlLngMargin = ctrlLatMargin / Math.max(0.1, Math.cos((c.lat * Math.PI) / 180));
+      const nearControl = controls.some(
+        (k) =>
+          Math.abs(k.lat - c.lat) <= ctrlLatMargin &&
+          Math.abs(k.lng - c.lng) <= ctrlLngMargin &&
+          haversineM(c, k) <= cfg.controlNearM,
+      );
       if (durationS <= (nearControl ? cfg.queueMaxS : cfg.onRouteStopMinS)) continue;
     }
     stops.push({ lat: c.lat, lng: c.lng, startT, endT, durationS });

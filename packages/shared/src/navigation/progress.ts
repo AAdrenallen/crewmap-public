@@ -119,6 +119,7 @@ export class RouteProgress {
   private arrivedAt: number | null = null;
   private nearSince: number | null = null;
   private markings: ReadonlyMap<number, ApproachMarkings> = new Map();
+  private markingsVersion = 0;
   private readonly lateral = new LateralSmoother();
   /** Along of the last GPS fix before an estimate began; the first GPS fix after it searches around both. */
   private estAnchor: number | null = null;
@@ -146,6 +147,7 @@ export class RouteProgress {
   /** OSM lane tags matched to the approach of each lane maneuver (step index → tags), once the phone has them. */
   setLaneMarkings(m: ReadonlyMap<number, ApproachMarkings>): void {
     this.markings = m;
+    this.markingsVersion++;
   }
 
   /** Call when a reroute request is sent (or a new route was just applied), to start the throttle window. */
@@ -240,7 +242,7 @@ export class RouteProgress {
       let stableLanes: Lane[] | null = null;
       let stableDividers: LaneDivider[] | null | undefined;
       if (hasLanes) {
-        const lKey = `${nextStep.index}:${banner?.distanceAlongGeometry ?? -1}:${showLanes ? 1 : 0}:${mk ? mk.opposite + ":" + (mk.changes ?? []).map((c) => JSON.stringify(c)).join(",") : ''}`;
+        const lKey = `${nextStep.index}:${banner?.distanceAlongGeometry ?? -1}:${showLanes ? 1 : 0}:${this.markingsVersion}`;
         if (!this.cachedNextLanes || this.cachedNextLanes.key !== lKey) {
           const lanes = laneStrip(bannerLanes, banner?.primary.modifier ?? nextStep.maneuver.modifier, nextStep.maneuverLanes);
           this.cachedNextLanes = { key: lKey, lanes, dividers: lanes ? stripDividers(mk, lanes.length) : null };

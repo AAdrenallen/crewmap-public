@@ -183,7 +183,7 @@ export default function RoutePreview() {
 
   return (
     <View style={{ flex: 1 }}>
-      <CrewMapView onHazardPress={(h) => router.push({ pathname: '/hazard/[id]', params: { id: h.id } })} />
+      <CrewMapView initialFollow={false} onHazardPress={(h) => router.push({ pathname: '/hazard/[id]', params: { id: h.id } })} />
       {/* Wide screens: the list becomes a left panel (Google Maps style) and the map stays visible on the right. */}
       <View style={[styles.topBar, { top: insets.top + 8, left: wide ? lay.panelW + insets.left + 12 + 8 : Math.max(14, insets.left + 8) }]}>
         <IconButton testID="route-back" icon="back" label={t('common.back')} onPress={close} />

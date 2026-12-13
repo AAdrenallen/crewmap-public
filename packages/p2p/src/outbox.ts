@@ -390,7 +390,7 @@ export class SmsFallback {
   }
   /** True once, when due and the user opted in with a number. */
   take(now: number, enabled: boolean, phone: string): boolean {
-    if (!this.armed || now < this.armedAt! + OUTBOX.smsAfterMs || !enabled || !cleanPhone(phone)) return false;
+    if (!this.armed || !Number.isFinite(now) || now < this.armedAt! + OUTBOX.smsAfterMs || !enabled || !cleanPhone(phone)) return false;
     this.fired = true;
     return true;
   }

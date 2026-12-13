@@ -125,6 +125,8 @@ export const COPILOT = {
   /** Driver sync cadence (on fixes) and heartbeat (while stopped, no new fix). */
   syncEveryMs: 1500,
   heartbeatMs: 5000,
+  /** Passenger ping cadence (5× fewer wakeups than driver heartbeat, well inside peerSilenceMs). */
+  pingMs: 25_000,
   /** Passenger: no sync for this long unpairs and resumes my GPS. */
   silenceMs: 30_000,
   /** Driver: no passenger ping (sent every heartbeat) for this long stops the stream and unpairs. */

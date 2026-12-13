@@ -237,7 +237,7 @@ export class CheckInMonitor {
   /** Runs the clock: ask once the wait is over (if the spot calls for it), then alert after the grace period. */
   tick(now: number, assess: (stop: Stop) => StopVerdict): CheckInAction[] {
     const due = this.dueAt();
-    if (due === null || now < due || !this.stop) return [];
+    if (!Number.isFinite(now) || due === null || now < due || !this.stop) return [];
     if (this.phase === 'stopped') {
       if (!assess(this.stop).ask) {
         this.phase = 'done';

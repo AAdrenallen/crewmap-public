@@ -94,7 +94,8 @@ export interface ComboPlan {
 
 /** Plan for `count` emotes: up to maxBursts bursts over at most maxWindowMs, then a ×N counter. */
 export function comboPlan(count: number): ComboPlan {
-  const n = Math.max(1, Math.min(EMOTE_COMBO.maxBursts, Math.floor(count)));
+  const safeCount = Number.isFinite(count) ? count : 1;
+  const n = Math.max(1, Math.min(EMOTE_COMBO.maxBursts, Math.floor(safeCount)));
   const window = n === 1 ? 0 : Math.min(EMOTE_COMBO.maxWindowMs, 350 + n * 230);
   const offsetsMs = Array.from({ length: n }, (_, i) => (n === 1 ? 0 : Math.round(window * (1 - Math.pow(1 - i / (n - 1), 1.7)))));
   const sound = offsetsMs.map((_, i) => i % 2 === 0 || i === n - 1);
@@ -103,8 +104,8 @@ export function comboPlan(count: number): ComboPlan {
     offsetsMs,
     sound,
     durationMs: window + EMOTE_COMBO.burstLifeMs,
-    intensity: Math.min(1, Math.log2(Math.max(1, count)) / 5),
-    showCount: count > 1,
+    intensity: Math.min(1, Math.log2(Math.max(1, safeCount)) / 5),
+    showCount: safeCount > 1,
   };
 }
 

@@ -49,17 +49,6 @@ const centroid = (pts: LatLng[]): LatLng => ({
 });
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[xs.length >> 1]!;
 
-function circMean(mins: number[]): number {
-  let x = 0;
-  let y = 0;
-  for (const m of mins) {
-    x += Math.cos((m / 1440) * 2 * Math.PI);
-    y += Math.sin((m / 1440) * 2 * Math.PI);
-  }
-  const a = Math.atan2(y, x);
-  return Math.round(((a < 0 ? a + 2 * Math.PI : a) / (2 * Math.PI)) * 1440) % 1440;
-}
-
 /**
  * Clusters past trips into routines: same destination place (within clusterM), same kind of day (weekday/weekend)
  * and a departure time within windowMin of the cluster. Only the last maxTrips are used, so habits that changed fade.
@@ -69,18 +58,37 @@ export function learnRoutines(trips: RoutineTrip[]): Routine[] {
     .filter((t) => t.durationS >= R.minDriveS && haversineM(t.from, t.to) >= R.minDistanceM)
     .sort((a, b) => b.startT - a.startT)
     .slice(0, R.maxTrips);
-  interface C { weekend: boolean; items: RoutineTrip[]; dest: LatLng; mins: number }
+  interface C {
+    weekend: boolean;
+    items: RoutineTrip[];
+    dest: LatLng;
+    sumLat: number;
+    sumLng: number;
+    sumCos: number;
+    sumSin: number;
+    mins: number;
+  }
+  const TWO_PI = 2 * Math.PI;
   const clusters: C[] = [];
   for (const t of recent) {
     const wk = isWeekend(t.startT);
     const m = minuteOfDay(t.startT);
+    const rad = (m / 1440) * TWO_PI;
+    const cm = Math.cos(rad);
+    const sm = Math.sin(rad);
     const c = clusters.find((k) => k.weekend === wk && haversineM(k.dest, t.to) <= R.clusterM && circ(k.mins, m) <= R.windowMin);
     if (c) {
       c.items.push(t);
-      c.dest = centroid(c.items.map((i) => i.to));
-      c.mins = circMean(c.items.map((i) => minuteOfDay(i.startT)));
+      c.sumLat += t.to.lat;
+      c.sumLng += t.to.lng;
+      c.sumCos += cm;
+      c.sumSin += sm;
+      const n = c.items.length;
+      c.dest = { lat: c.sumLat / n, lng: c.sumLng / n };
+      const a = Math.atan2(c.sumSin, c.sumCos);
+      c.mins = Math.round(((a < 0 ? a + TWO_PI : a) / TWO_PI) * 1440) % 1440;
     } else {
-      clusters.push({ weekend: wk, items: [t], dest: { ...t.to }, mins: m });
+      clusters.push({ weekend: wk, items: [t], dest: { ...t.to }, sumLat: t.to.lat, sumLng: t.to.lng, sumCos: cm, sumSin: sm, mins: m });
     }
   }
   return clusters

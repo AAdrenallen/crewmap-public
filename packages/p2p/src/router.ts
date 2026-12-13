@@ -470,8 +470,9 @@ export class Router {
       }
     }
     if (via === 'direct') this.directRetry.delete(m.sender);
-    // Opportunistically open a direct link to peers we hear from over Nostr, with exponential backoff on CGNAT failure.
-    if (via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
+    // Open a direct WebRTC link only for live/high-rate traffic (never on passive presence/watch/sync-sv).
+    const wantDirect = kind === 'presence-live' || kind === 'copilot-sync' || kind === 'walkie' || kind === 'drive-along';
+    if (wantDirect && via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
       if (this.o.self.deviceId < m.sender) {
         const retry = this.directRetry.get(m.sender);
         if (!retry || now >= retry.nextAt) {

@@ -163,6 +163,40 @@ const int = (s: string | undefined): number | null => {
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
 
+const WAY_CELL_DEG = 0.002;
+const wayGridCache = new WeakMap<readonly OsmLaneWay[], Map<number, OsmLaneWay[]>>();
+
+function getWayGrid(ways: readonly OsmLaneWay[]): Map<number, OsmLaneWay[]> {
+  let grid = wayGridCache.get(ways);
+  if (grid) return grid;
+  grid = new Map();
+  for (const way of ways) {
+    const geom = way.geometry;
+    if (geom.length < 2) continue;
+    let minLat = Infinity, maxLat = -Infinity, minLng = Infinity, maxLng = -Infinity;
+    for (const p of geom) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    }
+    const y0 = Math.floor(minLat / WAY_CELL_DEG);
+    const y1 = Math.floor(maxLat / WAY_CELL_DEG);
+    const x0 = Math.floor(minLng / WAY_CELL_DEG);
+    const x1 = Math.floor(maxLng / WAY_CELL_DEG);
+    for (let cy = y0; cy <= y1; cy++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const k = cy * 1_000_000 + cx;
+        let list = grid.get(k);
+        if (!list) grid.set(k, (list = []));
+        list.push(way);
+      }
+    }
+  }
+  wayGridCache.set(ways, grid);
+  return grid;
+}
+
 /** Travel direction along the way that best fits the route just before step `stepIndex`'s maneuver, or null. */
 export function matchApproachWay(route: NavRoute, stepIndex: number, ways: readonly OsmLaneWay[]): { way: OsmLaneWay; forward: boolean } | null {
   const step = route.steps[stepIndex];
@@ -176,16 +210,43 @@ export function matchApproachWay(route: NavRoute, stepIndex: number, ways: reado
     return { p, brg };
   });
   if (samples.length === 0) return null;
+  // Spatial grid lookup narrows candidate ways from O(W) to only local ways within ~220 m of the approach samples.
+  let candidates: Iterable<OsmLaneWay> = ways;
+  if (ways.length > 24) {
+    const grid = getWayGrid(ways);
+    const seen = new Set<OsmLaneWay>();
+    for (const s of samples) {
+      const cy = Math.floor(s.p.lat / WAY_CELL_DEG);
+      const cx = Math.floor(s.p.lng / WAY_CELL_DEG);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const list = grid.get((cy + dy) * 1_000_000 + (cx + dx));
+          if (list) for (const w of list) seen.add(w);
+        }
+      }
+    }
+    candidates = seen;
+  }
+  const marginLat = (LANE_MARKINGS.matchM + 5) / 111_195;
   let best: { way: OsmLaneWay; forward: boolean; hits: number; dist: number } | null = null;
-  for (const way of ways) {
+  for (const way of candidates) {
     let fwd = 0;
     let back = 0;
     let dist = 0;
     for (const s of samples) {
+      const marginLng = marginLat / Math.max(0.1, Math.cos((s.p.lat * Math.PI) / 180));
       let near: { d: number; brg: number } | null = null;
       for (let i = 0; i + 1 < way.geometry.length; i++) {
         const a = way.geometry[i]!;
         const b = way.geometry[i + 1]!;
+        if (
+          (a.lat < s.p.lat - marginLat && b.lat < s.p.lat - marginLat) ||
+          (a.lat > s.p.lat + marginLat && b.lat > s.p.lat + marginLat) ||
+          (a.lng < s.p.lng - marginLng && b.lng < s.p.lng - marginLng) ||
+          (a.lng > s.p.lng + marginLng && b.lng > s.p.lng + marginLng)
+        ) {
+          continue;
+        }
         const d = projectOnSegment(s.p, a, b).distanceM;
         if (d <= LANE_MARKINGS.matchM && (!near || d < near.d)) near = { d, brg: bearingDeg(a, b) };
       }

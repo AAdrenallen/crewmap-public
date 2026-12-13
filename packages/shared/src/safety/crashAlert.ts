@@ -32,7 +32,7 @@ export class CrashAlert {
    * countdown is running, or inside the cooldown of the last one.
    */
   spike(now: number, o: { optedIn: boolean; passenger?: boolean; sosActive?: boolean }): boolean {
-    if (!o.optedIn || o.passenger || o.sosActive) return false;
+    if (!Number.isFinite(now) || !o.optedIn || o.passenger || o.sosActive) return false;
     if (this.startedAt !== null || now - this.lastAt < this.th.cooldownS * 1000) return false;
     this.startedAt = now;
     this.lastAt = now;
@@ -41,14 +41,14 @@ export class CrashAlert {
 
   /** "I'm OK". */
   cancel(now: number): void {
-    if (this.startedAt === null) return;
+    if (this.startedAt === null || !Number.isFinite(now)) return;
     this.startedAt = null;
     this.lastAt = now;
   }
 
   /** True exactly once, when the countdown runs out: send the SOS. */
   tick(now: number): boolean {
-    if (this.startedAt === null || now < this.startedAt + this.th.countdownS * 1000) return false;
+    if (this.startedAt === null || !Number.isFinite(now) || now < this.startedAt + this.th.countdownS * 1000) return false;
     this.startedAt = null;
     this.lastAt = now;
     return true;

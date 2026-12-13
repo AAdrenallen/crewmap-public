@@ -3,9 +3,14 @@ export type EtaTargetMap = Record<string, { ids: string[]; at: number }>;
 
 const MAX_PLACES = 20;
 
+const fmt3 = (n: number): string => {
+  const v = Math.round(n * 1000) / 1000;
+  return (v === 0 ? 0 : v).toFixed(3);
+};
+
 /** Destination key: ~110 m cells, so a drive to the same place from any side matches. */
 export function etaDestKey(d: { lat: number; lng: number }): string {
-  return `${d.lat.toFixed(3)},${d.lng.toFixed(3)}`;
+  return `${fmt3(d.lat)},${fmt3(d.lng)}`;
 }
 
 /** Remember `id` for this destination; the least recently used places beyond the cap fall off. */

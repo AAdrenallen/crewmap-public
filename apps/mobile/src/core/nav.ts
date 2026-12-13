@@ -169,6 +169,7 @@ export class Navigator {
   /** Tunnel / GPS-loss position source (D94), kept across reroutes. */
   private position: GpsLossEstimator | null = null;
   private tick: ReturnType<typeof setInterval> | null = null;
+  private gpsWatchdog: ReturnType<typeof setTimeout> | null = null;
   private announcer = new HazardAnnouncer();
   private onRoute: HazardOnRoute[] = [];
   private unsub: (() => void) | null = null;
@@ -301,17 +302,34 @@ export class Navigator {
     this.tracking.setNavigating(true);
     let lastFixT = 0;
     let lastFixWall = Date.now();
-    // GPS silent: the position source estimates along the route (D94); 1 Hz keeps voice timing and the puck smooth.
-    this.tick = setInterval(() => {
-      if (Date.now() - lastFixWall >= 1500) void this.onFix();
-      if (AppState.currentState === 'active') ghostTick();
-    }, 1000);
+    // GPS silent watchdog: stay dormant while real GPS fixes arrive (zero 1 Hz wakeups); only spin up 1 Hz
+    // when GPS actually goes silent (>= 1.5 s) so GpsLossEstimator & ghostTick stay smooth without idle drain.
+    const armWatchdog = () => {
+      if (this.gpsWatchdog) clearTimeout(this.gpsWatchdog);
+      this.gpsWatchdog = setTimeout(() => {
+        this.gpsWatchdog = null;
+        if (this.tick || !this.progress) return;
+        this.tick = setInterval(() => {
+          if (Date.now() - lastFixWall >= 1500) void this.onFix();
+          if (AppState.currentState === 'active') ghostTick();
+        }, 1000);
+        void this.onFix();
+        if (AppState.currentState === 'active') ghostTick();
+      }, 1500);
+    };
+    armWatchdog();
     void ghostStart(useApp.getState().fix, dest);
     this.unsub = useApp.subscribe((s, prev) => {
       if (s.fix && s.fix.t !== lastFixT) {
         lastFixT = s.fix.t;
         lastFixWall = Date.now();
+        if (this.tick) {
+          clearInterval(this.tick);
+          this.tick = null;
+        }
+        armWatchdog();
         void this.onFix();
+        if (AppState.currentState === 'active') ghostTick();
       }
       if (s.hazards !== prev.hazards) {
         this.refreshHazards();
@@ -343,6 +361,8 @@ export class Navigator {
     this.tracking.imuTap = null;
     if (this.tick) clearInterval(this.tick);
     this.tick = null;
+    if (this.gpsWatchdog) clearTimeout(this.gpsWatchdog);
+    this.gpsWatchdog = null;
     void db.kvSet(STORED_ROUTE_KEY, null);
     // A "still there?" prompt must not outlive the navigation (it also ends automatically on arrival).
     if (this.pendingConfirm !== null) this.confirmAnswer();

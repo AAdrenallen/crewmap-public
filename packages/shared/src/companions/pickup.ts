@@ -86,6 +86,11 @@ export class PickupWatcher {
     this.dismissed.add(friendId);
   }
 
+  /** Whether any active `needRide` pickup requests are currently tracked (fast zero-alloc guard). */
+  hasRequests(): boolean {
+    return this.requests.size > 0;
+  }
+
   /** Reset all state (sign-out / test reset). */
   reset(): void {
     this.requests.clear();
@@ -95,6 +100,7 @@ export class PickupWatcher {
 
   evaluate(input: PickupEvalInput): PickupDecision {
     const { fix, driving, passenger, dest, friends, now } = input;
+    if (!Number.isFinite(now)) return { approach: null, notify: [] };
     // Prune expired requests & cooldowns even while parked so memory stays bounded.
     for (const [id, at] of this.requests) {
       if (now - at > this.cfg.requestTtlMs || now < at - 60_000) this.requests.delete(id);
@@ -129,7 +135,9 @@ export class PickupWatcher {
         this.dismissed.delete(f.id);
         if (prev) {
           prev.left = true;
-          this.requests.delete(f.id);
+          // Only expire a request that predates the notification; preserve a newer request sent after arrival.
+          const reqAt = this.requests.get(f.id);
+          if (reqAt !== undefined && reqAt <= prev.at) this.requests.delete(f.id);
           if (now - prev.at >= this.cfg.cooldownMs) this.notified.delete(f.id);
         }
       }

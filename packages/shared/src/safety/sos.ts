@@ -172,15 +172,21 @@ export type SosInboxEvent = 'new' | 'update' | 'stop' | null;
 /** Receiver side: one active alert per sender, ordered by message time, expired when the sender goes silent. */
 export class SosInbox {
   private readonly alerts = new Map<string, SosAlert>();
+  private readonly stopped = new Map<string, number>();
 
   apply(sender: string, m: SosMsg, now: number): SosInboxEvent {
+    if (!Number.isFinite(now)) return null;
     this.expire(now);
     const cur = this.alerts.get(sender);
+    const stopKey = `${sender}:${m.id}`;
     if (m.s === 'stop') {
+      const stopUntil = Math.max(now, cur && cur.id === m.id ? cur.until : m.t + SOS.maxDurationS * 1000) + SOS.receiverGraceS * 1000;
+      this.stopped.set(stopKey, stopUntil);
       if (!cur || cur.id !== m.id || m.t < cur.t) return null;
       this.alerts.delete(sender);
       return 'stop';
     }
+    if (this.stopped.has(stopKey)) return null;
     if (now > m.until + SOS.receiverGraceS * 1000) return null;
     if (cur && cur.id === m.id) {
       if (m.t <= cur.t) return null;
@@ -194,9 +200,11 @@ export class SosInbox {
 
   /** Drops alerts whose sender went silent past the end. Returns the senders dropped. */
   expire(now: number): string[] {
+    if (!Number.isFinite(now)) return [];
     const gone: string[] = [];
     for (const [k, a] of this.alerts) if (now > a.until + SOS.receiverGraceS * 1000) gone.push(k);
     for (const k of gone) this.alerts.delete(k);
+    for (const [k, until] of this.stopped) if (now > until) this.stopped.delete(k);
     return gone;
   }
 

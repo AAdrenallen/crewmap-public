@@ -214,6 +214,7 @@ export interface FairCentre {
 
 /** The straight-line fair centre of a group (also where named places are searched). */
 export function fairCentre(people: readonly LatLng[]): FairCentre {
+  if (people.length === 0) return { centre: { lat: 0, lng: 0 }, radiusM: 0 };
   const origin = { lat: people.reduce((s, p) => s + p.lat, 0) / people.length, lng: people.reduce((s, p) => s + p.lng, 0) / people.length };
   const c = enclosingCircle(people.map((p) => toLocalXY(origin, p)));
   return { centre: fromLocalXY(origin, c), radiusM: c.r };

@@ -531,10 +531,20 @@ export class Hazards {
       const cur = useApp.getState();
       const tNow = Date.now();
       const mapNow = this.viewport !== null && AppState.currentState === 'active';
-      const selfNow = cur.driving || mapNow || !!cur.nav?.active;
+      const activeDrive = cur.driving || !!cur.nav?.active;
+      const selfNow = activeDrive || mapNow;
       const anyNow = selfNow || Object.values(cur.allFriends).some((f) => f.presence?.act === 'automotive' && tNow - f.presence.t < 10 * 60_000);
-      if (selfNow) this.scheduleNext(30_000);
-      else if (AppState.currentState === 'active' || anyNow) this.scheduleNext(IDLE_CYCLE_MS);
+      if (activeDrive) this.scheduleNext(30_000);
+      else if (mapNow) this.scheduleNext(120_000);
+      else if (AppState.currentState === 'active') this.scheduleNext(IDLE_CYCLE_MS);
+      else if (anyNow) {
+        // Background stationary chore cycle: only wake every 5 min when plugged in on Wi-Fi.
+        void Promise.all([platform.power.battery(), platform.power.network()])
+          .then(([b, n]) => {
+            if (b.charging && n.wifi && this.running) this.scheduleNext(IDLE_CYCLE_MS);
+          })
+          .catch(() => undefined);
+      }
     }
   }
 

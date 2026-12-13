@@ -1,4 +1,4 @@
-import { bboxContains, bboxOf, cumulativeDistances, polylineChunks, projectNearPolyline, type LatLng } from '@crewmap/shared/geo';
+import { bboxContains, bboxOf, cumulativeDistances, haversineM, polylineChunks, projectNearPolyline, type LatLng } from '@crewmap/shared/geo';
 import { sameDirection } from './ahead';
 import type { ConfidenceLevel } from './confidence';
 import type { MergedHazard } from './merge';
@@ -64,6 +64,17 @@ export function incidentsAlong<H extends Hazard>(geometry: LatLng[], hazards: H[
   const items: IncidentAlong<H>[] = [];
   const counts: Partial<Record<HazardType, number>> = {};
   if (geometry.length === 0) return { items, counts, total: 0 };
+  if (geometry.length === 1) {
+    const pt = geometry[0]!;
+    for (const h of hazards) {
+      const d = haversineM(pt, h);
+      if (d <= bufferM) {
+        items.push({ hazard: h, alongM: 0, distanceM: d });
+        counts[h.type] = (counts[h.type] ?? 0) + 1;
+      }
+    }
+    return { items, counts, total: items.length };
+  }
   const cum = cumulativeDistances(geometry);
   const box = bboxOf(geometry, bufferM + 50);
   const idx = polylineChunks(geometry, bufferM);

@@ -1,9 +1,4 @@
-import { bearingDeg, haversineM } from '@crewmap/shared/geo';
-
-/** Smallest angular difference in degrees [0..180]. */
-function angleDiffDeg(a: number, b: number): number {
-  return Math.abs(((a - b + 540) % 360) - 180);
-}
+import { angleDiffDeg, bearingDeg, haversineM } from '@crewmap/shared/geo';
 
 export interface FreeDriveHazard {
   id: string;
@@ -36,7 +31,7 @@ export function hazardAheadFreeDrive<H extends FreeDriveHazard>(
     const dist = haversineM(fix, h);
     if (dist > FREE_DRIVE_MAX_AHEAD_M || dist < 15) continue;
     const brg = bearingDeg(fix, h);
-    if (angleDiffDeg(fix.heading, brg) > FREE_DRIVE_CONE_DEG) continue;
+    if (Math.abs(angleDiffDeg(fix.heading, brg)) > FREE_DRIVE_CONE_DEG) continue;
     if (!best || dist < best.distanceM) best = { hazard: h, distanceM: Math.round(dist) };
   }
   return best;
