@@ -7,6 +7,9 @@ import { coarsen, decodePolyline, destination, encodePolyline } from '../src/geo
 import { DeadReckonGate } from '../src/motion';
 import { ArrivalDetector, type Place } from '../src/places/core';
 import { StrideModel, WALK, WalkTracker } from '../src/stats/core';
+import { thinTrack } from '../src/memories/outings';
+import { LimitCache, limitKey } from '../src/speedLimits';
+import { RoadDepartureDetector } from '../src/driving/roadDeparture';
 import { formatDistance, formatKm, formatMinutes, formatNavDistance, formatSpeed } from '../src/units';
 
 const SEED = 20261212;
@@ -233,6 +236,73 @@ describe('recent bug fixes as fast-check properties (seed 20261212)', () => {
         }
       }),
       { seed: SEED, numRuns: 500 },
+    );
+  });
+
+  it('T1 thinTrack: handles n=0, n=1, negative n without undefined entries and preserves endpoints for n>=2', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.record({ lat: fc.double({ min: -85, max: 85, noNaN: true }), lng: fc.double({ min: -179, max: 179, noNaN: true }), t: fc.integer({ min: 0, max: 1e9 }) }), { maxLength: 30 }),
+        fc.integer({ min: -5, max: 20 }),
+        (pts, cap) => {
+          const out = thinTrack(pts, cap);
+          expect(out.every((p) => p !== undefined && Number.isFinite(p.lat) && Number.isFinite(p.lng))).toBe(true);
+          expect(out.length).toBeLessThanOrEqual(Math.max(0, cap));
+          expect(out.length).toBeLessThanOrEqual(pts.length);
+          if (pts.length >= 2 && cap >= 2) {
+            expect(out[0]!.t).toBe(pts[0]!.t);
+            expect(out[out.length - 1]!.t).toBe(pts[pts.length - 1]!.t);
+          }
+        },
+      ),
+      { seed: SEED, numRuns: 400 },
+    );
+  });
+
+  it('L1 LimitCache & limitKey: rejects corrupt stored limits, bounds misses on clock step-back, never emits NaN keys', () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: -90, max: 90, noNaN: false }),
+        fc.double({ min: -180, max: 180, noNaN: false }),
+        fc.double({ min: -10, max: 100, noNaN: false }),
+        (lat, lng, cellM) => {
+          const k = limitKey({ lat, lng }, null, cellM);
+          expect(k.includes('NaN') || k.includes('Infinity')).toBe(false);
+        },
+      ),
+      { seed: SEED, numRuns: 300 },
+    );
+    const cache = new LimitCache([
+      { k: 'bad1', kph: Number.NaN, at: 1000 },
+      { k: 'bad2', kph: -50, at: 1000 },
+      { k: 'bad3', kph: 999, at: 1000 },
+    ]);
+    expect(cache.size).toBe(0);
+    cache.noteMiss(O, 10_000);
+    expect(cache.recentMiss(O, 5000)).toBe(false); // clock step-back does not lock out lookups
+    expect(cache.recentMiss(O, 15_000)).toBe(true);
+  });
+
+  it('R1 RoadDepartureDetector.fix: never throws or emits NaN coords on arbitrary/out-of-order fixes', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.record({
+          t: fc.integer({ min: 0, max: 1_000_000 }),
+          lat: fc.double({ min: 45.4, max: 45.6, noNaN: true }),
+          lng: fc.double({ min: -73.6, max: -73.4, noNaN: true }),
+          speed: fc.option(fc.double({ min: -20, max: 100, noNaN: true }), { nil: null }),
+          heading: fc.option(fc.double({ min: -360, max: 720, noNaN: true }), { nil: null }),
+          accuracy: fc.double({ min: 0, max: 200, noNaN: true }),
+        }), { maxLength: 30 }),
+        (fixes) => {
+          const det = new RoadDepartureDetector();
+          for (const f of fixes) {
+            const r = det.fix(f);
+            if (r) expect(Number.isFinite(r.at.lat) && Number.isFinite(r.at.lng)).toBe(true);
+          }
+        },
+      ),
+      { seed: SEED, numRuns: 300 },
     );
   });
 });

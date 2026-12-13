@@ -68,20 +68,45 @@ export function companionsOf(
   const span = Math.max(1, e - s);
   const out: OutingMember[] = [];
   const ids = new Set([...Object.keys(friendTracks), ...sessions.map((x) => x.who)]);
+  const myLen = myTrack.length;
+  const maxDegLat = MEMORY.togetherM / 111_000 + 0.002;
   for (const id of ids) {
-    const pts = (friendTracks[id] ?? []).filter((p) => p.t >= s - MEMORY.windowSlackMs && p.t <= e + MEMORY.windowSlackMs);
+    const rawPts = friendTracks[id] ?? [];
     let together = 0;
     let first = Infinity;
     let last = -Infinity;
     let prevClose: TrackPt | null = null;
-    for (const p of pts) {
+    let myIdx = 0;
+    for (let k = 0; k < rawPts.length; k++) {
+      const p = rawPts[k]!;
+      if (p.t < s - MEMORY.windowSlackMs || p.t > e + MEMORY.windowSlackMs) continue;
       // Slack only widens which fixes are read; time before I left or after I arrived is not time spent together.
       if (p.t < s || p.t > e) {
         prevClose = null;
         continue;
       }
-      const me = positionAt(myTrack, p.t);
-      const close = !!me && haversineM(me, p) <= MEMORY.togetherM;
+      let close = false;
+      if (myLen > 0) {
+        // Two-pointer cursor (falls back to reset only on out-of-order timestamps): zero per-fix allocations.
+        if (myIdx > 0 && myTrack[myIdx]!.t > p.t) myIdx = 0;
+        while (myIdx + 1 < myLen && myTrack[myIdx + 1]!.t <= p.t) myIdx++;
+        let myLat: number;
+        let myLng: number;
+        if (p.t <= myTrack[0]!.t) {
+          myLat = myTrack[0]!.lat;
+          myLng = myTrack[0]!.lng;
+        } else if (myIdx >= myLen - 1 || p.t >= myTrack[myLen - 1]!.t) {
+          myLat = myTrack[myLen - 1]!.lat;
+          myLng = myTrack[myLen - 1]!.lng;
+        } else {
+          const a = myTrack[myIdx]!;
+          const b = myTrack[myIdx + 1]!;
+          const f = b.t === a.t ? 0 : (p.t - a.t) / (b.t - a.t);
+          myLat = a.lat + (b.lat - a.lat) * f;
+          myLng = a.lng + (b.lng - a.lng) * f;
+        }
+        close = Math.abs(myLat - p.lat) <= maxDegLat && haversineM({ lat: myLat, lng: myLng }, p) <= MEMORY.togetherM;
+      }
       if (close) {
         first = Math.min(first, p.t);
         last = Math.max(last, p.t);
@@ -197,8 +222,11 @@ export function matchMemory(
 
 /** Thin a track to at most `n` points, keeping both ends (evenly by index: shapes stay, sizes stay bounded). */
 export function thinTrack<T extends TrackPt>(track: readonly T[], n: number): T[] {
-  if (track.length <= n) return [...track];
+  const cap = Math.floor(n);
+  if (cap <= 0 || track.length === 0) return [];
+  if (track.length <= cap) return [...track];
+  if (cap === 1) return [track[0]!];
   const out: T[] = [];
-  for (let i = 0; i < n; i++) out.push(track[Math.round((i * (track.length - 1)) / (n - 1))]!);
+  for (let i = 0; i < cap; i++) out.push(track[Math.round((i * (track.length - 1)) / (cap - 1))]!);
   return out;
 }

@@ -40,6 +40,9 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 | D2 | `resolveShare` with `location: 'hidden'` always hides regardless of trip state; wider override clears crew `tripOnly` | p2p/sharing | fast-check, 1000 cases + proof | held |
 | U1 | `formatDistance`/`formatKm`/`formatNavDistance`/`formatSpeed`/`formatMinutes` never emit `NaN`, `Infinity`, or `-0.0` | shared/units | fast-check, 500 cases + proof | held (fixed 2026-12-12) |
 | F1 | `fuse()` keeps `confidence ∈ [0, 1]` and `fade ∈ [0.3, 1]` even with negative/NaN reliability or clock skew | hazards/confidence | fast-check, 500 cases + proof | held (fixed 2026-12-12) |
+| T1 | `thinTrack(track, n)` never emits `undefined` (incl. `n <= 1`), never exceeds `min(n, len)`, preserves endpoints for `n >= 2` | shared/memories/outings | fast-check, 400 cases + proof | held (fixed 2026-12-12) |
+| L1 | `LimitCache` rejects corrupt/NaN stored limits, caps size on load, and `recentMiss` never locks out on clock step-back | shared/speedLimits | fast-check, 300 cases + proof | held (fixed 2026-12-12) |
+| R1 | `RoadDepartureDetector.fix` never throws or emits non-finite coords on arbitrary/out-of-order fixes | shared/driving/roadDeparture | fast-check, 300 cases + proof | held |
 
 ## Formal Proof Sketches (Algebraic & Inductive)
 

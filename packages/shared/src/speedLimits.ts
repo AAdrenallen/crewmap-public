@@ -18,8 +18,11 @@ const M_PER_DEG = 111_195;
 
 /** Cell + heading octant ("x" without a heading: matches any direction on lookup only through `get`'s fallback). */
 export function limitKey(p: LatLng, heading: number | null, cellM: number = LIMIT_CACHE.cellM): string {
-  const y = Math.floor((p.lat * M_PER_DEG) / cellM);
-  const x = Math.floor((p.lng * M_PER_DEG * Math.cos((p.lat * Math.PI) / 180)) / cellM);
+  const step = Number.isFinite(cellM) && cellM >= 1 ? cellM : LIMIT_CACHE.cellM;
+  const lat = Number.isFinite(p.lat) ? Math.max(-90, Math.min(90, p.lat)) : 0;
+  const lng = Number.isFinite(p.lng) ? p.lng : 0;
+  const y = Math.floor((lat * M_PER_DEG) / step);
+  const x = Math.floor((lng * M_PER_DEG * Math.cos((lat * Math.PI) / 180)) / step);
   const o = heading === null || !Number.isFinite(heading) ? 'x' : String(Math.round((((heading % 360) + 360) % 360) / 45) % 8);
   return `${y}:${x}:${o}`;
 }
@@ -35,8 +38,14 @@ export class LimitCache {
   private readonly misses = new Map<string, number>();
 
   constructor(stored: unknown = [], private readonly cfg = LIMIT_CACHE) {
-    if (Array.isArray(stored))
-      for (const e of stored as LimitEntry[]) if (e && typeof e.k === 'string' && typeof e.kph === 'number' && typeof e.at === 'number') this.map.set(e.k, e);
+    if (Array.isArray(stored)) {
+      for (const e of stored as LimitEntry[]) {
+        if (e && typeof e.k === 'string' && Number.isFinite(e.kph) && e.kph > 0 && e.kph <= 200 && Number.isFinite(e.at)) {
+          this.map.set(e.k, e);
+          if (this.map.size > this.cfg.maxEntries) this.map.delete(this.map.keys().next().value as string);
+        }
+      }
+    }
   }
 
   /** Limit for a position and heading: the same direction first, then a direction-less entry. */
@@ -70,7 +79,7 @@ export class LimitCache {
 
   recentMiss(p: LatLng, now: number): boolean {
     const at = this.misses.get(limitKey(p, null, this.cfg.cellM));
-    return at !== undefined && now - at < this.cfg.missTtlMs;
+    return at !== undefined && now >= at && now - at < this.cfg.missTtlMs;
   }
 
   get size(): number {
