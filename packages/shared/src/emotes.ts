@@ -149,25 +149,113 @@ export function placeOverlay(
   margin = 12,
 ): Rect | null {
   const step = 16;
-  let best: { r: Rect; score: number } | null = null;
-  for (let y = margin; y + size.h <= screen.h - margin; y += step) {
-    for (let x = margin; x + size.w <= screen.w - margin; x += step) {
-      const r = { x, y, w: size.w, h: size.h };
-      const padded = { x: x - margin, y: y - margin, w: size.w + 2 * margin, h: size.h + 2 * margin };
-      if (occupied.some((o) => intersects(padded, o))) continue;
-      // Distance from the route line (larger is better); slight bias to the upper-middle band (glanceable).
-      let minRoute = Infinity;
-      const cx = x + size.w / 2;
-      const cy = y + size.h / 2;
-      for (const p of routePoints) minRoute = Math.min(minRoute, Math.hypot(p.x - cx, p.y - cy));
-      if (routePoints.some((p) => p.x >= x - margin && p.x <= x + size.w + margin && p.y >= y - margin && p.y <= y + size.h + margin)) continue;
-      const routeScore = routePoints.length ? Math.min(minRoute, 400) : 200;
-      const bandScore = -Math.abs(cy - screen.h * 0.4) * 0.3;
-      const score = routeScore + bandScore;
-      if (!best || score > best.score) best = { r, score };
+  const occN = occupied.length;
+  const maxY = screen.h - margin - size.h;
+  const maxX = screen.w - margin - size.w;
+  if (maxX < margin || maxY < margin) return null;
+
+  // Spatial grid (64 px cells) over routePoints for O(1) hit-rejection and local <=400 px distance lookup.
+  const hasRoute = routePoints.length > 0;
+  const CELL = 64;
+  let rGrid: Map<number, { x: number; y: number }[]> | null = null;
+  if (hasRoute) {
+    rGrid = new Map();
+    for (let i = 0; i < routePoints.length; i++) {
+      const p = routePoints[i]!;
+      const gx = Math.floor(p.x / CELL);
+      const gy = Math.floor(p.y / CELL);
+      const key = ((gx + 4096) << 14) | ((gy + 4096) & 0x3fff);
+      let b = rGrid.get(key);
+      if (!b) {
+        b = [];
+        rGrid.set(key, b);
+      }
+      b.push(p);
     }
   }
-  return best?.r ?? null;
+
+  let bestX = 0;
+  let bestY = 0;
+  let bestScore = -Infinity;
+  const targetY = screen.h * 0.4;
+  const halfW = size.w * 0.5;
+  const halfH = size.h * 0.5;
+  const CAP2 = 400 * 400;
+
+  for (let y = margin; y <= maxY; y += step) {
+    const py0 = y - margin;
+    const py1 = y + size.h + margin;
+    const cy = y + halfH;
+    const bandScore = -Math.abs(cy - targetY) * 0.3;
+    const hitGy0 = Math.floor(py0 / CELL);
+    const hitGy1 = Math.floor(py1 / CELL);
+    const distGy0 = Math.floor((cy - 400) / CELL);
+    const distGy1 = Math.floor((cy + 400) / CELL);
+
+    for (let x = margin; x <= maxX; x += step) {
+      // If even the maximum possible routeScore (400 or 200) cannot beat bestScore, skip immediately.
+      if ((hasRoute ? 400 : 200) + bandScore <= bestScore) continue;
+      const px0 = x - margin;
+      const px1 = x + size.w + margin;
+      let blocked = false;
+      for (let i = 0; i < occN; i++) {
+        const o = occupied[i]!;
+        if (px0 < o.x + o.w && o.x < px1 && py0 < o.y + o.h && o.y < py1) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      let routeScore = 200;
+      if (rGrid) {
+        const hitGx0 = Math.floor(px0 / CELL);
+        const hitGx1 = Math.floor(px1 / CELL);
+        let hitsRoute = false;
+        for (let gy = hitGy0; gy <= hitGy1 && !hitsRoute; gy++) {
+          for (let gx = hitGx0; gx <= hitGx1 && !hitsRoute; gx++) {
+            const b = rGrid.get(((gx + 4096) << 14) | ((gy + 4096) & 0x3fff));
+            if (!b) continue;
+            for (let k = 0; k < b.length; k++) {
+              const p = b[k]!;
+              if (p.x >= px0 && p.x <= px1 && p.y >= py0 && p.y <= py1) {
+                hitsRoute = true;
+                break;
+              }
+            }
+          }
+        }
+        if (hitsRoute) continue;
+
+        const cx = x + halfW;
+        let min2 = CAP2;
+        const distGx0 = Math.floor((cx - 400) / CELL);
+        const distGx1 = Math.floor((cx + 400) / CELL);
+        for (let gy = distGy0; gy <= distGy1; gy++) {
+          for (let gx = distGx0; gx <= distGx1; gx++) {
+            const b = rGrid.get(((gx + 4096) << 14) | ((gy + 4096) & 0x3fff));
+            if (!b) continue;
+            for (let k = 0; k < b.length; k++) {
+              const p = b[k]!;
+              const dx = p.x - cx;
+              const dy = p.y - cy;
+              const d2 = dx * dx + dy * dy;
+              if (d2 < min2) min2 = d2;
+            }
+          }
+        }
+        routeScore = min2 === CAP2 ? 400 : Math.sqrt(min2);
+      }
+
+      const score = routeScore + bandScore;
+      if (score > bestScore) {
+        bestScore = score;
+        bestX = x;
+        bestY = y;
+      }
+    }
+  }
+  return bestScore === -Infinity ? null : { x: bestX, y: bestY, w: size.w, h: size.h };
 }
 
 /** One emoji per emote, used for the edge pop-ins (custom voice clips use the microphone). */

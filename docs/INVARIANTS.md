@@ -30,6 +30,23 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 | C4 | absorbLog: a suffix chunk starting at or before our head yields the full log; re-absorbing is a no-op; a chunk past the head is 'gap' | p2p/mailbox | fast-check, 40 cases | held |
 | Y1 | Yjs updates commute and are idempotent: 3 replicas applying all updates in any order (twice) converge | p2p/sync (Yjs doc) | fast-check, 300 cases up to 30 edits | held |
 | Y2 | MemoryPersistence.load() after any append/compact interleaving reproduces the doc | p2p/sync | fast-check, 300 cases | held |
+| M1 | DeadReckonGate never triggers on heading drift below 5 m/s or within `minGapMs` | shared/motion | fast-check, 500 cases + proof | held |
+| M2 | StrideModel stays in `[strideMinM, strideMaxM]` and inaccurate-only walks never yield NaN | shared/stats/core | fast-check, 600 cases + proof | held |
+| P1 | `destination` and `coarsen` always return finite `lat ∈ [-90, 90]`, `lng ∈ [-180, 180)` | shared/geo | fast-check, 500 cases + proof | held |
+| P2 | `decodePolyline(encodePolyline(pts))` round-trips within `2e-5°`; truncated inputs never emit NaN | shared/geo | fast-check, 300 cases + proof | held |
+| O1 | `placeOverlay` never overlaps any occupied rect or route point (with margin) and stays on screen | shared/emotes | fast-check, 300 cases + proof | held |
+| O2 | `fromWire(toWire(m)).preset === m.preset` for every `EmotePreset`; `comboPlan` offsets monotone | shared/emotes, emoteCombo | fast-check, 300 cases + proof | held |
+| D1 | `mayRunDashcam` is false iff any safety/battery/thermal/foreground/driving gate fails; debounce ≥ 2 frames | shared/dashcam | fast-check, 600 cases + proof | held |
+| D2 | `resolveShare` with `location: 'hidden'` always hides regardless of trip state; wider override clears crew `tripOnly` | p2p/sharing | fast-check, 1000 cases + proof | held |
+
+## Formal Proof Sketches (Algebraic & Inductive)
+
+- **H1–H5 (`mergeHazards`)**: Total strict-weak tie-breaking order `(SOURCE_RANK desc, reliability desc, reportedAt desc, id asc, confirmations desc, expiresAt desc)` makes the sorted input sequence canonical across any permutation, including duplicate IDs with differing confirmations. The integer-keyed spatial hash `(fam, ⌊lat/0.01⌋, ⌊lng/0.015⌋)` probes all 9 neighbor cells covering `|Δlat| ≤ 0.01` and `|Δlng| ≤ 0.015` and selects the minimum matching cluster index, preserving exact equivalence with linear `findIndex`.
+- **S1–S2, S4 (`tripScore`)**: Every `eventPenalty(e)` clamps `dur = max(0, (tEnd - t)/1000)` and `phoneHandling.value = max(0, value)`, so `eventPenalty(e) ≥ 0`. Thus `raw = Σ eventPenalty ≥ 0`, `exposure ≥ 1`, `p = max(0, raw)/exposure ≥ 0`, and `exp(-p/decay) ∈ (0, 1]`, proving `tripScore ∈ [0, 100] ∩ ℤ` and monotonicity under event addition (`raw' ≥ raw ⇒ score' ≤ score`).
+- **E1–E3 (`etaTargets`)**: Deleting `key` before re-insertion places `key` at the maximum index `n - 1` of `Object.keys(next)`. Sorting by `(at desc, insertionIndex desc)` and deleting `keys.slice(20)` proves `|next| ≤ 20` and guarantees `key` outranks every older entry with `at ≤ now`.
+- **P1–P2 (`geo`)**: `destination` clamps the `asin` argument into `[-1, 1]` and wraps longitude modulo `360` into `[-180, 180)`. `coarsen` clamps `cos(lat)` away from `0` (`≥ 1e-6`), clamps `lat` to `[-90, 90]`, and normalizes `lng` into `[-180, 180)`. `encodePolyline` shifts via unsigned `>>>= 5` (terminating in `≤ 7` iterations for any 32-bit int), and `decodePolyline` returns early on incomplete varint chunks.
+- **O1–O2 (`emotes`)**: `placeOverlay` rejects any `(x, y)` overlapping an `occupied` rect or any `routePoint` inside `[x - m, x + w + m] × [y - m, y + h + m]` via exact cell-neighborhood bounds `⌊(px0)/64⌋..⌊(px1)/64⌋`, and iterates only over `margin ≤ x ≤ screen.w - margin - size.w`, proving non-overlap and containment by construction. `toWire`/`fromWire` preserves `p2 ∈ EMOTE_PRESETS` bijectively.
+- **D1–D2 (`dashcam`, `sharing`)**: `mayRunDashcam` evaluates a conjunction of boolean predicates over `(enabled, foreground, driving, speedKmh, powerSave, charging, batteryPct, thermal)`; any single failed gate short-circuits to `{ run: false }`. `resolveShare` unconditionally overwrites `out.location = ov.location` and deletes `out.tripOnly` whenever `ov.tripOnly === undefined && LOC_RANK[ov.location] >= LOC_RANK[pol.location]`.
 
 ## Counterexamples
 

@@ -50,6 +50,8 @@ export interface MergedHazard extends Hazard {
  * most authoritative source (official > Waze > Mapbox > friends > anonymous), ties by reliability; confirmations
  * add up; confidence is fused from the members (confidence.ts).
  */
+const FAM_ID: Record<string, number> = { enforcement: 1, camera: 2, accident: 3, hazard: 4, closure: 5, works: 6, jam: 7 };
+
 export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
   const live = all.filter((h) => h.expiresAt > now);
   // Deterministic order: authority, reliability, recency, id, confirmations, expiry.
@@ -64,6 +66,10 @@ export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
   );
   const clusters: MergedHazard[] = [];
   const members: Hazard[][] = [];
+  // Integer-keyed spatial hash by (family, 0.01° lat, 0.015° lng): zero string allocations, O(N) average time,
+  // preserving exact minimum-index match order (identical to clusters.findIndex).
+  const grid = new Map<number, number[]>();
+  const cellKey = (fid: number, clat: number, clng: number) => ((fid * 32768 + (clat + 16384)) * 65536) + (clng + 32768);
   const seenIds = new Set<string>();
   // A crew report also published anonymously comes back from the public network: same report, counted once.
   const shadowed = new Set(live.map((h) => h.alsoAs).filter((x): x is string => !!x));
@@ -72,17 +78,34 @@ export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
     seenIds.add(h.id);
     if (shadowed.has(h.id)) continue;
     const fam = TYPE_FAMILY[h.type];
+    const fid = FAM_ID[fam] ?? 0;
     const maxR = RADIUS_M[fam]! + (h.uncertaintyM ?? 0);
-    const i = clusters.findIndex(
-      (m) =>
-        TYPE_FAMILY[m.type] === fam &&
-        Math.abs(m.lat - h.lat) <= 0.01 &&
-        Math.abs(m.lng - h.lng) <= 0.015 &&
-        Math.abs(m.latestReportAt - h.reportedAt) <= WINDOW_MS[fam]! &&
-        headingsCompatible(m.heading, h.heading) &&
-        haversineM(m, h) <= maxR,
-    );
-    const c = clusters[i];
+    const winMs = WINDOW_MS[fam]!;
+    const clat = Math.floor(h.lat / 0.01);
+    const clng = Math.floor(h.lng / 0.015);
+    let i = -1;
+    for (let dl = -1; dl <= 1; dl++) {
+      for (let dg = -1; dg <= 1; dg++) {
+        const bucket = grid.get(cellKey(fid, clat + dl, clng + dg));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k]!;
+          if (i !== -1 && idx >= i) break; // bucket is in ascending cluster index order
+          const m = clusters[idx]!;
+          if (
+            Math.abs(m.lat - h.lat) <= 0.01 &&
+            Math.abs(m.lng - h.lng) <= 0.015 &&
+            Math.abs(m.latestReportAt - h.reportedAt) <= winMs &&
+            headingsCompatible(m.heading, h.heading) &&
+            haversineM(m, h) <= maxR
+          ) {
+            i = idx;
+            break;
+          }
+        }
+      }
+    }
+    const c = i >= 0 ? clusters[i] : undefined;
     if (c) {
       if (!c.sources.includes(h.source)) c.sources.push(h.source);
       c.memberIds.push(h.id);
@@ -94,6 +117,14 @@ export function mergeHazards(all: Hazard[], now: number): MergedHazard[] {
       c.reliability = Math.max(c.reliability, h.reliability);
       continue;
     }
+    const newIdx = clusters.length;
+    const gKey = cellKey(fid, clat, clng);
+    let bucket = grid.get(gKey);
+    if (!bucket) {
+      bucket = [];
+      grid.set(gKey, bucket);
+    }
+    bucket.push(newIdx);
     clusters.push({
       ...h,
       sources: [h.source],
