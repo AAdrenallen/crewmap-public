@@ -159,8 +159,15 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
         </Line>
         {p.bat !== null && (
           <View style={styles.line}>
-            <BatteryIcon pct={p.bat} charging={p.chg} size={16} color={th.textSoft} />
-            <Text style={[type.body, { color: th.text }]}>{t('map.battery', { pct: p.bat })}</Text>
+            <BatteryIcon pct={p.bat} charging={p.chg} size={16} color={p.lowBatLastKnown && !p.chg ? th.danger : th.textSoft} />
+            <Text style={[type.body, { color: p.lowBatLastKnown && !p.chg ? th.danger : th.text }]}>
+              {t('map.battery', { pct: p.bat })}
+            </Text>
+            {p.lowBatLastKnown && !p.chg && (
+              <Text style={[type.caption, font('semibold'), { color: th.danger }]} testID="friend-lowbat-lastknown">
+                · {t('friend.lastKnownLowBat')}
+              </Text>
+            )}
           </View>
         )}
       </Card>

@@ -304,7 +304,10 @@ export async function tick(): Promise<void> {
     await loadOffline();
     if (!running && useOffline.getState().regions.length === 0) return;
     const c = await conditions();
-    useOffline.setState({ conditions: c });
+    const prevCond = useOffline.getState().conditions;
+    if (!prevCond || prevCond.online !== c.online || prevCond.wifi !== c.wifi || prevCond.charging !== c.charging) {
+      useOffline.setState({ conditions: c });
+    }
     const { regions, policy, failedAt } = useOffline.getState();
     if (running) {
       const r = regions.find((x) => x.id === running!.id);
@@ -333,7 +336,13 @@ export function startOfflineMaps(): () => void {
     await removeStale();
     await tick();
   });
-  const offBattery = platform.power.onBattery(() => void tick());
+  let lastCharging: boolean | null = null;
+  const offBattery = platform.power.onBattery((b) => {
+    if (b.charging === lastCharging) return;
+    lastCharging = b.charging;
+    if (!running && useOffline.getState().regions.length === 0) return;
+    void tick();
+  });
   const app = AppState.addEventListener('change', (s) => s === 'active' && void tick());
   const offOnline = useApp.subscribe((s, prev) => {
     if (s.online !== prev.online) void tick();

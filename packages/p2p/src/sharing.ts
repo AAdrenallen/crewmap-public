@@ -229,6 +229,7 @@ export function stripPresence(p: Presence, pol: SharingPolicy): Presence {
   if (!pol.battery) {
     out.bat = null;
     out.chg = false;
+    delete out.lowBatLastKnown;
   }
   return out;
 }
@@ -238,7 +239,7 @@ export function coarsenForPolicy(p: Presence, pol: SharingPolicy): Presence | nu
   if (pol.location !== 'approx' && pol.location !== 'city') return null;
   const cell = SHARE_CELL_M[pol.location];
   const c = coarsen(p, cell);
-  const { trail: _trail, ...rest } = p;
+  const { trail: _trail, lowBatLastKnown: _lb, ...rest } = p;
   return { ...rest, lat: c.lat, lng: c.lng, acc: Math.max(p.acc, cell / 2), hdg: null, prec: pol.location === 'city' ? 'c' : 'a' };
 }
 
@@ -269,11 +270,18 @@ export function mergePresence<P extends Presence>(a: P | null, b: P | null): P |
   if (!a) return b;
   if (!b) return a;
   const [best, other] = RANK[a.prec] !== RANK[b.prec] ? (RANK[a.prec] > RANK[b.prec] ? [a, b] : [b, a]) : a.t >= b.t ? [a, b] : [b, a];
-  // Battery is a reading of its own: the newest one wins, never an older one riding on the better position.
-  const [newer, older] = a.t >= b.t ? [a, b] : [b, a];
+  // Battery is a reading of its own: the newest one wins; on equal timestamp, prefer the more precise crew (`best`).
+  const [newer, older] = a.t !== b.t ? (a.t > b.t ? [a, b] : [b, a]) : [best, other];
   const batSrc = newer.bat !== null ? newer : older;
+  const keepLowBat =
+    best.prec === 'p' &&
+    batSrc.lowBatLastKnown === true &&
+    batSrc.bat !== null &&
+    batSrc.bat < 5 &&
+    !batSrc.chg;
+  const { lowBatLastKnown: _drop, ...bestRest } = best;
   return {
-    ...best,
+    ...(bestRest as P),
     // The precise channel carries no protocol stamp: keep the other crew's, or capability checks fail for good.
     ...(best.cp === undefined && other.cp !== undefined ? { cp: other.cp, ...(other.pv !== undefined ? { pv: other.pv } : {}) } : {}),
     spd: best.spd ?? other.spd,
@@ -281,6 +289,7 @@ export function mergePresence<P extends Presence>(a: P | null, b: P | null): P |
     act: best.act !== 'unknown' ? best.act : other.act,
     bat: batSrc.bat,
     chg: batSrc.chg,
+    ...(keepLowBat ? { lowBatLastKnown: true as const } : {}),
     eta: best.eta ?? other.eta,
   };
 }

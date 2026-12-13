@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
+import { Platform, StyleSheet, Text, View, type LayoutRectangle } from 'react-native';
 import Animated, { FadeIn, FadeOut, ZoomIn, ZoomOut, interpolateColor, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Circle, Defs, G, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import { FRIEND_REPORT_TYPES, type FriendReportType } from '@crewmap/hazards';
@@ -18,7 +18,7 @@ import { WalkieButton } from './WalkieButton';
 import { Bouncy, Icon } from '../kit';
 
 const INK = '#0B0F1A';
-const SIGN_FONT = 'sans-serif-condensed';
+const SIGN_FONT = Platform.select({ ios: 'HelveticaNeue-CondensedBold', default: 'sans-serif-condensed' });
 
 /** Regulatory speed-limit sign: Québec "VITESSE / MAXIMUM" with red ring, else the North-American "SPEED LIMIT". */
 const LimitSign = memo(function LimitSign({ limit, quebec }: { limit: number; quebec: boolean }) {

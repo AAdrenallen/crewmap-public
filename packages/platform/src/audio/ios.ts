@@ -1,4 +1,4 @@
-import { AppState } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import {
   AudioModule,
   createAudioPlayer,
@@ -128,7 +128,14 @@ export const iosAudio: AudioService = {
     const all = await Speech.getAvailableVoicesAsync().catch(() => []);
     return all.some((v) => v.language.toLowerCase().startsWith(lang)) ? 'ok' : 'missing';
   },
-  installVoice: async () => false,
+  installVoice: async () => {
+    try {
+      await Linking.openSettings();
+      return true;
+    } catch {
+      return false;
+    }
+  },
   voiceName: async (lang) => {
     const all = await Speech.getAvailableVoicesAsync().catch(() => []);
     const pref = all.find((v) => v.language.toLowerCase() === LOCALES[lang].toLowerCase()) ?? all.find((v) => v.language.toLowerCase().startsWith(lang));

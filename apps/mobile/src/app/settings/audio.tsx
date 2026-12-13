@@ -71,15 +71,15 @@ export default function AudioAndLanguageSettings() {
           <Segmented value={s.lang} onChange={(v) => set({ lang: v as Lang })} options={LANGS} />
           <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.voiceLang')}</Text>
           <Segmented value={s.voiceLang ?? s.lang} onChange={(v) => void setVoiceLang(v)} options={LANGS} />
-          {voiceMissing && platform.os === 'android' && (
-            <ListRow icon="download" tint={palette.brand} label={t('set.voiceInstall')} onPress={() => void platform.audio.installVoice()} />
+          {voiceMissing && (
+            <ListRow icon="download" tint={th.accent} label={t('set.voiceInstall')} onPress={() => void platform.audio.installVoice()} />
           )}
         </View>
         {LANGS.map((l) => (
-          <ListRow key={l.key} icon="volume" tint={palette.brand} label={l.label} value={voiceNames[l.key] ?? '—'} />
+          <ListRow key={l.key} icon="volume" tint={th.accent} label={l.label} value={voiceNames[l.key] ?? '—'} />
         ))}
         <SwitchRow icon="globe" label={t('set.namesOwnVoice')} value={s.namesOwnVoice} onChange={(v) => set({ namesOwnVoice: v })} />
-        <ListRow testID="voice-test" icon="volume" tint={palette.brand} label={t('set.testVoice')} onPress={() => void speakTest()} last />
+        <ListRow testID="voice-test" icon="volume" tint={th.accent} label={t('set.testVoice')} onPress={() => void speakTest()} last />
       </Group>
 
       <Group>

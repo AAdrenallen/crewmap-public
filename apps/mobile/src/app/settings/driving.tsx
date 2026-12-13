@@ -35,26 +35,28 @@ export default function DrivingSettings() {
   };
 
   useEffect(() => {
-    if (!canOverlay) return;
     let live = true;
     const cancel = afterTransition(() => {
       if (!live) return;
-      setOverlayOk(platform.navOverlay.canDraw());
-      setNavStatusOk(platform.externalNavStatus.hasAccess());
       setMusicApps(platform.media.installed());
       setMusicApp(platform.media.preferred());
-    });
-    const sub = AppState.addEventListener('change', (st) => {
-      if (st !== 'active') return;
-      const draw = platform.navOverlay.canDraw();
-      setOverlayOk(draw);
-      if (!draw && useApp.getState().settings.alertBubble) void engine.saveSettings({ alertBubble: false });
+      if (!canOverlay) return;
+      setOverlayOk(platform.navOverlay.canDraw());
       setNavStatusOk(platform.externalNavStatus.hasAccess());
     });
+    const sub = canOverlay
+      ? AppState.addEventListener('change', (st) => {
+          if (st !== 'active') return;
+          const draw = platform.navOverlay.canDraw();
+          setOverlayOk(draw);
+          if (!draw && useApp.getState().settings.alertBubble) void engine.saveSettings({ alertBubble: false });
+          setNavStatusOk(platform.externalNavStatus.hasAccess());
+        })
+      : null;
     return () => {
       live = false;
       cancel();
-      sub.remove();
+      sub?.remove();
     };
   }, [canOverlay]);
 
@@ -76,14 +78,14 @@ export default function DrivingSettings() {
           />
         </View>
         <SwitchRow testID="set-auto-faster" icon="volume" tint={palette.pop} label={t('set.autoFaster')} value={s.autoSwitchFaster} onChange={(v) => set({ autoSwitchFaster: v })} />
-        <SwitchRow testID="set-routines" icon="pin" tint={palette.brand} label={t('set.routines')} value={s.routines} onChange={(v) => set({ routines: v })} />
-        <SwitchRow testID="set-weather-route" icon="cloud" tint={palette.brand} label={t('set.weatherRoute')} value={s.weatherRoute} onChange={(v) => set({ weatherRoute: v })} />
-        <SwitchRow testID="setting-arrival-chip" icon="clock" tint={palette.brand} label={t('chip.setting')} value={s.arrivalChip} onChange={(v) => set({ arrivalChip: v })} last={!pulseWidgetAvailable()} />
+        <SwitchRow testID="set-routines" icon="pin" tint={th.accent} label={t('set.routines')} value={s.routines} onChange={(v) => set({ routines: v })} />
+        <SwitchRow testID="set-weather-route" icon="cloud" tint={th.accent} label={t('set.weatherRoute')} value={s.weatherRoute} onChange={(v) => set({ weatherRoute: v })} />
+        <SwitchRow testID="setting-arrival-chip" icon="clock" tint={th.accent} label={t('chip.setting')} value={s.arrivalChip} onChange={(v) => set({ arrivalChip: v })} last={!pulseWidgetAvailable()} />
         {pulseWidgetAvailable() && (
           <SwitchRow
             testID="setting-crew-pulse"
             icon="users"
-            tint={palette.brand}
+            tint={th.accent}
             label={t('pulse.setting')}
             value={s.crewPulseWidget}
             onChange={(v) => {
@@ -114,13 +116,27 @@ export default function DrivingSettings() {
           ))}
       </Group>
 
+      {musicApps.length > 0 && (
+        <Group>
+          <ListRow
+            testID="set-music-app"
+            icon="volume"
+            tint={th.accent}
+            label={t('set.musicApp')}
+            value={musicApps.find((a) => a.pkg === musicApp)?.label ?? t('set.musicAuto')}
+            onPress={cycleMusic}
+            last
+          />
+        </Group>
+      )}
+
       {canOverlay && (
         <Group>
-          <SwitchRow testID="set-nav-overlay" icon="eye" tint={palette.brand} label={t('set.navOverlay')} value={s.navOverlay} onChange={(v) => set({ navOverlay: v })} />
+          <SwitchRow testID="set-nav-overlay" icon="eye" tint={th.accent} label={t('set.navOverlay')} value={s.navOverlay} onChange={(v) => set({ navOverlay: v })} />
           <ListRow
             testID="set-overlay"
             icon="eye"
-            tint={palette.brand}
+            tint={th.accent}
             label={t('set.overlay')}
             value={overlayOk ? t('set.overlayOn') : t('set.overlayOff')}
             onPress={() => void platform.navOverlay.requestPermission()}
@@ -129,7 +145,7 @@ export default function DrivingSettings() {
             <SwitchRow
               testID="set-alert-bubble"
               icon="warning"
-              tint={palette.brand}
+              tint={th.accent}
               label={t('set.alertBubble')}
               value={s.alertBubble && overlayOk}
               onChange={(v) => {
@@ -141,23 +157,12 @@ export default function DrivingSettings() {
           <ListRow
             testID="set-nav-status"
             icon="car"
-            tint={palette.brand}
+            tint={th.accent}
             label={t('set.navStatus')}
             value={navStatusOk ? t('set.navStatusOn') : t('set.navStatusOff')}
             onPress={() => void platform.externalNavStatus.requestAccess()}
-            last={musicApps.length === 0}
+            last
           />
-          {musicApps.length > 0 && (
-            <ListRow
-              testID="set-music-app"
-              icon="volume"
-              tint={palette.brand}
-              label={t('set.musicApp')}
-              value={musicApps.find((a) => a.pkg === musicApp)?.label ?? t('set.musicAuto')}
-              onPress={cycleMusic}
-              last
-            />
-          )}
         </Group>
       )}
     </KeyboardScroll>

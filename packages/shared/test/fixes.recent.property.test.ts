@@ -17,6 +17,7 @@ import { SosInbox } from '../src/safety/sos';
 import { CrashAlert } from '../src/safety/crashAlert';
 import { CheckInMonitor } from '../src/safety/checkIn';
 import { PickupWatcher } from '../src/companions/pickup';
+import { BatteryWatch } from '../src/companions/alerts';
 import { ConvoyTracker } from '../src/companions/convoy';
 import { etaDestKey } from '../src/insight/etaTargets';
 import { fairCentre } from '../src/meetup/fair';
@@ -457,5 +458,15 @@ describe('recent bug fixes as fast-check properties (seed 20261212)', () => {
     );
     const fc0 = fairCentre([]);
     expect(Number.isFinite(fc0.centre.lat) && Number.isFinite(fc0.centre.lng) && fc0.radiusM === 0).toBe(true);
+  });
+
+  it('D134 BatteryWatch.updateAlert: fires normal (<15%) and critical (<5% or lowBatLastKnown) independently once per discharge', () => {
+    const bw = new BatteryWatch();
+    expect(bw.updateAlert(14, false)).toBe('normal');
+    expect(bw.updateAlert(10, false)).toBeNull();
+    expect(bw.updateAlert(4, false, true)).toBe('critical');
+    expect(bw.updateAlert(3, false, true)).toBeNull();
+    expect(bw.updateAlert(3, true, false)).toBeNull();
+    expect(bw.updateAlert(4, false, true)).toBe('critical');
   });
 });

@@ -77,14 +77,25 @@ export const androidLocation: LocationService = {
   requestBackground: async () => perm((await Location.requestBackgroundPermissionsAsync()).status),
   current: async (opts) => {
     try {
-      if (opts?.coarse) {
+      const accuracy = opts?.coarse ? Location.LocationAccuracy.Balanced : Location.LocationAccuracy.High;
+      const req = Location.getCurrentPositionAsync({ accuracy });
+      if (opts?.coarse || opts?.timeoutMs !== undefined) {
+        void req.catch(() => undefined);
+        let timer: ReturnType<typeof setTimeout> | null = null;
         const got = await Promise.race([
-          Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.Balanced }),
-          new Promise<null>((r) => setTimeout(() => r(null), opts.timeoutMs ?? 15_000)),
-        ]);
-        return got ? toFix(got) : null;
+          req,
+          new Promise<null>((r) => {
+            timer = setTimeout(() => r(null), opts.timeoutMs ?? 15_000);
+          }),
+        ]).finally(() => {
+          if (timer) clearTimeout(timer);
+        });
+        if (got) return toFix(got);
+        if (opts?.coarse) return null;
+        const last = await Location.getLastKnownPositionAsync();
+        return last ? toFix(last) : null;
       }
-      return toFix(await Location.getCurrentPositionAsync({ accuracy: Location.LocationAccuracy.High }));
+      return toFix(await req);
     } catch {
       const last = await Location.getLastKnownPositionAsync();
       return last ? toFix(last) : null;

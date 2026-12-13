@@ -99,6 +99,9 @@ export const FRIEND_ALERTS = {
   batteryLowPct: 15,
   /** The alert re-arms once the friend charges or goes back above this. */
   batteryRearmPct: 30,
+  /** D134: Critical last-known warning when a friend drops below 5% unplugged; re-arms on charging or >= 10%. */
+  batteryCriticalPct: 5,
+  batteryCriticalRearmPct: 10,
   /** "Ask for location": at most one answer per requester this often. */
   locateAnswerEveryMs: 60_000,
   /** Live ETA share: resend when the ETA moved by at least this, or this much time passed. */

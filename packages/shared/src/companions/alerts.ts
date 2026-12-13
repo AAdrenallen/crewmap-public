@@ -7,18 +7,37 @@ import { FRIEND_ALERTS } from './thresholds';
  */
 export class BatteryWatch {
   private armed = true;
+  private criticalArmed = true;
 
   update(bat: number | null, charging: boolean): boolean {
-    if (bat === null) return false;
-    if (charging || bat >= FRIEND_ALERTS.batteryRearmPct) {
+    return this.updateAlert(bat, charging) !== null;
+  }
+
+  /**
+   * D134: distinguishes normal low-battery (< 15%) from critical last-known (< 5% or `lowBatLastKnown`).
+   * Each tier fires at most once per unplugged discharge so a friend who already triggered < 15% still notifies at < 5%.
+   */
+  updateAlert(bat: number | null, charging: boolean, lowBatLastKnown?: boolean): 'normal' | 'critical' | null {
+    if (charging) {
       this.armed = true;
-      return false;
+      this.criticalArmed = true;
+      return null;
     }
-    if (this.armed && bat < FRIEND_ALERTS.batteryLowPct) {
+    if (bat !== null && Number.isFinite(bat)) {
+      if (bat >= FRIEND_ALERTS.batteryRearmPct) this.armed = true;
+      if (bat >= FRIEND_ALERTS.batteryCriticalRearmPct) this.criticalArmed = true;
+    }
+    const isCritical = lowBatLastKnown === true || (bat !== null && Number.isFinite(bat) && bat < FRIEND_ALERTS.batteryCriticalPct);
+    if (this.criticalArmed && isCritical) {
+      this.criticalArmed = false;
       this.armed = false;
-      return true;
+      return 'critical';
     }
-    return false;
+    if (bat !== null && Number.isFinite(bat) && this.armed && bat < FRIEND_ALERTS.batteryLowPct) {
+      this.armed = false;
+      return 'normal';
+    }
+    return null;
   }
 }
 

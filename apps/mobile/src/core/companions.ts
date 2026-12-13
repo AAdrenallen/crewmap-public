@@ -1382,11 +1382,20 @@ export class Companions {
       if (!p) continue;
       let w = this.battery.get(id);
       if (!w) this.battery.set(id, (w = new BatteryWatch()));
-      if (w.update(p.bat, p.chg) && !isMuted(id))
+      const alert = w.updateAlert(p.bat, p.chg, p.lowBatLastKnown);
+      if (!alert || isMuted(id)) continue;
+      if (alert === 'critical') {
+        void notify(t('fa.batteryCritical', { name: f.profile.name, pct: p.bat ?? 0 }), p.lowBatLastKnown ? t('fa.batteryLastKnown') : '', {
+          channel: 'alerts',
+          data: { type: 'friendAlert', friendId: id },
+          identifier: `lowbat-${id}`,
+        });
+      } else {
         void notify(t('fa.batteryLow', { name: f.profile.name, pct: p.bat ?? 0 }), '', {
           channel: 'alerts',
           data: { type: 'friendAlert', friendId: id },
         });
+      }
     }
   }
 

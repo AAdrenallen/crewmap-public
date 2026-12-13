@@ -232,7 +232,17 @@ export function Row({ label, value, onPress, right, testID }: { label: string; v
     </View>
   );
   return onPress ? (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} android_ripple={{ color: th.separator }}>
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => {
+        platform.haptics.play('select');
+        onPress();
+      }}
+      android_ripple={{ color: th.separator }}
+      style={({ pressed }) => (pressed ? { backgroundColor: th.cardAlt } : undefined)}
+    >
       {body}
     </Pressable>
   ) : (
@@ -278,7 +288,18 @@ export function ListItem({
     </View>
   );
   return onPress ? (
-    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? title} onPress={onPress} onLongPress={onLongPress} android_ripple={{ color: th.separator }} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
+    <Pressable
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      onPress={() => {
+        platform.haptics.play('tap');
+        onPress();
+      }}
+      onLongPress={onLongPress}
+      android_ripple={{ color: th.separator }}
+      style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+    >
       {body}
     </Pressable>
   ) : (

@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { platform } from '@crewmap/platform';
-import { elevation, palette, useTheme } from '../theme';
+import { elevation, useTheme } from '../theme';
 import { Icon, IconTile, type IconName } from './Icon';
 
 export { ScreenHeader } from '../kit';
@@ -25,7 +25,7 @@ export function Group({ title, children }: { title?: string; children: ReactNode
 
 export function ListRow({
   icon,
-  tint = palette.brand,
+  tint,
   label,
   value,
   onPress,
@@ -57,9 +57,9 @@ export function ListRow({
       }}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? th.cardAlt : 'transparent' }]}
     >
-      {icon && <IconTile name={icon} color={danger ? palette.danger : tint} size={32} />}
+      {icon && <IconTile name={icon} color={danger ? th.danger : (tint ?? th.accent)} size={32} />}
       <View style={[styles.rowBody, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: th.border }]}>
-        <Text style={[styles.rowLabel, { color: danger ? palette.danger : th.text }]} numberOfLines={1}>
+        <Text style={[styles.rowLabel, { color: danger ? th.danger : th.text }]} numberOfLines={1}>
           {label}
         </Text>
         {value !== undefined && (

@@ -100,7 +100,7 @@ export default function Settings() {
           <ListRow
             testID="set-bg-fix"
             icon="warning"
-            tint="#E5484D"
+            tint={th.danger}
             label={t('set.bgLimited')}
             value={t(bgIssue === 'battery' ? 'set.bgFixBattery' : 'set.bgFixLocation')}
             onPress={() => void fixBackground()}
@@ -110,7 +110,7 @@ export default function Settings() {
         <SwitchRow
           testID="set-battery-heartbeat"
           icon="battery"
-          tint="#E5484D"
+          tint={th.danger}
           label={t('set.batteryHeartbeat')}
           value={s.batteryHeartbeat}
           onChange={(v) => set({ batteryHeartbeat: v })}
@@ -202,7 +202,10 @@ export default function Settings() {
         testID="set-version"
         accessibilityRole="text"
         onPress={() => {
-          if (versionTap() && platform.os === 'android') ToastAndroid.show(t('set.developer'), ToastAndroid.SHORT);
+          if (versionTap()) {
+            platform.haptics.play('success');
+            if (platform.os === 'android') ToastAndroid.show(t('set.developer'), ToastAndroid.SHORT);
+          }
         }}
         style={styles.verBox}
       >

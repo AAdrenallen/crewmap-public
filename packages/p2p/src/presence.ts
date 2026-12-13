@@ -40,6 +40,8 @@ export interface Presence extends PeerProtocol {
   off?: 'trip';
   /** Points queued while offline, sent with the first update after reconnecting: [lat, lng, t]. */
   trail?: [number, number, number][];
+  /** D134: final precise last-known fix broadcast when battery drops below 5% unplugged. */
+  lowBatLastKnown?: true;
 }
 
 export interface SharingSettings {
@@ -357,4 +359,38 @@ export function batteryChanged(
   const was = prev.level;
   const now = cur.level;
   return BATTERY_ALERT_PCT.some((line) => was > line && now <= line);
+}
+
+/**
+ * D134: Low-battery last-known broadcast latch (< 5% unplugged). Fires once per discharge so the phone sends one
+ * final precise fix before dying; re-arms only when charging resumes or battery climbs to >= 10%.
+ */
+export const LOW_BAT_LAST_KNOWN = {
+  triggerPct: 5,
+  rearmPct: 10,
+} as const;
+
+export class LowBatLastKnownLatch {
+  private armed = true;
+
+  update(b: { level: number | null; charging: boolean }): boolean {
+    if (b.charging) {
+      this.armed = true;
+      return false;
+    }
+    if (b.level === null || !Number.isFinite(b.level)) return false;
+    if (b.level >= LOW_BAT_LAST_KNOWN.rearmPct) {
+      this.armed = true;
+      return false;
+    }
+    if (this.armed && b.level < LOW_BAT_LAST_KNOWN.triggerPct) {
+      this.armed = false;
+      return true;
+    }
+    return false;
+  }
+
+  reset(): void {
+    this.armed = true;
+  }
 }

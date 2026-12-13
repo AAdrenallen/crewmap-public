@@ -1109,7 +1109,11 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
  * parent re-render with new inline lambdas does not re-render the map; the latest lambdas apply on the next one. */
 export const CrewMapView = memo(
   CrewMapViewImpl,
-  (a, b) => a.overlay === b.overlay && Math.round(a.ornaments?.top ?? 0) === Math.round(b.ornaments?.top ?? 0) && Math.round(a.ornaments?.right ?? 0) === Math.round(b.ornaments?.right ?? 0),
+  (a, b) =>
+    a.overlay === b.overlay &&
+    a.visible === b.visible &&
+    Math.round(a.ornaments?.top ?? 0) === Math.round(b.ornaments?.top ?? 0) &&
+    Math.round(a.ornaments?.right ?? 0) === Math.round(b.ornaments?.right ?? 0),
 );
 
 const styles = StyleSheet.create({

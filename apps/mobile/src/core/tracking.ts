@@ -30,7 +30,7 @@ import {
 import { cellKey, StayDetector, StrideModel, WalkTracker, type StrideState, type WalkSummary } from '@crewmap/shared/stats';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
-import { BATTERY_PUBLISH_GAP_MS, batteryChanged, presenceFreshAt, utf8, type Presence } from '@crewmap/p2p';
+import { BATTERY_PUBLISH_GAP_MS, LowBatLastKnownLatch, batteryChanged, presenceFreshAt, utf8, type Presence } from '@crewmap/p2p';
 import { alertBurstMs, atHomePlace, carriedBy, idleEveryMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
 import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
@@ -193,6 +193,9 @@ export class Tracking {
   private tripStartFix: Fix | null = null;
   private drivingHomeSent = false;
   private battery = { level: null as number | null, charging: false };
+  private readonly lowBatLatch = new LowBatLastKnownLatch();
+  private lowBatInFlight = false;
+  private lowBatPending = false;
   private lastPresenceBat: { level: number | null; charging: boolean } | null = null;
   private lastRiskAt = 0;
   private lastBatteryPushAt = 0;
@@ -287,10 +290,16 @@ export class Tracking {
       }),
       platform.power.onBattery((b) => {
         this.battery = b;
+        if (b.charging) this.lowBatPending = false;
         void this.hb.refresh();
+        const now = Date.now();
+        // D134: phone dropped < 5% unplugged — send one final precise last-known fix (bypasses normal gap & minimal mode).
+        if (!useApp.getState().settings.ghost && this.lowBatLatch.update(b) && !this.lowBatInFlight) {
+          void this.broadcastLowBatLastKnown();
+          return;
+        }
         // Charger plugged/unplugged or a low-battery line crossed: friends act on that, so it goes out now even
         // while still in the background (opens the radio briefly); ordinary drain waits for the normal cadence.
-        const now = Date.now();
         // Offline: nothing can go out, so never open the radio for it (it rides the reconnect publish).
         if (useApp.getState().online && batteryChanged(this.lastPresenceBat, b) && now - this.lastBatteryPushAt > BATTERY_PUBLISH_GAP_MS) {
           this.lastBatteryPushAt = now;
@@ -306,6 +315,11 @@ export class Tracking {
       useApp.subscribe((s, prev) => {
         if (!s.online || prev.online || !this.net.started) return;
         const now = Date.now();
+        if (this.lowBatPending && !this.battery.charging) {
+          this.lowBatPending = false;
+          void this.broadcastLowBatLastKnown();
+          return;
+        }
         if (now - this.lastReconnectAt < DEMAND_MIN_GAP_MS) return;
         this.lastReconnectAt = now;
         // A queued dead-zone trail goes out at once; a Wi-Fi↔cell flap with nothing queued only follows the cadence.
@@ -347,6 +361,8 @@ export class Tracking {
   async stop(): Promise<void> {
     this.running = false;
     this.locationPending = false;
+    this.lowBatPending = false;
+    this.lowBatLatch.reset();
     this.retryGapMs = RETRY_GAP_MIN_MS;
     for (const o of this.offs) o();
     this.offs = [];
@@ -805,15 +821,46 @@ export class Tracking {
   private steps: StepCounter | null = null;
   private readonly watchGate = new DeadReckonGate(WATCHED_LIVE);
 
-  private async maybePresence(own: Fix, opts?: { batteryPush?: boolean }): Promise<void> {
+  /** D134: One-shot precise last-known broadcast when battery drops < 5% unplugged (pairs with SOS). */
+  private async broadcastLowBatLastKnown(): Promise<void> {
+    if (this.lowBatInFlight || !this.running || this.battery.charging || useApp.getState().settings.ghost) return;
+    this.lowBatInFlight = true;
+    try {
+      const now = Date.now();
+      let fix = useApp.getState().fix;
+      const freshPrecise = !!fix && now - fix.t <= 30_000 && fix.accuracy <= 50;
+      if (!freshPrecise) {
+        const live = await platform.location.current({ timeoutMs: 8000 }).catch(() => null);
+        if (!this.running || this.battery.charging || useApp.getState().settings.ghost) return;
+        if (live && (!fix || live.t >= fix.t)) {
+          fix = live;
+          useApp.getState().set({ fix: live });
+        }
+      }
+      if (!fix || !this.running || this.battery.charging || useApp.getState().settings.ghost) return;
+      sosFix(fix);
+      if (!useApp.getState().online) {
+        this.lowBatPending = true;
+        return;
+      }
+      await this.beforeSend().catch(() => undefined);
+      if (!this.running || this.battery.charging || useApp.getState().settings.ghost) return;
+      await this.maybePresence(fix, { batteryPush: true, lowBatLastKnown: true });
+    } finally {
+      this.lowBatInFlight = false;
+    }
+  }
+
+  private async maybePresence(own: Fix, opts?: { batteryPush?: boolean; lowBatLastKnown?: boolean }): Promise<void> {
     if (!this.net.started) return;
+    const isLowBatFinal = opts?.lowBatLastKnown === true;
     let f = presenceFix(own);
     // Still (D128): a vague network fix within its accuracy of the last precise one does not replace the precise
     // position (friends would see the marker jump by hundreds of metres); it is republished, motionless. Only a fix
     // tighter than the exit fence may confirm "still here" (seen): a km-wide cell fix proves nothing.
     const lp = this.lastPresenceFix;
     let vagueEvidence = false;
-    if (this.profile === 'still' && lp && f.accuracy > Math.max(2 * lp.accuracy, 50) && haversineM(lp, f) <= Math.min(f.accuracy, 500)) {
+    if (!isLowBatFinal && this.profile === 'still' && lp && f.accuracy > Math.max(2 * lp.accuracy, 50) && haversineM(lp, f) <= Math.min(f.accuracy, 500)) {
       vagueEvidence = f.accuracy > HERE_FENCE.radiusM;
       f = { ...lp, speed: null, heading: null };
     }
@@ -836,7 +883,7 @@ export class Tracking {
     // Stopped while driving (a light, a queue): the position has not changed, so the 5 / 15 s cadence would only repeat it.
     // Never during an alert burst: a car stopped after a crash is exactly what friends must see.
     const held =
-      !bursting && (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
+      !isLowBatFinal && !bursting && (this.profile === 'driving' || this.profile === 'navigating') && stationaryHold(this.lastPresencePos, f, since);
     // Watched while driving: also send when the viewer's dead-reckoned marker drifts (turns, stops).
     const driftDue =
       !held && watched && (this.profile === 'driving' || this.profile === 'navigating') && this.watchGate.due(motionFix(f), now);
@@ -846,7 +893,7 @@ export class Tracking {
       this.battery = await platform.power.battery().catch(() => this.battery);
     }
     // The listener's own push (charger flip, low-battery line) is already rate-limited there, so it skips the gap.
-    const batDue = batteryChanged(this.lastPresenceBat, this.battery) && (opts?.batteryPush === true || since > BATTERY_PUBLISH_GAP_MS);
+    const batDue = isLowBatFinal || (batteryChanged(this.lastPresenceBat, this.battery) && (opts?.batteryPush === true || since > BATTERY_PUBLISH_GAP_MS));
     if (!timeOrMoveDue && !batDue) return;
     // Low-battery-away-from-home log: once per due publish (it was re-run on every fix while a change was pending).
     if (now - this.lastRiskAt >= BATTERY_PUBLISH_GAP_MS) {
@@ -865,6 +912,7 @@ export class Tracking {
       chg: this.battery.charging,
       t: f.t,
       prec: 'p',
+      ...(isLowBatFinal ? { lowBatLastKnown: true as const } : {}),
     };
     // Still and vouched for (D128): the location request (Android) or the exit fence (iOS) would have reported a
     // move, so "still here" is confirmed now even though the fix itself is older.
