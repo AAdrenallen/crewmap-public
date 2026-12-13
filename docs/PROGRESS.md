@@ -771,6 +771,7 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Unverified on a phone: D134 low-battery (< 5%) last-known broadcast, critical alert, and iOS music-picker / voice-settings / condensed sign font on physical iOS and Android devices
 
 ## Status 2026-12-13 (handoff)
-- Shipped on `main`: D133 Pickup "I'm outside" (`5504d50`), Round 4 spatial speedups + iOS/Android battery wins + K1–K7 formal proofs (`7ba5338`), and D134 low-battery (< 5%) last-known broadcast + iOS/Android parity & UI polish.
+- Shipped on `main`: D133 Pickup "I'm outside" (`5504d50`), Round 4 spatial speedups + iOS/Android battery wins + K1–K7 formal proofs (`7ba5338`), D134 low-battery (< 5%) last-known broadcast + iOS/Android parity & UI polish (`87cbe81`), and the 6 dark-alley fixes (minimal-mode background wakeup gating to 12 min without hurting location sharing, full `deleteAccount()` service/timer teardown, `CrewMapView`→`Sprites` `visible` prop pausing 4.5 Hz walking animation when covered, live `useRoutineSuggestion()` reaction to `settings.routines` & `nav.active`, non-blocking `<Toast />` replacing iOS modal `Alert.alert` in `route.tsx` & `settings/offline.tsx`, `useTheme()` in `DriveHud.tsx`, and non-blank empty-state close in `parked.tsx`).
 - Open / next: Burn down `docs/UNVERIFIED.md` on physical Android/iOS devices (`PRODUCT-GAPS #1`); next agent-safe backlog item is `PRODUCT-GAPS #9` (crowd hazard confirmation tuning).
 - Unverified on a phone: D134 low-battery (< 5%) last-known broadcast, covered-MapView gating (`CrewMapView` memo fix), and iOS parity polish on physical devices.
+- Unverified on a phone: minimal-mode background wakeup cadence, covered walking-sprite pause, and iOS non-blocking toasts on physical devices.

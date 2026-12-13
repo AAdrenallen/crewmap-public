@@ -473,7 +473,15 @@ const HazardLayers = memo(function HazardLayers({
 });
 
 /** Position shell: the only part that changes per frame-clock tick (just the native MarkerView coordinate). */
-const FriendMarker = memo(function FriendMarker({ f, onPress }: { f: StoreState['friends'][string]; onPress: (id: string) => void }) {
+const FriendMarker = memo(function FriendMarker({
+  f,
+  onPress,
+  visible,
+}: {
+  f: StoreState['friends'][string];
+  onPress: (id: string) => void;
+  visible: boolean;
+}) {
   const p = f.presence!;
   // Tweened between presence updates (dead reckoning on their speed/heading, corrections blended).
   const pose = useFriendPose({ key: p.t, lat: p.lat, lng: p.lng, spd: p.spd, hdg: p.hdg });
@@ -481,7 +489,7 @@ const FriendMarker = memo(function FriendMarker({ f, onPress }: { f: StoreState[
   const heading = useFrameHeading(pose.heading);
   return (
     <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
-      <FriendMarkerBody f={f} heading={heading} onPress={onPress} />
+      <FriendMarkerBody f={f} heading={heading} onPress={onPress} visible={visible} />
     </MarkerView>
   );
 });
@@ -490,10 +498,12 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
   f,
   heading,
   onPress,
+  visible,
 }: {
   f: StoreState['friends'][string];
   heading: number | null;
   onPress: (id: string) => void;
+  visible: boolean;
 }) {
   const p = f.presence!;
   // Driving: a bigger touch target; the label carries the routed drive time (primary friend metric).
@@ -507,7 +517,7 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
   const label = `${order !== null ? `${order}. ` : ''}${[f.profile.name, eta, once].filter(Boolean).join(' · ')}`;
   const handlePress = useCallback(() => onPress(f.profile.deviceId), [onPress, f.profile.deviceId]);
   return (
-    <View accessible accessibilityLabel={f.profile.name} onTouchEnd={handlePress} style={[styles.marker, driving && styles.markerDrive]}>
+    <View accessible accessibilityRole="button" accessibilityLabel={f.profile.name} onTouchEnd={handlePress} style={[styles.marker, driving && styles.markerDrive]}>
       <MapSprite
         avatar={f.profile.avatar}
         car={f.profile.car}
@@ -516,6 +526,7 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
         heading={heading}
         bearing={0}
         bumpKey={p.act === 'automotive' ? undefined : p.t}
+        visible={visible}
       />
       <View style={styles.nameChip}>
         <Text style={styles.name} numberOfLines={1}>
@@ -529,15 +540,17 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
 const FriendMarkers = memo(function FriendMarkers({
   onPress,
   hidden,
+  visible,
 }: {
   onPress: (id: string) => void;
   hidden: ReadonlySet<string>;
+  visible: boolean;
 }) {
   const friends = useApp((s) => s.friends);
   return (
     <>
       {Object.values(friends).map((f) =>
-        f.presence && !f.paused && !hidden.has(f.profile.deviceId) ? <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} /> : null,
+        f.presence && !f.paused && !hidden.has(f.profile.deviceId) ? <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} visible={visible} /> : null,
       )}
     </>
   );
@@ -557,7 +570,7 @@ const SelfLocation = memo(function SelfLocation() {
 });
 
 /** Own sprite, positioned from the same smoothed pose as the camera (≤ 8 Hz, this component only); hidden when posing in a group cluster. */
-const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean }) {
+const SelfMarker = memo(function SelfMarker({ clustered, visible }: { clustered: boolean; visible: boolean }) {
   const pose = useSelfPose((s) => s.pose);
   const camBearing = useSelfPose((s) => s.bearing);
   const fixT = useApp((s) => (clustered || s.driving ? 0 : (s.fix?.t ?? 0)));
@@ -589,6 +602,7 @@ const SelfMarker = memo(function SelfMarker({ clustered }: { clustered: boolean 
           bearing={0}
           size={72}
           bumpKey={driving ? undefined : fixT}
+          visible={visible}
         />
       </View>
     </MarkerView>
@@ -1092,12 +1106,12 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         <FollowedDrive />
         <ParkedCar />
         <GhostCar />
-        <FriendMarkers onPress={onFriendPress} hidden={hidden} />
+        <FriendMarkers onPress={onFriendPress} hidden={hidden} visible={visible} />
         {clusters.map((c) => (
           <ClusterMarker key={c.ids.join('|')} c={c} driving={driving || navigating} onPress={onClusterPress} />
         ))}
         <SelfLocation />
-        <SelfMarker clustered={selfClustered} />
+        <SelfMarker clustered={selfClustered} visible={visible} />
       </MapView>
       {overlay}
       <ClusterSheet ids={clusterList} onClose={closeClusterList} onOpen={openFromCluster} onOpenSelf={onOpenSelf} />

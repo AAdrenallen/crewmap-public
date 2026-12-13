@@ -215,6 +215,7 @@ function MapSpriteInner({
   bearing,
   size = 64,
   bumpKey,
+  visible = true,
 }: {
   avatar: AvatarConfig;
   car: CarConfig;
@@ -224,6 +225,8 @@ function MapSpriteInner({
   bearing: number;
   size?: number;
   bumpKey?: number;
+  /** False when the map is covered: pauses the 4.5 Hz walking sprite interval. */
+  visible?: boolean;
 }) {
   const iUri = useIdleSheet(avatar, !walking && !driving);
   const aUri = useAvatarSheet(avatar, walking && !driving);
@@ -232,7 +235,7 @@ function MapSpriteInner({
   const scale = useSharedValue(1);
   const bob = useSharedValue(0);
   const idle = !walking && !driving;
-  useActiveInterval(() => setStep((s) => (s + 1) % 4), 220, walking);
+  useActiveInterval(() => setStep((s) => (s + 1) % 4), 220, walking && visible);
   useEffect(() => {
     scale.value = withSequence(withTiming(1.15, { duration: 90 }), withSpring(1, { damping: 6, stiffness: 220 }));
   }, [bumpKey, scale]);

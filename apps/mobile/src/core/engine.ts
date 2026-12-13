@@ -635,13 +635,24 @@ class Engine {
 
   async deleteAccount(): Promise<void> {
     for (const id of this.crews.ids) await this.crews.leave(id).catch(() => undefined);
+    for (const o of this.radioOffs) o();
+    this.radioOffs = [];
+    if (this.radioTimer) clearTimeout(this.radioTimer);
+    this.radioTimer = null;
+    if (this.windowTimer) clearTimeout(this.windowTimer);
+    this.windowTimer = null;
+    this.radioUntil = 0;
     await this.tracking.stop().catch(() => undefined);
     this.hazards.stop();
     this.dashcam.reset();
     this.emotes.stop();
     this.chat.stop();
+    this.companions.stop();
+    this.copilot.stop();
+    this.walkie.stop();
     this.crews.stop();
     if (this.purgeTimer) clearInterval(this.purgeTimer);
+    this.purgeTimer = null;
     platform.wake.unregister();
     await platform.geofence.clear().catch(() => undefined);
     this.asks.stop();

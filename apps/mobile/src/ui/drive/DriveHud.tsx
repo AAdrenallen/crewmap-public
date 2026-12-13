@@ -6,6 +6,7 @@ import { formatKm, formatMinutes, kph } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
 import { useApp } from '../../core/store';
 import { Bouncy, Icon } from '../kit';
+import { useTheme } from '../theme';
 import { engine } from '../../core/engine';
 import { sayFaster } from '../../core/nav';
 import type { ProximityMoment } from '@crewmap/shared/places';
@@ -183,6 +184,7 @@ export function EtaPill({
   endDp: number;
   children?: ReactNode;
 }) {
+  const th = useTheme();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -240,7 +242,7 @@ export function EtaPill({
             onPress={() => setOpen((o) => !o)}
             style={styles.eta}
           >
-            <Text style={styles.etaMin}>{formatMinutes(remainingS)}</Text>
+            <Text style={[styles.etaMin, { color: th.ok }]}>{formatMinutes(remainingS)}</Text>
             <Text style={styles.etaSub}>{`${formatKm(remainingM / 1000, lang())} · ${arrival}`}</Text>
           </Bouncy>
           {children}
@@ -248,7 +250,7 @@ export function EtaPill({
             accessibilityLabel={t('nav.end')}
             testID="nav-end"
             onPress={onEnd}
-            style={[styles.endBtn, { minHeight: endDp, minWidth: endDp }]}
+            style={[styles.endBtn, { backgroundColor: th.danger, minHeight: endDp, minWidth: endDp }]}
           >
             <Text style={styles.endText}>{t('nav.end')}</Text>
           </Bouncy>

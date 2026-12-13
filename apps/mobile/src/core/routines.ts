@@ -53,15 +53,27 @@ async function leaveNowCheck(p: Prediction, name: string, here: { lat: number; l
   await notify(t('routine.leaveNowTitle', { place: name }), t('routine.leaveNowBody', { min: String(Math.round(eta / 60)), usual: String(Math.round(r.typicalS / 60)) }), { channel: 'alerts', identifier: 'routine-leave-now' });
 }
 
-/** The predicted destination for the home screen; evaluated once when the screen mounts. */
+/** The predicted destination for the home screen; reacts to trip starts, Settings toggle, and active navigation. */
 export function useRoutineSuggestion(): [RoutineSuggestion | null, () => void] {
   const [sug, setSug] = useState<RoutineSuggestion | null>(null);
   useEffect(() => {
     let live = true;
-    const run = () => void evaluate().then((r) => live && r && setSug(r)).catch(() => undefined);
+    const run = () => {
+      const s = useApp.getState();
+      if (!s.settings.routines || s.nav?.active) {
+        if (live) setSug(null);
+        return;
+      }
+      void evaluate().then((r) => live && setSug(r)).catch(() => undefined);
+    };
     run();
-    // Trip start (existing store event, no polling): the car is leaving, so offer the usual destination.
-    const off = useApp.subscribe((st, prev) => { if (st.tripStartedAt && !prev.tripStartedAt) run(); });
+    const off = useApp.subscribe((st, prev) => {
+      if (!st.settings.routines || st.nav?.active) {
+        if (live) setSug(null);
+        return;
+      }
+      if ((st.tripStartedAt && !prev.tripStartedAt) || (st.settings.routines && !prev.settings.routines)) run();
+    });
     return () => { live = false; off(); };
   }, []);
   return [sug, () => setSug(null)];

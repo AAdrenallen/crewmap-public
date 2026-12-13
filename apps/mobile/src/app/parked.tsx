@@ -12,7 +12,7 @@ import { useApp } from '../core/store';
 import { useBackClose } from '../ui/useBackClose';
 import { Button, Card, Field, H, T } from '../ui/kit';
 import { IconTile } from '../ui/screens-common/Icon';
-import { palette, useTheme } from '../ui/theme';
+import { useTheme } from '../ui/theme';
 
 /** Tapped parked car (D67): when, where, how far; Walk there, a note, Forget, and an explicit share with the crew. */
 export default function ParkedSheet() {
@@ -27,7 +27,14 @@ export default function ParkedSheet() {
   const [note, setNote] = useState(spot?.note ?? '');
   const [shared, setShared] = useState(false);
   useEffect(() => setNote(spot?.note ?? ''), [spot?.tripId]);
-  if (!spot) return null;
+  if (!spot) {
+    return (
+      <View style={{ flex: 1, backgroundColor: th.bg, justifyContent: 'center', padding: 24, gap: 16 }}>
+        <H>{t('park.title')}</H>
+        <Button label={t('common.close')} onPress={close} />
+      </View>
+    );
+  }
   const distM = fix ? haversineM(fix, spot) : null;
   const meta = [
     t('park.parkedAt', { time: formatClock(spot.at) }),
@@ -40,7 +47,7 @@ export default function ParkedSheet() {
     <ScrollView style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-          <IconTile name="car" color={palette.brand} size={46} />
+          <IconTile name="car" color={th.accent} size={46} />
           <View style={{ flex: 1, gap: 2 }}>
             <H>{spot.street ?? (spot.kind === 'lot' ? t('park.lot') : t('park.title'))}</H>
             <T soft numberOfLines={1}>{meta}</T>

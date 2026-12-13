@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Platform, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Camera, MapView, StyleImport } from '@rnmapbox/maps';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
@@ -10,7 +10,7 @@ import { getLastCenter } from '../../core/lastCenter';
 import { addRegion, checkRegion, deleteRegion, downloadNow, loadOffline, offlineRefusal, renameRegion, setOfflinePolicy, useOffline } from '../../core/offlineMaps';
 import { useApp } from '../../core/store';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
-import { Button, Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
+import { Button, Field, KeyboardScroll, ScreenHeader, Segmented, Toast } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
@@ -50,18 +50,24 @@ export default function OfflineMaps() {
     return t(policy.chargingOnly && !r.now ? 'offline.waitCharger' : 'offline.waitWifi');
   };
 
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toastMsg) return;
+    const id = setTimeout(() => setToastMsg(null), 2600);
+    return () => clearTimeout(id);
+  }, [toastMsg]);
+
   const save = () => {
     if (!box) return;
     void addRegion('', 'area', [box]).then((c) => {
-      const msg = c.ok ? t('offline.queued') : offlineRefusal(c);
-      if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.SHORT);
-      else Alert.alert('', msg);
+      setToastMsg(c.ok ? t('offline.queued') : offlineRefusal(c));
     });
   };
 
   return (
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 12, paddingBottom: insets.bottom + 30 }}>
       <ScreenHeader title={t('offline.title')} />
+      {toastMsg && <Toast message={toastMsg} icon="download" onPress={() => setToastMsg(null)} />}
       <View style={[styles.map, { borderColor: th.border }]}>
         <MapView
           key={tokenRev}

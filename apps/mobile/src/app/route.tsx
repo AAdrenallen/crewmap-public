@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, ToastAndroid, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
@@ -18,7 +18,7 @@ import { computeTripInsight, type DoorToDoorInsight } from '../core/tripInsights
 import { useBackClose } from '../ui/useBackClose';
 import { CrewMapView } from '../ui/map/CrewMapView';
 import { useLayoutMode } from '../ui/layout';
-import { Badge, Bouncy, Button, EmptyState, Icon, IconButton, Sheet } from '../ui/kit';
+import { Badge, Bouncy, Button, EmptyState, Icon, IconButton, Sheet, Toast } from '../ui/kit';
 import { font, palette, radius, type, useTheme } from '../ui/theme';
 import { ExternalNavButtons } from '../ui/nav/ExternalNavButtons';
 import { RouteHazards } from '../ui/nav/RouteHazards';
@@ -94,6 +94,12 @@ export default function RoutePreview() {
   // Offline map along the selected route (D79): estimate on the button; the download waits for Wi-Fi + charger.
   const [offlineReady, setOfflineReady] = useState(false);
   const [savedOffline, setSavedOffline] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toastMsg) return;
+    const id = setTimeout(() => setToastMsg(null), 2600);
+    return () => clearTimeout(id);
+  }, [toastMsg]);
   useEffect(() => void loadOffline().then(() => setOfflineReady(true)), []);
   const corridor = useMemo(() => (selected && offlineReady ? corridorBoxes(selected.geometry) : null), [selected, offlineReady]);
   const corridorCheck = useMemo(() => (corridor ? checkRegion(corridor) : null), [corridor]);
@@ -101,9 +107,7 @@ export default function RoutePreview() {
     if (!corridor || !selected) return;
     void addRegion(name ?? '', 'route', corridor).then((c) => {
       if (c.ok) setSavedOffline(selected.id);
-      const msg = c.ok ? t('offline.queued') : offlineRefusal(c);
-      if (Platform.OS === 'android') ToastAndroid.show(msg, ToastAndroid.SHORT);
-      else Alert.alert('', msg);
+      setToastMsg(c.ok ? t('offline.queued') : offlineRefusal(c));
     });
   };
 
@@ -191,6 +195,11 @@ export default function RoutePreview() {
       <View style={[styles.topBarRight, { top: insets.top + 8 }]}>
         <IconButton testID="route-options" icon="sliders" label={t('route.options')} active={optsOpen} onPress={() => setOptsOpen((o) => !o)} />
       </View>
+      {toastMsg && (
+        <View style={{ position: 'absolute', top: insets.top + 64, left: 16, right: 16, alignItems: 'center', zIndex: 20 }}>
+          <Toast message={toastMsg} icon="download" onPress={() => setToastMsg(null)} />
+        </View>
+      )}
       <Sheet style={[styles.sheet, wide ? [styles.panel, { width: lay.panelW + insets.left, paddingLeft: insets.left + 16, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }] : { paddingBottom: insets.bottom + 16 }]}>
         <View style={styles.odWrap}>
           <View style={{ flex: 1, gap: 6 }}>

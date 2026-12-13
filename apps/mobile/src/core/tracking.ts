@@ -196,6 +196,7 @@ export class Tracking {
   private readonly lowBatLatch = new LowBatLastKnownLatch();
   private lowBatInFlight = false;
   private lowBatPending = false;
+  private lastMinimalTickAt = 0;
   private lastPresenceBat: { level: number | null; charging: boolean } | null = null;
   private lastRiskAt = 0;
   private lastBatteryPushAt = 0;
@@ -664,8 +665,17 @@ export class Tracking {
     const grace = AppState.currentState !== 'active' && this.profile === 'walking' ? WALKING_BATCH_MS : 0;
     void this.arrivalEvents(this.arrivals.tick(Date.now(), grace));
     parkingTick(Date.now());
-    if (AppState.currentState !== 'active' && this.profile === 'still' && this.pipeline.state === 'idle' && !this.hb.minimal) {
-      void this.hb.refresh();
+    if (AppState.currentState !== 'active' && this.profile === 'still' && this.pipeline.state === 'idle') {
+      if (!this.hb.minimal) {
+        void this.hb.refresh();
+        return;
+      }
+      // Minimal low-battery mode in background: only wake GhostHeartbeat on its 12-min cadence; skip foreground checks.
+      const now = Date.now();
+      if (now - this.lastMinimalTickAt >= 12 * 60_000) {
+        this.lastMinimalTickAt = now;
+        void this.hb.tick();
+      }
       return;
     }
     void this.hb.tick();
