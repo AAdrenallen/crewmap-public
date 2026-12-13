@@ -15,9 +15,10 @@ const GHOST_OPACITY = 0.45;
 
 /** Personal-best ghost car, moved once a second by the navigation tick. */
 export const GhostCar = memo(function GhostCar() {
+  const enabled = useApp((s) => s.settings.ghostRider);
   const pos = useGhost((s) => (s.stage === 'armed' ? s.pos : null));
   const car = useApp((s) => s.me?.car ?? null);
-  if (!pos || !car) return null;
+  if (!enabled || !pos || !car) return null;
   return <GhostCarVisible lat={pos[0]} lng={pos[1]} heading={pos[2]} car={car} />;
 });
 

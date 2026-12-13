@@ -6,6 +6,7 @@ import { lang, t } from '@crewmap/shared/i18n';
 import type { RoadWarnKind } from '@crewmap/shared/navigation';
 import { formatDistance } from '@crewmap/shared/units';
 import { roadWarnings, type RoadWarnNotice } from '../../core/roadWarnings';
+import { useApp } from '../../core/store';
 
 const SHOW_MS = 6_000;
 
@@ -24,6 +25,8 @@ const GLYPH: Record<RoadWarnKind, string> = {
 
 /** Road warning while navigating (D83): shown for a few seconds with the spoken warning. */
 export function RoadWarnBanner() {
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
+  const roadWarn = useApp((s) => s.settings.roadWarn);
   const [n, setN] = useState<RoadWarnNotice | null>(null);
   useEffect(() => {
     const l = (x: RoadWarnNotice) => setN(x);
@@ -32,12 +35,17 @@ export function RoadWarnBanner() {
       roadWarnings.listeners.delete(l);
     };
   }, []);
+  const blocked = !hazardAlerts || (n !== null && roadWarn?.[n.kind] === false);
   useEffect(() => {
+    if (blocked) {
+      if (n) setN(null);
+      return;
+    }
     if (!n) return;
     const timer = setTimeout(() => setN(null), SHOW_MS);
     return () => clearTimeout(timer);
-  }, [n]);
-  if (!n) return null;
+  }, [n, blocked]);
+  if (blocked || !n) return null;
   const label = t('hz.ahead', { type: t(`rwarn.${n.kind}`, { kph: n.speedKph ?? 0 }), dist: formatDistance(n.distanceM, lang()) });
   return (
     <Animated.View entering={ZoomIn.springify().damping(14)} exiting={FadeOut.duration(150)} style={styles.card} testID="road-warn" accessibilityRole="alert" accessibilityLabel={label}>

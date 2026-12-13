@@ -16,9 +16,10 @@ export function RouteHazards({ route }: { route: NavRoute }) {
   const th = useTheme();
   const router = useRouter();
   const hazards = useApp((s) => s.hazards);
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   const [open, setOpen] = useState(false);
-  const rows = useMemo(() => routeHazardRows(route.geometry, hazards, Date.now()), [route, hazards]);
-  if (rows.length === 0) return null;
+  const rows = useMemo(() => (hazardAlerts ? routeHazardRows(route.geometry, hazards, Date.now()) : []), [route, hazards, hazardAlerts]);
+  if (!hazardAlerts || rows.length === 0) return null;
   return (
     <View style={[styles.box, { borderColor: th.border, backgroundColor: th.cardAlt }]}>
       <Bouncy

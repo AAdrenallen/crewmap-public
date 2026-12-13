@@ -59,6 +59,7 @@ function EdgePiece({ p, emoji, progress, life, size, soft, still }: { p: EdgePop
 export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied: Rect[]; routePoints: { x: number; y: number }[] }) {
   const emotes = useApp((s) => s.emotes);
   const driving = useApp((s) => s.driving || s.nav?.active === true);
+  const drivingPopups = useApp((s) => s.settings.drivingEmotePopups);
   const friends = useApp((s) => s.friends);
   const muteAll = useApp((s) => s.rideMutes.all);
   const screen = useWindowDimensions();
@@ -75,7 +76,7 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
   const animMs = plan?.durationMs ?? 0;
 
   useEffect(() => {
-    if (!current) return;
+    if (!current || (driving && !drivingPopups)) return;
     progress.value = 0;
     progress.value = withTiming(animMs, { duration: animMs, easing: Easing.linear });
     const ms = driving ? EMOTE_LIMITS.drivingDismissMs : Math.max(EMOTE_LIMITS.idleDismissMs, animMs + 1500);
@@ -84,8 +85,9 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
       if (list[0]?.id === current.id) useApp.getState().set({ emotes: list.slice(1) });
     }, ms);
     return () => clearTimeout(timer);
-  }, [current, driving, progress, animMs]);
+  }, [current, driving, drivingPopups, progress, animMs]);
 
+  if (driving && !drivingPopups) return null;
   if (!current || !plan) return muteAll && driving ? <MutedAllBadge occupied={occupied} /> : null;
   const friend = friends[current.from];
   const name = friend?.profile.name ?? '';

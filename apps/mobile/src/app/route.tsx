@@ -111,9 +111,11 @@ export default function RoutePreview() {
     });
   };
 
+  const routinesOn = useApp((s) => s.settings.routines);
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   useEffect(() => {
     const origin = customOrigin ?? useApp.getState().fix;
-    if (!origin || !finite(dest.lat) || !finite(dest.lng)) {
+    if (!routinesOn || !origin || !finite(dest.lat) || !finite(dest.lng)) {
       setInsight(null);
       return;
     }
@@ -125,7 +127,7 @@ export default function RoutePreview() {
     return () => {
       live = false;
     };
-  }, [dest, customOrigin]);
+  }, [dest, customOrigin, routinesOn]);
 
   useEffect(() => {
     void loadRouteOptions().then((o) => {
@@ -302,7 +304,7 @@ export default function RoutePreview() {
                         {c.badge === 'recommended' && <Badge tone="ok" label={t('nav.recommended')} />}
                         {c.badge === 'fastestNow' && <Badge tone="accent" label={t('nav.fastestNow')} />}
                         {delay > 0 && <Text style={[type.caption, font('bold'), { color: delayColor }]}>{t('nav.overUsual', { min: delay })}</Text>}
-                        {r.incidents.length > 0 && (
+                        {hazardAlerts && r.incidents.length > 0 && (
                           <View style={styles.inc}>
                             <Icon name="alert" size={14} color={th.warn} />
                             <Text style={[type.caption, font('bold'), { color: th.warn }]}>{r.incidents.length}</Text>

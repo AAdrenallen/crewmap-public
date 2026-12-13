@@ -403,6 +403,7 @@ const HazardLayers = memo(function HazardLayers({
   onPress: (h: MergedHazard) => void;
 }) {
   const hazards = useApp((s) => s.hazards);
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   // Minute tick only while a hazard is within the fresh-halo window; zero GeoJSON rebuilds on an idle map.
   const [minute, setMinute] = useState(0);
   const hazardsRef = useRef(hazards);
@@ -412,8 +413,9 @@ const HazardLayers = memo(function HazardLayers({
     if (hazardsRef.current.some((h) => now - h.latestReportAt <= HAZARD_FRESH_MS + 65_000)) {
       setMinute((m) => m + 1);
     }
-  }, 60_000);
+  }, 60_000, hazardAlerts);
   const hazardShape = useMemo(() => {
+    if (!hazardAlerts) return { type: 'FeatureCollection' as const, features: [] };
     const now = Date.now();
     return {
       type: 'FeatureCollection' as const,
@@ -424,17 +426,19 @@ const HazardLayers = memo(function HazardLayers({
         geometry: { type: 'Point' as const, coordinates: [h.lng, h.lat] },
       })),
     };
-  }, [hazards, minute]);
+  }, [hazards, hazardAlerts, minute]);
   const densityShape = useMemo(
     () => ({
       type: 'FeatureCollection' as const,
-      features: policeDensity(hazards).map((p) => ({
-        type: 'Feature' as const,
-        properties: { w: p.weight },
-        geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
-      })),
+      features: !hazardAlerts
+        ? []
+        : policeDensity(hazards).map((p) => ({
+            type: 'Feature' as const,
+            properties: { w: p.weight },
+            geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] },
+          })),
     }),
-    [hazards],
+    [hazards, hazardAlerts],
   );
   const iconStyle = useMemo(
     () =>

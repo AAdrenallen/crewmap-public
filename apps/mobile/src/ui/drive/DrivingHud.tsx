@@ -87,10 +87,11 @@ const AdvisorySign = memo(function AdvisorySign({ a }: { a: CurveAdvisory }) {
 });
 
 function useCurveAdvisory(): CurveAdvisory | null {
-  const route = useApp((s) => (s.nav?.active ? s.nav.route : null));
+  const route = useApp((s) => (s.nav?.active && s.settings.hazardAlerts && s.settings.roadWarn?.curve !== false ? s.nav.route : null));
   const list = useMemo(() => (route ? curveAdvisories(route) : []), [route]);
   // Selects the advisory object itself (stable while it applies), so the HUD does not re-render per fix.
   return useApp((s) => {
+    if (!s.settings.hazardAlerts || s.settings.roadWarn?.curve === false) return null;
     const along = s.nav?.progress?.alongM;
     return along === undefined ? null : nextAdvisory(list, along);
   });
@@ -342,6 +343,7 @@ export function ReportBar({ onLayout, size = DRIVE_UX.targetDp, music }: { onLay
 
 /** "Still there?" — one big tap (never shown when the next maneuver is < 200 m; the navigator enforces it). */
 export function StillThere() {
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   const [hazardId, setHazardId] = useState<string | null>(null);
   useEffect(() => {
     const l = (id: string | null) => setHazardId(id);
@@ -351,11 +353,15 @@ export function StillThere() {
     };
   }, []);
   useEffect(() => {
+    if (!hazardAlerts) {
+      if (hazardId) setHazardId(null);
+      return;
+    }
     if (!hazardId) return;
     const timer = setTimeout(() => setHazardId(null), 8000);
     return () => clearTimeout(timer);
-  }, [hazardId]);
-  if (!hazardId) return null;
+  }, [hazardId, hazardAlerts]);
+  if (!hazardAlerts || !hazardId) return null;
   const h = useApp.getState().hazards.find((x) => x.id === hazardId);
   const answer = (up: boolean) => {
     if (h) engine.hazards.vote(h.memberIds, up);

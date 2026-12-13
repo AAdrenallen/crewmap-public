@@ -3,14 +3,17 @@ import { StyleSheet, Text } from 'react-native';
 import { formatGhostDelta } from '@crewmap/shared/navigation';
 import { t } from '@crewmap/shared/i18n';
 import { ghostEnable, useGhost } from '../../core/ghost';
+import { useApp } from '../../core/store';
 import { Bouncy, Icon } from '../kit';
 import { font, radius, type, useTheme } from '../theme';
 
 /** Beside the ETA (D111): the one-tap "Ghost PB available" offer, then the ahead/behind pill while the ghost runs. */
 export const GhostChip = memo(function GhostChip() {
   const th = useTheme();
+  const enabled = useApp((s) => s.settings.ghostRider);
   const stage = useGhost((s) => s.stage);
   const deltaS = useGhost((s) => s.deltaS);
+  if (!enabled) return null;
   if (stage === 'offer') {
     return (
       <Bouncy

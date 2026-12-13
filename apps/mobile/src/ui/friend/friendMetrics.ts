@@ -24,11 +24,12 @@ export function awayLabel(f: FriendView, me: { lat: number; lng: number } | null
 
 /** "With Sam · 120 m": the closest other crewmate within the moments distance (replaces the proximity popup). */
 export function useWithFriend(f: FriendView | undefined): string | null {
+  const moments = useApp((s) => s.settings.moments);
   const friends = useApp((s) => s.friends);
   const friendsNearM = useApp((s) => s.settings.friendsNearM);
   return useMemo(() => {
     const p = f?.presence;
-    if (!f || !p || f.paused || p.prec !== 'p') return null;
+    if (!moments || !f || !p || f.paused || p.prec !== 'p') return null;
     const others = Object.values(friends)
       .filter((o) => o.presence && o.presence.prec === 'p' && !o.paused)
       .map((o) => ({
@@ -45,5 +46,5 @@ export function useWithFriend(f: FriendView | undefined): string | null {
     return n
       ? t('friend.withFriend', { name: n.other.name, dist: formatDistance(n.distanceM, lang()) })
       : null;
-  }, [f, friends, friendsNearM]);
+  }, [moments, f, friends, friendsNearM]);
 }

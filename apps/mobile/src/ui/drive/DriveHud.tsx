@@ -73,12 +73,18 @@ export function useMomentNotice(ctx: FriendContext): {
   deferred: number;
   dismiss: () => void;
 } {
+  const momentsOn = useApp((s) => s.settings.moments);
   const moments = useApp((s) => s.moments);
   const meId = useApp((s) => s.me?.deviceId ?? null);
   const handled = useRef(new WeakSet<ProximityMoment>());
   const [cur, setCur] = useState<{ m: ProximityMoment; action: NoticeAction } | null>(null);
   const [deferred, setDeferred] = useState<ProximityMoment[]>([]);
   useEffect(() => {
+    if (!momentsOn) {
+      setCur(null);
+      setDeferred([]);
+      return;
+    }
     const next = useApp.getState().nav?.progress?.next?.distanceM ?? null;
     for (const m of moments) {
       if (handled.current.has(m)) continue;
@@ -90,7 +96,7 @@ export function useMomentNotice(ctx: FriendContext): {
       if (action === 'defer') setDeferred((d) => [...d, m].slice(-3));
       else setCur({ m, action });
     }
-  }, [moments]);
+  }, [moments, momentsOn]);
   // Leaving the moving state releases the newest deferred notice (re-checked against the current context).
   useEffect(() => {
     if (ctx === 'driveMoving' || deferred.length === 0) return;
@@ -108,9 +114,9 @@ export function useMomentNotice(ctx: FriendContext): {
     return () => clearTimeout(timer);
   }, [cur]);
   return {
-    moment: cur?.m ?? null,
-    action: cur?.action ?? null,
-    deferred: deferred.length,
+    moment: momentsOn ? (cur?.m ?? null) : null,
+    action: momentsOn ? (cur?.action ?? null) : null,
+    deferred: momentsOn ? deferred.length : 0,
     dismiss: () => setCur(null),
   };
 }
@@ -409,12 +415,13 @@ export function FasterOffer({ motion }: { motion: Motion }) {
 export function TripEndCard() {
   const last = useApp((s) => s.lastTripEnd);
   const navigating = useApp((s) => s.nav?.active === true);
+  const hazardAlerts = useApp((s) => s.settings.hazardAlerts);
   const [shown, setShown] = useState<string | null>(null);
   const [roughDismissed, setRoughDismissed] = useState<string | null>(null);
   const min = last ? smoothStreakMin(last) : null;
   const recent = last !== null && !navigating && Date.now() - last.at < 60_000;
   const freshStreak = recent && min !== null && shown !== last.id;
-  const freshRough = recent && !!last?.roughSpot && roughDismissed !== last.id;
+  const freshRough = hazardAlerts && recent && !!last?.roughSpot && roughDismissed !== last.id;
   useEffect(() => {
     if (!freshStreak || !last) return;
     const timer = setTimeout(() => setShown(last.id), DRIVE_UX.celebrateMs);

@@ -33,18 +33,18 @@ export function FreeDriveBar({ motion }: { motion: Motion }) {
   const copilotPeerName = useCopilot((s) => s.peerName);
   const [dismissed, setDismissed] = useState(false);
   const announcedRef = useRef<Set<string>>(new Set());
-  const scanCacheRef = useRef<{ fix: ReturnType<typeof useApp.getState>['fix']; hazards: ReturnType<typeof useApp.getState>['hazards']; keys: string } | null>(null);
+  const scanCacheRef = useRef<{ fix: ReturnType<typeof useApp.getState>['fix']; hazards: ReturnType<typeof useApp.getState>['hazards']; hazardAlerts: boolean; keys: string } | null>(null);
   // Memoized primitive selector: skips O(hazards) scan on unrelated store writes and tracks visual + next unannounced hazard separately.
   const aheadKeys = useApp((s) => {
     if (!s.freeDrive) return '';
     const cached = scanCacheRef.current;
-    if (cached && cached.fix === s.fix && cached.hazards === s.hazards) return cached.keys;
-    const vis = hazardAheadFreeDrive(s.fix, s.hazards);
+    if (cached && cached.fix === s.fix && cached.hazards === s.hazards && cached.hazardAlerts === s.settings.hazardAlerts) return cached.keys;
+    const vis = s.settings.hazardAlerts ? hazardAheadFreeDrive(s.fix, s.hazards) : null;
     const visKey = vis ? `${vis.hazard.id}|${vis.hazard.type}|${formatDistance(vis.distanceM, lang())}` : '';
     const voc = s.settings.hazardAlerts ? hazardAheadFreeDrive(s.fix, s.hazards, announcedRef.current) : null;
     const vocKey = voc ? `${voc.hazard.id}|${voc.hazard.type}|${formatDistance(voc.distanceM, voiceLang())}|${formatDistance(voc.distanceM, lang())}` : '';
     const keys = `${visKey}::${vocKey}`;
-    scanCacheRef.current = { fix: s.fix, hazards: s.hazards, keys };
+    scanCacheRef.current = { fix: s.fix, hazards: s.hazards, hazardAlerts: s.settings.hazardAlerts, keys };
     return keys;
   });
   const stopped = motion === 'stopped';

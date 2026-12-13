@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance } from '@crewmap/shared/units';
 import { findBestStop, goToStop, sayBestStop, stopName, type BestStopResult } from '../../core/bestStop';
+import { useApp } from '../../core/store';
 import { Bouncy, Icon } from '../kit';
 import { elevation, hit, radius, space, type as typo, useTheme } from '../theme';
 
@@ -11,12 +12,18 @@ const CARD_MS = 12_000;
 /** Driving quick action while navigating: speaks the best same-side fuel / EV stop ahead and offers a one-tap handoff. */
 export function BestStopButton() {
   const th = useTheme();
+  const mapPois = useApp((s) => s.settings.mapPois);
   const [stop, setStop] = useState<BestStopResult | null>(null);
   useEffect(() => {
+    if (!mapPois) {
+      if (stop) setStop(null);
+      return;
+    }
     if (!stop) return;
     const timer = setTimeout(() => setStop(null), CARD_MS);
     return () => clearTimeout(timer);
-  }, [stop]);
+  }, [stop, mapPois]);
+  if (!mapPois) return null;
 
   const ask = (kind: 'fuel' | 'charging') => {
     const found = findBestStop(kind) ?? (kind === 'fuel' ? findBestStop('charging') : null);

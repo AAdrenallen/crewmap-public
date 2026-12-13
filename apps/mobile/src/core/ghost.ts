@@ -73,6 +73,7 @@ export async function ghostStart(from: { lat: number; lng: number } | null, dest
     await db.kvSet(INDEX_KEY, indexSignatures(idx.map((x) => (x.tripId === sig.tripId ? { ...x, usedAt: Date.now() } : x))));
     if (my !== token) return;
     const optIns = await db.kvGet<string[]>(OPTIN_KEY, []);
+    if (my !== token || !useApp.getState().settings.ghostRider) return;
     if (optIns.includes(key)) await arm();
     else useGhost.setState({ stage: 'offer' });
   } catch {

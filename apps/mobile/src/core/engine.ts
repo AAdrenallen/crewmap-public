@@ -30,6 +30,7 @@ import { Emotes } from './emotes';
 import { Hazards } from './hazards';
 import { DashcamController } from './dashcam';
 import { loadVoices, Navigator, refreshVoices } from './nav';
+import { ghostStart, ghostStop } from './ghost';
 import { startWazeNotices } from './wazeNotice';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
@@ -380,6 +381,8 @@ class Engine {
     if (this.windowTimer) clearTimeout(this.windowTimer);
     this.windowTimer = null;
     this.radioUntil = 0;
+    if (useApp.getState().nav?.active) this.nav.end();
+    else ghostStop();
     this.hazards.stop();
     this.dashcam.reset();
     this.emotes.stop();
@@ -519,6 +522,14 @@ class Engine {
     if (p.checkInWaitMin !== undefined) updateCheckInWait(p.checkInWaitMin);
     if (p.batteryHeartbeat !== undefined) this.tracking.heartbeatRefresh();
     if (p.moments === false) useApp.getState().set({ moments: [] });
+    if (p.drivingEmotePopups === false && (useApp.getState().driving || useApp.getState().nav?.active === true)) {
+      useApp.getState().set({ emotes: [] });
+    }
+    if (p.ghostRider === false) ghostStop();
+    else if (p.ghostRider === true && useApp.getState().nav?.active) {
+      const nav = useApp.getState().nav!;
+      void ghostStart(useApp.getState().fix, nav.destination);
+    }
     if (p.retentionDays !== undefined) {
       if (this.running) void this.maintenance();
       else if (this.booted) void db.purgeOlderThan(s.retentionDays, Date.now()).then(() => this.chat?.refreshUnread());
@@ -643,6 +654,8 @@ class Engine {
     this.windowTimer = null;
     this.radioUntil = 0;
     await this.tracking.stop().catch(() => undefined);
+    if (useApp.getState().nav?.active) this.nav.end();
+    else ghostStop();
     this.hazards.stop();
     this.dashcam.reset();
     this.emotes.stop();
