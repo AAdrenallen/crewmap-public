@@ -15,19 +15,28 @@ export type LookOf = (material: string) => Look | undefined;
 
 /** Lens materials (build_assets.py `lens_*`). Dark lenses take the chosen colour strongly, light ones a soft tint. */
 const DARK_LENS: ReadonlySet<string> = new Set(['lens_dark', 'lens_mirror', 'lens_neon']);
-const TINTED_LENS: ReadonlySet<string> = new Set(['lens_tint', 'lens_pink', 'lens_amber', 'lens_red3d', 'lens_blue3d']);
+const TINTED_LENS: ReadonlySet<string> = new Set(['lens_tint', 'lens_pink', 'lens_amber', 'lens_red3d', 'lens_blue3d', 'lens_scout']);
 export const LENS_TINT = { dark: 1, tinted: 0.6, clear: 0.3 } as const;
 export const CLEAR_OPACITY = 0.25;
+/** Tinted lenses (3D glasses, pink, amber, the scouter pane) stay see-through so the eyes show behind them. */
+export const TINTED_OPACITY = 0.6;
+/** The scouter pane is only lightly see-through. */
+export const SCOUT_OPACITY = 0.85;
 const CLEAR_GLASS = '#E8F4FF';
 
 export function lensLook(material: string, lens: string | undefined): Look | undefined {
   const clearMat = material === 'lens_clear';
   if (!clearMat && !DARK_LENS.has(material) && !TINTED_LENS.has(material)) return undefined;
   if (lens === CLEAR_LENS) return { color: CLEAR_GLASS, tint: 1, opacity: CLEAR_OPACITY, glow: false };
-  if (!lens) return clearMat ? { opacity: CLEAR_OPACITY } : undefined;
+  const tinted = TINTED_LENS.has(material);
+  const op = material === 'lens_scout' ? SCOUT_OPACITY : TINTED_OPACITY;
+  if (!lens) return clearMat ? { opacity: CLEAR_OPACITY } : tinted ? { opacity: op } : undefined;
   if (clearMat) return { color: lens, tint: LENS_TINT.clear, opacity: CLEAR_OPACITY + 0.1 };
-  return { color: lens, tint: DARK_LENS.has(material) ? LENS_TINT.dark : LENS_TINT.tinted };
+  return tinted ? { color: lens, tint: LENS_TINT.tinted, opacity: op } : { color: lens, tint: LENS_TINT.dark };
 }
+
+/** Bottom fabric materials (build_assets.py): greyscale weave tiles painted with the chosen bottom colour. */
+export const BOTTOM_FABRICS: readonly string[] = ['bottom_denim', 'bottom_knit', 'bottom_twill', 'bottom_ripstop', 'bottom_tartan'];
 
 /** Trim material prefix (build_assets.py `sub`) → trim item. */
 const TRIM_PREFIX: Record<string, TrimItem> = { hair2: 'hair', top2: 'top', bottom2: 'bottom', hat2: 'hat', extra2: 'accessory' };
@@ -49,6 +58,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
   };
   return (name) => {
     if (main[name]) return { color: main[name] };
+    if (BOTTOM_FABRICS.includes(name)) return { color: main.bottom }; // fabric texture + baked shading multiply the bottom colour
     if (name.startsWith('lens_')) return lensLook(name, cfg.lens);
     const [prefix, rest] = name.split('_', 2) as [string, string | undefined];
     const item = TRIM_PREFIX[prefix];
@@ -63,7 +73,7 @@ export function avatarLook(cfg: AvatarConfig): LookOf {
 export const FINISH_MATERIALS: Record<FinishItem, readonly string[]> = {
   hair: ['hair'],
   top: ['top'],
-  bottom: ['bottom'],
+  bottom: ['bottom', ...BOTTOM_FABRICS],
   shoes: ['shoe', 'shoe2'],
   hat: ['hat'],
   accessory: ['extra'],

@@ -777,3 +777,13 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Unverified on a phone: minimal-mode background wakeup cadence, covered walking-sprite pause, and iOS non-blocking toasts on physical devices.
 - Unverified on a phone: settings-to-UI decluttering on physical devices.
 - Unverified on a phone: main Settings page App Theme swatches, per-crew Location Sharing rows, and restored Avatar Look tab label on physical devices.
+
+## Avatar kit port from the public branch (2026-12-13)
+- The avatar kit rework (every slot rebuilt, jeans denim, cyberpunk visor, scouter, see-through tinted lenses, flat sandal foot, hair niche pass with slicked/curly/afro restored and a real skin fade, six new cuts with older-build fallback via `hairStyle`/`HAIR_MORE`, per-body fits, cape/tail/wings/eye patch/bootcut fixes) was only on `crewmap-public` branch `claude/youthful-davinci-91dyd9`. Ported here onto the latest main: `avatar.glb` + manifest, `tools/blender/` (build_assets.py, PARTS.md, preview scripts), avatar3d looks/kit, avatar pickers, `avatarStyle.ts`, i18n keys, tests, `docs/previews/`.
+- Unverified on a phone: the reworked avatar kit and the six new hair cuts; known small clipping (hood specks at the cape collar from behind, tee sliver with slim + overalls).
+
+## Status 2026-12-13 (handoff)
+- Merged Claude's reworked avatar kit (`af24ba5`, 6 new `HAIR_MORE` cuts, lens/accessory rework, Blender pipeline) onto `main` and fixed `randomAvatar()` in `packages/shared/src/avatar.ts` to include all 6 new `HAIR_MORE` hairstyles with wire-compatible fallback + unit test.
+- Confirmed all 28 locally-trained English friend-voice direction clips are bundled in `apps/mobile/assets/voice/en/*.m4a` and wired in `apps/mobile/src/core/voiceEnAssets.ts`.
+- Open / next: Burn down `docs/UNVERIFIED.md` on physical Android/iOS devices (`PRODUCT-GAPS #1`); next agent-safe backlog item is `PRODUCT-GAPS #9` (crowd hazard confirmation tuning).
+- Unverified on a phone: random avatar shuffle with new `HAIR_MORE` hairstyles and reworked avatar kit on physical devices.

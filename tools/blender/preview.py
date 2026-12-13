@@ -10,11 +10,21 @@ import math
 import os
 import re
 import sys
+from mathutils import Vector
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 MODELS, OUT = os.path.abspath(argv[0]), os.path.abspath(argv[1])
 MODE = argv[2] if len(argv) > 2 else "lineup"
 bpy.ops.wm.read_factory_settings(use_empty=True)
+
+# part:<slot>:<id> renders one slot choice on a neutral base avatar (the target region is the only non-default
+# part), 3/4 front, for the visual judge. The judge is told the region + signature features.
+PART_SLOT = PART_ID = None
+if MODE.startswith("part:"):
+    _, PART_SLOT, PART_ID = MODE.split(":", 2)
+
+BASE_CHOICE = {"body": "regular", "face": "calm", "hair": "none", "top": "tee", "bottom": "jeans", "shoes": "sneakers", "hat": "none", "glasses": "none", "acc": "none"}
+BASE_PALETTE = {"skin": (0.85, 0.62, 0.45), "hair": (0.25, 0.16, 0.10), "top": (0.36, 0.42, 1.0), "bottom": (0.17, 0.24, 0.44), "shoe": (0.95, 0.95, 0.95), "shoe2": (0.2, 0.2, 0.24), "hat": (0.9, 0.4, 0.35), "frame": (0.2, 0.2, 0.24), "extra": (0.9, 0.4, 0.35), "accent": (0.95, 0.7, 0.3)}
 
 LOOKS = [
     ({"body": "regular", "face": "grin", "hair": "curly", "top": "hoodie", "bottom": "jeans", "shoes": "sneakers", "hat": "none", "glasses": "round", "acc": "backpack"},
@@ -26,6 +36,12 @@ LOOKS = [
     ({"body": "slim", "face": "smile", "hair": "ponytail", "top": "sweater", "bottom": "joggers", "shoes": "sneakers", "hat": "tuque", "glasses": "none", "acc": "scarf"},
      {"skin": (0.7, 0.5, 0.35), "hair": (0.1, 0.07, 0.05), "top": (0.9, 0.35, 0.45), "bottom": (0.3, 0.3, 0.34)}),
 ]
+PART_KEY = {"body": "body", "hair": "hair", "face": "face", "top": "top", "bottom": "bottom", "shoes": "shoes", "hat": "hat", "glasses": "glasses", "acc": "acc", "accessory": "acc"}
+IS_PART = PART_SLOT is not None
+if IS_PART:
+    # neutral base avatar (default look); only the target slot is swapped in. Base colours are already the
+    # DEFAULT palette baked into the GLB, so no recolouring is needed.
+    LOOKS = [({**BASE_CHOICE, PART_KEY[PART_SLOT]: PART_ID}, {})]
 if MODE == "closeup":
     LOOKS = LOOKS[:1] + [LOOKS[1]]
 if MODE == "cars":
@@ -142,7 +158,17 @@ ground.data.materials.append(gm)
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 scene.collection.objects.link(cam)
 cam.data.type = "ORTHO"
-if MODE == "lineup":
+if IS_PART:
+    # frame the target region on a 3/4 view (head parts close on the head, legs parts lower)
+    HEAD = {"face", "hair", "hat", "glasses", "acc", "accessory"}
+    target = (0.0, 0.0, 0.74 if PART_SLOT in HEAD else (0.5 if PART_SLOT in ("body", "top") else 0.22))
+    cam.data.ortho_scale = 1.35
+    cam.location = (0.55, -6.0, target[2] + 0.12)
+    direction = Vector(target) - Vector(cam.location)
+    cam.rotation_mode = "QUATERNION"
+    cam.rotation_quaternion = direction.to_track_quat("-Z", "Y")
+    scene.render.resolution_x, scene.render.resolution_y = 1000, 1000
+elif MODE == "lineup":
     cam.data.ortho_scale = 3.7
     cam.location = (1.1, -6.0, 5.2)
     cam.rotation_euler = (math.radians(52), 0, 0)

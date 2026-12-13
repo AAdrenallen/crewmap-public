@@ -32,7 +32,13 @@
       "spaceBuns",
       "undercut",
       "topKnot",
-      "cornrows"
+      "cornrows",
+      "lob",
+      "curtainBangs",
+      "shag",
+      "messyBun",
+      "frenchCrop",
+      "receding"
     ],
     "face": [
       "smile",
@@ -154,7 +160,7 @@
     ]
   },
   "avatarTris": {
-    "worstCaseTris": 15271
+    "worstCaseTris": 15702
   },
   "cars": {
     "bathtub": 3236,

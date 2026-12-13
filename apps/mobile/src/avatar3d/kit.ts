@@ -2,7 +2,7 @@ import { Asset } from 'expo-asset';
 import { File } from 'expo-file-system';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DEFAULT_CAR, type AvatarConfig, type CarConfig, type FinishId } from '@crewmap/shared/avatar';
+import { DEFAULT_CAR, hairOf, type AvatarConfig, type CarConfig, type FinishId } from '@crewmap/shared/avatar';
 import manifest from '../../assets/models/manifest.json';
 import { applyFinish, stillClock, type FinishClock } from './finishes';
 import { avatarFinishes, avatarLook, carFinish, carLook, type LookOf } from './looks';
@@ -84,7 +84,7 @@ const HAIR_FREE_HATS: ReadonlySet<string> = new Set(['none', 'catEars', 'headban
 export function variantVisible(name: string, cfg: AvatarConfig): boolean | null {
   for (const [prefix, key] of SLOTS) {
     if (name.startsWith(`${prefix}_`)) {
-      const v = cfg[key];
+      const v = key === 'hair' ? hairOf(cfg) : cfg[key];
       if (name !== `${prefix}_${v}` && !name.startsWith(`${prefix}_${v}_`)) return false;
       const tag = VARIANT_TAG.exec(name.slice(prefix.length + String(v).length + 1))?.[1];
       if (!tag) return true;
@@ -138,7 +138,7 @@ const METAL_TINT = 1.15;
 
 /**
  * Swap the kit's PBR materials for toon materials (one per source material per instance, shared by every mesh that
- * used it) and apply the config colours. No clear-coat/sheen/environment map: the bake needs no PMREM pass, and the
+ * used it) and apply the config colours, keeping any base-colour texture and vertex colours. No clear-coat/sheen/environment map: the bake needs no PMREM pass, and the
  * composite outline + toon bands give the finished cartoon look.
  */
 function toonify(root: THREE.Object3D, lookOf: LookOf, finishOf: (material: string) => FinishId | undefined = () => undefined, clock: FinishClock = stillClock()): void {
@@ -158,6 +158,9 @@ function toonify(root: THREE.Object3D, lookOf: LookOf, finishOf: (material: stri
     t = new THREE.MeshToonMaterial({
       name: m.name,
       color,
+      // denim jeans carry a greyscale twill texture and baked wash (COLOR_0); both multiply the chosen colour
+      map: src.map,
+      vertexColors: src.vertexColors,
       gradientMap: toonRamp(),
       emissive,
       emissiveIntensity: src.emissiveIntensity,

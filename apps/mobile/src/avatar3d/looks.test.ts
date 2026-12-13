@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_AVATAR, DEFAULT_CAR, withCarAccent, withCarTint, withFinish, withLens, withTrim } from '@crewmap/shared/avatar';
-import { autoAccent, avatarFinishes, avatarLook, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT } from './looks';
+import { autoAccent, avatarFinishes, avatarLook, BOTTOM_FABRICS, carFinish, carLook, CLEAR_OPACITY, FINISH_MATERIALS, LENS_TINT, SCOUT_OPACITY, TINTED_OPACITY } from './looks';
 
 function glbMaterials(file: string): string[] {
   const b = readFileSync(new URL(`../../assets/models/${file}`, import.meta.url));
@@ -18,6 +18,14 @@ describe('avatar looks', () => {
     for (const n of ['skin', 'hair', 'top', 'bottom', 'shoe', 'shoe2', 'hat', 'frame', 'extra']) {
       expect(mats).toContain(n);
       expect(look(n)?.color).toBeTruthy();
+    }
+  });
+
+  it('bottom fabrics take the chosen bottom colour', () => {
+    const look = avatarLook(DEFAULT_AVATAR);
+    for (const n of BOTTOM_FABRICS) {
+      expect(mats, n).toContain(n);
+      expect(look(n)?.color).toBe(look('bottom')?.color);
     }
   });
 
@@ -39,6 +47,13 @@ describe('avatar looks', () => {
     const red = avatarLook(withLens(DEFAULT_AVATAR, '#FF0000'));
     expect(red('lens_dark')).toEqual({ color: '#FF0000', tint: LENS_TINT.dark });
     expect(red('lens_pink')?.tint).toBe(LENS_TINT.tinted);
+    for (const n of ['lens_pink', 'lens_amber', 'lens_tint', 'lens_red3d', 'lens_blue3d']) {
+      expect(none(n)?.opacity, n).toBe(TINTED_OPACITY); // eyes show through tinted lenses
+      expect(red(n)?.opacity, n).toBe(TINTED_OPACITY);
+    }
+    expect(red('lens_dark')?.opacity).toBeUndefined();
+    expect(mats).toContain('lens_scout');
+    expect(none('lens_scout')?.opacity).toBe(SCOUT_OPACITY); // scouter: only lightly see-through
     expect(red('lens_clear')?.tint).toBe(LENS_TINT.clear);
     expect(red('lens_clear')!.opacity!).toBeLessThan(1);
     const clear = avatarLook(withLens(DEFAULT_AVATAR, 'clear'));

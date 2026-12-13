@@ -2,7 +2,7 @@
  * Avatar + car configuration (F8). Part ids match the Blender pipeline (tools/blender/parts.py); the sprite atlas is
  * keyed by these ids. Stored as JSON in the circle doc (profiles) and composed into sprites per heading.
  */
-import { normalizeCarStyle, normalizeStyle, type AvatarStyle, type CarStyle } from './avatarStyle';
+import { hairStyles, normalizeCarStyle, normalizeStyle, withHair, type AvatarStyle, type CarStyle } from './avatarStyle';
 
 export * from './avatarStyle';
 
@@ -126,24 +126,28 @@ export function headingFrame(headingDeg: number | null, mapBearingDeg = 0): numb
 /** Random but tasteful starting avatar (onboarding "shuffle"). */
 export function randomAvatar(rnd: () => number = Math.random): AvatarConfig {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)]!;
-  return {
-    body: pick(AVATAR_PARTS.body),
-    skin: pick(AVATAR_PARTS.skin),
-    hair: pick(AVATAR_PARTS.hair),
-    hairColor: pick(AVATAR_PARTS.hairColor),
-    face: pick(AVATAR_PARTS.face),
-    top: pick(AVATAR_PARTS.top),
-    topColor: pick(AVATAR_PARTS.topColor),
-    bottom: pick(AVATAR_PARTS.bottom),
-    bottomColor: pick(AVATAR_PARTS.bottomColor),
-    shoes: pick(AVATAR_PARTS.shoes),
-    shoeColor: pick(AVATAR_PARTS.shoeColor),
-    shoeColor2: pick(AVATAR_PARTS.shoeColor2),
-    hat: rnd() < 0.6 ? 'none' : pick(AVATAR_PARTS.hat),
-    hatColor: pick(AVATAR_PARTS.hatColor),
-    glasses: rnd() < 0.6 ? 'none' : pick(AVATAR_PARTS.glasses),
-    glassesColor: pick(AVATAR_PARTS.glassesColor),
-    accessory: rnd() < 0.7 ? 'none' : pick(AVATAR_PARTS.accessory),
-    extraColor: pick(AVATAR_PARTS.extraColor),
-  };
+  const chosenHair = pick(hairStyles());
+  return withHair(
+    {
+      body: pick(AVATAR_PARTS.body),
+      skin: pick(AVATAR_PARTS.skin),
+      hair: AVATAR_PARTS.hair[0],
+      hairColor: pick(AVATAR_PARTS.hairColor),
+      face: pick(AVATAR_PARTS.face),
+      top: pick(AVATAR_PARTS.top),
+      topColor: pick(AVATAR_PARTS.topColor),
+      bottom: pick(AVATAR_PARTS.bottom),
+      bottomColor: pick(AVATAR_PARTS.bottomColor),
+      shoes: pick(AVATAR_PARTS.shoes),
+      shoeColor: pick(AVATAR_PARTS.shoeColor),
+      shoeColor2: pick(AVATAR_PARTS.shoeColor2),
+      hat: rnd() < 0.6 ? 'none' : pick(AVATAR_PARTS.hat),
+      hatColor: pick(AVATAR_PARTS.hatColor),
+      glasses: rnd() < 0.6 ? 'none' : pick(AVATAR_PARTS.glasses),
+      glassesColor: pick(AVATAR_PARTS.glassesColor),
+      accessory: rnd() < 0.7 ? 'none' : pick(AVATAR_PARTS.accessory),
+      extraColor: pick(AVATAR_PARTS.extraColor),
+    },
+    chosenHair,
+  );
 }
