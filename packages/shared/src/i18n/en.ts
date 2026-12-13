@@ -70,6 +70,8 @@ export const en = {
   'emote.cocoa': 'Hot cocoa',
   'emote.holidayPack': 'Holiday Blitz',
   'emote.blizzard': 'Blizzard!',
+  'pickup.approaching': 'Pickup {name} · {dist}',
+  'pickup.outsideSent': "Told {name} you're outside",
   'emote.quick': 'For now',
   'emote.drivingSet': 'Driving-safe',
   'emote.pinHint': 'Long press to pin',

@@ -5,7 +5,9 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { useLocalSearchParams, useRouter, useSegments } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Rect } from '@crewmap/shared/emotes';
-import { t } from '@crewmap/shared/i18n';
+import { lang, t } from '@crewmap/shared/i18n';
+import { formatDistance } from '@crewmap/shared/units';
+import { useDriveAlong } from '../core/companions';
 import { engine } from '../core/engine';
 import { finite } from '../core/errorScrub';
 import { useRoutineSuggestion } from '../core/routines';
@@ -136,6 +138,7 @@ export default function Home() {
   const ghost = useApp((s) => s.settings.ghost);
   const exploreMap = useApp((s) => s.settings.exploreMap);
   const mapboxKeyTrouble = useApp((s) => s.mapboxKeyTrouble);
+  const pickup = useDriveAlong((s) => s.pickup);
   const [troubleDismissed, setTroubleDismissed] = useState<'invalid' | 'quota' | null>(null);
   useEffect(() => {
     if (!mapboxKeyTrouble) setTroubleDismissed(null);
@@ -379,6 +382,32 @@ export default function Home() {
         {!driving && <CrewFilterMenu />}
         <FreeDriveBar motion={motion} />
         <FollowBanner />
+        {pickup && (
+          <View style={[styles.troubleBanner, { backgroundColor: pickup.sent ? th.ok : th.accent }]} testID="pickup-approach-banner">
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push(`/friend/${encodeURIComponent(pickup.id)}`)}
+              style={styles.troubleBody}
+            >
+              <Icon name="car" size={18} color={pickup.sent ? '#FFFFFF' : th.onAccent} />
+              <Text style={[type.small, { color: pickup.sent ? '#FFFFFF' : th.onAccent, flexShrink: 1 }]} numberOfLines={1}>
+                {pickup.sent
+                  ? t('pickup.outsideSent', { name: pickup.name })
+                  : t('pickup.approaching', { name: pickup.name, dist: formatDistance(pickup.distanceM, lang()) })}
+              </Text>
+            </Pressable>
+            <Pressable
+              testID="pickup-approach-dismiss"
+              accessibilityRole="button"
+              accessibilityLabel={t('common.close')}
+              hitSlop={8}
+              onPress={() => engine.companions.dismissPickup()}
+              style={styles.troubleClose}
+            >
+              <Icon name="close" size={16} color={pickup.sent ? '#FFFFFF' : th.onAccent} />
+            </Pressable>
+          </View>
+        )}
         {mapboxKeyTrouble && troubleDismissed !== mapboxKeyTrouble && (
           <View style={[styles.troubleBanner, { backgroundColor: th.danger }]} testID="mapbox-key-trouble-banner">
             <Pressable

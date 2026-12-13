@@ -71,6 +71,7 @@ import {
   regroupAudience,
   RegroupWatch,
   FallBehindWatch,
+  PickupWatcher,
   type ConvoyStanding,
   type GapLabel,
 } from '@crewmap/shared/companions';
@@ -80,6 +81,7 @@ import { lang, t, tIn, type Lang } from '@crewmap/shared/i18n';
 import { formatClock, formatDistance } from '@crewmap/shared/units';
 import { decodeRouteLine, encodeRouteLine, lineLengthM, nextStillSince, planCardTargets, REROUTE_PUSH_MS, reroutePushDue } from '@crewmap/shared/navigation';
 import { isConvoyMuted, loadConvoyPrefs, useConvoyPrefs } from './convoyPrefs';
+import { isCopilotPassenger } from './copilotGate';
 import { directionsQuery } from './mapbox';
 import { getRouteOptions } from './nav';
 import { DRIVE_UX } from '../ui/drive/driveUx';
@@ -131,6 +133,8 @@ interface DriveAlongState {
   followLines: Record<string, FollowLine>;
   /** The friend whose drive I follow on the map (null = none). */
   following: string | null;
+  /** D133 Pickup "I'm outside": calm approach banner within 600 m; auto-sends once within 150 m. */
+  pickup: { id: string; name: string; distanceM: number; sent: boolean } | null;
 }
 
 export interface FollowLine {
@@ -148,6 +152,7 @@ export const useDriveAlong = create<DriveAlongState>(() => ({
   followDone: null,
   followLines: {},
   following: null,
+  pickup: null,
   summary: null,
   summaryFrom: null,
   session: null,
@@ -227,6 +232,7 @@ export class Companions {
   private readonly regroupWatch = new Map<string, RegroupWatch>();
   private readonly fallWatch = new Map<string, FallBehindWatch>();
   private readonly fallAlertAt = new Map<string, number>();
+  private readonly pickupWatch = new PickupWatcher();
   private pendingSay: { text: string; names: string[]; kind: 'guidance' | 'alert'; at: number } | null = null;
 
   constructor(
@@ -237,7 +243,58 @@ export class Companions {
     private readonly startNav: (dest: GroupDest) => Promise<boolean>,
     /** Start turn-by-turn on a route already fetched (convoy: the leader's line). */
     private readonly startRoute: (dest: GroupDest, route: NavRoute) => void,
+    /** Send one E2E-sealed "I'm here!" emote when within ~150 m of a pickup crewmate (D133). */
+    private readonly sendPickupNote?: (id: string) => void,
   ) {}
+
+  /** D133: record a received `needRide` pickup ask from `friendId`. */
+  notePickupRequest(friendId: string, at = Date.now()): void {
+    this.pickupWatch.noteRequest(friendId, at);
+    this.evaluatePickup();
+  }
+
+  /** D133: dismiss the pickup approach pill and clear the active request for that friend. */
+  dismissPickup(): void {
+    const cur = useDriveAlong.getState().pickup;
+    if (cur) this.pickupWatch.clearRequest(cur.id);
+    if (cur !== null) useDriveAlong.setState({ pickup: null });
+  }
+
+  private evaluatePickup(): void {
+    const st = useApp.getState();
+    const fix = st.fix;
+    const driving = st.driving || st.nav?.active === true;
+    // Early-out before allocating friends[]: ghost mode, parked, no fix, or passenger must never send or show pickup.
+    if (!fix || !driving || st.settings.ghost || isCopilotPassenger()) {
+      if (useDriveAlong.getState().pickup !== null) useDriveAlong.setState({ pickup: null });
+      return;
+    }
+    const friends: { id: string; lat: number; lng: number; t: number; paused?: boolean }[] = [];
+    for (const f of Object.values(st.allFriends)) {
+      if (!f.presence || isMuted(f.profile.deviceId)) continue;
+      friends.push({ id: f.profile.deviceId, lat: f.presence.lat, lng: f.presence.lng, t: f.presence.t, paused: f.paused });
+    }
+    const res = this.pickupWatch.evaluate({
+      fix: { lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy, t: fix.t },
+      driving,
+      passenger: false,
+      dest: st.nav?.active ? st.nav.destination : null,
+      friends,
+      now: Date.now(),
+    });
+    for (const n of res.notify) this.sendPickupNote?.(n.id);
+    const next = res.approach
+      ? {
+          id: res.approach.id,
+          name: st.allFriends[res.approach.id]?.profile.name ?? '',
+          distanceM: Math.round(res.approach.distanceM / 10) * 10,
+          sent: res.approach.sent,
+        }
+      : null;
+    const prev = useDriveAlong.getState().pickup;
+    if (prev?.id === next?.id && prev?.sent === next?.sent && prev?.distanceM === next?.distanceM && prev?.name === next?.name) return;
+    useDriveAlong.setState({ pickup: next });
+  }
 
   start(): void {
     const r = this.crews.router;
@@ -254,6 +311,16 @@ export class Companions {
       r.on('arrival', (m) => this.onArrivalOnce(m)),
       useApp.subscribe((s, prev) => {
         if (s.fix !== prev.fix && s.fix) void this.onFix();
+        if (
+          s.fix !== prev.fix ||
+          s.driving !== prev.driving ||
+          s.nav?.active !== prev.nav?.active ||
+          s.nav?.destination !== prev.nav?.destination ||
+          s.allFriends !== prev.allFriends ||
+          s.settings.ghost !== prev.settings.ghost
+        ) {
+          this.evaluatePickup();
+        }
         if (s.driving !== prev.driving) this.parkedSince = s.driving ? null : Date.now();
         if (s.allFriends !== prev.allFriends) this.checkBatteries();
         if (s.nav?.active !== prev.nav?.active && !s.nav?.active) void this.endEtaShares('arrived');
@@ -270,6 +337,8 @@ export class Companions {
     this.setTimer(false);
     if (this.rerouteTimer) clearTimeout(this.rerouteTimer);
     this.rerouteTimer = null;
+    this.pickupWatch.reset();
+    if (useDriveAlong.getState().pickup !== null) useDriveAlong.setState({ pickup: null });
   }
 
   // --- availability ----------------------------------------------------------------------------------------------

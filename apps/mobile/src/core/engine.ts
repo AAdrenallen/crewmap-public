@@ -154,7 +154,10 @@ class Engine {
         useApp.getState().set({ nav: { route, candidates: [{ route, source: 'base', label: { kind: 'letter', letter: '' } }], destination: dest, progress: null, active: false, rerouting: false } });
         this.nav.start();
       },
+      // D133 Pickup "I'm outside": send one E2E-sealed "I'm here!" emote when within ~150 m (own 20-min cooldown).
+      (id) => void this.emotes.send(id, { preset: 'imHere' }, { bypassCooldown: true }).catch(() => undefined),
     );
+    this.emotes.onPickupRequest = (from, at) => this.companions.notePickupRequest(from, at);
     // Same-car co-pilot (D107): resuming my GPS applies the current nav / driving profile at once.
     this.copilot = new Copilot(this.crews, this.me, () => this.companions, () => this.hazards, () => this.tracking.setNavigating(!!useApp.getState().nav?.active));
     // Starting own turn-by-turn navigation exits passenger piggyback mode cleanly so voice/GPS/hazards work.

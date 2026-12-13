@@ -72,6 +72,8 @@ export const fr: Record<I18nKey, string> = {
   'emote.cocoa': 'Chocolat chaud',
   'emote.holidayPack': 'Spécial Fêtes',
   'emote.blizzard': 'Blizzard !',
+  'pickup.approaching': 'Ramasser {name} · {dist}',
+  'pickup.outsideSent': '{name} prévenu : tu es devant',
   'emote.quick': 'Maintenant',
   'emote.drivingSet': 'Spécial volant',
   'emote.pinHint': 'Appui long pour épingler',

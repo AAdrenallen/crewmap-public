@@ -68,6 +68,8 @@ export const ru: Record<I18nKey, string> = {
   'emote.cocoa': 'Какао',
   'emote.holidayPack': 'Зимняя битва',
   'emote.blizzard': 'Метель!',
+  'pickup.approaching': 'Забрать {name} · {dist}',
+  'pickup.outsideSent': '{name} уведомлён: вы на месте',
   'emote.quick': 'Сейчас',
   'emote.drivingSet': 'Для дороги',
   'emote.pinHint': 'Долгое нажатие — закрепить',

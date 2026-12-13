@@ -118,6 +118,8 @@ export class Emotes {
   private seenSave: ReturnType<typeof setTimeout> | null = null;
   private cardGroups: ComboGroup[] = [];
   private streak: Streak | null = null;
+  /** Optional callback fired when a `needRide` pickup request arrives (D133). */
+  onPickupRequest?: (from: string, at: number) => void;
   private finaleTimer: ReturnType<typeof setTimeout> | null = null;
   /** Combos held back while driving; played once stopped. */
   private deferred: ComboGroup[] = [];
@@ -259,8 +261,8 @@ export class Emotes {
     });
   }
 
-  async send(to: string, msg: EmoteMessage): Promise<boolean> {
-    if (validateEmote(msg) || this.cooldown(to) > 0) return false;
+  async send(to: string, msg: EmoteMessage, opts?: { bypassCooldown?: boolean }): Promise<boolean> {
+    if (validateEmote(msg) || (!opts?.bypassCooldown && this.cooldown(to) > 0)) return false;
     this.sentAt.set(to, Date.now());
     const k = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     const full: EmoteMessage = { ...msg, k };
@@ -411,6 +413,9 @@ export class Emotes {
     this.seenKeys.add(key);
     if (this.seenKeys.size > EMOTE_COMBO.seenCap) this.seenKeys.delete(this.seenKeys.values().next().value as string);
     this.saveSeenSoon();
+    if (msg.preset === 'needRide' && !isMuted(from) && !rideMuted(from)) {
+      this.onPickupRequest?.(from, sentAt);
+    }
     // Away: the system notification goes out now (a JS timer may never fire while backgrounded), collapsed per sender.
     if (AppState.currentState !== 'active') this.notifyAway(from, msg);
     // Live and in the foreground: play right away. Anything else (catch-up replay, background) is collected.
