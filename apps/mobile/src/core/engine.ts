@@ -491,7 +491,12 @@ class Engine {
       await Promise.race([this.radioWindow(), new Promise<void>((r) => setTimeout(r, 6_000))]);
       return void (await new Promise((r) => setTimeout(r, 3_000)));
     }
-    await Promise.race([this.crews.catchUp(), new Promise<void>((r) => setTimeout(r, 6_000))]);
+    await Promise.race(
+      [
+        Promise.all([this.crews.catchUp(), this.tracking.maybePublishCurrent()]).then(() => undefined),
+        new Promise<void>((r) => setTimeout(r, 6_000)),
+      ],
+    );
     await new Promise((r) => setTimeout(r, 3_000));
   }
 

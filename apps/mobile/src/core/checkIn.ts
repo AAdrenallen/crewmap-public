@@ -94,8 +94,8 @@ export async function startCheckIn(c: Crews, myPlaces: () => Place[], radio: () 
   okCells = new Set(await db.kvGet<string[]>(OK_KEY, []).catch(() => []));
 }
 
-/** Somebody to tell? Without an opted-in crewmate the phone never asks. */
-const active = () => !!crews && crews.checkInConfigured();
+/** Somebody to tell? Without an opted-in crewmate or when turned off (checkInWaitMin <= 0), the phone never asks. */
+const active = () => !!crews && crews.checkInConfigured() && useApp.getState().settings.checkInWaitMin > 0;
 
 let lastFixT = 0;
 
@@ -139,8 +139,14 @@ export function answerCheckIn(): void {
   pump();
 }
 
-/** Applies an updated wait threshold from Settings immediately (even while already stopped). */
+/** Applies an updated wait threshold from Settings immediately (even while already stopped); 0 disables check-in. */
 export function updateCheckInWait(min: number): void {
+  if (min <= 0) {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (monitor.snapshot().phase !== 'none') apply(monitor.walking(now()));
+    return;
+  }
   monitor.setWait(min);
   if (started && active()) pump();
 }

@@ -18,12 +18,12 @@ import {
 
 /** Message kinds carried inside envelopes, and which switchable function each belongs to. */
 export const KINDS = {
-  presence: { fn: 'presence', durable: true, ttlS: 7200, ack: false },
+  presence: { fn: 'presence', durable: true, ttlS: 28_800, ack: false },
   'presence-precise': { fn: 'presence', durable: false, ttlS: 0, ack: false },
   'sender-key': { fn: 'presence', durable: true, ttlS: 86_400, ack: true },
   // Per-friend overrides (D52): a tier key box-sealed to each tier member, then one secretbox presence per tier.
   'tier-key': { fn: 'presence', durable: true, ttlS: 86_400, ack: true },
-  'presence-tier': { fn: 'presence', durable: true, ttlS: 7200, ack: false },
+  'presence-tier': { fn: 'presence', durable: true, ttlS: 28_800, ack: false },
   signal: { fn: 'presence', durable: false, ttlS: 0, ack: false },
   // Kept 72 h (NIP-40) so a friend who is offline still gets the build-up when they open the app.
   emote: { fn: 'emotes', durable: true, ttlS: 72 * 3600, ack: true },
@@ -59,8 +59,8 @@ export const KINDS = {
   // Location asks (D47): ask / answer / one-time share / decline, sealed to one recipient. Kept while an ask can still be pending.
   'where-ask': { fn: 'presence', durable: true, ttlS: 1800, ack: true },
   'eta-share': { fn: 'presence', durable: true, ttlS: 3600, ack: false },
-  // Viewer demand (demand.ts): "my app is open until t". Live only; a missed one just means the default cadence.
-  watch: { fn: 'presence', durable: false, ttlS: 0, ack: false },
+  // Viewer demand (demand.ts): "my app is open until t". Short-TTL durable (3 min) so a sleeping peer woken 1–3 s later via UnifiedPush/BGAppRefresh still receives it and publishes immediately.
+  watch: { fn: 'presence', durable: true, ttlS: 180, ack: false },
   // Leaderboard aggregates (statsAgg.ts, D56): counts only; kept a week so an offline friend still gets the latest.
   'stats-agg': { fn: 'sync', durable: true, ttlS: 7 * 86_400, ack: false },
   // Trip memories (memories.ts, D68): sealed to each outing member; kept a week so an offline crewmate still gets them.

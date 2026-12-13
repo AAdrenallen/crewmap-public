@@ -148,8 +148,9 @@ export class Network {
     const sinceS = needWideReplay ? Math.min(nowS - 7200, baseSince) : baseSince;
     this.hasLoadedPresence = true;
     router.start(sinceS);
-    const markOnline = () => void kvSet(onlineKey, Math.floor(Date.now() / 1000));
-    markOnline();
+    const markOnline = () => {
+      if (this.connectivity().relaysUp > 0) void kvSet(onlineKey, Math.floor(Date.now() / 1000));
+    };
     const untrack = trackOnline(markOnline);
     this.offs.push(() => {
       untrack();
@@ -209,10 +210,10 @@ export class Network {
     this.router = null;
   }
 
-  /** After a wake ping / reconnect: re-subscribe from 10 min back (or 2 h if cold/unhydrated) and exchange state vectors. */
+  /** After a wake ping / reconnect: re-subscribe from at least 30 min back (2 h if cold/unhydrated) so 15–60 min background peers are never missed. */
   async catchUp(): Promise<void> {
     if (!this.router) return;
-    const lookbackS = !this.hasLoadedPresence && (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 600;
+    const lookbackS = !this.hasLoadedPresence && (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 3600;
     this.router.resubscribe(Math.floor(Date.now() / 1000) - lookbackS);
     await this.sync?.announce();
   }

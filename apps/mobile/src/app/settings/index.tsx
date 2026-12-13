@@ -151,7 +151,7 @@ export default function Settings() {
               testID={`set-sharing-crew-${c.id}`}
               icon="users"
               tint={th.accent}
-              label={`${t('set.sharing')} · ${c.name}`}
+              label={c.name}
               value={t(`share.${loc}` as Parameters<typeof t>[0])}
               onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: c.id } })}
             />

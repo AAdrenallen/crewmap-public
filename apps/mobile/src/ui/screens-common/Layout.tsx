@@ -59,11 +59,11 @@ export function ListRow({
     >
       {icon && <IconTile name={icon} color={danger ? th.danger : (tint ?? th.accent)} size={32} />}
       <View style={[styles.rowBody, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: th.border }]}>
-        <Text style={[styles.rowLabel, { color: danger ? th.danger : th.text }]} numberOfLines={1}>
+        <Text style={[styles.rowLabel, { color: danger ? th.danger : th.text }]} numberOfLines={2}>
           {label}
         </Text>
         {value !== undefined && (
-          <Text style={[styles.rowValue, { color: th.textSoft }]} numberOfLines={1}>
+          <Text style={[styles.rowValue, { color: th.textSoft }]} numberOfLines={2}>
             {value}
           </Text>
         )}
@@ -116,9 +116,9 @@ const styles = StyleSheet.create({
   section: { fontSize: 12, fontWeight: '700', letterSpacing: 0.9, marginLeft: 16, marginBottom: 7, marginTop: 6 },
   group: { borderRadius: 20, overflow: 'hidden', borderWidth: 1 },
   row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 14, gap: 12, minHeight: 56 },
-  rowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56, paddingRight: 14 },
-  rowLabel: { flex: 1, fontSize: 16, fontWeight: '600' },
-  rowValue: { fontSize: 15, fontWeight: '500', maxWidth: '45%' },
+  rowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 10, paddingRight: 14 },
+  rowLabel: { flex: 1, flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  rowValue: { fontSize: 14, lineHeight: 18, fontWeight: '500', maxWidth: '42%', textAlign: 'right' },
   empty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 14 },
   medal: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { fontSize: 16, fontWeight: '600', textAlign: 'center' },

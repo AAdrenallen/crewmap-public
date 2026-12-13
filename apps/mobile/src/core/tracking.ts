@@ -350,7 +350,10 @@ export class Tracking {
         (await platform.location
           .current(AppState.currentState !== 'active' || this.profile === 'still' ? { coarse: true, timeoutMs: 8000 } : undefined)
           .catch(() => null));
-      if (f && !useApp.getState().fix) useApp.getState().set({ fix: f });
+      if (f && !useApp.getState().fix) {
+        useApp.getState().set({ fix: f });
+        if (this.profile === 'still' && f.accuracy <= HERE_FENCE.radiusM) void this.armHere(true);
+      }
     }
   }
 

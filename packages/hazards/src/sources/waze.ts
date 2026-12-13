@@ -12,7 +12,7 @@ export const WAZE_LIVE_MAP_URL = 'https://www.waze.com/live-map/api/georss';
 export const WAZE_MIN_INTERVAL_MS = 2 * 60_000;
 
 const WazeAlert = z.object({
-  uuid: z.string(),
+  uuid: z.union([z.string(), z.number()]).transform((v) => String(v)),
   type: z.string(),
   subtype: z.string().nullish(),
   location: z.object({ x: z.number(), y: z.number() }),
@@ -36,8 +36,8 @@ const WazeJam = z.object({
 });
 
 export const WazeResponse = z.object({
-  alerts: z.array(z.unknown()).default([]),
-  jams: z.array(z.unknown()).default([]),
+  alerts: z.array(z.unknown()).nullish().transform((v) => v ?? []),
+  jams: z.array(z.unknown()).nullish().transform((v) => v ?? []),
 });
 
 export type WazeAlertT = z.infer<typeof WazeAlert>;
@@ -144,7 +144,7 @@ export function wazeEnv(b: BBox): 'na' | 'il' | 'row' {
   const lat = (b.south + b.north) / 2;
   const lng = (b.west + b.east) / 2;
   if (lng >= 34 && lng <= 36 && lat >= 29 && lat <= 34) return 'il';
-  return lng < -30 ? 'na' : 'row';
+  return lng < -30 && lat >= 12 ? 'na' : 'row';
 }
 
 export function wazeUrl(b: BBox): string {
@@ -206,6 +206,8 @@ export class WazeLiveMapSource implements HazardSource {
     try {
       res = await this.http(wazeUrl(ctx.bbox), {
         Accept: 'application/json',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Origin: 'https://www.waze.com',
         Referer: 'https://www.waze.com/live-map',
       });
     } catch (e) {
@@ -223,8 +225,13 @@ export class WazeLiveMapSource implements HazardSource {
     let body: unknown;
     try {
       body = await res.json();
-    } catch {
-      // HTML challenge pages come back as 200 sometimes.
+    } catch (e) {
+      // Distinguish network/body-timeout aborts (degraded) from HTML challenge pages (blocked).
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/timeout|abort|network|reset|eof/i.test(msg)) {
+        this.tracker.fail(ctx.now, 'degraded', `read: ${msg}`, 200);
+        return prev?.hazards ?? [];
+      }
       this.tracker.fail(ctx.now, 'blocked', 'non-JSON response (challenge page?)', 200);
       return [];
     }

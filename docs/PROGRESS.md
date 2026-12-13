@@ -787,3 +787,4 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Confirmed all 28 locally-trained English friend-voice direction clips are bundled in `apps/mobile/assets/voice/en/*.m4a` and wired in `apps/mobile/src/core/voiceEnAssets.ts`.
 - Open / next: Burn down `docs/UNVERIFIED.md` on physical Android/iOS devices (`PRODUCT-GAPS #1`); next agent-safe backlog item is `PRODUCT-GAPS #9` (crowd hazard confirmation tuning).
 - Unverified on a phone: random avatar shuffle with new `HAIR_MORE` hairstyles and reworked avatar kit on physical devices.
+- Unverified on a phone: Settings 2-line wrapping, Safety check-in On/Off switch in SOS settings, expandable Driving hazard checklist, durable `watch` + 8 h presence TTL background sync, and Waze bbox clamping / offline guard on physical iOS and Android devices.

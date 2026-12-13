@@ -4,10 +4,10 @@ import { cleanPhone } from '@crewmap/p2p';
 import { platform } from '@crewmap/platform';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
-import { sosIncludes, type SosRecipientPrefs } from '@crewmap/shared/safety';
+import { CHECK_IN, sosIncludes, type SosRecipientPrefs } from '@crewmap/shared/safety';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
-import { Field, KeyboardScroll, ScreenHeader } from '../../ui/kit';
+import { Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Group, SwitchRow } from '../../ui/screens-common/Layout';
 import { palette, useTheme } from '../../ui/theme';
@@ -60,12 +60,32 @@ export default function SosSettings() {
       )}
       <Group>
         <SwitchRow testID="set-silent-sos" icon="bellOff" tint={palette.warn} label={t('sosSet.silent')} value={!!s.silentSos} onChange={(v) => set({ silentSos: v })} />
-        <SwitchRow testID="set-crash-alert" icon="shield" tint={palette.warn} label={t('sosSet.crash')} value={!!s.crashCrewAlert} onChange={setCrash} last />
+        <SwitchRow testID="set-crash-alert" icon="shield" tint={palette.warn} label={t('sosSet.crash')} value={!!s.crashCrewAlert} onChange={setCrash} />
+        <SwitchRow
+          testID="set-checkin-toggle"
+          icon="clock"
+          tint={th.accent}
+          label={t('checkIn.title')}
+          value={s.checkInWaitMin > 0}
+          onChange={(v) => set({ checkInWaitMin: v ? CHECK_IN.defaultWaitMin : 0 })}
+          last={s.checkInWaitMin <= 0}
+        />
+        {s.checkInWaitMin > 0 && (
+          <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 8 }}>
+            <Text style={{ fontSize: 13, fontWeight: '600', color: th.textSoft }}>{t('checkIn.wait')}</Text>
+            <Segmented
+              testIDPrefix="checkin-wait-"
+              value={String(s.checkInWaitMin)}
+              onChange={(v) => set({ checkInWaitMin: Number(v) })}
+              options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
+            />
+          </View>
+        )}
       </Group>
       <SmsFallbackGroup enabled={!!s.smsFallback} phone={s.emergencyPhone ?? ''} save={set} />
       {crews.map((c) => (
         <Group key={c.id} title={t('sosSet.to')}>
-          <SwitchRow testID={`sos-crew-${c.name}`} icon="users" tint={palette.brand} label={c.name} value={prefs.crews?.[c.id] !== false} onChange={(v) => setCrew(c.id, v)} />
+          <SwitchRow testID={`sos-crew-${c.name}`} icon="users" tint={th.accent} label={c.name} value={prefs.crews?.[c.id] !== false} onChange={(v) => setCrew(c.id, v)} />
           {c.memberIds
             .filter((m) => m !== me)
             .map((m, i, all) => (

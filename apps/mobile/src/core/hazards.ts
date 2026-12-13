@@ -36,7 +36,7 @@ import {
   type SpendLedger,
 } from '@crewmap/hazards';
 import { b64, DEFAULT_PUBLIC_RELAYS, fromUtf8, sodium, unb64, utf8, type DeviceIdentity, type NostrEvent, type NostrFilter } from '@crewmap/p2p';
-import { bboxOf, projectOnPolyline, type BBox } from '@crewmap/shared/geo';
+import { bboxOf, haversineM, projectOnPolyline, type BBox } from '@crewmap/shared/geo';
 import { lang, t, type I18nKey } from '@crewmap/shared/i18n';
 import { formatDistance } from '@crewmap/shared/units';
 import { countRequest } from './apiBudget';
@@ -490,13 +490,30 @@ export class Hazards {
     // A co-pilot passenger (D107) skips the hazard fetches: the driver's phone broadcasts them to the crew.
     const passenger = isCopilotPassenger();
     const activeViewport = AppState.currentState === 'active' ? this.viewport : null;
-    if (!passenger && selfActive && now - this.lastWaze >= WAZE_EVERY_MS) {
-      const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : activeViewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
+    if (!passenger && selfActive && s.online && now - this.lastWaze >= WAZE_EVERY_MS) {
+      let bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 500) : activeViewport ?? (s.fix ? bboxOf([s.fix], 5000) : null);
+      // Clamp multi-degree bboxes (zoomed-out map or long highway route) to ±0.25° around driver so Waze never 400s/truncates.
+      if (bbox && s.fix && (bbox.north - bbox.south > 0.6 || bbox.east - bbox.west > 0.6)) {
+        bbox = {
+          south: s.fix.lat - 0.25,
+          north: s.fix.lat + 0.25,
+          west: s.fix.lng - 0.25,
+          east: s.fix.lng + 0.25,
+        };
+      }
       if (bbox) {
         this.lastWaze = now;
         const got = await this.service.fetchWaze({ bbox, now, reason: s.driving ? 'driving' : 'mapOpen' });
-        if (got.length) void this.net.router?.broadcast('hazards', packHazards(got.slice(0, 150)));
-        this.local = got;
+        if (got.length) {
+          const ordered = s.fix
+            ? [...got].sort((a, b) => haversineM(s.fix!, a) - haversineM(s.fix!, b))
+            : got;
+          void this.net.router?.broadcast('hazards', packHazards(ordered.slice(0, 150)));
+          this.local = ordered;
+        } else {
+          // Keep unexpired Waze hazards on transient failure instead of wiping the map.
+          this.local = this.local.filter((h) => h.expiresAt > now);
+        }
       }
     }
     // Road-weather alerts for the route being navigated (D70): this phone only, it alone has the route.

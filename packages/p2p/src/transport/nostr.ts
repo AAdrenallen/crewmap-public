@@ -99,13 +99,24 @@ export class NostrCarrier {
     ) as NostrEvent;
   }
 
-  /** Publish to all relays; resolves true if at least one relay accepted. */
+  /** Publish to all relays with a 4 s per-relay cap so a hung socket never stalls a background wake. */
   async publish(relays: string[], ev: NostrEvent): Promise<boolean> {
     if (relays.length === 0) return false;
     // Record our own event id first so relay echoes are dropped in alreadyHaveEvent before JSON.parse / Schnorr verify.
     this.markSeen(ev.id);
-    const results = await Promise.allSettled(this.pool.publish(relays, ev));
-    return results.some((r) => r.status === 'fulfilled');
+    const bounded = this.pool.publish(relays, ev).map((p) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      return Promise.race([
+        p.then(() => true, () => false),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 4000);
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    });
+    const results = await Promise.all(bounded);
+    return results.some(Boolean);
   }
 
   /**

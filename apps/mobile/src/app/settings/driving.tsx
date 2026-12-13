@@ -1,15 +1,14 @@
 import { useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { ROAD_WARN_KINDS } from '@crewmap/shared/navigation';
-import { CHECK_IN } from '@crewmap/shared/safety';
 import { engine } from '../../core/engine';
 import { clearPulseWidget, pulseWidgetAvailable, syncPulseWidget } from '../../core/pulseWidget';
 import { useApp } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
-import { KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
+import { KeyboardScroll, ScreenHeader } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
 import { palette, useTheme } from '../../ui/theme';
@@ -26,6 +25,8 @@ export default function DrivingSettings() {
   const [navStatusOk, setNavStatusOk] = useState(false);
   const [musicApps, setMusicApps] = useState<{ pkg: string; label: string }[]>([]);
   const [musicApp, setMusicApp] = useState<string | null>(null);
+  const [hazardsOpen, setHazardsOpen] = useState(false);
+  const roadWarnOnCount = ROAD_WARN_KINDS.filter((k) => s.roadWarn?.[k] !== false).length;
 
   const cycleMusic = () => {
     const order = [null, ...musicApps.map((a) => a.pkg)];
@@ -68,15 +69,6 @@ export default function DrivingSettings() {
       <ScreenHeader title={t('set.sub.driving')} />
 
       <Group>
-        <View style={styles.inset}>
-          <Text style={[styles.inLabel, { color: th.textSoft }]}>{`${t('checkIn.title')} · ${t('checkIn.wait')}`}</Text>
-          <Segmented
-            testIDPrefix="checkin-wait-"
-            value={String(s.checkInWaitMin)}
-            onChange={(v) => set({ checkInWaitMin: Number(v) })}
-            options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
-          />
-        </View>
         <SwitchRow testID="set-auto-faster" icon="volume" tint={palette.pop} label={t('set.autoFaster')} value={s.autoSwitchFaster} onChange={(v) => set({ autoSwitchFaster: v })} />
         <SwitchRow testID="set-routines" icon="pin" tint={th.accent} label={t('set.routines')} value={s.routines} onChange={(v) => set({ routines: v })} />
         <SwitchRow testID="set-weather-route" icon="cloud" tint={th.accent} label={t('set.weatherRoute')} value={s.weatherRoute} onChange={(v) => set({ weatherRoute: v })} />
@@ -98,22 +90,35 @@ export default function DrivingSettings() {
         )}
       </Group>
 
-      <Group title={t('set.hazards')}>
-        <SwitchRow testID="set-anon-publish" icon="warning" tint={palette.warn} label={t('set.anonPublish')} value={s.anonPublish} onChange={(v) => set({ anonPublish: v })} />
-        <SwitchRow testID="set-anon-receive" icon="warning" tint={palette.warn} label={t('set.anonReceive')} value={s.anonReceive} onChange={(v) => set({ anonReceive: v })} last={!s.hazardAlerts} />
-        {s.hazardAlerts &&
-          ROAD_WARN_KINDS.map((k, i) => (
-            <SwitchRow
-              key={k}
-              testID={`set-roadwarn-${k}`}
-              icon="warning"
-              tint={palette.warn}
-              label={t(`set.roadWarn.${k}`)}
-              value={s.roadWarn?.[k] !== false}
-              onChange={(v) => set({ roadWarn: { ...s.roadWarn, [k]: v } })}
-              last={i === ROAD_WARN_KINDS.length - 1}
-            />
-          ))}
+      <Group>
+        <ListRow
+          testID="set-hazards-checklist"
+          icon="warning"
+          tint={palette.warn}
+          label={t('set.hazards')}
+          value={s.hazardAlerts ? `${roadWarnOnCount}/${ROAD_WARN_KINDS.length}` : t('nav.voiceOff')}
+          onPress={() => setHazardsOpen((o) => !o)}
+          last={!hazardsOpen}
+        />
+        {hazardsOpen && (
+          <>
+            <SwitchRow testID="set-anon-publish" icon="warning" tint={palette.warn} label={t('set.anonPublish')} value={s.anonPublish} onChange={(v) => set({ anonPublish: v })} />
+            <SwitchRow testID="set-anon-receive" icon="warning" tint={palette.warn} label={t('set.anonReceive')} value={s.anonReceive} onChange={(v) => set({ anonReceive: v })} last={!s.hazardAlerts} />
+            {s.hazardAlerts &&
+              ROAD_WARN_KINDS.map((k, i) => (
+                <SwitchRow
+                  key={k}
+                  testID={`set-roadwarn-${k}`}
+                  icon="warning"
+                  tint={palette.warn}
+                  label={t(`set.roadWarn.${k}`)}
+                  value={s.roadWarn?.[k] !== false}
+                  onChange={(v) => set({ roadWarn: { ...s.roadWarn, [k]: v } })}
+                  last={i === ROAD_WARN_KINDS.length - 1}
+                />
+              ))}
+          </>
+        )}
       </Group>
 
       {musicApps.length > 0 && (
@@ -168,8 +173,3 @@ export default function DrivingSettings() {
     </KeyboardScroll>
   );
 }
-
-const styles = StyleSheet.create({
-  inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
-  inLabel: { fontSize: 13, fontWeight: '600' },
-});
