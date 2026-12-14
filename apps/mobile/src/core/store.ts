@@ -130,6 +130,8 @@ export interface Settings {
   navOverlay: boolean;
   /** Explore map: unexplored areas drawn as pencil sketch (cells are tracked either way). */
   exploreMap: boolean;
+  /** Live 1 km precipitation radar overlay (ECCC GeoMet / NOAA MRMS; GPU raster, 10-min cache, default on). */
+  rainRadar: boolean;
   /** Selectable UI colour theme across the app shell (electric, frost, ember, pine, midnight, festive). */
   appTheme?: AppThemeId;
   /** Map lighting: follow local sun (adaptive), always light, always dark, or custom evening mood. */
@@ -317,6 +319,7 @@ export const useApp = create<AppState>((set) => ({
     mapPois: true,
     navOverlay: true,
     exploreMap: false,
+    rainRadar: true,
     appTheme: 'electric',
     mapTheme: 'adaptive',
     mapCustomLevel: 'dusk',

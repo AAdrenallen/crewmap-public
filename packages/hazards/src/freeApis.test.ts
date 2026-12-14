@@ -7,12 +7,17 @@ import {
   inUsBox,
   nwsPointUrl,
   osmMaxspeedQuery,
+  parseAwcMetars,
+  parseCwfisWildfires,
   parseDriveBcEvents,
+  parseNifcWildfires,
+  parseNoaaFloodGauges,
   parseNwsAlerts,
   parseOsmMaxspeed,
   parseOsmMaxspeedResponse,
   parsePhotonCity,
   photonReverseUrl,
+  radarTileUrl,
 } from './index';
 import type { HttpGet } from './types';
 
@@ -191,6 +196,61 @@ describe('geo-gated free APIs', () => {
       expect(parsePhotonCity({ features: [{ properties: { town: 'Banff' } }] })).toBe('Banff');
       expect(parsePhotonCity({ features: [] })).toBeNull();
       expect(photonReverseUrl({ lat: 45.5, lng: -73.6 })).toContain('lon=-73.60000&lat=45.50000');
+    });
+  });
+
+  describe('1 km Rain Radar WMS (#1/#2)', () => {
+    it('picks ECCC 1 km in Canada, NOAA MRMS in CONUS, and null outside NA', () => {
+      const ca = radarTileUrl(45.5, -73.6, 1_700_000_000_000);
+      const us = radarTileUrl(34.05, -118.24, 1_700_000_000_000);
+      const eu = radarTileUrl(48.85, 2.35, 1_700_000_000_000);
+      expect(ca).toContain('RADAR_1KM_RRAI');
+      expect(us).toContain('conus_cref_qcd');
+      expect(eu).toBeNull();
+    });
+  });
+
+  describe('North America AWC METAR, Wildfires (NIFC/CWFIS) & NOAA Flood', () => {
+    it('parses severe METAR hazards (fog, freezing rain, high winds) and ignores calm weather', () => {
+      const now = Date.parse('2026-12-13T18:00:00Z');
+      const hs = parseAwcMetars(
+        [
+          { icaoId: 'CYUL', lat: 45.47, lon: -73.74, name: 'Montreal Trudeau', visib: 10, wgst: 15, wxString: '' },
+          { icaoId: 'CYYZ', lat: 43.68, lon: -79.63, name: 'Toronto Pearson', visib: 0.5, wxString: 'FG' },
+          { icaoId: 'KJFK', lat: 40.64, lon: -73.78, name: 'JFK', visib: 5, wxString: 'FZRA' },
+        ],
+        now,
+      );
+      expect(hs).toHaveLength(2);
+      expect(hs[0]!.subtype).toBe('dense_fog');
+      expect(hs[1]!.subtype).toBe('freezing_rain');
+    });
+
+    it('parses NIFC US & CWFIS Canada wildfires and NOAA active flood gauges', () => {
+      const now = Date.parse('2026-12-13T18:00:00Z');
+      const nifc = parseNifcWildfires(
+        { features: [{ attributes: { OBJECTID: 7, poly_IncidentName: 'Pine Ridge', poly_PercentContained: 40 }, centroid: { x: -120.5, y: 38.9 } }] },
+        now,
+      );
+      const cwfis = parseCwfisWildfires(
+        { features: [{ id: 'f1', properties: { firename: 'QC-12', stage_of_control: 'OC' }, geometry: { type: 'Point', coordinates: [-74.1, 48.2] } }] },
+        now,
+      );
+      const flood = parseNoaaFloodGauges(
+        {
+          gauges: [
+            { lid: 'G1', name: 'Calm Creek', latitude: 40.1, longitude: -74.5, status: { observed: { floodCategory: 'no_flooding' } } },
+            { lid: 'G2', name: 'High River', latitude: 40.2, longitude: -74.6, status: { observed: { floodCategory: 'moderate' } } },
+          ],
+        },
+        now,
+      );
+      expect(nifc).toHaveLength(1);
+      expect(nifc[0]!.street).toBe('Pine Ridge');
+      expect(cwfis).toHaveLength(1);
+      expect(cwfis[0]!.street).toBe('QC-12');
+      expect(flood).toHaveLength(1);
+      expect(flood[0]!.subtype).toBe('flood_moderate');
     });
   });
 });

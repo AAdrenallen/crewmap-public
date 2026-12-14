@@ -55,6 +55,7 @@ import { palette } from '../theme';
 import { MapSprite } from './Sprites';
 import { HAZARD_ICON } from './hazardIcons';
 import { ExploreLayers, ExploreStreetLayers } from './ExploreLayers';
+import { RainRadarLayer } from './RainRadarLayer';
 import { PlacesLayer } from './PlacesLayer';
 import { PoisLayer } from './PoisLayer';
 import { POI_LABEL_FILTER } from './poiLabels';
@@ -1009,6 +1010,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
         {/* rnmapbox types config values as string | boolean; the native side passes numbers through (toValueHashMap). */}
         <StyleImport id="basemap" existing config={styleConfig as unknown as ComponentProps<typeof StyleImport>['config']} />
         <MapMoodLayers appearance={appearance} />
+        <RainRadarLayer visible={visible} />
         <Camera
           ref={cam}
           followUserLocation={visible && follow && hasFix && !previewBounds && appActive}

@@ -3,12 +3,15 @@ import { alertCoverage, type AlertCoverage } from './fallback';
 import type { HealthLogEntry } from './health';
 import { DEFAULT_HAZARD_CONFIG, type HazardConfig } from './killSwitch';
 import { mergeHazards, type MergedHazard } from './merge';
+import type { AwcMetarSource } from './sources/awcMetar';
 import type { DriveBcSource } from './sources/drivebc';
 import type { MontrealSource } from './sources/montreal';
+import type { NoaaFloodSource } from './sources/noaaFlood';
 import type { OsmCameraSource } from './sources/osm';
 import type { QuebecSource } from './sources/quebec';
 import type { WazeLiveMapSource } from './sources/waze';
 import type { WazePaidSource } from './sources/wazePaid';
+import type { WildfireSource } from './sources/wildfires';
 import type { FetchContext, Hazard, SourceHealth } from './types';
 
 /** Official feeds refresh interval (MTMD WFS is near-real-time; Montréal is daily but cheap). */
@@ -25,6 +28,12 @@ export interface HazardServiceDeps {
   montreal?: MontrealSource;
   /** DriveBC Open511 active events (strictly geo-gated to British Columbia). */
   drivebc?: DriveBcSource;
+  /** NOAA AWC METAR severe driving weather (fog, freezing rain, high winds; North America). */
+  awc?: AwcMetarSource;
+  /** Active wildfires (NIFC WFIGS USA + NRCan CWFIS Canada). */
+  wildfire?: WildfireSource;
+  /** NOAA NWPS active river flood gauges (strictly geo-gated to USA). */
+  noaaFlood?: NoaaFloodSource;
   /** OpenStreetMap fixed cameras via Overpass (cached per 0.5° cell for a week; D61). */
   osm?: OsmCameraSource;
 }
@@ -48,6 +57,9 @@ export class HazardService {
       ...(d.waze ? [d.waze.tracker] : []),
       ...(d.montreal ? [d.montreal.tracker] : []),
       ...(d.drivebc ? [d.drivebc.tracker] : []),
+      ...(d.awc ? [d.awc.tracker] : []),
+      ...(d.wildfire ? [d.wildfire.tracker] : []),
+      ...(d.noaaFlood ? [d.noaaFlood.tracker] : []),
       ...(d.osm ? [d.osm.tracker] : []),
     ]) {
       t.onTransition((e) => {
@@ -72,6 +84,9 @@ export class HazardService {
       this.d.quebec.health(),
       ...(this.d.montreal ? [this.d.montreal.health()] : []),
       ...(this.d.drivebc ? [this.d.drivebc.health()] : []),
+      ...(this.d.awc ? [this.d.awc.health()] : []),
+      ...(this.d.wildfire ? [this.d.wildfire.health()] : []),
+      ...(this.d.noaaFlood ? [this.d.noaaFlood.health()] : []),
       ...(this.d.osm ? [this.d.osm.health()] : []),
     ];
   }
@@ -109,10 +124,13 @@ export class HazardService {
     if (now - this.quebecAt < (fast ? OFFICIAL_REFRESH_DRIVING_MS : OFFICIAL_REFRESH_MS)) return this.quebecCache.filter((h) => h.expiresAt > now);
     this.quebecAt = now;
     const ctx: FetchContext = { bbox, now, reason: fast ? 'driving' : 'chore' };
-    const [qc, mtl, bc, osm] = await Promise.all([
+    const [qc, mtl, bc, awc, wf, fl, osm] = await Promise.all([
       this.d.quebec.fetch(ctx),
       this.d.montreal ? this.d.montreal.fetch(ctx) : Promise.resolve([]),
       this.d.drivebc ? this.d.drivebc.fetch(ctx).catch(() => []) : Promise.resolve([]),
+      this.d.awc ? this.d.awc.fetch(ctx).catch(() => []) : Promise.resolve([]),
+      this.d.wildfire ? this.d.wildfire.fetch(ctx).catch(() => []) : Promise.resolve([]),
+      this.d.noaaFlood ? this.d.noaaFlood.fetch(ctx).catch(() => []) : Promise.resolve([]),
       this.d.osm ? this.d.osm.fetch(ctx).catch(() => []) : Promise.resolve([]),
     ]);
     const keep = (src: Hazard['source'], got: Hazard[], ok: boolean) => (ok ? got : this.quebecCache.filter((h) => h.source === src && h.expiresAt > now));
@@ -120,6 +138,9 @@ export class HazardService {
       ...keep('quebec', qc, this.d.quebec.health().status === 'ok' || qc.length > 0),
       ...keep('montreal', mtl, !this.d.montreal || this.d.montreal.health().status === 'ok' || mtl.length > 0),
       ...keep('drivebc', bc, !this.d.drivebc || this.d.drivebc.health().status === 'ok' || bc.length > 0),
+      ...keep('awc', awc, !this.d.awc || this.d.awc.health().status === 'ok' || awc.length > 0),
+      ...keep('wildfire', wf, !this.d.wildfire || this.d.wildfire.health().status === 'ok' || wf.length > 0),
+      ...keep('noaaFlood', fl, !this.d.noaaFlood || this.d.noaaFlood.health().status === 'ok' || fl.length > 0),
       ...keep('osm', osm, !this.d.osm || this.d.osm.health().status === 'ok' || osm.length > 0),
     ];
     return this.quebecCache;

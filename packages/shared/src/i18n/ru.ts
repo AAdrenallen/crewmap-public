@@ -1121,6 +1121,7 @@ export const ru: Record<I18nKey, string> = {
   'poi.gone': 'Больше нет на карте',
   'set.mapPois': 'АЗС, зарядки, камеры',
   'set.exploreMap': 'Карта исследователя',
+  'set.rainRadar': 'Радар осадков',
   'rw.freezing': 'Ледяной дождь',
   'rw.snow': 'Снег на дорогах',
   'rw.fog': 'Плохая видимость',

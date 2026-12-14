@@ -1133,6 +1133,7 @@ export const fr: Record<I18nKey, string> = {
   'poi.gone': 'N’est plus sur la carte',
   'set.mapPois': 'Essence, bornes, caméras',
   'set.exploreMap': 'Carte à explorer',
+  'set.rainRadar': 'Radar de pluie en direct',
   'rw.freezing': 'Pluie verglaçante',
   'rw.snow': 'Routes enneigées',
   'rw.fog': 'Visibilité réduite',

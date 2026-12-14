@@ -1131,6 +1131,7 @@ export const en = {
   'poi.gone': 'No longer on the map',
   'set.mapPois': 'Gas, chargers, cameras',
   'set.exploreMap': 'Explore map',
+  'set.rainRadar': 'Live rain radar',
   'rw.freezing': 'Freezing rain',
   'rw.snow': 'Snowy roads',
   'rw.fog': 'Low visibility',

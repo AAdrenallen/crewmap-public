@@ -220,6 +220,7 @@ export default function MapSettings() {
           )}
         </View>
         <ListRow testID="set-offline" icon="download" tint={th.accent} label={t('offline.title')} onPress={() => router.push('/settings/offline' as never)} />
+        <SwitchRow testID="set-rain-radar" icon="globe" tint={th.accent} label={t('set.rainRadar')} value={s.rainRadar} onChange={(v) => set({ rainRadar: v })} />
         <SwitchRow testID="set-explore-map" icon="pin" tint={palette.pop} label={t('set.exploreMap')} value={s.exploreMap} onChange={(v) => set({ exploreMap: v })} />
         <SwitchRow
           icon="ghost"
