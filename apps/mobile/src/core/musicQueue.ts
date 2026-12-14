@@ -51,9 +51,21 @@ interface MusicView {
   /** Last play attempt ('none' = no app could play it). */
   lastPlay: MediaSearchResult | null;
   guests: GuestSession[];
+  /** Host deviceId whose playback this car is auto-matching across the convoy (null = off). */
+  syncHost: string | null;
+  /** Last song id auto-played via convoy sync (prevents re-triggering on snapshot heartbeats). */
+  lastSyncedSongId: string | null;
 }
 
-export const useMusic = create<MusicView>(() => ({ host: null, running: false, status: 'waiting', lastPlay: null, guests: [] }));
+export const useMusic = create<MusicView>(() => ({
+  host: null,
+  running: false,
+  status: 'waiting',
+  lastPlay: null,
+  guests: [],
+  syncHost: null,
+  lastSyncedSongId: null,
+}));
 
 export type HostAvailability = 'ok' | 'notHost' | 'noAccess';
 
@@ -110,7 +122,7 @@ export class MusicQueues {
     this.stopWatching();
     if (this.snapTimer) clearTimeout(this.snapTimer);
     this.snapTimer = null;
-    useMusic.setState({ host: null, running: false, status: 'waiting', lastPlay: null, guests: [] });
+    useMusic.setState({ host: null, running: false, status: 'waiting', lastPlay: null, guests: [], syncHost: null, lastSyncedSongId: null });
   }
 
   // --- host ------------------------------------------------------------------------------------------------------
@@ -270,7 +282,27 @@ export class MusicQueues {
     const g = useMusic.getState().guests.find((x) => x.host === host);
     if (!g) return;
     void this.send(host, { v: 1, op: 'leave', s: g.s, t: Date.now() });
-    useMusic.setState({ guests: useMusic.getState().guests.filter((x) => x !== g) });
+    useMusic.setState((st) => ({
+      guests: st.guests.filter((x) => x !== g),
+      syncHost: st.syncHost === host ? null : st.syncHost,
+      lastSyncedSongId: st.syncHost === host ? null : st.lastSyncedSongId,
+    }));
+  }
+
+  /** Toggle auto-matching another convoy car's currently playing song in this car's preferred music app. */
+  setConvoySync(host: string | null): void {
+    useMusic.setState({ syncHost: host, lastSyncedSongId: null });
+    if (host) this.matchHostNow(host);
+  }
+
+  /** Immediately plays the host car's current convoy track in this phone's preferred music app. */
+  matchHostNow(host: string): MediaSearchResult {
+    const g = useMusic.getState().guests.find((x) => x.host === host);
+    const cur = g?.cur;
+    if (!cur) return 'none';
+    const res = platform.media.playSearch({ query: searchQuery(cur), title: cur.title, artist: cur.artist });
+    useMusic.setState({ lastPlay: res, lastSyncedSongId: cur.id });
+    return res;
   }
 
   queueTo(host: string, song: { title: string; artist: string; url: string | null }): Promise<boolean> {
@@ -315,7 +347,20 @@ export class MusicQueues {
     }
     const res = guestReceive(useMusic.getState().guests, m.sender, op, now);
     if (res.effect === 'none') return;
+    const prevSync = useMusic.getState();
     useMusic.setState({ guests: res.list });
+    // Convoy cross-car sync: when matching this host car and the current track changed, auto-play it here.
+    if (prevSync.syncHost === m.sender) {
+      const updated = res.list.find((x) => x.host === m.sender);
+      if (updated?.cur && updated.cur.id !== prevSync.lastSyncedSongId) {
+        const playRes = platform.media.playSearch({
+          query: searchQuery(updated.cur),
+          title: updated.cur.title,
+          artist: updated.cur.artist,
+        });
+        useMusic.setState({ lastPlay: playRes, lastSyncedSongId: updated.cur.id });
+      }
+    }
     if (res.effect !== 'opened' || isMuted(m.sender)) return;
     const name = useApp.getState().allFriends[m.sender]?.profile.name ?? '';
     if (!name) return;

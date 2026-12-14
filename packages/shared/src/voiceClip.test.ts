@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EN_VOICE_CLIP_SPECS, selectVoiceClipId, selectVoiceClipSequence } from './voiceClip';
+import { EN_VOICE_CLIP_SPECS, frenchRoadPhonetics, selectVoiceClipId, selectVoiceClipSequence } from './voiceClip';
 
 const ALL_IDS = new Set<string>(EN_VOICE_CLIP_SPECS.map((s) => s.id));
 
@@ -57,5 +57,12 @@ describe('selectVoiceClipSequence (Australian Supertonic stitching)', () => {
       }),
     ).toEqual(['voiceSample']);
     expect(selectVoiceClipSequence({ lang: 'fr', text: 'Turn left', availableIds: ALL_IDS })).toEqual([]);
+  });
+
+  it('respells French-Canadian road names phonetically without mangling English -ier words', () => {
+    expect(frenchRoadPhonetics('Turn right onto Rue Cartier')).toBe('Turn right onto Roo Cart-yay');
+    expect(frenchRoadPhonetics('Boulevard Saint-Laurent')).toBe('Bool-var San Laurent');
+    expect(frenchRoadPhonetics('Chemin de la Gare')).toBe('Shuh-man de la Gar');
+    expect(frenchRoadPhonetics('Turn left earlier at the pier')).toBe('Turn left earlier at the pier');
   });
 });

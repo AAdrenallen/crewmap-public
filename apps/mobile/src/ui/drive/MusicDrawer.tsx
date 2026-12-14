@@ -9,11 +9,17 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform, type MediaAction, type MediaBrowseItem } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
+import { parseSongInput } from '@crewmap/shared/music';
+import { engine } from '../../core/engine';
+import { useMusic } from '../../core/musicQueue';
+import { useApp } from '../../core/store';
 import { Icon } from '../kitIcons';
 import { useLayoutMode } from '../layout';
 import { elevation, font, radius, type, useTheme } from '../theme';
@@ -21,39 +27,40 @@ import { useNowPlaying } from './MusicCard';
 import { MusicIcon, type MusicGlyph } from './MusicIcons';
 import { useMusicUi } from './musicState';
 
-const QUICK_MIXES: { id: string; query: string; labelKey: 'music.liked' | 'music.dailyMix' | 'music.discover' | 'music.releaseRadar' | 'music.drivingMix'; tint: string }[] = [
-  { id: 'liked', query: 'Liked Songs', labelKey: 'music.liked', tint: '#1DB954' },
-  { id: 'driving', query: 'Driving Mix', labelKey: 'music.drivingMix', tint: '#5B6CFF' },
-  { id: 'daily', query: 'Daily Mix 1', labelKey: 'music.dailyMix', tint: '#F5A524' },
-  { id: 'discover', query: 'Discover Weekly', labelKey: 'music.discover', tint: '#8E5CF2' },
-  { id: 'radar', query: 'Release Radar', labelKey: 'music.releaseRadar', tint: '#FF5A6A' },
-];
-
 /**
- * Comfortable slide-in in-app music player for Spotify or any chosen media app:
- * - Full Now Playing transport controls + app selector + scrollable Playlists/Mixes & Up Next queue!
- * - Keeps navigation turn banners visible; swipe down / right or tap outside to dismiss cleanly.
+ * In-app music drawer for Spotify, YouTube Music, Apple Music, Tidal, Deezer, and Crew/Convoy Sync:
+ * - Real Now Playing transport controls (CrewMap's own audio is never captured as a music player).
+ * - Direct Play / Queue search bar (no fake hardcoded playlists).
+ * - Real MediaBrowserService playlists & session queue when exposed by the player.
+ * - One-tap Crew Queue & Convoy Cross-Car Playback Match.
  */
 export function MusicDrawer() {
   const open = useMusicUi((s) => s.drawerOpen);
-  if (!open || platform.os !== 'android') return null;
+  if (!open) return null;
   return <MusicDrawerBody />;
 }
 
 function MusicDrawerBody() {
+  const router = useRouter();
   const open = useMusicUi((s) => s.drawerOpen);
   const close = useMusicUi((s) => s.closeDrawer);
   const th = useTheme();
   const insets = useSafeAreaInsets();
   const lay = useLayoutMode();
   const np = useNowPlaying();
+  const host = useMusic((s) => s.host);
+  const guests = useMusic((s) => s.guests);
+  const syncHost = useMusic((s) => s.syncHost);
+  const crews = useApp((s) => s.crews);
+  const allFriends = useApp((s) => s.allFriends);
 
-  const [hasAccess, setHasAccess] = useState(() => platform.os === 'android' && platform.media.hasAccess());
-  const [apps] = useState(() => (platform.os === 'android' ? platform.media.installed() : []));
-  const [selectedPkg, setSelectedPkg] = useState<string | null>(() => (platform.os === 'android' ? platform.media.preferred() : null));
+  const [hasAccess, setHasAccess] = useState(() => platform.os !== 'android' || platform.media.hasAccess());
+  const [apps] = useState(() => platform.media.installed());
+  const [selectedPkg, setSelectedPkg] = useState<string | null>(() => platform.media.preferred());
   const [items, setItems] = useState<MediaBrowseItem[]>([]);
   const [folderStack, setFolderStack] = useState<{ id: string; title: string }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState('');
 
   const slide = useRef(new Animated.Value(0)).current;
   const dragY = useRef(new Animated.Value(0)).current;
@@ -64,10 +71,11 @@ function MusicDrawerBody() {
     [apps, activePkg, np?.app],
   );
   const currentParent = folderStack.length > 0 ? folderStack[folderStack.length - 1]!.id : null;
+  const activeGuest = guests.find((g) => g.joined) ?? guests[0] ?? null;
 
   useEffect(() => {
     if (!open) return;
-    setHasAccess(platform.os === 'android' && platform.media.hasAccess());
+    setHasAccess(platform.os !== 'android' || platform.media.hasAccess());
     dragY.setValue(0);
     slide.setValue(0);
     Animated.spring(slide, { toValue: 1, useNativeDriver: true, friction: 8, tension: 75 }).start();
@@ -121,7 +129,31 @@ function MusicDrawerBody() {
 
   const act = (a: MediaAction) => {
     if (!platform.media.control(a) && activePkg) {
-      platform.media.playItem(activePkg, 'search', '');
+      platform.media.playItem(activePkg, 'open', '');
+    }
+  };
+
+  const playQuery = () => {
+    const q = query.trim();
+    if (!q) return;
+    const parsed = parseSongInput(q);
+    platform.media.playSearch(
+      { query: q, title: parsed?.title ?? q, artist: parsed?.artist ?? '' },
+      activePkg ?? undefined,
+    );
+    setQuery('');
+  };
+
+  const queueQueryForCrew = () => {
+    const q = query.trim();
+    if (!q) return;
+    const parsed = parseSongInput(q) ?? { title: q, artist: '', url: null };
+    if (host) {
+      engine.musicQueues.hostQueue(parsed);
+      setQuery('');
+    } else if (activeGuest?.joined) {
+      void engine.musicQueues.queueTo(activeGuest.host, parsed);
+      setQuery('');
     }
   };
 
@@ -132,6 +164,12 @@ function MusicDrawerBody() {
     }
     const kind = it.kind === 'queue' ? 'queue' : it.kind === 'search' ? 'search' : 'media';
     platform.media.playItem(activePkg, kind, it.id);
+  };
+
+  const openCrewQueueScreen = () => {
+    const crewId = crews[0]?.id;
+    close();
+    router.push(crewId ? { pathname: '/music', params: { crew: crewId } } : '/music');
   };
 
   const playlists = items.filter((i) => i.kind !== 'queue');
@@ -162,7 +200,7 @@ function MusicDrawerBody() {
           styles.drawer,
           lay.wide
             ? { right: insets.right + 12, bottom: insets.bottom + 12, width: Math.min(390, lay.width * 0.48), maxHeight: lay.height - insets.top - insets.bottom - 24 }
-            : { left: 10, right: 10, bottom: insets.bottom + 12, maxHeight: Math.min(500, lay.height * 0.62) },
+            : { left: 10, right: 10, bottom: insets.bottom + 12, maxHeight: Math.min(540, lay.height * 0.68) },
           {
             backgroundColor: th.card,
             borderColor: th.border,
@@ -235,7 +273,7 @@ function MusicDrawerBody() {
           )}
         </View>
 
-        {!hasAccess ? (
+        {!hasAccess && platform.os === 'android' ? (
           <View style={styles.accessBox}>
             <Text style={[type.small, { color: th.textSoft, textAlign: 'center' }]}>{t('music.noAccess')}</Text>
             <Pressable
@@ -247,7 +285,7 @@ function MusicDrawerBody() {
             </Pressable>
           </View>
         ) : (
-          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {/* Now Playing Hero + Transport */}
             {folderStack.length === 0 && (
               <View style={[styles.nowBox, { backgroundColor: th.cardAlt }]}>
@@ -279,68 +317,128 @@ function MusicDrawerBody() {
               </View>
             )}
 
-            {/* Quick Playlists & Browsed MediaBrowser Folders/Playlists */}
-            <View style={{ gap: 8 }}>
-              <Text style={[type.caption, font('bold'), { color: th.textSoft, textTransform: 'uppercase', letterSpacing: 0.5 }]}>
-                {t('music.playlists')}
-              </Text>
+            {/* Direct Song / Artist / Playlist Search & Crew Queue Input */}
+            {folderStack.length === 0 && (
+              <View style={styles.searchRow}>
+                <TextInput
+                  testID="music-search-input"
+                  value={query}
+                  onChangeText={setQuery}
+                  onSubmitEditing={playQuery}
+                  placeholder={t('music.searchPlaceholder')}
+                  placeholderTextColor={th.textFaint}
+                  returnKeyType="search"
+                  style={[styles.searchInput, { backgroundColor: th.cardAlt, borderColor: th.border, color: th.text }]}
+                />
+                <Pressable
+                  testID="music-search-play"
+                  onPress={playQuery}
+                  disabled={!query.trim()}
+                  style={[styles.actionPill, { backgroundColor: th.accent, opacity: query.trim() ? 1 : 0.45 }]}
+                >
+                  <Text style={[type.caption, font('bold'), { color: th.onAccent }]}>{t('music.playNow')}</Text>
+                </Pressable>
+                {(host || activeGuest?.joined) && (
+                  <Pressable
+                    testID="music-search-queue"
+                    onPress={queueQueryForCrew}
+                    disabled={!query.trim()}
+                    style={[styles.actionPill, { backgroundColor: th.accentSoft, borderWidth: 1, borderColor: th.accent, opacity: query.trim() ? 1 : 0.45 }]}
+                  >
+                    <Text style={[type.caption, font('bold'), { color: th.accent }]}>{t('music.queueForCrew')}</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
 
-              {folderStack.length === 0 && (
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.mixScroller}>
-                  {QUICK_MIXES.map((m) => (
+            {/* Crew & Convoy Shared Queue + Cross-Car Match */}
+            {folderStack.length === 0 && (crews.length > 0 || host || activeGuest) && (
+              <View style={[styles.convoyBox, { backgroundColor: th.cardAlt, borderColor: th.border }]}>
+                <View style={styles.convoyHead}>
+                  <Icon name="users" size={16} color={th.accent} />
+                  <Text style={[type.small, font('bold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
+                    {host
+                      ? `${t('mq.title')} · ${host.queue.items.length}`
+                      : activeGuest
+                        ? t('mq.hostOf', { name: allFriends[activeGuest.host]?.profile.name ?? t('mq.someone') })
+                        : t('mq.title')}
+                  </Text>
+                  <Pressable testID="music-open-crew-queue" onPress={openCrewQueueScreen} style={[styles.openChip, { borderColor: th.accent }]}>
+                    <Text style={[type.caption, font('bold'), { color: th.accent }]}>{t('mq.openQueue')}</Text>
+                  </Pressable>
+                </View>
+                {activeGuest?.joined && (
+                  <View style={styles.convoyActions}>
                     <Pressable
-                      key={m.id}
-                      testID={`music-mix-${m.id}`}
-                      onPress={() => platform.media.playItem(activePkg, 'search', m.query)}
-                      style={({ pressed }) => [
-                        styles.mixTile,
-                        { backgroundColor: th.cardAlt, borderColor: th.border, opacity: pressed ? 0.75 : 1 },
+                      testID="music-drawer-match-toggle"
+                      onPress={() => engine.musicQueues.setConvoySync(syncHost === activeGuest.host ? null : activeGuest.host)}
+                      style={[
+                        styles.actionPill,
+                        {
+                          backgroundColor: syncHost === activeGuest.host ? th.accent : th.card,
+                          borderWidth: 1,
+                          borderColor: th.accent,
+                        },
                       ]}
                     >
-                      <View style={[styles.mixBadge, { backgroundColor: `${m.tint}24` }]}>
-                        <MusicIcon name="play" size={18} color={m.tint} />
-                      </View>
-                      <Text style={[type.small, font('bold'), { color: th.text }]} numberOfLines={2}>
-                        {t(m.labelKey)}
+                      <Text style={[type.caption, font('bold'), { color: syncHost === activeGuest.host ? th.onAccent : th.accent }]}>
+                        {syncHost === activeGuest.host ? t('mq.matching') : t('mq.matchCar')}
                       </Text>
                     </Pressable>
-                  ))}
-                </ScrollView>
-              )}
-
-              {loading && <ActivityIndicator size="small" color={th.accent} style={{ marginVertical: 6 }} />}
-
-              {playlists.map((it) => (
-                <Pressable
-                  key={`pl-${it.id}`}
-                  testID={`music-item-${it.id}`}
-                  onPress={() => onTapItem(it)}
-                  style={({ pressed }) => [
-                    styles.itemRow,
-                    { backgroundColor: pressed ? th.cardAlt : 'transparent', borderColor: th.separator },
-                  ]}
-                >
-                  {it.art ? (
-                    <Image source={{ uri: it.art }} style={styles.itemArt} />
-                  ) : (
-                    <View style={[styles.itemArt, styles.coverPlaceholder, { backgroundColor: th.cardAlt }]}>
-                      <MusicIcon name={it.browsable ? 'list' : 'play'} size={18} color={th.accent} />
-                    </View>
-                  )}
-                  <View style={{ flex: 1, gap: 1 }}>
-                    <Text style={[type.body, font('semibold'), { color: th.text }]} numberOfLines={1}>
-                      {it.title}
-                    </Text>
-                    {it.subtitle ? (
-                      <Text style={[type.caption, { color: th.textSoft }]} numberOfLines={1}>
-                        {it.subtitle}
-                      </Text>
-                    ) : null}
+                    {activeGuest.cur && (
+                      <Pressable
+                        testID="music-drawer-match-now"
+                        onPress={() => engine.musicQueues.matchHostNow(activeGuest.host)}
+                        style={[styles.actionPill, { backgroundColor: th.card, borderWidth: 1, borderColor: th.border }]}
+                      >
+                        <Text style={[type.caption, font('semibold'), { color: th.text }]}>{t('mq.matchNow')}</Text>
+                      </Pressable>
+                    )}
                   </View>
-                  <Icon name={it.browsable ? 'chevronRight' : 'chevron'} size={16} color={th.textSoft} />
-                </Pressable>
-              ))}
-            </View>
+                )}
+              </View>
+            )}
+
+            {/* Real MediaBrowser Playlists/Folders (only shown when the player exposes real items) */}
+            {loading && <ActivityIndicator size="small" color={th.accent} style={{ marginVertical: 6 }} />}
+
+            {playlists.length > 0 && (
+              <View style={{ gap: 8 }}>
+                <Text style={[type.caption, font('bold'), { color: th.textSoft, textTransform: 'uppercase', letterSpacing: 0.5 }]}>
+                  {t('music.playlists')}
+                </Text>
+                {playlists.map((it) => (
+                  <Pressable
+                    key={`pl-${it.id}`}
+                    testID={`music-item-${it.id}`}
+                    onPress={() => onTapItem(it)}
+                    style={({ pressed }) => [
+                      styles.itemRow,
+                      { backgroundColor: pressed ? th.cardAlt : 'transparent', borderColor: th.separator },
+                    ]}
+                  >
+                    {it.art ? (
+                      <Image source={{ uri: it.art }} style={styles.itemArt} />
+                    ) : (
+                      <View style={[styles.itemArt, styles.coverPlaceholder, { backgroundColor: th.cardAlt }]}>
+                        <MusicIcon name={it.browsable ? 'list' : 'play'} size={18} color={th.accent} />
+                      </View>
+                    )}
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={[type.body, font('semibold'), { color: th.text }]} numberOfLines={1}>
+                        {it.title}
+                      </Text>
+                      {it.subtitle ? (
+                        <Text style={[type.caption, { color: th.textSoft }]} numberOfLines={1}>
+                          {it.subtitle}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Icon name={it.browsable ? 'chevronRight' : 'chevron'} size={16} color={th.textSoft} />
+                  </Pressable>
+                ))}
+              </View>
+            )}
 
             {/* Active Session Queue ("Up next") */}
             {folderStack.length === 0 && queue.length > 0 && (
@@ -407,9 +505,12 @@ const styles = StyleSheet.create({
   coverPlaceholder: { alignItems: 'center', justifyContent: 'center' },
   transportRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 16 },
   tBtn: { alignItems: 'center', justifyContent: 'center' },
-  mixScroller: { gap: 8, paddingVertical: 2 },
-  mixTile: { width: 118, padding: 10, borderRadius: radius.m, borderWidth: StyleSheet.hairlineWidth, gap: 8 },
-  mixBadge: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  searchInput: { flex: 1, height: 40, borderRadius: radius.m, borderWidth: 1, paddingHorizontal: 12, fontSize: 14 },
+  actionPill: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: radius.m, alignItems: 'center', justifyContent: 'center' },
+  convoyBox: { borderRadius: radius.m, borderWidth: StyleSheet.hairlineWidth, padding: 10, gap: 8 },
+  convoyHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  convoyActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   itemRow: {
     flexDirection: 'row',
     alignItems: 'center',

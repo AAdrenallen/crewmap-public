@@ -2,6 +2,7 @@ import { AppState, NativeModules, Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { platform } from '@crewmap/platform';
+import { frenchRoadPhonetics } from '@crewmap/shared/voiceClip';
 
 /**
  * On-device Supertonic-3 FP16 weight-only TTS engine for arbitrary English words/street names
@@ -26,7 +27,8 @@ const IDLE_RELEASE_MS = 45_000;
 const MAX_CACHE_FILES = 80;
 /** Supertonic's official mobile default: 5 flow-matching ODE steps (1.74x faster than 10 steps, full clarity). */
 const TOTAL_STEPS = 5;
-const SPEED = 1.02;
+/** Slightly relaxed pacing so final syllables (especially road names) never sound clipped. */
+const SPEED = 0.96;
 
 function candidateModelDirs(): Directory[] {
   const dirs = [new Directory(Paths.document, 'voice', 'supertonic')];
@@ -202,7 +204,7 @@ async function loadEngine(): Promise<LoadedEngine> {
 }
 
 function preprocessEn(raw: string): string {
-  let text = raw.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  let text = frenchRoadPhonetics(raw).normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
   text = text
     .replace(/[–‑—]/g, '-')
     .replace(/[_[\]|/#→←]/g, ' ')
@@ -224,15 +226,15 @@ function hashText(s: string): string {
 }
 
 function encodeWav16(samples: Float32Array, sampleRate: number): Uint8Array {
-  // Trim leading/trailing silence (-42 dB = 0.008) for snappy playback.
-  const thresh = 0.008;
+  // Trim only true silence (-54 dB = 0.002) with generous 120 ms trailing pad so final syllables never cut off.
+  const thresh = 0.002;
   let start = 0;
   let end = samples.length;
   while (start < end && Math.abs(samples[start]!) < thresh) start++;
   while (end > start && Math.abs(samples[end - 1]!) < thresh) end--;
-  const pad = Math.min(Math.floor(sampleRate * 0.04), start);
-  start = Math.max(0, start - pad);
-  end = Math.min(samples.length, end + Math.floor(sampleRate * 0.05));
+  const padStart = Math.min(Math.floor(sampleRate * 0.04), start);
+  start = Math.max(0, start - padStart);
+  end = Math.min(samples.length, end + Math.floor(sampleRate * 0.12));
   // 2:1 box-filter downsample (44.1 kHz -> 22.05 kHz): halves disk cache size with zero loss for speech (<8 kHz).
   const downsample = sampleRate >= 40_000 ? 2 : 1;
   const outRate = Math.round(sampleRate / downsample);
@@ -293,7 +295,7 @@ export async function synthesizeSupertonicEn(rawText: string): Promise<string | 
   if (proc.length <= 9) return null;
   const cDir = cacheDir();
   if (!cDir.exists) cDir.create({ intermediates: true, idempotent: true });
-  const key = `${hashText(proc)}_${proc.length}`;
+  const key = `v2_${hashText(proc)}_${proc.length}`;
   const cached = new File(cDir, `${key}.wav`);
   if (cached.exists && (cached.size ?? 0) > 1024) return cached.uri;
 
@@ -319,7 +321,8 @@ export async function synthesizeSupertonicEn(rawText: string): Promise<string | 
   const textEmb = encOut[e.te.outputNames[0]!]!;
 
   const chunkSize = e.baseChunkSize * e.chunkCompressFactor;
-  const wavLen = dur * e.sampleRate;
+  // Add 220 ms tail buffer so flow-matching ODE never truncates the final phoneme of street names.
+  const wavLen = (dur + 0.22) * e.sampleRate;
   const latentLen = Math.max(1, Math.trunc((wavLen + chunkSize - 1) / chunkSize));
   const latentDim = e.latentDim * e.chunkCompressFactor;
   const latentMask = new e.ort.Tensor('float32', new Float32Array(latentLen).fill(1.0), [1, 1, latentLen]);

@@ -61,8 +61,12 @@ internal class MediaBridge(private val ctx: Context) {
   fun hasAccess(): Boolean =
     androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
 
+  private fun isSelfPackage(pkg: String?): Boolean =
+    pkg == null || pkg == ctx.packageName || pkg.startsWith("app.crewmap")
+
   private fun sessions(): List<MediaController> =
-    if (!hasAccess()) emptyList() else runCatching { msm.getActiveSessions(listener) }.getOrDefault(emptyList())
+    if (!hasAccess()) emptyList()
+    else runCatching { msm.getActiveSessions(listener) }.getOrDefault(emptyList()).filter { !isSelfPackage(it.packageName) }
 
   fun start() = main.post { startNow() }
 
@@ -91,12 +95,13 @@ internal class MediaBridge(private val ctx: Context) {
 
   fun refresh() = pick(sessions())
 
-  /** The preferred app's session when it has one, else the playing one, else the most recent (system order). */
+  /** The preferred app's session when it has one, else the playing one, else the most recent external session (never CrewMap). */
   private fun pick(list: List<MediaController>) {
+    val clean = list.filter { !isSelfPackage(it.packageName) }
     val pref = preferred()
-    val next = list.firstOrNull { it.packageName == pref }
-      ?: list.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-      ?: list.firstOrNull()
+    val next = clean.firstOrNull { it.packageName == pref }
+      ?: clean.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+      ?: clean.firstOrNull()
     if (next?.sessionToken != current?.sessionToken) {
       current?.unregisterCallback(cb)
       current = next
@@ -191,9 +196,41 @@ internal class MediaBridge(private val ctx: Context) {
   private fun playlistAction(st: PlaybackState?): PlaybackState.CustomAction? =
     st?.customActions?.firstOrNull { PLAYLIST_ACTION.containsMatchIn(it.action) || PLAYLIST_ACTION.containsMatchIn(it.name ?: "") }
 
-  /** Returns false when the session is gone or the action isn't exposed (the caller opens the app instead). */
+  /** Sends a targeted MEDIA_PLAY button event to wake & resume a dormant music player (e.g. Spotify) in the background. */
+  private fun wakePlayer(pkg: String): Boolean {
+    val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+    val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+    @Suppress("DEPRECATION")
+    val receivers = runCatching {
+      ctx.packageManager.queryBroadcastReceivers(Intent(Intent.ACTION_MEDIA_BUTTON).setPackage(pkg), 0)
+    }.getOrDefault(emptyList())
+    val ri = receivers.firstOrNull()?.activityInfo
+    if (ri != null) {
+      val comp = ComponentName(ri.packageName, ri.name)
+      runCatching {
+        ctx.sendBroadcast(Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(comp).putExtra(Intent.EXTRA_KEY_EVENT, down))
+        ctx.sendBroadcast(Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(comp).putExtra(Intent.EXTRA_KEY_EVENT, up))
+      }
+      main.postDelayed({ refresh() }, 700L)
+      return true
+    }
+    // Fallback: launch the player app cleanly if it has no MediaButtonReceiver.
+    val launch = ctx.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
+    return runCatching { ctx.startActivity(launch) }.isSuccess
+  }
+
+  /** Returns false when the session is gone or the action isn't exposed (never controls CrewMap itself). */
   fun control(action: String): Boolean {
-    val c = current ?: sessions().firstOrNull() ?: return false
+    val pref = preferred()
+    val list = sessions()
+    val c = (if (pref != null) list.firstOrNull { it.packageName == pref } else null)
+      ?: current?.takeIf { !isSelfPackage(it.packageName) && (pref == null || it.packageName == pref) }
+      ?: (if (pref == null) list.firstOrNull() else null)
+    if (c == null) {
+      val wakePkg = pref ?: installed().firstOrNull()?.get("pkg")
+      if ((action == "play" || action == "toggle") && wakePkg != null) return wakePlayer(wakePkg)
+      return false
+    }
     val t = c.transportControls
     val st = c.playbackState
     when (action) {

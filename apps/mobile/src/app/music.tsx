@@ -112,6 +112,8 @@ export default function Music() {
 function GuestQueue({ g, me, name }: { g: GuestSession; me: string; name: (id: string) => string }) {
   const th = useTheme();
   const [joining, setJoining] = useState(false);
+  const syncHost = useMusic((s) => s.syncHost);
+  const matching = syncHost === g.host;
   const mine = g.up.filter((s) => s.by === me).length;
   return (
     <>
@@ -132,6 +134,26 @@ function GuestQueue({ g, me, name }: { g: GuestSession; me: string; name: (id: s
           <Card style={{ gap: 8 }}>
             <SectionLabel>{t('mq.nowPlaying')}</SectionLabel>
             {g.cur ? <SongRow song={g.cur} by={name(g.cur.by)} testID="mq-guest-current" /> : <Text style={[type.small, { color: th.textSoft }]}>{t('mq.empty')}</Text>}
+            <View style={styles.row}>
+              <Button
+                testID="mq-convoy-sync"
+                compact
+                kind={matching ? 'primary' : 'secondary'}
+                icon="users"
+                label={matching ? t('mq.matching') : t('mq.matchCar')}
+                onPress={() => engine.musicQueues.setConvoySync(matching ? null : g.host)}
+              />
+              {g.cur && (
+                <Button
+                  testID="mq-match-now"
+                  compact
+                  kind="secondary"
+                  icon="volume"
+                  label={t('mq.matchNow')}
+                  onPress={() => engine.musicQueues.matchHostNow(g.host)}
+                />
+              )}
+            </View>
           </Card>
           <SongForm testID="mq-guest" mine={mine} onAdd={(s) => engine.musicQueues.queueTo(g.host, s).then((ok) => (ok ? null : 'sendFailed'))} />
           <UpNext list={g.up} name={name} canRemove={(s) => s.by === me} onRemove={(id) => engine.musicQueues.removeFrom(g.host, id)} />

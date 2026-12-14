@@ -93,6 +93,75 @@ for (const spec of EN_VOICE_CLIP_SPECS) {
   for (const alias of spec.aliases) ALIAS_TO_ID.set(alias, spec.id);
 }
 
+const ENGLISH_IER_WORDS = new Set([
+  'earlier',
+  'easier',
+  'heavier',
+  'happier',
+  'busier',
+  'angrier',
+  'prettier',
+  'funnier',
+  'sunnier',
+  'luckier',
+  'healthier',
+  'wealthier',
+  'premier',
+  'barrier',
+  'carrier',
+  'frontier',
+  'soldier',
+  'courier',
+  'cashier',
+  'terrier',
+  'harrier',
+  'glacier',
+  'dossier',
+  'pier',
+  'tier',
+  'skier',
+  'flier',
+  'crier',
+  'drier',
+  'frier',
+  'plier',
+]);
+
+/**
+ * Respells common French-Canadian street & place names phonetically for the English Supertonic voice
+ * so names like "Cartier", "Rue", "Chemin", "Boulevard", "Saint-Laurent", "Québec" sound natural instead
+ * of anglicized or clipped.
+ */
+export function frenchRoadPhonetics(raw: string): string {
+  return raw
+    .replace(/\bRue\b/gi, 'Roo')
+    .replace(/\bBoul(?:evard)?\.?(?=\s)/gi, 'Bool-var')
+    .replace(/\bChemin\b/gi, 'Shuh-man')
+    .replace(/\bCh\.?(?=\s+[A-ZÀ-Ÿ])/g, 'Shuh-man')
+    .replace(/\bAutoroute\b/gi, 'Auto-root')
+    .replace(/\bCôte\b/gi, 'Coat')
+    .replace(/\bCote\b/g, 'Coat')
+    .replace(/\bChâteau\b/gi, 'Sha-toh')
+    .replace(/\bChateau\b/gi, 'Sha-toh')
+    .replace(/\bÎle\b/gi, 'Eel')
+    .replace(/\bSaint-/gi, 'San ')
+    .replace(/\bSainte-/gi, 'Sant ')
+    .replace(/\bSt-/gi, 'San ')
+    .replace(/\bSte-/gi, 'Sant ')
+    .replace(/\bQuébec\b/gi, 'Kay-bek')
+    .replace(/\bQuebec\b/gi, 'Kay-bek')
+    .replace(/\bMontréal\b/gi, 'Mon-ray-al')
+    .replace(/\bMontreal\b/gi, 'Mon-ray-al')
+    .replace(/\bGare\b/gi, 'Gar')
+    .replace(/\bRépublique\b/gi, 'Ray-pub-leek')
+    .replace(/\b([A-Za-zÀ-ÿ]{3,})ière\b/gi, '$1-yair')
+    .replace(/\b([A-Za-zÀ-ÿ]{3,})iere\b/gi, '$1-yair')
+    .replace(/\b([A-Za-zÀ-ÿ]{2,})ier\b/gi, (m, stem: string) => (ENGLISH_IER_WORDS.has(m.toLowerCase()) ? m : `${stem}-yay`))
+    .replace(/\b([A-Za-zÀ-ÿ]{2,})eaux?\b/gi, '$1-oh')
+    .replace(/\b([A-Za-zÀ-ÿ]{3,})ois\b/gi, '$1-wah')
+    .replace(/\b([A-Za-zÀ-ÿ]{3,})ville\b/gi, '$1-veel');
+}
+
 /** Normalize an English spoken line for fixed-clip lookup: lowercase, strip diacritics/punctuation (keeping decimal dots), collapse spaces. */
 export function normalizeVoicePhrase(text: string): string {
   return text
