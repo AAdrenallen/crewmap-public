@@ -123,6 +123,8 @@ const config: ExpoConfig = {
             // expo-gl's JNI looks up GLContext.flush() by name (EXGLJniApi.cpp GetMethodID); R8 inlined it away ->
             // NoSuchMethodError on the first GL context = crash at the first avatar bake (onboarding) in release.
             '-keep class expo.modules.gl.** { *; }',
+            // ONNX Runtime JNI bindings for on-device Supertonic TTS.
+            '-keep class ai.onnxruntime.** { *; }',
           ].join('\n'),
         },
       },
@@ -143,6 +145,7 @@ const config: ExpoConfig = {
     'expo-secure-store',
     'expo-font',
     'expo-asset',
+    'onnxruntime-react-native',
     '@rnmapbox/maps',
     ['@config-plugins/react-native-webrtc', { cameraPermission: false, microphonePermission: false }],
     'react-native-libsodium',
@@ -152,6 +155,7 @@ const config: ExpoConfig = {
     './plugins/withExternalNav',
     './plugins/withExtraTrust',
     './plugins/withLibsodiumIosFix',
+    './plugins/withOrtGradle9Fix',
     './plugins/withMapboxToken',
   ],
   experiments: { typedRoutes: false },

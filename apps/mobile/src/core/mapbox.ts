@@ -5,6 +5,7 @@ import { dedupeNearby, type LatLng } from '@crewmap/shared/geo';
 import { classifyMapboxHttpError, validateMapboxToken } from '@crewmap/shared/mapboxKey';
 import { parseMatchLimits, type MatchResponse } from '@crewmap/shared/speedLimits';
 import { parseWalk, walkingUrl, type WalkRoute } from '@crewmap/shared/parking';
+import { fetchPhotonCity } from '@crewmap/hazards';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import {
   directionsUrl,
@@ -232,8 +233,9 @@ export async function walkingRoute(from: LatLng, to: LatLng, lang: 'en' | 'fr' |
   return parseWalk(await getJson<unknown>(walkingUrl(from, to, mapboxToken(), lang)));
 }
 
-/** City name for a coordinate (Geocoding v6 reverse, temporary API — 100k/month free). Cached by the caller. */
+/** City name for a coordinate (Geocoding v6 reverse, temporary API — 100k/month free; zero-key Photon fallback if no token). Cached by the caller. */
 export async function reverseCity(p: LatLng): Promise<string | null> {
+  if (!hasMapboxToken()) return fetchPhotonCity(p);
   const url = `${API}/search/geocode/v6/reverse?longitude=${p.lng}&latitude=${p.lat}&types=place&limit=1&access_token=${mapboxToken()}`;
   const res = await getJson<{ features: { properties: { name: string } }[] }>(url);
   return res.features[0]?.properties.name ?? null;

@@ -86,14 +86,6 @@ export default function Settings() {
       <ScreenHeader title={t('set.title')} />
 
       <Group index={0}>
-        <ListRow testID="set-avatar" icon="user" tint={th.accent} label={t('onb.avatar')} onPress={() => router.push('/avatar')} />
-        <ListRow
-          testID="set-ride"
-          icon="car"
-          tint={th.accent}
-          label={t('avatar.car')}
-          onPress={() => router.push({ pathname: '/avatar', params: { tab: 'car' } })}
-        />
         <ListRow
           testID="set-sub-map"
           icon="sparkle"

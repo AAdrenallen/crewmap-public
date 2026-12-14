@@ -3,6 +3,7 @@ import { alertCoverage, type AlertCoverage } from './fallback';
 import type { HealthLogEntry } from './health';
 import { DEFAULT_HAZARD_CONFIG, type HazardConfig } from './killSwitch';
 import { mergeHazards, type MergedHazard } from './merge';
+import type { DriveBcSource } from './sources/drivebc';
 import type { MontrealSource } from './sources/montreal';
 import type { OsmCameraSource } from './sources/osm';
 import type { QuebecSource } from './sources/quebec';
@@ -22,6 +23,8 @@ export interface HazardServiceDeps {
   quebec: QuebecSource;
   /** Ville de Montréal entraves (optional: only useful when the circle drives on the island). */
   montreal?: MontrealSource;
+  /** DriveBC Open511 active events (strictly geo-gated to British Columbia). */
+  drivebc?: DriveBcSource;
   /** OpenStreetMap fixed cameras via Overpass (cached per 0.5° cell for a week; D61). */
   osm?: OsmCameraSource;
 }
@@ -39,7 +42,14 @@ export class HazardService {
   readonly log: HealthLogEntry[] = [];
 
   constructor(private readonly d: HazardServiceDeps) {
-    for (const t of [d.paid.tracker, d.quebec.tracker, ...(d.waze ? [d.waze.tracker] : []), ...(d.montreal ? [d.montreal.tracker] : []), ...(d.osm ? [d.osm.tracker] : [])]) {
+    for (const t of [
+      d.paid.tracker,
+      d.quebec.tracker,
+      ...(d.waze ? [d.waze.tracker] : []),
+      ...(d.montreal ? [d.montreal.tracker] : []),
+      ...(d.drivebc ? [d.drivebc.tracker] : []),
+      ...(d.osm ? [d.osm.tracker] : []),
+    ]) {
       t.onTransition((e) => {
         this.log.push(e);
         if (this.log.length > 200) this.log.shift();
@@ -61,6 +71,7 @@ export class HazardService {
       this.d.paid.health(),
       this.d.quebec.health(),
       ...(this.d.montreal ? [this.d.montreal.health()] : []),
+      ...(this.d.drivebc ? [this.d.drivebc.health()] : []),
       ...(this.d.osm ? [this.d.osm.health()] : []),
     ];
   }
@@ -98,15 +109,17 @@ export class HazardService {
     if (now - this.quebecAt < (fast ? OFFICIAL_REFRESH_DRIVING_MS : OFFICIAL_REFRESH_MS)) return this.quebecCache.filter((h) => h.expiresAt > now);
     this.quebecAt = now;
     const ctx: FetchContext = { bbox, now, reason: fast ? 'driving' : 'chore' };
-    const [qc, mtl, osm] = await Promise.all([
+    const [qc, mtl, bc, osm] = await Promise.all([
       this.d.quebec.fetch(ctx),
       this.d.montreal ? this.d.montreal.fetch(ctx) : Promise.resolve([]),
+      this.d.drivebc ? this.d.drivebc.fetch(ctx).catch(() => []) : Promise.resolve([]),
       this.d.osm ? this.d.osm.fetch(ctx).catch(() => []) : Promise.resolve([]),
     ]);
     const keep = (src: Hazard['source'], got: Hazard[], ok: boolean) => (ok ? got : this.quebecCache.filter((h) => h.source === src && h.expiresAt > now));
     this.quebecCache = [
       ...keep('quebec', qc, this.d.quebec.health().status === 'ok' || qc.length > 0),
       ...keep('montreal', mtl, !this.d.montreal || this.d.montreal.health().status === 'ok' || mtl.length > 0),
+      ...keep('drivebc', bc, !this.d.drivebc || this.d.drivebc.health().status === 'ok' || bc.length > 0),
       ...keep('osm', osm, !this.d.osm || this.d.osm.health().status === 'ok' || osm.length > 0),
     ];
     return this.quebecCache;

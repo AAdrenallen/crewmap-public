@@ -104,6 +104,8 @@ export interface Settings {
   voice: VoiceMode;
   /** Navigation voice + Mapbox instruction language; null follows the app language. */
   voiceLang: 'en' | 'fr' | 'ru' | null;
+  /** Use the bundled Australian Supertonic custom voice for English spoken navigation & alerts (default true). */
+  enCustomVoice: boolean;
   /** Read road/place names with a voice of their own language (mixed speakers); off = one speaker per utterance. */
   namesOwnVoice: boolean;
   /** Read chat messages aloud while driving (only with voice 'on'). */
@@ -302,6 +304,7 @@ export const useApp = create<AppState>((set) => ({
     routines: true,
     voice: 'on',
     voiceLang: null,
+    enCustomVoice: true,
     namesOwnVoice: false,
     readChatAloud: false,
     hideChatPreviews: false,

@@ -68,9 +68,23 @@ export default function AudioAndLanguageSettings() {
 
       <Group title={t('set.language')}>
         <View style={styles.inset}>
-          <Segmented value={s.lang} onChange={(v) => set({ lang: v as Lang })} options={LANGS} />
+          <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.textLang')}</Text>
+          <Segmented value={s.lang} onChange={(v) => set({ lang: v as Lang, voiceLang: s.voiceLang ?? s.lang })} options={LANGS} />
           <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.voiceLang')}</Text>
           <Segmented value={s.voiceLang ?? s.lang} onChange={(v) => void setVoiceLang(v)} options={LANGS} />
+          {(s.voiceLang ?? s.lang) === 'en' && (
+            <>
+              <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.enVoiceStyle')}</Text>
+              <Segmented
+                value={s.enCustomVoice !== false ? 'custom' : 'system'}
+                onChange={(v) => set({ enCustomVoice: v === 'custom' })}
+                options={[
+                  { key: 'custom', label: t('set.enVoiceCustom') },
+                  { key: 'system', label: t('set.enVoiceSystem') },
+                ]}
+              />
+            </>
+          )}
           {voiceMissing && (
             <ListRow icon="download" tint={th.accent} label={t('set.voiceInstall')} onPress={() => void platform.audio.installVoice()} />
           )}

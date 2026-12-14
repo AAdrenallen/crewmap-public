@@ -788,3 +788,4 @@ Owner decisions: disk/CPU for an OSRM Québec+Ontario extract on the home PC (~1
 - Open / next: Burn down `docs/UNVERIFIED.md` on physical Android/iOS devices (`PRODUCT-GAPS #1`); next agent-safe backlog item is `PRODUCT-GAPS #9` (crowd hazard confirmation tuning).
 - Unverified on a phone: random avatar shuffle with new `HAIR_MORE` hairstyles and reworked avatar kit on physical devices.
 - Unverified on a phone: Settings 2-line wrapping, Safety check-in On/Off switch in SOS settings, expandable Driving hazard checklist, durable `watch` + 8 h presence TTL background sync, and Waze bbox clamping / offline guard on physical iOS and Android devices.
+- Unverified on a phone: Geo-gated NWS US road-weather alerts, DriveBC Open511 BC road events, OSM Overpass `maxspeed` fallback, and Photon reverse-geocode fallback on physical iOS and Android devices.

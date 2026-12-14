@@ -17,6 +17,7 @@ import {
   type AnonEvent,
   canonicalConfig,
   DEFAULT_HAZARD_CONFIG,
+  DriveBcSource,
   hazardsFromReports,
   hazardsFromRoute,
   HazardService,
@@ -214,6 +215,7 @@ export class Hazards {
       paid: new WazePaidSource(http, extra.wazePaidKey ?? '', extra.wazePaidCapUsd ?? 0, this.ledger),
       quebec: new QuebecSource(feedHttp),
       montreal: new MontrealSource(feedHttp),
+      drivebc: new DriveBcSource(feedHttp),
       osm: this.osm,
     });
   }

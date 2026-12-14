@@ -18,7 +18,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return context.resolveRequest(context, moduleName, platform);
 };
 config.resolver.sourceExts.push('cjs');
-for (const ext of ['glb', 'wav', 'ogg', 'm4a']) {
+for (const ext of ['glb', 'wav', 'ogg', 'm4a', 'onnx']) {
   if (!config.resolver.assetExts.includes(ext)) config.resolver.assetExts.push(ext);
 }
 

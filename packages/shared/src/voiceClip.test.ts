@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EN_VOICE_CLIP_SPECS, selectVoiceClipId } from './voiceClip';
+import { EN_VOICE_CLIP_SPECS, selectVoiceClipId, selectVoiceClipSequence } from './voiceClip';
 
 const ALL_IDS = new Set<string>(EN_VOICE_CLIP_SPECS.map((s) => s.id));
 
@@ -22,5 +22,40 @@ describe('selectVoiceClipId', () => {
     expect(selectVoiceClipId({ lang: 'fr', text: 'Arrived', hasDynamicNames: false, availableIds: ALL_IDS })).toBeNull();
     expect(selectVoiceClipId({ lang: 'ru', text: 'Arrived', hasDynamicNames: false, availableIds: ALL_IDS })).toBeNull();
     expect(selectVoiceClipId({ lang: 'en', text: 'Police ahead in 500 metres', hasDynamicNames: false, availableIds: ALL_IDS })).toBeNull();
+  });
+});
+
+describe('selectVoiceClipSequence (Australian Supertonic stitching)', () => {
+  it('stitches distance + maneuver + then-maneuver even when street names are present', () => {
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 300 metres, turn left onto Rue de la Gare', availableIds: ALL_IDS })).toEqual([
+      'in300m',
+      'turnLeft',
+    ]);
+    expect(
+      selectVoiceClipSequence({
+        lang: 'en',
+        text: 'In 200 metres, turn slight right onto Autoroute 15, then keep left',
+        availableIds: ALL_IDS,
+      }),
+    ).toEqual(['in200m', 'turnSlightRight', 'thenKeepLeft']);
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 1.2 km, at the roundabout, take the 2nd exit onto Main St', availableIds: ALL_IDS })).toEqual([
+      'in1km',
+      'roundabout2',
+    ]);
+  });
+
+  it('stitches hazards, voice test sample, and skips non-English', () => {
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'Police ahead in 500 metres', availableIds: ALL_IDS })).toEqual([
+      'in500m',
+      'policeAhead',
+    ]);
+    expect(
+      selectVoiceClipSequence({
+        lang: 'en',
+        text: 'In 300 metres, turn left onto Rue de la Gare, then right onto Avenue de la République.',
+        availableIds: ALL_IDS,
+      }),
+    ).toEqual(['voiceSample']);
+    expect(selectVoiceClipSequence({ lang: 'fr', text: 'Turn left', availableIds: ALL_IDS })).toEqual([]);
   });
 });

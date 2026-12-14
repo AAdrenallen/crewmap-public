@@ -174,9 +174,9 @@ export function installErrorCapture(): void {
   try {
     Logger.setLogCallback((log) => {
       if (log.level === 'error' || log.level === 'warning') recordError('mapbox', `${log.level} ${log.tag}: ${log.message}`);
-      // Network/tile failures (bad signal) stay in our log but skip rnmapbox's console.error: in dev that raises a
-      // LogBox overlay that covers the app (and hangs Maestro) for a purely environmental error.
-      return /timed out|network|failed to load tile|connection/i.test(log.message);
+      // Network/tile failures (bad signal) and transient RNMBX style-transition races stay in our log
+      // but skip rnmapbox's console.error so dev LogBox doesn't cover the app (or hang Maestro).
+      return /timed out|network|failed to load tile|connection|Source '[^']+' is not in style/i.test(log.message);
     });
   } catch {
     // Native logger unavailable (tests): nothing to hook.

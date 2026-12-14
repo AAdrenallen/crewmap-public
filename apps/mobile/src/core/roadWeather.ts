@@ -6,6 +6,8 @@ import {
   CbsaBorderSource,
   ECCC_CREDIT,
   EcccAlertSource,
+  NWS_CREDIT,
+  NwsAlertSource,
   RoadWeatherAnnouncer,
   roadWeatherOnRoute,
   SOURCE_CREDIT,
@@ -40,6 +42,7 @@ const http: HttpGet = async (url, headers) => {
     clearTimeout(to);
     throw e;
   });
+  if (res.status !== 200) clearTimeout(to);
   const done = <T,>(p: Promise<T>) => p.finally(() => clearTimeout(to));
   return { status: res.status, headers: res.headers, json: () => done(res.json()), text: () => done(res.text()) };
 };
@@ -51,6 +54,7 @@ const http: HttpGet = async (url, headers) => {
  */
 class RoadWeather {
   private readonly eccc = new EcccAlertSource(http, () => countRequest('eccc'));
+  private readonly nws = new NwsAlertSource(http, () => countRequest('eccc'));
   private announcer = new RoadWeatherAnnouncer();
   private zones: RoadWeatherZone[] = [];
   private key: { route: NavRoute | null; hazards: MergedHazard[] | null; at: number } = { route: null, hazards: null, at: -1 };
@@ -66,7 +70,7 @@ class RoadWeather {
   }
 
   health(): SourceHealth[] {
-    return [this.eccc.health(), this.cbsa.health()];
+    return [this.eccc.health(), this.nws.health(), this.cbsa.health()];
   }
 
   /** New navigation session: forget what was said (reroutes keep it). */
@@ -83,13 +87,16 @@ class RoadWeather {
       void kvSet(KV, this.eccc.snapshot());
       this.key.at = -1;
     }
+    if (await this.nws.refresh(box, now)) {
+      this.key.at = -1;
+    }
     if (Object.values(BORDER_PORTS).some((p) => bboxContains(box, p)) && (await this.cbsa.refresh(now))) void kvSet(KV_BORDER, this.cbsa.snapshot());
   }
 
   private zonesFor(route: NavRoute, hazards: MergedHazard[], now: number): RoadWeatherZone[] {
     const k = this.key;
     if (k.route !== route || k.hazards !== hazards || k.at < 0 || now - k.at > 60_000) {
-      this.zones = roadWeatherOnRoute(route, this.eccc.alerts(now), hazards, now);
+      this.zones = roadWeatherOnRoute(route, [...this.eccc.alerts(now), ...this.nws.alerts(now)], hazards, now);
       this.key = { route, hazards, at: now };
     }
     return this.zones;
@@ -103,7 +110,13 @@ class RoadWeather {
   /** Per fix while navigating; returns the road-weather warning to speak (the banner listeners are notified too). */
   update(route: NavRoute, hazards: MergedHazard[], alongM: number, now: number): RoadWeatherAnnouncement | null {
     const a = this.announcer.update(this.zonesFor(route, hazards, now), alongM);
-    if (a) this.emit({ kind: 'weather', zone: a.zone, distanceM: a.distanceM, credit: a.zone.source === 'eccc' ? ECCC_CREDIT : SOURCE_CREDIT.quebec });
+    if (a)
+      this.emit({
+        kind: 'weather',
+        zone: a.zone,
+        distanceM: a.distanceM,
+        credit: a.zone.source === 'eccc' ? (a.zone.key.startsWith('nws:') ? NWS_CREDIT : ECCC_CREDIT) : SOURCE_CREDIT.quebec,
+      });
     return a;
   }
 

@@ -2,7 +2,7 @@ import { AppState } from 'react-native';
 import { Asset } from 'expo-asset';
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
-import { selectVoiceClipId, type EnVoiceClipId } from '@crewmap/shared/voiceClip';
+import { selectVoiceClipId, selectVoiceClipSequence, type EnVoiceClipId } from '@crewmap/shared/voiceClip';
 import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute } from '@crewmap/shared/navigation';
 import { haversineM } from '@crewmap/shared/geo';
 import { TtlCache } from '@crewmap/shared/ttlCache';
@@ -26,6 +26,7 @@ import { laneMarkingsFor } from './laneMarkings';
 import { roadWarnings } from './roadWarnings';
 import { ghostStart, ghostStop, ghostTick } from './ghost';
 import { EN_VOICE_CLIP_IDS, EN_VOICE_CLIPS } from './voiceEnAssets';
+import { supertonicAvailable, synthesizeSupertonicEn } from './supertonic';
 
 const voiceUriCache = new Map<number, Promise<string>>();
 let speechQueue: Promise<void> = Promise.resolve();
@@ -117,15 +118,45 @@ export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'tes
   const fix = useApp.getState().fix;
   const fallback: SpeechLang = fix && !inQuebec(fix.lat, fix.lng) ? 'en' : 'fr';
   const segs = buildUtteranceSegments(text, names, voice, fallback, s.namesOwnVoice, missingVoices);
-  const lower = text.toLowerCase();
-  const hasDynamicNames = names.some((n) => n.trim().length > 0 && lower.includes(n.trim().toLowerCase()));
-  const clipId = selectVoiceClipId({ lang: voice, text, hasDynamicNames, availableIds: EN_VOICE_CLIP_IDS }) as EnVoiceClipId | null;
+  const useCustomEn = voice === 'en' && s.enCustomVoice !== false;
+  const onDeviceReady = useCustomEn && supertonicAvailable();
+  const rawExactClipId = useCustomEn
+    ? (selectVoiceClipId({ lang: voice, text, hasDynamicNames: false, availableIds: EN_VOICE_CLIP_IDS }) as EnVoiceClipId | null)
+    : null;
+  // When the on-device Supertonic pack is installed, let `voiceSample` exercise live synthesis with street names.
+  const exactClipId = onDeviceReady && rawExactClipId === 'voiceSample' ? null : rawExactClipId;
+  const stitchedIds = useCustomEn && !exactClipId ? selectVoiceClipSequence({ lang: voice, text, availableIds: EN_VOICE_CLIP_IDS }) : [];
   speechQueue = speechQueue
     .then(async () => {
-      if (clipId) {
+      // Tier 1: Exact pre-rendered Australian Supertonic clip (0 ms latency).
+      if (exactClipId) {
         try {
-          const uri = await resolveVoiceClipUri(EN_VOICE_CLIPS[clipId]);
+          const uri = await resolveVoiceClipUri(EN_VOICE_CLIPS[exactClipId]);
           await platform.audio.playClip(uri, { duckUnderVoice: false, duckOthers: true, volume: 1, once: true });
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      // Tier 2: On-device Supertonic-3 FP16 synthesis for ANY unsaved English words (street names, chat, alerts).
+      if (useCustomEn && supertonicAvailable()) {
+        try {
+          const uri = await synthesizeSupertonicEn(text);
+          if (uri) {
+            await platform.audio.playClip(uri, { duckUnderVoice: false, duckOthers: true, volume: 1, once: true });
+            return;
+          }
+        } catch {
+          // fall through to stitched clips or OS TTS
+        }
+      }
+      // Tier 3: Stitched Australian Supertonic clip sequence fallback (when FP16 pack isn't downloaded yet).
+      if (stitchedIds.length > 0) {
+        try {
+          const uris = await Promise.all(stitchedIds.map((id) => resolveVoiceClipUri(EN_VOICE_CLIPS[id])));
+          for (const uri of uris) {
+            await platform.audio.playClip(uri, { duckUnderVoice: false, duckOthers: true, volume: 1, once: true });
+          }
           return;
         } catch {
           // Fall back to system TTS when asset resolution or playback fails.

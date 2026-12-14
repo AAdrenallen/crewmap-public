@@ -131,8 +131,16 @@ const TOTAL_STEPS = 10;
 const SPEED = 1.02;
 const rng = makeRng(49);
 
+const FORCE = process.argv.includes('--force');
 let totalBytes = 0;
+let rendered = 0;
 for (const spec of EN_VOICE_CLIP_SPECS) {
+  const outPath = join(OUT_ASSETS, `${spec.id}.m4a`);
+  if (!FORCE && existsSync(outPath) && statSync(outPath).size > 512) {
+    totalBytes += statSync(outPath).size;
+    continue;
+  }
+  rendered++;
   const proc = preprocessText(spec.text);
   const chars = [...proc];
   const ids = new BigInt64Array(chars.length);
@@ -186,7 +194,6 @@ for (const spec of EN_VOICE_CLIP_SPECS) {
   const vocOut = await vocOrt.run({ latent: xt });
   const rawAudio = vocOut[vocOrt.outputNames[0]].data;
   const wavPath = join(WORK_DIR, `${spec.id}.wav`);
-  const outPath = join(OUT_ASSETS, `${spec.id}.m4a`);
   writeWav16(wavPath, rawAudio, sampleRate);
 
   execFileSync(ffmpeg, [
@@ -231,4 +238,4 @@ const lines = [
 ];
 writeFileSync(MANIFEST_PATH, lines.join('\n'));
 rmSync(WORK_DIR, { recursive: true, force: true });
-console.log(`Done: ${EN_VOICE_CLIP_SPECS.length} clips, total ${(totalBytes / 1024).toFixed(1)} KB -> ${MANIFEST_PATH}`);
+console.log(`Done: ${EN_VOICE_CLIP_SPECS.length} clips (${rendered} newly synthesized), total ${(totalBytes / 1024).toFixed(1)} KB -> ${MANIFEST_PATH}`);

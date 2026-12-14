@@ -41,6 +41,38 @@ function touchGlbCache(): void {
   }, GLB_IDLE_MS);
 }
 
+let denimTwill: THREE.DataTexture | null = null;
+/**
+ * Procedural 16x16 diagonal denim twill DataTexture for React Native / Hermes where
+ * GLTFLoader's DOM `URL.createObjectURL` + `HTMLImageElement` path fails with `Couldn't load texture`.
+ */
+function denimTwillTexture(): THREE.DataTexture {
+  if (denimTwill) return denimTwill;
+  const size = 16;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // 3/1 diagonal twill weave subtle luminance variation (218..255) so it multiplies cleanly with jeans colour.
+      const diag = (x + y) & 3;
+      const v = diag === 0 ? 222 : diag === 1 ? 236 : 252;
+      const i = (y * size + x) * 4;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+  }
+  denimTwill = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  denimTwill.wrapS = THREE.RepeatWrapping;
+  denimTwill.wrapT = THREE.RepeatWrapping;
+  denimTwill.minFilter = THREE.LinearFilter;
+  denimTwill.magFilter = THREE.LinearFilter;
+  denimTwill.generateMipmaps = false;
+  denimTwill.flipY = false;
+  denimTwill.needsUpdate = true;
+  return denimTwill;
+}
+
 async function loadGlb(mod: number): Promise<THREE.Group> {
   touchGlbCache();
   const key = String(mod);
@@ -50,7 +82,13 @@ async function loadGlb(mod: number): Promise<THREE.Group> {
       const asset = Asset.fromModule(mod);
       if (!asset.localUri) await asset.downloadAsync();
       const bytes = await new File(asset.localUri ?? asset.uri).bytes();
-      const gltf = await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, '');
+      const loader = new GLTFLoader();
+      // Intercept embedded GLB textures before GLTFLoader calls DOM URL.createObjectURL / Image (unsupported in RN).
+      loader.register(() => ({
+        name: 'RNDataTexturePlugin',
+        loadTexture: () => Promise.resolve(denimTwillTexture()),
+      }));
+      const gltf = await loader.parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, '');
       return gltf.scene;
     })();
     // A failed load is not cached: the next bake may retry (the baker's breaker caps retries).

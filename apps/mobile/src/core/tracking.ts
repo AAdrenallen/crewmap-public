@@ -36,6 +36,7 @@ import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
 import { LimitCache } from '@crewmap/shared/speedLimits';
+import { fetchOsmMaxspeed } from '@crewmap/hazards';
 import type { Crews } from './crews';
 import { notify, syncNotificationLocale } from './notify';
 import { bubbleAlert } from './alertBubble';
@@ -726,7 +727,7 @@ export class Tracking {
 
   private async maybeLimit(f: Fix): Promise<void> {
     const st = useApp.getState();
-    if (!st.nav?.active && (this.pipeline.state !== 'driving' || !hasMapboxToken())) return;
+    if (!st.nav?.active && this.pipeline.state !== 'driving') return;
     const cache = await this.limitCache();
     if (st.nav?.active) {
       // Every store set runs every subscriber: skip when unchanged (this runs per fix).
@@ -740,12 +741,26 @@ export class Tracking {
     const known = cache.get(f, f.heading, f.t);
     if (known !== null && known !== st.limitKph) useApp.getState().set({ limitKph: known });
     const level = budgetLevel('mapMatching');
-    const gap = level === 'ok' ? 30_000 : 90_000;
+    const useOsmFallback = !hasMapboxToken() || level === 'off';
+    const gap = useOsmFallback ? 60_000 : level === 'ok' ? 30_000 : 90_000;
     if (f.t - this.lastLimitAt < gap) return;
     this.lastLimitAt = f.t;
-    if (known !== null || level === 'off' || cache.recentMiss(f, f.t)) {
+    if (known !== null || cache.recentMiss(f, f.t)) {
       if (known !== null) countSaved('mapMatching');
       else if (st.limitKph !== null) useApp.getState().set({ limitKph: null });
+      return;
+    }
+    if (useOsmFallback) {
+      if (!st.online || isCopilotPassenger()) return;
+      try {
+        const kph = await fetchOsmMaxspeed(f);
+        if (cache.put(f, f.heading, kph, f.t)) this.limitsDirty = true;
+        this.saveLimits(cache, f.t);
+        if (kph === null) cache.noteMiss(f, f.t);
+        useApp.getState().set({ limitKph: kph });
+      } catch {
+        // keep the previous limit
+      }
       return;
     }
     try {

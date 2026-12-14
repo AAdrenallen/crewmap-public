@@ -1,9 +1,9 @@
 import type { BBox } from '@crewmap/shared/geo';
 
-export type HazardSourceId = 'waze' | 'waze-paid' | 'quebec' | 'montreal' | 'osm' | 'mapbox' | 'friends' | 'anon';
+export type HazardSourceId = 'waze' | 'waze-paid' | 'quebec' | 'montreal' | 'drivebc' | 'osm' | 'mapbox' | 'friends' | 'anon';
 
 /** Any feed with a health tracker: hazard sources plus the map-point feeds (D64). */
-export type FeedSourceId = HazardSourceId | 'regie' | 'osm-poi' | 'mtmd-cam' | 'ocm' | 'eccc' | 'cbsa' | 'wiki';
+export type FeedSourceId = HazardSourceId | 'regie' | 'osm-poi' | 'mtmd-cam' | 'ocm' | 'eccc' | 'nws' | 'cbsa' | 'wiki';
 
 export type HazardType =
   | 'police'

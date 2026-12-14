@@ -3,11 +3,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MAP_ENERGIES } from '@crewmap/hazards';
-import { t } from '@crewmap/shared/i18n';
+import { t, type Lang } from '@crewmap/shared/i18n';
 import { PARKING } from '@crewmap/shared/parking';
 import { FUEL_COST } from '@crewmap/shared/trips';
 import { engine } from '../../core/engine';
 import { ghostStop } from '../../core/ghost';
+import { speakTest } from '../../core/nav';
+import { deleteSupertonicVoice, downloadSupertonicVoice, supertonicAvailable } from '../../core/supertonic';
 import { loadParking, setParkingPrefs, useParking } from '../../core/parking';
 import { useApp, type MapCustomTone } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
@@ -16,6 +18,12 @@ import { pageX, useLayoutMode } from '../../ui/layout';
 import { MAP_CUSTOM_LEVELS } from '../../ui/map/mapAppearance';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
 import { APP_THEMES, palette, useTheme } from '../../ui/theme';
+
+const LANGS: { key: Lang; label: string }[] = [
+  { key: 'en', label: 'English' },
+  { key: 'fr', label: 'Français' },
+  { key: 'ru', label: 'Русский' },
+];
 
 export default function MapSettings() {
   const router = useRouter();
@@ -26,6 +34,21 @@ export default function MapSettings() {
   const parking = useParking((x) => x.prefs);
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
   const [ready] = useState(true);
+  const [voicePackReady, setVoicePackReady] = useState(() => supertonicAvailable());
+  const [voicePackPct, setVoicePackPct] = useState<number | null>(null);
+
+  const toggleVoicePack = async () => {
+    if (voicePackPct !== null) return;
+    if (voicePackReady) {
+      await deleteSupertonicVoice();
+      setVoicePackReady(false);
+      return;
+    }
+    setVoicePackPct(0);
+    const ok = await downloadSupertonicVoice((p) => setVoicePackPct(Math.round(p * 100)));
+    setVoicePackPct(null);
+    setVoicePackReady(ok);
+  };
 
   useEffect(() => {
     const cancel = afterTransition(() => void loadParking().catch(() => undefined));
@@ -38,6 +61,18 @@ export default function MapSettings() {
       contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 18, paddingBottom: insets.bottom + 32 }}
     >
       <ScreenHeader title={t('set.sub.map')} />
+
+      <Group>
+        <ListRow testID="set-avatar" icon="user" tint={th.accent} label={t('onb.avatar')} onPress={() => router.push('/avatar')} />
+        <ListRow
+          testID="set-ride"
+          icon="car"
+          tint={th.accent}
+          label={t('avatar.car')}
+          onPress={() => router.push({ pathname: '/avatar', params: { tab: 'car' } })}
+          last
+        />
+      </Group>
 
       <Group>
         <View style={styles.inset}>
@@ -74,6 +109,54 @@ export default function MapSettings() {
             })}
           </View>
         </View>
+      </Group>
+
+      <Group title={t('set.language')}>
+        <View style={styles.inset}>
+          <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.textLang')}</Text>
+          <Segmented
+            testIDPrefix="custom-text-lang-"
+            value={s.lang}
+            onChange={(v) => set({ lang: v as Lang, voiceLang: s.voiceLang ?? s.lang })}
+            options={LANGS}
+          />
+          <Text style={[styles.inLabel, { color: th.textSoft, marginTop: 4 }]}>{t('set.voiceLang')}</Text>
+          <Segmented
+            testIDPrefix="custom-voice-lang-"
+            value={s.voiceLang ?? s.lang}
+            onChange={(v) => set({ voiceLang: v as Lang })}
+            options={LANGS}
+          />
+          {(s.voiceLang ?? s.lang) === 'en' && (
+            <>
+              <Text style={[styles.inLabel, { color: th.textSoft, marginTop: 4 }]}>{t('set.enVoiceStyle')}</Text>
+              <Segmented
+                testIDPrefix="custom-en-voice-"
+                value={s.enCustomVoice !== false ? 'custom' : 'system'}
+                onChange={(v) => set({ enCustomVoice: v === 'custom' })}
+                options={[
+                  { key: 'custom', label: t('set.enVoiceCustom') },
+                  { key: 'system', label: t('set.enVoiceSystem') },
+                ]}
+              />
+            </>
+          )}
+        </View>
+        {(s.voiceLang ?? s.lang) === 'en' && s.enCustomVoice !== false && (
+          <ListRow
+            testID="custom-voice-pack"
+            icon={voicePackReady ? 'check' : 'download'}
+            tint={voicePackReady ? palette.ok : th.accent}
+            label={t('set.enVoicePack')}
+            value={
+              voicePackPct !== null
+                ? t('set.enVoicePackBusy', { pct: voicePackPct })
+                : t(voicePackReady ? 'set.enVoicePackReady' : 'set.enVoicePackDownload')
+            }
+            onPress={() => void toggleVoicePack()}
+          />
+        )}
+        <ListRow testID="custom-voice-test" icon="volume" tint={th.accent} label={t('set.testVoice')} onPress={() => void speakTest()} last />
       </Group>
 
       <Group>
