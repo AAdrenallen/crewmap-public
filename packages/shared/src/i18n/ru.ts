@@ -316,6 +316,8 @@ export const ru: Record<I18nKey, string> = {
   'set.anonPublish': 'Отмечать анонимно',
   'set.anonReceive': 'Публичные отметки',
   'set.autoFaster': 'Быстрый маршрут авто',
+  'set.keepRouteMaps': 'Сохранять карты маршрутов',
+  'set.deleteSavedMaps': 'Удалить все сохранённые карты ({n})',
   'nav.faster': 'Быстрее · −{min} мин',
   'nav.fasterTake': 'Сменить',
   'set.overlay': 'Поверх навигации',

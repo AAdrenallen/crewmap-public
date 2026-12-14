@@ -118,6 +118,8 @@ export interface Settings {
   anonReceive: boolean;
   /** Switch to a faster route automatically instead of offering it (D43). */
   autoSwitchFaster: boolean;
+  /** Keep "download map along route" packs persistently instead of deleting them when navigation ends (default false = temporary). */
+  keepRouteMaps: boolean;
   /** Fuel grade whose price the map pins and fuel search show (D64). */
   fuelGrade: FuelGrade;
   /** Map shows EV chargers instead of gas stations (the "Electric" choice next to the fuel grades). */
@@ -313,6 +315,7 @@ export const useApp = create<AppState>((set) => ({
     anonPublish: false,
     anonReceive: true,
     autoSwitchFaster: false,
+    keepRouteMaps: false,
     fuelGrade: 'regular',
     mapEv: false,
     fuelL100: 0,

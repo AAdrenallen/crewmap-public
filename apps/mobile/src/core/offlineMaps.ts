@@ -101,7 +101,13 @@ export function offlineRefusal(c: OfflineAddCheck): string {
   return t('offline.tooBig');
 }
 
-export async function addRegion(name: string, kind: OfflineRegionKind, boxes: BBox[], now = false): Promise<OfflineAddCheck> {
+export async function addRegion(
+  name: string,
+  kind: OfflineRegionKind,
+  boxes: BBox[],
+  now = false,
+  temporary = false,
+): Promise<OfflineAddCheck> {
   await loadOffline();
   const check = checkRegion(boxes);
   if (!check.ok) return check;
@@ -117,6 +123,7 @@ export async function addRegion(name: string, kind: OfflineRegionKind, boxes: BB
     estBytes: check.estimate.bytes,
     bytes: 0,
     now,
+    ...(temporary ? { temporary: true } : {}),
   };
   useOffline.setState((s) => ({ regions: [...s.regions, region] }));
   await persist();
@@ -142,6 +149,18 @@ export async function downloadNow(id: string): Promise<void> {
 export async function deleteRegion(id: string): Promise<void> {
   if (useOffline.getState().running?.id === id) cancelRun?.();
   useOffline.setState((s) => ({ regions: s.regions.filter((r) => r.id !== id) }));
+  await persist();
+  await removeStale();
+}
+
+/** Delete all temporary route-corridor packs once navigation ends (keeps persistent maps intact). */
+export async function cleanupTemporaryRegions(): Promise<void> {
+  await loadOffline();
+  const cur = useOffline.getState();
+  const temps = cur.regions.filter((r) => r.temporary);
+  if (temps.length === 0) return;
+  if (cur.running && temps.some((r) => r.id === cur.running?.id)) cancelRun?.();
+  useOffline.setState((s) => ({ regions: s.regions.filter((r) => !r.temporary) }));
   await persist();
   await removeStale();
 }

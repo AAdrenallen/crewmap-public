@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { platform } from '@crewmap/platform';
@@ -71,9 +71,19 @@ function stripFileScheme(uri: string): string {
   return uri.startsWith('file://') ? uri.slice('file://'.length) : uri;
 }
 
-/** True when all 7 FP16 Supertonic model/config/style files are present on this device. */
+/** True only when the native ONNX Runtime module is linked and exposes `install()` (prevents crash on unlinked builds). */
+function ortNativeReady(): boolean {
+  try {
+    const mod = (NativeModules as { Onnxruntime?: { install?: unknown } } | undefined)?.Onnxruntime;
+    return typeof mod?.install === 'function';
+  } catch {
+    return false;
+  }
+}
+
+/** True when all 7 FP16/INT8 Supertonic files are on device AND the native ORT module is ready. */
 export function supertonicAvailable(): boolean {
-  return activeModelDir() !== null;
+  return ortNativeReady() && activeModelDir() !== null;
 }
 
 interface LoadedEngine {

@@ -1,13 +1,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withDangerousMod } = require('@expo/config-plugins');
+const { withDangerousMod, withMainApplication } = require('@expo/config-plugins');
 
 /**
- * Gradle 9 removed `org.gradle.util.VersionNumber`, which `onnxruntime-react-native@1.24.x`
- * still references at `android/build.gradle:250` for a legacy RN < 0.71 check.
+ * 1) Gradle 9 removed `org.gradle.util.VersionNumber`, which `onnxruntime-react-native@1.24.x`
+ *    still references at `android/build.gradle:250` for a legacy RN < 0.71 check.
+ * 2) Ensures `ai.onnxruntime.reactnative.OnnxruntimePackage()` is registered in `MainApplication.kt`
+ *    so `NativeModules.Onnxruntime` is never null under React Native New Architecture.
  */
 module.exports = function withOrtGradle9Fix(config) {
-  return withDangerousMod(config, [
+  config = withDangerousMod(config, [
     'android',
     async (c) => {
       const candidates = [
@@ -26,4 +28,15 @@ module.exports = function withOrtGradle9Fix(config) {
       return c;
     },
   ]);
+
+  return withMainApplication(config, (c) => {
+    const src = c.modResults.contents;
+    if (!src.includes('OnnxruntimePackage')) {
+      c.modResults.contents = src.replace(
+        'PackageList(this).packages.apply {',
+        'PackageList(this).packages.apply {\n          if (none { it is ai.onnxruntime.reactnative.OnnxruntimePackage }) add(ai.onnxruntime.reactnative.OnnxruntimePackage())',
+      );
+    }
+    return c;
+  });
 };

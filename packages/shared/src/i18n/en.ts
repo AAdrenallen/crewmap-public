@@ -325,6 +325,8 @@ export const en = {
   'set.anonPublish': 'Report anonymously',
   'set.anonReceive': 'Public reports',
   'set.autoFaster': 'Auto-switch faster route',
+  'set.keepRouteMaps': 'Keep downloaded route maps',
+  'set.deleteSavedMaps': 'Delete all saved maps ({n})',
   'nav.faster': 'Faster route · −{min} min',
   'nav.fasterTake': 'Switch',
   'hz.src.anon': 'Anonymous',

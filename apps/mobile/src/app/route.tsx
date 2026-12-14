@@ -105,7 +105,8 @@ export default function RoutePreview() {
   const corridorCheck = useMemo(() => (corridor ? checkRegion(corridor) : null), [corridor]);
   const saveCorridor = () => {
     if (!corridor || !selected) return;
-    void addRegion(name ?? '', 'route', corridor).then((c) => {
+    const temporary = !useApp.getState().settings.keepRouteMaps;
+    void addRegion(name ?? '', 'route', corridor, true, temporary).then((c) => {
       if (c.ok) setSavedOffline(selected.id);
       setToastMsg(c.ok ? t('offline.queued') : offlineRefusal(c));
     });

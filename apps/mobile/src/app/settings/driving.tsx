@@ -5,6 +5,7 @@ import { platform } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { ROAD_WARN_KINDS } from '@crewmap/shared/navigation';
 import { engine } from '../../core/engine';
+import { deleteRegion, loadOffline, useOffline, wipeOfflinePacks } from '../../core/offlineMaps';
 import { clearPulseWidget, pulseWidgetAvailable, syncPulseWidget } from '../../core/pulseWidget';
 import { useApp } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
@@ -26,6 +27,8 @@ export default function DrivingSettings() {
   const [musicApps, setMusicApps] = useState<{ pkg: string; label: string }[]>([]);
   const [musicApp, setMusicApp] = useState<string | null>(null);
   const [hazardsOpen, setHazardsOpen] = useState(false);
+  const savedRegions = useOffline((x) => x.regions);
+  const persistentMaps = savedRegions.filter((r) => !r.temporary);
   const roadWarnOnCount = ROAD_WARN_KINDS.filter((k) => s.roadWarn?.[k] !== false).length;
 
   const cycleMusic = () => {
@@ -39,6 +42,7 @@ export default function DrivingSettings() {
     let live = true;
     const cancel = afterTransition(() => {
       if (!live) return;
+      void loadOffline();
       setMusicApps(platform.media.installed());
       setMusicApp(platform.media.preferred());
       if (!canOverlay) return;
@@ -85,6 +89,39 @@ export default function DrivingSettings() {
               if (v) syncPulseWidget();
               else clearPulseWidget();
             }}
+            last
+          />
+        )}
+      </Group>
+
+      <Group title={t('offline.title')}>
+        <SwitchRow
+          testID="set-keep-route-maps"
+          icon="download"
+          tint={th.accent}
+          label={t('set.keepRouteMaps')}
+          value={s.keepRouteMaps}
+          onChange={(v) => set({ keepRouteMaps: v })}
+          last={persistentMaps.length === 0}
+        />
+        {persistentMaps.map((r) => (
+          <ListRow
+            key={r.id}
+            testID={`set-saved-map-${r.id}`}
+            icon="trash"
+            tint={th.danger}
+            label={r.name}
+            value={t('circle.remove')}
+            onPress={() => void deleteRegion(r.id)}
+          />
+        ))}
+        {persistentMaps.length > 0 && (
+          <ListRow
+            testID="set-delete-saved-maps"
+            icon="trash"
+            tint={th.danger}
+            label={t('set.deleteSavedMaps', { n: persistentMaps.length })}
+            onPress={() => void wipeOfflinePacks()}
             last
           />
         )}

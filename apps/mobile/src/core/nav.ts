@@ -27,6 +27,7 @@ import { roadWarnings } from './roadWarnings';
 import { ghostStart, ghostStop, ghostTick } from './ghost';
 import { EN_VOICE_CLIP_IDS, EN_VOICE_CLIPS } from './voiceEnAssets';
 import { supertonicAvailable, synthesizeSupertonicEn } from './supertonic';
+import { cleanupTemporaryRegions } from './offlineMaps';
 
 const voiceUriCache = new Map<number, Promise<string>>();
 let speechQueue: Promise<void> = Promise.resolve();
@@ -401,6 +402,7 @@ export class Navigator {
     const summary = this.summarize(st.nav?.destination ?? null);
     st.set(summary ? { nav: null, navSummary: summary } : { nav: null });
     this.tracking.setNavigating(false);
+    void cleanupTemporaryRegions();
   }
 
   /** Clears the end-of-navigation summary (the UI's dismiss). */

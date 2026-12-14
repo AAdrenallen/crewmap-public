@@ -21,6 +21,8 @@ export interface OfflineRegion {
   bytes: number;
   /** The user tapped "download now": skip the charging rule (never the Wi-Fi rule) until it completes. */
   now?: boolean;
+  /** Temporary route download: automatically deleted when navigation ends unless keepRouteMaps is enabled. */
+  temporary?: boolean;
 }
 
 export interface OfflinePolicy {

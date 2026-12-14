@@ -327,6 +327,8 @@ export const fr: Record<I18nKey, string> = {
   'set.anonPublish': 'Signaler anonymement',
   'set.anonReceive': 'Signalements publics',
   'set.autoFaster': 'Trajet plus rapide auto',
+  'set.keepRouteMaps': 'Conserver les cartes d’itinéraire',
+  'set.deleteSavedMaps': 'Supprimer toutes les cartes ({n})',
   'nav.faster': 'Plus rapide · −{min} min',
   'nav.fasterTake': 'Changer',
   'hz.src.anon': 'Anonyme',
