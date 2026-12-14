@@ -53,7 +53,8 @@ import {
 } from '../ui/drive/DriveHud';
 import { BestStopButton } from '../ui/drive/BestStopButton';
 import { CopilotBar, CopilotPrompt } from '../ui/drive/CopilotBar';
-import { MusicButton,MusicCard, MusicDrawer } from '../ui/drive/Music';
+import { MusicButton, MusicCard, MusicDrawer } from '../ui/drive/Music';
+import { useMusicUi } from '../ui/drive/musicState';
 import { friendContext, hudPlan } from '../ui/drive/driveUx';
 import { Bouncy, ControlGroup, Icon, IconButton, Toast } from '../ui/kit';
 import { useLayoutMode } from '../ui/layout';
@@ -135,6 +136,10 @@ export default function Home() {
     return () => { live = false; };
   }, [routine]);
   const driving = useApp((s) => s.driving || s.nav?.active === true);
+  // Restore hidden/shrunk music bubble when a drive ends so the next drive starts fresh.
+  useEffect(() => {
+    if (!driving) useMusicUi.getState().restoreCard();
+  }, [driving]);
   const ghost = useApp((s) => s.settings.ghost);
   const exploreMap = useApp((s) => s.settings.exploreMap);
   const mapboxKeyTrouble = useApp((s) => s.mapboxKeyTrouble);

@@ -350,3 +350,36 @@ function AvatarStillInner({ avatar, size }: { avatar: AvatarConfig; size: number
   if (failed) return <SpriteBadge size={size} />;
   return uri ? <Image source={{ uri }} style={{ width: size, height: size }} fadeDuration={0} /> : <View style={{ width: size, height: size }} />;
 }
+
+/** Lightweight rotating 3D ride turntable using the baked 16-heading ride sheet (zero extra WebGL contexts). */
+export const RotatingRideSprite = memo(function RotatingRideSprite({
+  avatar,
+  car,
+  size = 96,
+  spin = true,
+}: {
+  avatar: AvatarConfig;
+  car: CarConfig;
+  size?: number;
+  spin?: boolean;
+}) {
+  return (
+    <SpriteBoundary size={size}>
+      <RotatingRideSpriteInner avatar={avatar} car={car} size={size} spin={spin} />
+    </SpriteBoundary>
+  );
+});
+
+function RotatingRideSpriteInner({ avatar, car, size, spin }: { avatar: AvatarConfig; car: CarConfig; size: number; spin: boolean }) {
+  const uri = useRideSheet(avatar, car, true);
+  const [frame, setFrame] = useState(2);
+  useActiveInterval(() => setFrame((f) => (f + 1) % SPRITE_HEADINGS), 150, spin && !!uri);
+  if (!uri) {
+    return (
+      <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+        <Icon name="car" size={Math.round(size * 0.42)} color="#9AA5C4" />
+      </View>
+    );
+  }
+  return <Cell uri={uri} heading={frame} band={0} bands={1} size={size} />;
+}

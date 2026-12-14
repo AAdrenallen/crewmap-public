@@ -1,16 +1,18 @@
 import { useCoarseFix } from '../ui/useCoarseFix';
 import { TipBanner } from '../ui/shell/TipBanner';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useBackClose } from '../ui/useBackClose';
+import { DEFAULT_AVATAR, DEFAULT_CAR } from '@crewmap/shared/avatar';
 import { CONVOY, convoyCrew, convoyLeader, driveAlongScreenState, groupRows, roughEtaMs, type GroupDest } from '@crewmap/shared/companions';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatClock, formatDistance, formatMinutes } from '@crewmap/shared/units';
 import { engine } from '../core/engine';
 import { useCompanionLive, useDriveAlong } from '../core/companions';
 import { useApp } from '../core/store';
-import { Badge, Button, Card, Icon, Row, ScreenHeader, SectionLabel, Segmented, Toggle } from '../ui/kit';
+import { Button, Card, Icon, Row, ScreenHeader, SectionLabel, Segmented, Toggle } from '../ui/kit';
+import { ConvoyStage, type CrewParticipant } from '../ui/drive/ConvoyStage';
 import { patchConvoyPrefs, useConvoyPrefs } from '../core/convoyPrefs';
 import { useLayoutMode, pageX } from '../ui/layout';
 import { font, radius, type, useTheme } from '../ui/theme';
@@ -34,6 +36,7 @@ export default function DriveAlongScreen() {
   const invites = useDriveAlong((s) => s.invites);
   const live = useCompanionLive((s) => s.live);
   const friends = useApp((s) => s.allFriends);
+  const meProfile = useApp((s) => s.me);
   const crews = useApp((s) => s.crews);
   const fix = useCoarseFix();
   const navEta = useApp((s) => s.nav?.progress?.eta ?? null);
@@ -63,9 +66,10 @@ export default function DriveAlongScreen() {
   const [shareRoute, setShareRoute] = useState(true);
   // Regular mode: single driver (defaults to me).
   const [singleDriver, setSingleDriver] = useState<string>(meId);
-  // Convoy mode: 2+ drivers (defaults to me + first picked crewmate) and passenger -> driver assignments.
+  // Convoy mode: drivers (starts with me so the 2nd slot invites dragging a crewmate in) and passenger -> driver assignments.
   const [convoyDrivers, setConvoyDrivers] = useState<string[]>([meId]);
   const [paxCar, setPaxCar] = useState<Record<string, string>>({});
+  const [draggingMii, setDraggingMii] = useState(false);
 
   const prefs = useConvoyPrefs();
   const routes = useDriveAlong((s) => s.routes);
@@ -92,22 +96,45 @@ export default function DriveAlongScreen() {
     [meId, friends, session],
   );
 
-  // Keep driver/passenger selections valid whenever the participant list or mode changes.
+  // Keep driver/passenger selections valid whenever the participant list changes.
   useEffect(() => {
     if (!participants.includes(singleDriver)) setSingleDriver(meId);
     setConvoyDrivers((prev) => {
       const valid = prev.filter((id) => participants.includes(id));
-      if (mode === 'convoy' && valid.length < 2 && participants.length >= 2) {
-        const next = [...valid];
-        for (const id of participants) {
-          if (!next.includes(id)) next.push(id);
-          if (next.length >= 2) break;
-        }
-        return next;
-      }
       return valid.length > 0 ? valid : [meId];
     });
-  }, [participants, mode, singleDriver, meId]);
+    setPaxCar((prev) => {
+      const next: Record<string, string> = {};
+      let changed = false;
+      for (const [pax, drv] of Object.entries(prev)) {
+        if (participants.includes(pax) && participants.includes(drv)) next[pax] = drv;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [participants, singleDriver, meId]);
+
+  const participantProfiles = useMemo<CrewParticipant[]>(
+    () =>
+      participants.map((id) => {
+        if (id === meId) {
+          return {
+            id,
+            name: t('gd.you'),
+            avatar: meProfile?.avatar ?? DEFAULT_AVATAR,
+            car: meProfile?.car ?? DEFAULT_CAR,
+          };
+        }
+        const f = friends[id];
+        return {
+          id,
+          name: f?.profile.name ?? session?.members[id]?.name ?? t('mq.someone'),
+          avatar: f?.profile.avatar ?? DEFAULT_AVATAR,
+          car: f?.profile.car ?? DEFAULT_CAR,
+        };
+      }),
+    [participants, meId, meProfile, friends, session],
+  );
 
   const effectiveDrivers = useMemo(
     () => (mode === 'convoy' ? convoyDrivers.filter((id) => participants.includes(id)) : [participants.includes(singleDriver) ? singleDriver : meId]),
@@ -154,15 +181,37 @@ export default function DriveAlongScreen() {
 
   const chooseDest = () => router.push({ pathname: '/search', params: { with: pickedIds.join(',') } });
 
-  const toggleConvoyDriver = (id: string) => {
-    setConvoyDrivers((cur) => {
-      if (cur.includes(id)) {
-        if (cur.length <= 1) return cur;
-        return cur.filter((x) => x !== id);
-      }
-      return [...cur, id];
+  const addConvoyDriver = useCallback((id: string) => {
+    setConvoyDrivers((cur) => (cur.includes(id) ? cur : [...cur, id]));
+    setPaxCar((cur) => {
+      if (!(id in cur)) return cur;
+      const { [id]: _drop, ...rest } = cur;
+      return rest;
     });
-  };
+  }, []);
+
+  const removeConvoyDriver = useCallback((id: string) => {
+    setConvoyDrivers((cur) => (cur.length <= 1 ? cur : cur.filter((x) => x !== id)));
+    setPaxCar((cur) => {
+      const next: Record<string, string> = {};
+      for (const [pax, drv] of Object.entries(cur)) if (drv !== id) next[pax] = drv;
+      return next;
+    });
+  }, []);
+
+  const assignPassenger = useCallback((paxId: string, drvId: string) => {
+    if (paxId === drvId) return;
+    setConvoyDrivers((cur) => (cur.includes(paxId) && cur.length > 1 ? cur.filter((x) => x !== paxId) : cur));
+    setPaxCar((cur) => ({ ...cur, [paxId]: drvId }));
+  }, []);
+
+  const unassignPassenger = useCallback((paxId: string) => {
+    setPaxCar((cur) => {
+      if (!(paxId in cur)) return cur;
+      const { [paxId]: _drop, ...rest } = cur;
+      return rest;
+    });
+  }, []);
 
   const send = async () => {
     if (!canSendNow) return;
@@ -219,7 +268,11 @@ export default function DriveAlongScreen() {
   }, [session]);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={[{ paddingVertical: 28, gap: 14 }, pageX(lay)]}>
+    <ScrollView
+      scrollEnabled={!draggingMii}
+      style={{ flex: 1, backgroundColor: th.bg }}
+      contentContainerStyle={[{ paddingVertical: 28, gap: 14 }, pageX(lay)]}
+    >
       <ScreenHeader testID="da-back" title={t('gd.title')} onBack={handleBack} />
       <TipBanner screen="drive-along" />
 
@@ -413,7 +466,7 @@ export default function DriveAlongScreen() {
                 <Row testID="gd-dest" label={dest?.name || t('gd.chooseDest')} value={dest ? t('gd.change') : t('gd.optional')} onPress={chooseDest} />
               </Card>
 
-              {/* Mode switcher: Regular (1 car) vs Convoy (2+ cars) */}
+              {/* Mode switcher: 1 Driver vs Convoy */}
               <SectionLabel>{t('gd.mode')}</SectionLabel>
               <Segmented
                 testIDPrefix="gd-mode-"
@@ -425,87 +478,28 @@ export default function DriveAlongScreen() {
                 ]}
               />
 
-              {/* Regular mode: pick 1 driver, rest are passengers */}
-              {mode === 'regular' ? (
-                <>
-                  <SectionLabel>{t('gd.pickDriver')}</SectionLabel>
-                  <Card style={{ paddingVertical: 0 }}>
-                    {participants.map((id) => {
-                      const isDriver = effectiveDrivers[0] === id;
-                      return (
-                        <Row
-                          key={id}
-                          testID={`gd-driver-${id}`}
-                          label={labelOf(id)}
-                          right={<Badge tone={isDriver ? 'accent' : 'neutral'} label={t(isDriver ? 'gd.roleDriver' : 'gd.rolePassenger')} />}
-                          onPress={() => setSingleDriver(id)}
-                        />
-                      );
-                    })}
-                  </Card>
-                </>
-              ) : (
-                <>
-                  {/* Convoy mode: pick 2+ drivers */}
-                  <SectionLabel>{t('gd.pickDrivers')}</SectionLabel>
-                  <Card style={{ paddingVertical: 0 }}>
-                    {participants.map((id) => {
-                      const isDriver = effectiveDrivers.includes(id);
-                      return (
-                        <Row
-                          key={id}
-                          testID={`gd-convoy-driver-${id}`}
-                          label={labelOf(id)}
-                          right={<Badge tone={isDriver ? 'accent' : 'neutral'} label={t(isDriver ? 'gd.roleDriver' : 'gd.rolePassenger')} />}
-                          onPress={() => toggleConvoyDriver(id)}
-                        />
-                      );
-                    })}
-                  </Card>
-                  {convoyNeedsTwoDrivers && (
-                    <Text style={[type.caption, { color: th.danger }]}>{t('gd.needTwoDrivers')}</Text>
-                  )}
-
-                  {/* Assign remaining passengers to drivers' vehicles */}
-                  {passengers.length > 0 && effectiveDrivers.length > 0 && (
-                    <>
-                      <SectionLabel>{t('gd.assignPassengers')}</SectionLabel>
-                      <Card style={{ gap: 12 }}>
-                        {passengers.map((paxId) => {
-                          const assigned = vehiclesMap[paxId];
-                          return (
-                            <View key={paxId} style={styles.paxRow}>
-                              <Text style={[type.body, font('semibold'), { color: th.text }]}>{labelOf(paxId)}</Text>
-                              <View style={styles.carChips}>
-                                {effectiveDrivers.map((drvId) => {
-                                  const active = assigned === drvId;
-                                  return (
-                                    <Pressable
-                                      key={drvId}
-                                      testID={`gd-assign-${paxId}-${drvId}`}
-                                      onPress={() => setPaxCar((cur) => ({ ...cur, [paxId]: drvId }))}
-                                      style={[
-                                        styles.carChip,
-                                        {
-                                          backgroundColor: active ? th.accentSoft : th.cardAlt,
-                                          borderColor: active ? th.accent : th.border,
-                                        },
-                                      ]}
-                                    >
-                                      <Text style={[type.caption, font('bold'), { color: active ? th.accent : th.textSoft }]}>
-                                        {t('gd.carOf', { name: labelOf(drvId) })}
-                                      </Text>
-                                    </Pressable>
-                                  );
-                                })}
-                              </View>
-                            </View>
-                          );
-                        })}
-                      </Card>
-                    </>
-                  )}
-                </>
+              {/* Sleek 3D vehicle turntable + Wii Mii drag-and-drop stage */}
+              <ConvoyStage
+                mode={mode}
+                participants={participantProfiles}
+                drivers={effectiveDrivers}
+                paxCar={paxCar}
+                onSetSingleDriver={(id) => {
+                  setSingleDriver(id);
+                  setPaxCar((cur) => {
+                    const next: Record<string, string> = {};
+                    for (const [pax] of Object.entries(cur)) if (pax !== id) next[pax] = id;
+                    return next;
+                  });
+                }}
+                onAddDriver={addConvoyDriver}
+                onRemoveDriver={removeConvoyDriver}
+                onAssignPassenger={assignPassenger}
+                onUnassignPassenger={unassignPassenger}
+                onDraggingChange={setDraggingMii}
+              />
+              {convoyNeedsTwoDrivers && (
+                <Text style={[type.caption, { color: th.danger }]}>{t('gd.needTwoDrivers')}</Text>
               )}
 
               <SectionLabel>{t('gd.settings')}</SectionLabel>
@@ -553,7 +547,4 @@ const styles = StyleSheet.create({
   steps: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: radius.pill },
   checkCircle: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  paxRow: { gap: 6 },
-  carChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  carChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
 });

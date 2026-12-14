@@ -19,9 +19,10 @@ export interface MusicButtonProps {
 export function MusicButton({ size = 64, style, testID = 'music-split' }: MusicButtonProps) {
   const th = useTheme();
   const drawerOpen = useMusicUi((st) => st.drawerOpen);
+  const cardMode = useMusicUi((st) => st.cardMode);
   const toggleDrawer = useMusicUi((st) => st.toggleDrawer);
   const restoreCard = useMusicUi((st) => st.restoreCard);
-  if (platform.os !== 'android') return null;
+  if (platform.os !== 'android' || cardMode === 'hidden') return null;
   return (
     <Pressable
       testID={testID}
