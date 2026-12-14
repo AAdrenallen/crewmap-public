@@ -217,3 +217,53 @@ describe('one-shot arrival alerts', () => {
     expect(consumeOnce({ ...base, once: true }, 'leave')).toEqual({ ...base, once: true });
   });
 });
+
+describe('drive-together vehicle assignments', () => {
+  it('round-trips regular & convoy vehicles through inviteOp -> parseOp -> sessionFromInvite', async () => {
+    const { newSession, inviteOp, parseOp, sessionFromInvite } = await import('../src/companions');
+    const vehicles = { p1: 'd1', p2: 'd2', p3: 'd1' };
+    const s = newSession(
+      'sid-veh',
+      { id: 'd1', name: 'Driver 1' },
+      [
+        { id: 'd2', name: 'Driver 2' },
+        { id: 'p1', name: 'Pass 1' },
+        { id: 'p2', name: 'Pass 2' },
+        { id: 'p3', name: 'Pass 3' },
+      ],
+      null,
+      1000,
+      null,
+      true,
+      vehicles,
+    );
+    expect(s.vehicles).toEqual(vehicles);
+
+    const raw = inviteOp(s, 1000);
+    const parsed = parseOp(raw);
+    expect(parsed?.op).toBe('invite');
+    if (parsed?.op === 'invite') {
+      expect(parsed.vehicles).toEqual(vehicles);
+      const joined = sessionFromInvite(parsed, 'd1', 'p1', 1500);
+      expect(joined.vehicles).toEqual(vehicles);
+      expect(joined.convoy?.on).toBe(true);
+    }
+
+    // Invalid/non-string entries in vehicles are ignored safely
+    const dirty = parseOp({ ...raw, vehicles: { p1: 'd1', bad: 123, empty: '' } });
+    expect(dirty?.op).toBe('invite');
+    if (dirty?.op === 'invite') {
+      expect(dirty.vehicles).toEqual({ p1: 'd1' });
+    }
+
+    // Re-inviting a declined member and updating vehicles merges cleanly via applyOp
+    const { applyOp } = await import('../src/companions');
+    const declined = applyOp(s, 'p2', { v: 1, op: 'decline', sid: 'sid-veh', t: 2000 }, 2000)!;
+    expect(declined.members.p2?.state).toBe('declined');
+    const updatedVehicles = { p1: 'd2', p2: 'd1', p3: 'd2' };
+    const reInvite = inviteOp({ ...declined, vehicles: updatedVehicles }, 2500);
+    const merged = applyOp(declined, 'd1', reInvite, 2500)!;
+    expect(merged.members.p2?.state).toBe('invited');
+    expect(merged.vehicles).toEqual(updatedVehicles);
+  });
+});

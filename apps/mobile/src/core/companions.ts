@@ -93,7 +93,9 @@ import { say, voiceLang } from './nav';
 import { notifyMode } from '../ui/drive/driveUx';
 import { friendContextNow } from './friendContext';
 import { notify } from './notify';
-import { driverOf } from './convoyTopo';
+import { bubbleAlert } from './alertBubble';
+import { attachPassenger, type ConvoyTopology } from '@crewmap/shared/convoy';
+import { driverOf, useConvoyTopo } from './convoyTopo';
 import { useApp } from './store';
 
 /** A pending invite from someone else (accept / decline / ignore = let it lapse). */
@@ -373,35 +375,70 @@ export class Companions {
    * Start (or extend, when I already host one) a drive-along / group drive with these friends. With `dest` it is a
    * group drive and only friends whose app supports it are invited. Returns who was invited.
    */
-  async startDriveAlong(ids: string[], crew: string | null = null, dest: GroupDest | null = null, convoy = false): Promise<string[]> {
+  async startDriveAlong(
+    ids: string[],
+    crew: string | null = null,
+    dest: GroupDest | null = null,
+    convoy = false,
+    vehicles?: Record<string, string>,
+  ): Promise<string[]> {
     const st = useApp.getState();
     const me = { id: this.me.deviceId, name: st.me?.name ?? '' };
-    const ok = ids.filter((id) => (dest ? this.groupAvailability(id) : this.availability(id)) === 'ok');
+    // Never silently drop a picked friend for a stale `groupDrive` cap flag; only enforce router & sharing policy.
+    const ok = ids.filter((id) => this.availability(id) === 'ok');
     if (ok.length === 0) return [];
     const invitees = ok.map((id) => ({ id, name: st.allFriends[id]?.profile.name ?? '' }));
     const now = Date.now();
     let s = useDriveAlong.getState().session;
-    if (s && s.owner === me.id) {
-      s = applyOp(s, me.id, { ...inviteOp(newSession(s.sid, me, invitees, crew, now), now), sid: s.sid }, now)!;
+    const prevSession = s;
+    const extending = !!(s && s.owner === me.id);
+    if (extending && s) {
+      s = applyOp(s, me.id, { ...inviteOp(newSession(s.sid, me, invitees, crew, now, dest, convoy, vehicles), now), sid: s.sid }, now)!;
       if (dest && !s.dest) s = changeDest(s, dest);
+      if (vehicles) s = { ...s, vehicles: Object.keys(vehicles).length > 0 ? { ...vehicles } : undefined };
       // The re-sent invite carries the convoy, so members already in learn it from the same op.
-      if (convoy && dest && !convoyLeader(s)) s = applyConvoy(s, me.id, convoyOp(s, true, me.id, now));
+      if (convoy && !convoyLeader(s)) s = applyConvoy(s, me.id, convoyOp(s, true, me.id, now));
     } else {
       if (s) await this.leaveDriveAlong();
-      s = newSession(`da-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, me, invitees, crew, now, dest, convoy && !!dest);
+      s = newSession(`da-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, me, invitees, crew, now, dest, convoy, vehicles);
     }
     this.setSession(s);
+    this.applySessionVehicles(s.vehicles, now);
     const op = inviteOp(s, now);
-    // Newcomers get the invite; members already in learn about them through the same op. Declined / gone are left alone.
-    await Promise.all(
-      Object.entries(s.members)
-        .filter(([id, m]) => id !== me.id && (m.state === 'invited' || m.state === 'joined'))
-        .map(([id]) => this.crews.companionSend(id, 'drive-along', () => op)),
+    // Bounded 6 s send deadline so slow relays never freeze "Send invites"; roll back if every send fails immediately.
+    const targets = Object.entries(s.members)
+      .filter(([id, m]) => id !== me.id && (m.state === 'invited' || m.state === 'joined'))
+      .map(([id]) => id);
+    const sendAll = Promise.allSettled(
+      targets.map((id) => this.crews.companionSend(id, 'drive-along', () => op)),
     );
+    const outcome = await Promise.race([
+      sendAll.then((results) => ({ timedOut: false as const, results })),
+      new Promise<{ timedOut: true }>((resolve) => setTimeout(() => resolve({ timedOut: true }), 6_000)),
+    ]);
+    if (!outcome.timedOut) {
+      const anyDelivered = outcome.results.some((r) => r.status === 'fulfilled' && r.value === true);
+      if (!anyDelivered) {
+        if (!extending) this.setSession(prevSession);
+        return [];
+      }
+    }
     this.lastLiveAt = 0;
     this.liveGate.reset();
     void this.onFix();
     return ok;
+  }
+
+  /** Replace `convoyTopo` from the authoritative session vehicle map so role flips (driver <-> passenger) never fail. */
+  private applySessionVehicles(vehicles: Record<string, string> | undefined, now: number): void {
+    if (!vehicles) return;
+    let nextTopo: ConvoyTopology = {};
+    const nextLastAt: Record<string, number> = {};
+    for (const [pax, drv] of Object.entries(vehicles)) {
+      nextTopo = attachPassenger(nextTopo, drv, pax, now);
+      nextLastAt[pax] = now;
+    }
+    useConvoyTopo.setState({ topo: nextTopo, lastAt: nextLastAt });
   }
 
   /** Accept an invite; for a group drive, also start navigating to the host's destination. Returns false when routing failed. */
@@ -412,6 +449,7 @@ export class Companions {
     if (cur && cur.sid !== inv.op.sid) await this.leaveDriveAlong();
     const now = Date.now();
     this.setSession(sessionFromInvite(inv.op, from, this.me.deviceId, now));
+    this.applySessionVehicles(inv.op.vehicles, now);
     useDriveAlong.setState((s) => ({ invites: s.invites.filter((i) => i.from !== from) }));
     const op: DriveAlongOp = { v: 1, op: 'accept', sid: inv.op.sid, t: now };
     // Everyone in the session learns I joined (they start sending me their live position).
@@ -787,22 +825,30 @@ export class Companions {
     if (op.op === 'invite') {
       if (s?.sid === op.sid) {
         const merged = applyOp(s, from, op, now);
-        if (merged) this.onConvoyChange(s, merged);
+        if (merged) {
+          this.onConvoyChange(s, merged);
+          if (op.vehicles) this.applySessionVehicles(merged.vehicles, now);
+        }
         useDriveAlong.setState({ session: merged });
         return;
       }
-      if (useDriveAlong.getState().invites.some((i) => i.from === from && i.op.sid === op.sid)) return;
+      const alreadyPending = useDriveAlong.getState().invites.some((i) => i.from === from && i.op.sid === op.sid);
+      // Always refresh the pending invite payload (updated members, vehicles, dest, convoy) without spamming notifications.
       useDriveAlong.setState((st) => ({
         invites: [...st.invites.filter((i) => i.from !== from), { from, op, at: now }],
       }));
+      if (alreadyPending) return;
       const crewName = op.crew ? useApp.getState().crews.find((c) => c.id === op.crew)?.name : null;
       const title = op.dest
         ? t('gd.invite', { name: op.ownerName, dest: op.dest.name })
         : crewName
           ? t('da.inviteCrew', { name: op.ownerName, crew: crewName })
           : t('da.invite', { name: op.ownerName });
-      if (!isMuted(from))
-        void notify(title, '', { channel: 'circle', data: { type: 'driveAlong', friendId: from } });
+      if (!isMuted(from)) {
+        // High-priority alerts channel + bubble so crewmates never miss a Drive Together invite.
+        void notify(title, '', { channel: 'alerts', data: { type: 'driveAlong', friendId: from } });
+        bubbleAlert({ kind: 'message', id: op.sid, title, path: '/drive-along' });
+      }
       return;
     }
     if (!s) {

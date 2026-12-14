@@ -35,6 +35,8 @@ export interface DriveAlongSession {
   pendingDest: { dest: GroupDest; rev: number } | null;
   /** Convoy mode (D65): who leads, and a revision so a stale lead change is ignored. Absent = never a convoy. */
   convoy?: ConvoyInfo | null;
+  /** Vehicle assignment map: passengerId -> driverId (regular 1-car or convoy 2+ cars). */
+  vehicles?: Record<string, string>;
 }
 
 export interface ConvoyInfo {
@@ -55,7 +57,7 @@ export function parseConvoy(raw: unknown): ConvoyInfo | null {
  * older readers: a build without the `groupDrive` capability reads a group invite as a plain drive-along invite.
  */
 export type DriveAlongOp =
-  | { v: 1; op: 'invite'; sid: string; t: number; crew: string | null; members: { id: string; name: string }[]; ownerName: string; dest?: GroupDest; rev?: number; convoy?: ConvoyInfo }
+  | { v: 1; op: 'invite'; sid: string; t: number; crew: string | null; members: { id: string; name: string }[]; ownerName: string; dest?: GroupDest; rev?: number; convoy?: ConvoyInfo; vehicles?: Record<string, string> }
   | { v: 1; op: 'accept' | 'decline' | 'leave' | 'stop'; sid: string; t: number }
   /** Group drive: the host moved the destination. */
   | { v: 1; op: 'dest'; sid: string; t: number; dest: GroupDest; rev: number }
@@ -74,10 +76,34 @@ export function parseDest(raw: unknown): GroupDest | null {
   return { name: typeof o.name === 'string' ? o.name.slice(0, 80) : '', lat: o.lat, lng: o.lng };
 }
 
-export function newSession(sid: string, me: { id: string; name: string }, invitees: { id: string; name: string }[], crew: string | null, now: number, dest: GroupDest | null = null, convoy = false): DriveAlongSession {
+export function newSession(
+  sid: string,
+  me: { id: string; name: string },
+  invitees: { id: string; name: string }[],
+  crew: string | null,
+  now: number,
+  dest: GroupDest | null = null,
+  convoy = false,
+  vehicles?: Record<string, string>,
+): DriveAlongSession {
   const members: DriveAlongSession['members'] = { [me.id]: { state: 'joined', at: now, name: me.name } };
   for (const i of invitees) if (i.id !== me.id) members[i.id] = { state: 'invited', at: now, name: i.name };
-  return { sid, owner: me.id, crew, startedAt: now, members, heard: {}, shareRoute: false, dest, destRev: 0, arrived: {}, pendingDest: null, convoy: convoy ? { on: true, leader: me.id, rev: 0 } : null };
+  const cleanVehicles = vehicles && Object.keys(vehicles).length > 0 ? { ...vehicles } : undefined;
+  return {
+    sid,
+    owner: me.id,
+    crew,
+    startedAt: now,
+    members,
+    heard: {},
+    shareRoute: false,
+    dest,
+    destRev: 0,
+    arrived: {},
+    pendingDest: null,
+    convoy: convoy ? { on: true, leader: me.id, rev: 0 } : null,
+    ...(cleanVehicles ? { vehicles: cleanVehicles } : {}),
+  };
 }
 
 export function inviteOp(s: DriveAlongSession, now: number): DriveAlongOp {
@@ -91,6 +117,7 @@ export function inviteOp(s: DriveAlongSession, now: number): DriveAlongOp {
     ownerName: s.members[s.owner]?.name ?? '',
     ...(s.dest ? { dest: s.dest, rev: s.destRev } : {}),
     ...(s.convoy ? { convoy: s.convoy } : {}),
+    ...(s.vehicles && Object.keys(s.vehicles).length > 0 ? { vehicles: s.vehicles } : {}),
   };
 }
 
@@ -103,7 +130,26 @@ export function parseOp(raw: unknown): DriveAlongOp | null {
     const members = (o.members as unknown[]).filter((m): m is { id: string; name: string } => !!m && typeof (m as { id: unknown }).id === 'string' && typeof (m as { name: unknown }).name === 'string');
     const dest = parseDest(o.dest);
     const convoy = parseConvoy(o.convoy);
-    return { v: 1, op: 'invite', sid: o.sid, t: o.t, crew: typeof o.crew === 'string' ? o.crew : null, members, ownerName: o.ownerName.slice(0, 60), ...(dest ? { dest, rev: typeof o.rev === 'number' ? o.rev : 0 } : {}), ...(convoy ? { convoy } : {}) };
+    let vehicles: Record<string, string> | undefined;
+    if (o.vehicles && typeof o.vehicles === 'object' && !Array.isArray(o.vehicles)) {
+      const clean: Record<string, string> = {};
+      for (const [k, v] of Object.entries(o.vehicles as Record<string, unknown>)) {
+        if (typeof k === 'string' && typeof v === 'string' && k && v && k !== v) clean[k] = v;
+      }
+      if (Object.keys(clean).length > 0) vehicles = clean;
+    }
+    return {
+      v: 1,
+      op: 'invite',
+      sid: o.sid,
+      t: o.t,
+      crew: typeof o.crew === 'string' ? o.crew : null,
+      members,
+      ownerName: o.ownerName.slice(0, 60),
+      ...(dest ? { dest, rev: typeof o.rev === 'number' ? o.rev : 0 } : {}),
+      ...(convoy ? { convoy } : {}),
+      ...(vehicles ? { vehicles } : {}),
+    };
   }
   if (o.op === 'convoy') {
     const c = parseConvoy(o);
@@ -128,7 +174,21 @@ export function parseOp(raw: unknown): DriveAlongOp | null {
 export function sessionFromInvite(op: Extract<DriveAlongOp, { op: 'invite' }>, from: string, me: string, now: number): DriveAlongSession {
   const members: DriveAlongSession['members'] = { [from]: { state: 'joined', at: now, name: op.ownerName } };
   for (const m of op.members) members[m.id] = { state: m.id === me ? 'joined' : 'invited', at: now, name: m.name };
-  return { sid: op.sid, owner: from, crew: op.crew, startedAt: now, members, heard: {}, shareRoute: false, dest: op.dest ?? null, destRev: op.rev ?? 0, arrived: {}, pendingDest: null, convoy: op.convoy ?? null };
+  return {
+    sid: op.sid,
+    owner: from,
+    crew: op.crew,
+    startedAt: now,
+    members,
+    heard: {},
+    shareRoute: false,
+    dest: op.dest ?? null,
+    destRev: op.rev ?? 0,
+    arrived: {},
+    pendingDest: null,
+    convoy: op.convoy ?? null,
+    ...(op.vehicles ? { vehicles: op.vehicles } : {}),
+  };
 }
 
 /** The convoy leader right now: null when convoy mode is off. */
@@ -209,13 +269,23 @@ export function applyOp(s: DriveAlongSession, from: string, op: DriveAlongOp, no
     return convoyAfterLeave({ ...s, owner: next, members: { ...s.members, [from]: { ...s.members[from]!, state: 'left', at: now } } }, from);
   }
   if (op.op === 'invite') {
-    // Organiser re-sent (more people added): merge newcomers as invited.
+    // Organiser re-sent (more people added or vehicle assignments updated): merge newcomers & re-invite declined/left.
     if (from !== s.owner) return s;
     const members = { ...s.members };
-    for (const m of op.members) if (!members[m.id]) members[m.id] = { state: 'invited', at: now, name: m.name };
+    for (const m of op.members) {
+      const existing = members[m.id];
+      if (!existing || existing.state === 'declined' || existing.state === 'left') {
+        members[m.id] = { state: 'invited', at: now, name: m.name };
+      }
+    }
     const rev = op.rev ?? 0;
     const late = !!op.dest && rev > s.destRev && !(s.pendingDest && s.pendingDest.rev >= rev);
-    const merged = { ...s, members, ...(late ? { pendingDest: { dest: op.dest!, rev } } : {}) };
+    const merged: DriveAlongSession = {
+      ...s,
+      members,
+      ...(late ? { pendingDest: { dest: op.dest!, rev } } : {}),
+      ...(op.vehicles ? { vehicles: { ...op.vehicles } } : {}),
+    };
     return op.convoy ? applyConvoy(merged, from, op.convoy) : merged;
   }
   if (!cur) return s;
