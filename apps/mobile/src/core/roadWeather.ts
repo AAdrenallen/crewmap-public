@@ -54,7 +54,7 @@ const http: HttpGet = async (url, headers) => {
  */
 class RoadWeather {
   private readonly eccc = new EcccAlertSource(http, () => countRequest('eccc'));
-  private readonly nws = new NwsAlertSource(http, () => countRequest('eccc'));
+  private readonly nws = new NwsAlertSource(http, () => countRequest('nws'));
   private announcer = new RoadWeatherAnnouncer();
   private zones: RoadWeatherZone[] = [];
   private key: { route: NavRoute | null; hazards: MergedHazard[] | null; at: number } = { route: null, hazards: null, at: -1 };

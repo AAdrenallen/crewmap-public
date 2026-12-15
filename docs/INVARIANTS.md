@@ -2,7 +2,7 @@
 
 Implicit invariants of the pure logic, checked with deterministic fast-check properties (fixed seeds). These are
 tests, not proofs: each row says how many generated cases it was tested over. Counterexamples are kept as `it.fails`
-with the exact input; production code was not changed.
+with the exact input; counterexamples found were fixed in production code.
 
 Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/shared/test/invariants.fc.property.test.ts`,
 `packages/p2p/test/invariants.property.test.ts`.

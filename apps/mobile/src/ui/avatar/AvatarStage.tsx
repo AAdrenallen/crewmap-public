@@ -247,6 +247,7 @@ export function AvatarStage({
   height,
   insetTop = 0,
   rounded = false,
+  paused = false,
   testID,
   children,
 }: {
@@ -260,6 +261,7 @@ export function AvatarStage({
   /** Space kept clear above the 3D view (status bar when the stage is full-bleed). */
   insetTop?: number;
   rounded?: boolean;
+  paused?: boolean;
   testID?: string;
   /** Overlay controls (back, shuffle, ...). */
   children?: ReactNode;
@@ -352,7 +354,7 @@ export function AvatarStage({
         <SpriteBoundary size={size} fallback={fallback}>
           <View style={{ flex: 1, marginTop: insetTop }}>
           {glReady && (
-          <Canvas frameloop={appActive ? 'always' : 'never'} camera={camera} style={{ flex: 1 }} pointerEvents="none">
+          <Canvas frameloop={appActive && !paused ? 'always' : 'never'} camera={camera} style={{ flex: 1 }} pointerEvents="none">
             <hemisphereLight args={['#ffffff', '#8899bb', 2.2]} />
             <directionalLight position={[2, 4, 3]} intensity={2.4} />
             <Suspense fallback={null}>

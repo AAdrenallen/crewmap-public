@@ -151,16 +151,18 @@ export class WildfireSource implements HazardSource {
       const tasks: Promise<Hazard[]>[] = [];
       if (wantUs) {
         tasks.push(
-          this.http(nifcWildfireUrl(ctx.bbox), { Accept: 'application/json' }).then(async (r) =>
-            r.status === 200 ? parseNifcWildfires(await r.json(), ctx.now) : [],
-          ),
+          this.http(nifcWildfireUrl(ctx.bbox), { Accept: 'application/json' }).then(async (r) => {
+            if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+            return parseNifcWildfires(await r.json(), ctx.now);
+          }),
         );
       }
       if (wantCa) {
         tasks.push(
-          this.http(cwfisWildfireUrl(ctx.bbox), { Accept: 'application/json' }).then(async (r) =>
-            r.status === 200 ? parseCwfisWildfires(await r.json(), ctx.now) : [],
-          ),
+          this.http(cwfisWildfireUrl(ctx.bbox), { Accept: 'application/json' }).then(async (r) => {
+            if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+            return parseCwfisWildfires(await r.json(), ctx.now);
+          }),
         );
       }
       const results = (await Promise.all(tasks)).flat();

@@ -1,8 +1,9 @@
-import { AppState, NativeModules, Platform } from 'react-native';
+import { AppState, NativeModules } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { platform } from '@crewmap/platform';
 import { frenchRoadPhonetics } from '@crewmap/shared/voiceClip';
+import { useApp } from './store';
 
 /**
  * On-device Supertonic-3 FP16 weight-only TTS engine for arbitrary English words/street names
@@ -30,22 +31,25 @@ const TOTAL_STEPS = 5;
 /** Slightly relaxed pacing so final syllables (especially road names) never sound clipped. */
 const SPEED = 0.96;
 
+const SUPERTONIC_MIN_BYTES: Record<(typeof SUPERTONIC_FILES)[number], number> = {
+  'duration_predictor.onnx': 500_000,
+  'text_encoder.onnx': 1_000_000,
+  'vector_estimator.onnx': 5_000_000,
+  'vocoder.onnx': 5_000_000,
+  'tts.json': 200,
+  'unicode_indexer.json': 1_000,
+  'friend_voice.json': 1_000,
+};
+
 function candidateModelDirs(): Directory[] {
-  const dirs = [new Directory(Paths.document, 'voice', 'supertonic')];
-  if (Platform.OS === 'android') {
-    dirs.push(
-      new Directory('file:///sdcard/Android/data/app.crewmap.preview/files/voice/supertonic'),
-      new Directory('file:///sdcard/Android/data/app.crewmap/files/voice/supertonic'),
-    );
-  }
-  return dirs;
+  return [new Directory(Paths.document, 'voice', 'supertonic')];
 }
 
 function hasAllFiles(dir: Directory): boolean {
   if (!dir.exists) return false;
   for (const name of SUPERTONIC_FILES) {
     const f = new File(dir, name);
-    if (!f.exists || (f.size ?? 0) < 100) return false;
+    if (!f.exists || (f.size ?? 0) < SUPERTONIC_MIN_BYTES[name]) return false;
   }
   return true;
 }
@@ -111,16 +115,31 @@ function ensureBgRelease(): void {
   if (bgSubInstalled) return;
   bgSubInstalled = true;
   AppState.addEventListener('change', (st) => {
-    if (st !== 'active' && enginePromise) void releaseSupertonic();
+    if (st !== 'active' && enginePromise && !useApp.getState().nav?.active) void releaseSupertonic();
+  });
+  let wasNav = !!useApp.getState().nav?.active;
+  useApp.subscribe((s) => {
+    const navNow = !!s.nav?.active;
+    if (wasNav && !navNow && enginePromise) touchIdle();
+    else if (!wasNav && navNow && idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    wasNav = navNow;
   });
 }
 
 function touchIdle(): void {
   ensureBgRelease();
-  if (idleTimer) clearTimeout(idleTimer);
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+  // Keep ONNX sessions loaded throughout active navigation so guidance never stalls reloading 166 MB.
+  if (useApp.getState().nav?.active) return;
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    void releaseSupertonic();
+    if (!useApp.getState().nav?.active) void releaseSupertonic();
   }, IDLE_RELEASE_MS);
 }
 
@@ -170,7 +189,7 @@ async function loadEngine(): Promise<LoadedEngine> {
     // Mobile SoC tuning: 4 intra-op threads + sequential mode avoids big.LITTLE core thrashing;
     // prefer CoreML (iOS) / XNNPACK ARM-NEON (Android) with automatic CPU fallback.
     const opts = {
-      executionProviders: Platform.OS === 'ios' ? ['coreml', 'cpu'] : ['xnnpack', 'cpu'],
+      executionProviders: platform.os === 'ios' ? ['coreml', 'cpu'] : ['xnnpack', 'cpu'],
       intraOpNumThreads: 4,
       interOpNumThreads: 1,
       executionMode: 'sequential' as const,
@@ -360,19 +379,57 @@ export async function synthesizeSupertonicEn(rawText: string): Promise<string | 
   return cached.uri;
 }
 
-/** Downloads all 7 FP16 Supertonic files into `voice/supertonic/` with progress callback (0..1). */
-export async function downloadSupertonicVoice(onProgress?: (pct: number) => void, baseUrl = SUPERTONIC_PACK_URL): Promise<boolean> {
+/** Downloads all 7 FP16/INT8 Supertonic files into `voice/supertonic/` with size/JSON validation, retry, and progress (0..1). */
+export async function downloadSupertonicVoice(
+  onProgress?: (pct: number) => void,
+  baseUrl = SUPERTONIC_PACK_URL,
+): Promise<boolean> {
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   try {
     for (let i = 0; i < SUPERTONIC_FILES.length; i++) {
       const name = SUPERTONIC_FILES[i]!;
+      const minBytes = SUPERTONIC_MIN_BYTES[name];
       const dest = new File(dir, name);
-      if (dest.exists && (dest.size ?? 0) > 100) {
-        onProgress?.((i + 1) / SUPERTONIC_FILES.length);
-        continue;
+      if (dest.exists && (dest.size ?? 0) >= minBytes) {
+        let valid = true;
+        if (name.endsWith('.json')) {
+          try {
+            JSON.parse(await dest.text());
+          } catch {
+            valid = false;
+            try {
+              dest.delete();
+            } catch {
+              // ignore
+            }
+          }
+        }
+        if (valid) {
+          onProgress?.((i + 1) / SUPERTONIC_FILES.length);
+          continue;
+        }
       }
-      await File.downloadFileAsync(`${baseUrl}/${name}`, dest, { idempotent: true });
+      let ok = false;
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        try {
+          if (dest.exists) dest.delete();
+          await File.downloadFileAsync(`${baseUrl}/${name}`, dest, { idempotent: true });
+          if (dest.exists && (dest.size ?? 0) >= minBytes) {
+            if (name.endsWith('.json')) JSON.parse(await dest.text());
+            ok = true;
+          } else if (dest.exists) {
+            dest.delete();
+          }
+        } catch {
+          try {
+            if (dest.exists) dest.delete();
+          } catch {
+            // ignore cleanup error
+          }
+        }
+      }
+      if (!ok) return false;
       onProgress?.((i + 1) / SUPERTONIC_FILES.length);
     }
     return supertonicAvailable();

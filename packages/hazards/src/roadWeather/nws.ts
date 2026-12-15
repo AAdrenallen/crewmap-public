@@ -144,28 +144,44 @@ export class NwsAlertSource {
     return this.cache.filter((a) => a.expiresAt > now);
   }
 
-  /** Fetches NWS active alerts only when `box` overlaps the US and the 15-min/cell cache + 2-min failure cooldown allow. */
+  /** Fetches NWS active alerts at up to 3 sample points along `box` (clipped to US), deduped by `key`. */
   async refresh(box: BBox, now: number): Promise<boolean> {
     if (!inUsBox(box)) return false;
-    const lat = (box.south + box.north) / 2;
-    const lng = (box.west + box.east) / 2;
-    const cell = `${Math.round(lat * 2)},${Math.round(lng * 2)}`;
+    const cLat = (box.south + box.north) / 2;
+    const cLng = (box.west + box.east) / 2;
+    const rawPts: { lat: number; lng: number }[] = [{ lat: cLat, lng: cLng }];
+    if (box.north - box.south > 0.25 || box.east - box.west > 0.25) {
+      rawPts.push({ lat: box.south, lng: box.west }, { lat: box.north, lng: box.east });
+    }
+    const pts = rawPts.filter((p) => p.lat >= 24.5 && p.lat <= 49.4 && p.lng >= -125 && p.lng <= -66.9);
+    const samplePts = pts.length ? pts : [{ lat: cLat, lng: cLng }];
+    const cell = samplePts.map((p) => `${Math.round(p.lat * 2)},${Math.round(p.lng * 2)}`).join('|');
     if (cell === this.lastCell && now - this.lastAt < ROAD_WEATHER.refreshMs) return false;
     if (now - this.triedAt < 2 * 60_000) return false;
     this.triedAt = now;
     this.tracker.attempt(now);
-    this.onRequest?.();
     try {
-      const res = await this.http(nwsPointUrl(lat, lng), {
-        Accept: 'application/geo+json',
-        'User-Agent': 'CrewMap/1.0 (private P2P navigation)',
-      });
-      if (res.status !== 200) {
-        this.tracker.fail(now, 'degraded', `HTTP ${res.status}`, res.status);
+      const byKey = new Map<string, WeatherAlert>();
+      let anyOk = false;
+      let lastStatus = 200;
+      for (const pt of samplePts) {
+        this.onRequest?.();
+        const res = await this.http(nwsPointUrl(pt.lat, pt.lng), {
+          Accept: 'application/geo+json',
+          'User-Agent': 'CrewMap/1.0 (private P2P navigation)',
+        });
+        if (res.status !== 200) {
+          lastStatus = res.status;
+          continue;
+        }
+        anyOk = true;
+        for (const a of parseNwsAlerts(await res.json(), now)) byKey.set(a.key, a);
+      }
+      if (!anyOk) {
+        this.tracker.fail(now, 'degraded', `HTTP ${lastStatus}`, lastStatus);
         return false;
       }
-      const parsed = parseNwsAlerts(await res.json(), now);
-      this.cache = parsed;
+      this.cache = [...byKey.values()];
       this.lastAt = now;
       this.lastCell = cell;
       this.tracker.ok(now);

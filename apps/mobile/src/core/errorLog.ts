@@ -71,12 +71,24 @@ function scheduleSave(): void {
   }, 1000);
 }
 
+/** Redact Mapbox/API tokens (`access_token=...`, `pk.*`, `sk.*`) before writing to the error log. */
+export function redactTokens(s: string): string {
+  return s
+    .replace(/(access_token=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/\b(?:pk|sk)\.[A-Za-z0-9._-]{12,}/g, '[REDACTED_TOKEN]');
+}
+
 export function recordError(kind: ErrorKind, e: unknown): void {
   if (recording) return;
   recording = true;
   try {
     load();
-    const entry = makeEntry(kind, e, route, names());
+    const raw = makeEntry(kind, e, route, names());
+    const entry: ErrorEntry = {
+      ...raw,
+      msg: redactTokens(raw.msg),
+      ...(raw.stack ? { stack: redactTokens(raw.stack) } : {}),
+    };
     useErrorLog.setState((s) => ({ entries: pushEntry(s.entries, entry) }));
     scheduleSave();
   } catch {

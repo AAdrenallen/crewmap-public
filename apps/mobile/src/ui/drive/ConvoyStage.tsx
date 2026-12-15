@@ -366,6 +366,7 @@ export function ConvoyStage({
               avatar={primaryDriver.avatar ?? DEFAULT_AVATAR}
               car={primaryDriver.car ?? DEFAULT_CAR}
               ride
+              paused={!focused}
               width={Math.max(220, stageW - 4)}
               height={186}
               rounded

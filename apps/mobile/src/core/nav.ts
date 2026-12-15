@@ -140,9 +140,13 @@ export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'tes
         }
       }
       // Tier 2: On-device Supertonic-3 FP16 synthesis for ANY unsaved English words (street names, chat, alerts).
+      // Bounded to 4 s so a slow/stalled ONNX run never drops a guidance instruction; falls through to Tier 3 / OS TTS.
       if (useCustomEn && supertonicAvailable()) {
         try {
-          const uri = await synthesizeSupertonicEn(text);
+          const uri = await Promise.race([
+            synthesizeSupertonicEn(text),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
+          ]);
           if (uri) {
             await platform.audio.playClip(uri, { duckUnderVoice: false, duckOthers: true, volume: 1, once: true });
             return;

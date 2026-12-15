@@ -787,7 +787,7 @@ export class Tracking {
     const free = await platform.location.lastKnown(PRESENCE_CADENCE.wakeFreeAgeMs).catch(() => null);
     const pick = pickWakeFix(stored, free, now);
     let fix = pick.fix;
-    // A vouched-for still phone needs no fresh fix to be honest: its check-in says "still here" (seen).
+    // A vouched-for still phone needs no fresh fix to be honest; pick.active already skips when fix < 60 min old.
     if (pick.active && !(this.profile === 'still' && this.stillVouched())) {
       const live = await platform.location.current({ coarse: true, timeoutMs: 8000 }).catch(() => null);
       // current() can fall back to the OS cache of any age: keep whichever is newer.

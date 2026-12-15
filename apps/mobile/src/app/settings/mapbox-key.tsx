@@ -31,6 +31,18 @@ export default function MapboxKeyScreen() {
     setBusy(true);
     setFeedback(null);
     try {
+      const trimmed = input.trim();
+      if (trimmed.startsWith('pk.')) {
+        try {
+          const probe = await fetch(`https://api.mapbox.com/styles/v1/mapbox/streets-v12?access_token=${encodeURIComponent(trimmed)}`);
+          if (probe.status === 401 || probe.status === 403) {
+            setFeedback({ kind: 'err', text: t('mapboxKey.err.prefix') });
+            return;
+          }
+        } catch {
+          // Offline/transient network error: fall through to format check so offline save still works.
+        }
+      }
       const res = await saveMapboxToken(input);
       if (!res.ok) {
         setFeedback({ kind: 'err', text: t(`mapboxKey.err.${res.reason}`) });

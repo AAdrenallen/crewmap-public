@@ -216,7 +216,7 @@ export class Crews {
     const nowS = Math.floor(Date.now() / 1000);
     const lastMailbox = await kvGet<number>('lastOnline:mailbox', 0);
     if (this.mailbox !== mb) return;
-    mb.start(Date.now(), Math.max(nowS - 30 * 86_400, lastMailbox - 3600));
+    mb.start(Date.now(), Math.max(nowS - 30 * 86_400, lastMailbox - 600));
     void kvSet('lastOnline:mailbox', nowS);
   }
 

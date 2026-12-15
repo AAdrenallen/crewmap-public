@@ -531,8 +531,17 @@ export class Hazards {
     // Official feeds: preferred on charging+Wi-Fi chore peer; cellular fallback only when selfActive (never drain stationary phones on battery).
     if (!passenger && active && (await this.isChorePeer(now, selfActive))) {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
-      if (pts.length) {
-        const bbox = s.nav?.route ? bboxOf(s.nav.route.geometry, 2000) : activeViewport ?? bboxOf(pts, 30_000);
+      const anchor = s.fix ?? pts[0];
+      let bbox = s.nav?.route
+        ? bboxOf(s.nav.route.geometry, 2000)
+        : activeViewport ?? (anchor ? bboxOf([anchor], 30_000) : null);
+      // Clamp official-feed bbox to max ~150 km (~1.35°) around MY position/route so we never pull continent-sized payloads.
+      if (bbox && (bbox.north - bbox.south > 1.35 || bbox.east - bbox.west > 1.35)) {
+        const cLat = anchor?.lat ?? (bbox.south + bbox.north) / 2;
+        const cLng = anchor?.lng ?? (bbox.west + bbox.east) / 2;
+        bbox = { south: cLat - 0.675, north: cLat + 0.675, west: cLng - 0.675, east: cLng + 0.675 };
+      }
+      if (bbox && anchor) {
         const prevOfficialAt = this.service.officialFetchedAt;
         const qc = await this.service.fetchOfficial(bbox, now, anyoneDriving);
         if (this.osm.health().lastOkAt === now) void kvSet('osmCameras', this.osm.snapshot());
@@ -542,7 +551,7 @@ export class Hazards {
           this.lastOfficialBroadcastAt = fetchedAt;
           void this.net.router?.broadcast('hazards', packHazards(qc.slice(0, 200)));
         }
-        await this.pois.choreRefresh(bbox, s.fix ?? pts[0]!, now);
+        await this.pois.choreRefresh(bbox, anchor, now);
       }
     }
     // Ensure local fuel prices & OSM stations are populated on THIS phone whenever mapPois is on (never starved by chore-peer election).

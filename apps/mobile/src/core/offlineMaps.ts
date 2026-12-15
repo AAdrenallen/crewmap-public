@@ -357,18 +357,32 @@ export function startOfflineMaps(): () => void {
     await tick();
   });
   let lastCharging: boolean | null = null;
-  const offBattery = platform.power.onBattery((b) => {
-    if (b.charging === lastCharging) return;
-    lastCharging = b.charging;
-    if (!running && useOffline.getState().regions.length === 0) return;
-    void tick();
-  });
+  let offBattery: (() => void) | null = null;
+  const syncBatteryListener = () => {
+    const needed = running || useOffline.getState().regions.some((r) => r.completedAt === null || r.now);
+    if (needed && !offBattery) {
+      offBattery = platform.power.onBattery((b) => {
+        if (b.charging === lastCharging) return;
+        lastCharging = b.charging;
+        void tick();
+      });
+    } else if (!needed && offBattery) {
+      offBattery();
+      offBattery = null;
+      lastCharging = null;
+    }
+  };
+  syncBatteryListener();
+  const offRegions = useOffline.subscribe(() => syncBatteryListener());
   const app = AppState.addEventListener('change', (s) => s === 'active' && void tick());
   const offOnline = useApp.subscribe((s, prev) => {
     if (s.online !== prev.online) void tick();
   });
   return () => {
-    offBattery();
+    offBattery?.();
+    offBattery = null;
+    lastCharging = null;
+    offRegions();
     app.remove();
     offOnline();
   };

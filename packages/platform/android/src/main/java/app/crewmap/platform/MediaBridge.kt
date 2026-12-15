@@ -223,9 +223,14 @@ internal class MediaBridge(private val ctx: Context) {
   fun control(action: String): Boolean {
     val pref = preferred()
     val list = sessions()
-    val c = (if (pref != null) list.firstOrNull { it.packageName == pref } else null)
-      ?: current?.takeIf { !isSelfPackage(it.packageName) && (pref == null || it.packageName == pref) }
-      ?: (if (pref == null) list.firstOrNull() else null)
+    // Target the currently playing/buffering session first; only fall back to preferred or wake when nothing is playing.
+    val isActive = { st: PlaybackState? ->
+      st?.state == PlaybackState.STATE_PLAYING || st?.state == PlaybackState.STATE_BUFFERING
+    }
+    val playing = list.firstOrNull { !isSelfPackage(it.packageName) && isActive(it.playbackState) }
+    val c = playing
+      ?: (if (pref != null) list.firstOrNull { it.packageName == pref } else null)
+      ?: list.firstOrNull { !isSelfPackage(it.packageName) }
     if (c == null) {
       val wakePkg = pref ?: installed().firstOrNull()?.get("pkg")
       if ((action == "play" || action == "toggle") && wakePkg != null) return wakePlayer(wakePkg)
@@ -236,7 +241,7 @@ internal class MediaBridge(private val ctx: Context) {
     when (action) {
       "play" -> t.play()
       "pause" -> t.pause()
-      "toggle" -> if (st?.state == PlaybackState.STATE_PLAYING) t.pause() else t.play()
+      "toggle" -> if (isActive(st)) t.pause() else t.play()
       "next" -> t.skipToNext()
       "previous" -> t.skipToPrevious()
       "nextPlaylist" -> {

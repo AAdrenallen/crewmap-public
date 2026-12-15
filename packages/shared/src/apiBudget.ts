@@ -8,7 +8,7 @@
  * For ~10 phones that is ≈ 330 Directions requests per phone and day; the soft cap keeps a heavy day well inside.
  */
 /** Free open-data feeds (D64) are counted too, never capped: `overpass`, `regie`, `mtmd`, `ocm`. */
-export type ApiKind = 'directions' | 'matrix' | 'mapMatching' | 'search' | 'geocode' | 'routingEngine' | 'overpass' | 'regie' | 'mtmd' | 'ocm' | 'eccc' | 'cbsa' | 'wiki' | 'weather' | 'civic' | 'hydro';
+export type ApiKind = 'directions' | 'matrix' | 'mapMatching' | 'search' | 'geocode' | 'routingEngine' | 'overpass' | 'regie' | 'mtmd' | 'ocm' | 'eccc' | 'nws' | 'cbsa' | 'wiki' | 'weather' | 'civic' | 'hydro';
 
 export const API_BUDGET = {
   /** Units per local day (matrix: elements). `routingEngine` is the optional self-hosted router: free, never capped. */

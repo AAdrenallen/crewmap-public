@@ -231,7 +231,7 @@ function MusicDrawerBody() {
             <Text style={[type.headline, font('bold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
               {folderStack.length > 0 ? folderStack[folderStack.length - 1]!.title : activeLabel}
             </Text>
-            {activePkg && (
+            {platform.os === 'android' && activePkg && (
               <Pressable
                 testID="music-open-external"
                 accessibilityRole="button"
@@ -308,12 +308,14 @@ function MusicDrawerBody() {
                     ) : null}
                   </View>
                 </View>
-                <View style={styles.transportRow}>
-                  {transportBtn('prev', t('music.prev'), () => act('previous'), false, 'music-drawer-prev')}
-                  {transportBtn(np?.playing ? 'pause' : 'play', t(np?.playing ? 'music.pause' : 'music.play'), () => act('toggle'), true, 'music-drawer-toggle')}
-                  {transportBtn('next', t('music.next'), () => act('next'), false, 'music-drawer-next')}
-                  {np?.canNextPlaylist && transportBtn('list', t('music.nextPlaylist'), () => act('nextPlaylist'), false, 'music-drawer-next-list')}
-                </View>
+                {platform.os === 'android' && (
+                  <View style={styles.transportRow}>
+                    {transportBtn('prev', t('music.prev'), () => act('previous'), false, 'music-drawer-prev')}
+                    {transportBtn(np?.playing ? 'pause' : 'play', t(np?.playing ? 'music.pause' : 'music.play'), () => act('toggle'), true, 'music-drawer-toggle')}
+                    {transportBtn('next', t('music.next'), () => act('next'), false, 'music-drawer-next')}
+                    {np?.canNextPlaylist && transportBtn('list', t('music.nextPlaylist'), () => act('nextPlaylist'), false, 'music-drawer-next-list')}
+                  </View>
+                )}
               </View>
             )}
 
