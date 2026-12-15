@@ -9,6 +9,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { platform } from '@crewmap/platform';
 import { DEFAULT_AVATAR, DEFAULT_CAR, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
 import { t } from '@crewmap/shared/i18n';
@@ -78,6 +79,13 @@ export function ConvoyStage({
 }: ConvoyStageProps) {
   const th = useTheme();
   const still = useReduceMotion();
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
   const byId = useMemo(() => Object.fromEntries(participants.map((p) => [p.id, p])), [participants]);
 
   const [stageW, setStageW] = useState(320);
@@ -479,7 +487,7 @@ export function ConvoyStage({
                       avatar={drv.avatar ?? DEFAULT_AVATAR}
                       car={drv.car ?? DEFAULT_CAR}
                       size={92}
-                      spin={!still}
+                      spin={!still && focused}
                     />
                   </View>
 

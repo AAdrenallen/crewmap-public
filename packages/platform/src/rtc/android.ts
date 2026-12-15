@@ -73,7 +73,7 @@ export class WebRtcLinks implements DirectLinks {
       const offer = await p.pc.createOffer({});
       await p.pc.setLocalDescription(offer);
       this.sig(peer, { type: 'offer', sdp: offer.sdp } satisfies Signal);
-    })().catch(() => this.disconnect(peer));
+    })().catch(() => this.drop(peer, p));
   }
 
   handleSignal(peer: string, signal: unknown): void {
@@ -95,8 +95,10 @@ export class WebRtcLinks implements DirectLinks {
     if (s.type === 'offer') {
       // Glare: both sides offered; the lower device id keeps its offer.
       if (this.peers.has(peer) && this.selfId < peer) return;
+      const carried = this.peers.get(peer)?.pendingIce ?? [];
       this.disconnect(peer);
       const p = this.create(peer);
+      p.pendingIce.push(...carried);
       const buffered = this.earlyIce.get(peer);
       if (buffered) {
         p.pendingIce.push(...buffered);
@@ -147,6 +149,11 @@ export class WebRtcLinks implements DirectLinks {
     }
   }
 
+  /** Disconnect only if `p` is still the live entry: a replaced connection's late events must not kill its successor. */
+  private drop(peer: string, p: Peer): void {
+    if (this.peers.get(peer) === p) this.disconnect(peer);
+  }
+
   close(): void {
     this.earlyIce.clear();
     this.sigChain.clear();
@@ -155,7 +162,7 @@ export class WebRtcLinks implements DirectLinks {
 
   private touchIdle(peer: string, p: Peer): void {
     if (p.idleTimer) clearTimeout(p.idleTimer);
-    p.idleTimer = setTimeout(() => this.disconnect(peer), IDLE_CLOSE_MS);
+    p.idleTimer = setTimeout(() => this.drop(peer, p), IDLE_CLOSE_MS);
   }
 
   private create(peer: string): Peer {
@@ -171,16 +178,16 @@ export class WebRtcLinks implements DirectLinks {
     });
     pc.addEventListener('connectionstatechange', () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        this.disconnect(peer);
+        this.drop(peer, p);
       } else if (pc.connectionState === 'disconnected') {
-        if (!p.discTimer) p.discTimer = setTimeout(() => { if (pc.connectionState !== 'connected') this.disconnect(peer); }, DISCONNECT_GRACE_MS);
+        if (!p.discTimer) p.discTimer = setTimeout(() => { if (pc.connectionState !== 'connected') this.drop(peer, p); }, DISCONNECT_GRACE_MS);
       } else if (pc.connectionState === 'connected' && p.discTimer) {
         clearTimeout(p.discTimer);
         p.discTimer = null;
       }
     });
     p.timer = setTimeout(() => {
-      if (!p.open) this.disconnect(peer);
+      if (!p.open) this.drop(peer, p);
     }, CONNECT_TIMEOUT_MS);
     return p;
   }
@@ -192,7 +199,7 @@ export class WebRtcLinks implements DirectLinks {
       if (p.timer) clearTimeout(p.timer);
       this.touchIdle(peer, p);
     });
-    dc.addEventListener('close', () => this.disconnect(peer));
+    dc.addEventListener('close', () => this.drop(peer, p));
     dc.addEventListener('message', (e) => {
       const data = (e as unknown as { data: string }).data;
       if (typeof data === 'string') {

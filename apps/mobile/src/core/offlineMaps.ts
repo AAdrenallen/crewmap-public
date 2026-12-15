@@ -2,7 +2,7 @@ import { AppState, NativeModules } from 'react-native';
 import { offlineManager } from '@rnmapbox/maps';
 import { create } from 'zustand';
 import { platform } from '@crewmap/platform';
-import type { BBox } from '@crewmap/shared/geo';
+import type { BBox, LatLng } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
 import {
   boxToBounds,
@@ -19,6 +19,7 @@ import {
   type OfflinePolicy,
   type OfflineRegion,
   type OfflineRegionKind,
+  temporaryToDrop,
 } from '@crewmap/shared/offline';
 import { kvGet, kvSet } from './db';
 import { recordError } from './errorLog';
@@ -153,14 +154,14 @@ export async function deleteRegion(id: string): Promise<void> {
   await removeStale();
 }
 
-/** Delete all temporary route-corridor packs once navigation ends (keeps persistent maps intact). */
-export async function cleanupTemporaryRegions(): Promise<void> {
+/** Delete the temporary route-corridor packs this drive used (keeps persistent maps and other trips' corridors). */
+export async function cleanupTemporaryRegions(driven: readonly LatLng[]): Promise<void> {
   await loadOffline();
   const cur = useOffline.getState();
-  const temps = cur.regions.filter((r) => r.temporary);
-  if (temps.length === 0) return;
-  if (cur.running && temps.some((r) => r.id === cur.running?.id)) cancelRun?.();
-  useOffline.setState((s) => ({ regions: s.regions.filter((r) => !r.temporary) }));
+  const drop = new Set(temporaryToDrop(cur.regions, driven, Date.now()));
+  if (drop.size === 0) return;
+  if (cur.running && drop.has(cur.running.id)) cancelRun?.();
+  useOffline.setState((s) => ({ regions: s.regions.filter((r) => !drop.has(r.id)) }));
   await persist();
   await removeStale();
 }

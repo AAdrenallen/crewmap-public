@@ -18,8 +18,9 @@ const RADAR_STYLE = {
 export const RainRadarLayer = memo(function RainRadarLayer({ visible }: { visible: boolean }) {
   const enabled = useApp((s) => s.settings.rainRadar);
   const online = useApp((s) => s.online);
-  const lat = useApp((s) => s.fix?.lat ?? null);
-  const lng = useApp((s) => s.fix?.lng ?? null);
+  // Rounded to 0.5°: the tile source only depends on the region, so a new GPS fix must not re-render the layer.
+  const lat = useApp((s) => (s.fix ? Math.round(s.fix.lat * 2) / 2 : null));
+  const lng = useApp((s) => (s.fix ? Math.round(s.fix.lng * 2) / 2 : null));
   const [bucket, setBucket] = useState(() => radarBucket(Date.now()));
 
   useActiveInterval(

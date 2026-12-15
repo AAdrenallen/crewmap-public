@@ -261,7 +261,7 @@ export class Emotes {
     });
   }
 
-  async send(to: string, msg: EmoteMessage, opts?: { bypassCooldown?: boolean }): Promise<boolean> {
+  async send(to: string, msg: EmoteMessage, opts?: { bypassCooldown?: boolean; haptic?: boolean }): Promise<boolean> {
     if (validateEmote(msg) || (!opts?.bypassCooldown && this.cooldown(to) > 0)) return false;
     this.sentAt.set(to, Date.now());
     const k = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -272,7 +272,7 @@ export class Emotes {
     // No router yet (engine still starting, e.g. "Send back" right after a cold start): it waits in the outbox for start().
     if (this.net.router) await this.transmitEmote(to, full, k);
     memoryHooks.sent(to, msg.preset);
-    platform.haptics.play('bounce');
+    if (opts?.haptic !== false) platform.haptics.play('bounce');
     return true;
   }
 

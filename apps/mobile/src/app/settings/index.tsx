@@ -65,6 +65,8 @@ export default function Settings() {
     if (r !== 'granted' && Date.now() - asked < 700) await Linking.openSettings().catch(() => undefined);
   };
 
+  // Pothole detection is offered only once a detection model ships and loads (none passes the ship gate yet).
+  const dashcamModel = useDashcam((x) => x.modelReady);
   const dashcamSummary = !s.dashcamEnabled
     ? t('dashcam.paused.off')
     : dashcamActive
@@ -155,23 +157,26 @@ export default function Settings() {
           label={t('set.hazards')}
           value={s.hazardAlerts}
           onChange={(v) => set({ hazardAlerts: v })}
+          last={!dashcamModel}
         />
-        <SwitchRow
-          testID="set-dashcam"
-          icon="camera"
-          tint={palette.warn}
-          label={t('dashcam.enable')}
-          value={s.dashcamEnabled}
-          onChange={(v) => set({ dashcamEnabled: v })}
-          last
-        />
+        {dashcamModel && (
+          <SwitchRow
+            testID="set-dashcam"
+            icon="camera"
+            tint={palette.warn}
+            label={t('dashcam.enable')}
+            value={s.dashcamEnabled}
+            onChange={(v) => set({ dashcamEnabled: v })}
+            last
+          />
+        )}
       </Group>
 
       <Group title={t('set.sub.more')} index={3}>
         <ListRow testID="set-sos" icon="shield" tint={palette.warn} label={t('sosSet.title')} onPress={() => router.push('/settings/sos' as never)} />
         <ListRow testID="set-sub-driving" icon="car" tint={th.accent} label={t('set.sub.driving')} onPress={() => router.push('/settings/driving' as never)} />
         <ListRow testID="set-sub-audio" icon="volume" tint={palette.pop} label={t('set.sub.audio')} onPress={() => router.push('/settings/audio' as never)} />
-        {s.dashcamEnabled && (
+        {dashcamModel && s.dashcamEnabled && (
           <ListRow
             testID="set-sub-dashcam"
             icon="camera"

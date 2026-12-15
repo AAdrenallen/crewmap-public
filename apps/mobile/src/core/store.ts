@@ -322,7 +322,7 @@ export const useApp = create<AppState>((set) => ({
     mapPois: true,
     navOverlay: true,
     exploreMap: false,
-    rainRadar: true,
+    rainRadar: false,
     appTheme: 'electric',
     mapTheme: 'adaptive',
     mapCustomLevel: 'dusk',

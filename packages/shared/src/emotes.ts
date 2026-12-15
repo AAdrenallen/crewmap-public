@@ -281,3 +281,77 @@ export const EMOTE_EMOJI: Record<EmotePreset | 'custom', string> = {
   custom: '🎙️',
 };
 
+/** Reverse lookup from emoji glyph to preset (all 18 presets have unique emoji). */
+const EMOJI_TO_PRESET: ReadonlyMap<string, EmotePreset> = new Map(
+  EMOTE_PRESETS.map((p) => [EMOTE_EMOJI[p], p]),
+);
+
+/** Zero-width sentinel prefix so emote chat messages never collide with normal user text starting with an emoji. */
+const EMOTE_CHAT_SENTINEL = '\u200B';
+
+/** Encodes an emote as a backwards-compatible chat message string (older builds render it as plain readable text). */
+export function encodeEmoteChat(preset: EmotePreset, label: string): string {
+  const clean = label.trim();
+  return clean ? `${EMOTE_CHAT_SENTINEL}${EMOTE_EMOJI[preset]} ${clean}` : `${EMOTE_CHAT_SENTINEL}${EMOTE_EMOJI[preset]}`;
+}
+
+/** Recognizes an emote chat message encoded by `encodeEmoteChat` (never false-positives on normal user prose). */
+export function decodeEmoteChat(text: string): EmotePreset | null {
+  if (!text.startsWith(EMOTE_CHAT_SENTINEL)) return null;
+  const body = text.slice(EMOTE_CHAT_SENTINEL.length).trim();
+  if (!body || body.length > 48 || body.includes('\n')) return null;
+  for (const [emoji, preset] of EMOJI_TO_PRESET) {
+    if (body === emoji || body.startsWith(`${emoji} `)) return preset;
+  }
+  return null;
+}
+
+export const EMOTE_STACK_WINDOW_MS = 5 * 60_000;
+
+export interface ChatLike {
+  id: string;
+  from: string;
+  mine: boolean;
+  text: string;
+  t: number;
+  att?: unknown;
+}
+
+export type StackedChatItem<T extends ChatLike> =
+  | { kind: 'message'; key: string; msg: T }
+  | { kind: 'emote'; key: string; preset: EmotePreset; count: number; first: T; last: T; items: T[] };
+
+/**
+ * Collapses consecutive identical emote messages from the same sender (within `windowMs`) into a single stacked
+ * emote item (`×1`, `×2`, `×3`, ..., `×100`) instead of spamming separate bubbles.
+ */
+export function stackChatMessages<T extends ChatLike>(
+  msgs: readonly T[],
+  windowMs = EMOTE_STACK_WINDOW_MS,
+): StackedChatItem<T>[] {
+  const out: StackedChatItem<T>[] = [];
+  for (const m of msgs) {
+    const preset = !m.att ? decodeEmoteChat(m.text) : null;
+    if (!preset) {
+      out.push({ kind: 'message', key: m.id, msg: m });
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (
+      prev &&
+      prev.kind === 'emote' &&
+      prev.preset === preset &&
+      prev.last.from === m.from &&
+      prev.last.mine === m.mine &&
+      Math.abs(m.t - prev.last.t) <= windowMs
+    ) {
+      prev.count += 1;
+      prev.last = m;
+      prev.items.push(m);
+    } else {
+      out.push({ kind: 'emote', key: m.id, preset, count: 1, first: m, last: m, items: [m] });
+    }
+  }
+  return out;
+}
+

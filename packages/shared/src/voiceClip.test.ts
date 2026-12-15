@@ -26,22 +26,28 @@ describe('selectVoiceClipId', () => {
 });
 
 describe('selectVoiceClipSequence (Australian Supertonic stitching)', () => {
-  it('stitches distance + maneuver + then-maneuver even when street names are present', () => {
-    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 300 metres, turn left onto Rue de la Gare', availableIds: ALL_IDS })).toEqual([
-      'in300m',
-      'turnLeft',
+  it('stitches distance + maneuver + then-maneuver when the clips say the whole line', () => {
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 300 metres, turn left', availableIds: ALL_IDS })).toEqual(['in300m', 'turnLeft']);
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 2 km, turn right, then turn left', availableIds: ALL_IDS })).toEqual([
+      'in2km',
+      'turnRight',
+      'thenTurnLeft',
     ]);
-    expect(
-      selectVoiceClipSequence({
-        lang: 'en',
-        text: 'In 200 metres, turn slight right onto Autoroute 15, then keep left',
-        availableIds: ALL_IDS,
-      }),
-    ).toEqual(['in200m', 'turnSlightRight', 'thenKeepLeft']);
-    expect(selectVoiceClipSequence({ lang: 'en', text: 'In 1.2 km, at the roundabout, take the 2nd exit onto Main St', availableIds: ALL_IDS })).toEqual([
-      'in1km',
-      'roundabout2',
-    ]);
+    // Hazard lines use formatDistance ("2.0 km").
+    expect(selectVoiceClipSequence({ lang: 'en', text: 'Police ahead in 2.0 km', availableIds: ALL_IDS })).toEqual(['in2km', 'policeAhead']);
+  });
+
+  it('falls back to the full voice when a stitch would drop or change words', () => {
+    for (const text of [
+      'In 300 metres, turn left onto Rue de la Gare',
+      'In 1.2 km, at the roundabout, take the 2nd exit onto Main St',
+      'Sam left work',
+      'Turn right onto Ice Road',
+      'In 20 km, turn right',
+      'Cheapest fuel 1.62 at Shell, 2 km, turn right',
+    ]) {
+      expect(selectVoiceClipSequence({ lang: 'en', text, availableIds: ALL_IDS }), text).toEqual([]);
+    }
   });
 
   it('stitches hazards, voice test sample, and skips non-English', () => {
@@ -64,5 +70,8 @@ describe('selectVoiceClipSequence (Australian Supertonic stitching)', () => {
     expect(frenchRoadPhonetics('Boulevard Saint-Laurent')).toBe('Bool-var San Laurent');
     expect(frenchRoadPhonetics('Chemin de la Gare')).toBe('Shuh-man de la Gar');
     expect(frenchRoadPhonetics('Turn left earlier at the pier')).toBe('Turn left earlier at the pier');
+    expect(frenchRoadPhonetics('Turn onto Frazier Street toward Louisville')).toBe('Turn onto Frazier Street toward Louisville');
+    expect(frenchRoadPhonetics('Turn right onto Avenue Laurier')).toBe('Turn right onto Avenue Laur-yay');
+    expect(frenchRoadPhonetics('Île Bizard')).toBe('Eel Bizard');
   });
 });

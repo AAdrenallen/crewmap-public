@@ -95,7 +95,7 @@ import { friendContextNow } from './friendContext';
 import { notify } from './notify';
 import { bubbleAlert } from './alertBubble';
 import { attachPassenger, type ConvoyTopology } from '@crewmap/shared/convoy';
-import { driverOf, useConvoyTopo } from './convoyTopo';
+import { driverOf, resetConvoyTopo, useConvoyTopo } from './convoyTopo';
 import { useApp } from './store';
 
 /** A pending invite from someone else (accept / decline / ignore = let it lapse). */
@@ -390,7 +390,6 @@ export class Companions {
     const invitees = ok.map((id) => ({ id, name: st.allFriends[id]?.profile.name ?? '' }));
     const now = Date.now();
     let s = useDriveAlong.getState().session;
-    const prevSession = s;
     const extending = !!(s && s.owner === me.id);
     if (extending && s) {
       s = applyOp(s, me.id, { ...inviteOp(newSession(s.sid, me, invitees, crew, now, dest, convoy, vehicles), now), sid: s.sid }, now)!;
@@ -419,7 +418,10 @@ export class Companions {
     if (!outcome.timedOut) {
       const anyDelivered = outcome.results.some((r) => r.status === 'fulfilled' && r.value === true);
       if (!anyDelivered) {
-        if (!extending) this.setSession(prevSession);
+        if (!extending) {
+          this.setSession(null);
+          resetConvoyTopo();
+        }
         return [];
       }
     }

@@ -472,15 +472,15 @@ export class Router {
     if (via === 'direct') this.directRetry.delete(m.sender);
     // Open a direct WebRTC link only for live/high-rate traffic (never on passive presence/watch/sync-sv).
     const wantDirect = kind === 'presence-live' || kind === 'copilot-sync' || kind === 'walkie' || kind === 'drive-along';
+    // Either side may dial: live traffic is often one-way (the watched phone sends, the viewer only receives), and the
+    // links layer resolves glare (both offering) by device id, so restricting this to the lower id lost one direction.
     if (wantDirect && via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
-      if (this.o.self.deviceId < m.sender) {
-        const retry = this.directRetry.get(m.sender);
-        if (!retry || now >= retry.nextAt) {
-          const step = retry ? Math.min(retry.step + 1, 5) : 0;
-          const backoffMs = Math.min(5 * 60_000, 15_000 * 2 ** step);
-          this.directRetry.set(m.sender, { nextAt: now + backoffMs, step });
-          this.o.direct.connect(m.sender);
-        }
+      const retry = this.directRetry.get(m.sender);
+      if (!retry || now >= retry.nextAt) {
+        const step = retry ? Math.min(retry.step + 1, 5) : 0;
+        const backoffMs = Math.min(5 * 60_000, 15_000 * 2 ** step);
+        this.directRetry.set(m.sender, { nextAt: now + backoffMs, step });
+        this.o.direct.connect(m.sender);
       }
     }
   }

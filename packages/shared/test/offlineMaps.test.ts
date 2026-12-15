@@ -17,6 +17,7 @@ import {
   parsePackName,
   stalePacks,
   tileCount,
+  temporaryToDrop,
   tileRange,
   tilesBox,
   type OfflineRegion,
@@ -177,5 +178,22 @@ describe('pack names', () => {
     const regions = [region('a', [], { gen: 2, completedAt: 1 }), region('b', [], { gen: 0 })];
     const names = ['a.1.0', 'a.2.0', 'a.3.0', 'b.0.0', 'b.1.0', 'gone.1.0', 'foreign'];
     expect(stalePacks(names, regions, { id: 'a', gen: 3 })).toEqual(['a.1.0', 'b.0.0', 'b.1.0', 'gone.1.0']);
+  });
+});
+
+describe('temporaryToDrop', () => {
+  const box = (south: number, west: number) => ({ south, west, north: south + 0.1, east: west + 0.1 });
+  const region = (id: string, b: ReturnType<typeof box>, extra: Partial<OfflineRegion> = {}): OfflineRegion =>
+    ({ id, name: id, kind: 'route', boxes: [b], createdAt: 1_000, completedAt: null, gen: 0, estBytes: 0, bytes: 0, now: false, temporary: true, ...extra }) as OfflineRegion;
+  it('drops only the temporary corridors the drive went through, plus stale ones', () => {
+    const regions = [
+      region('driven', box(45.5, -73.6)),
+      region('laterTrip', box(46.8, -71.3)),
+      region('kept', box(45.5, -73.6), { temporary: undefined }),
+      region('stale', box(40, -80), { createdAt: 0 }),
+    ];
+    const driven = [{ lat: 45.55, lng: -73.55 }];
+    expect(temporaryToDrop(regions, driven, 1_000 + 3600_000)).toEqual(['driven']);
+    expect(temporaryToDrop(regions, driven, 8 * 24 * 3600_000).sort()).toEqual(['driven', 'laterTrip', 'stale']);
   });
 });

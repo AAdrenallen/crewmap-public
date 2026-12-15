@@ -273,3 +273,14 @@ function mergeCells(rows: Map<number, Set<number>>, z: number): BBox[] {
   done.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   return done.map((c) => tilesBox(z, c.x0, c.x1, c.y0, c.y1));
 }
+
+/**
+ * Temporary route-corridor packs to delete when a navigation ends: the ones the drive went through, and any older
+ * than a week. A corridor saved for a later trip elsewhere is kept.
+ */
+export function temporaryToDrop(regions: readonly OfflineRegion[], driven: readonly LatLng[], now: number): string[] {
+  const inBox = (p: LatLng, b: BBox) => p.lat >= b.south && p.lat <= b.north && p.lng >= b.west && p.lng <= b.east;
+  return regions
+    .filter((r) => r.temporary && (now - r.createdAt > OFFLINE_MAPS.tempMaxAgeMs || driven.some((p) => r.boxes.some((b) => inBox(p, b)))))
+    .map((r) => r.id);
+}

@@ -20,6 +20,8 @@ export interface DashcamStatus {
   pausedReason: DashcamPauseReason | null;
   detectionsCount: number;
   runtimeAvailable: boolean;
+  /** A detection model is loaded (`setSession`). Until then the feature is hidden and does nothing. */
+  modelReady: boolean;
 }
 
 export const useDashcam = create<DashcamStatus>(() => ({
@@ -28,6 +30,7 @@ export const useDashcam = create<DashcamStatus>(() => ({
   pausedReason: 'off',
   detectionsCount: 0,
   runtimeAvailable: false,
+  modelReady: false,
 }));
 
 export interface DashcamInferenceSession {
@@ -98,7 +101,8 @@ export class DashcamController {
 
   setSession(session: DashcamInferenceSession | null): void {
     this.session = session;
-    useDashcam.setState({ runtimeAvailable: Boolean(session) || hasOptionalOrtNative() });
+    useDashcam.setState({ runtimeAvailable: Boolean(session) || hasOptionalOrtNative(), modelReady: Boolean(session) });
+    this.scheduleReconcile();
   }
 
   setThermalState(thermal: ThermalState): void {
@@ -122,7 +126,8 @@ export class DashcamController {
   private async reconcile(): Promise<void> {
     const st = useApp.getState();
     const optIn = st.settings.dashcamEnabled;
-    if (!this.running || !optIn) {
+    // No model loaded: no battery watch and never "active" (nothing would run).
+    if (!this.running || !optIn || !this.session) {
       this.stopPowerWatch();
       this.debouncer.resetStreak();
       useDashcam.setState({ active: false, fps: 0, pausedReason: 'off' });

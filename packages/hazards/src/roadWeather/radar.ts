@@ -23,7 +23,7 @@ export function radarTileUrl(lat: number, lng: number, nowMs: number): string | 
   if (lat >= 43.0 && lat <= 64.0 && lng >= -141.0 && lng <= -52.0) {
     return (
       `${ECCC_RADAR_WMS}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true` +
-      `&LAYERS=RADAR_1KM_RRAI&STYLES=RADARURPREFLECT&WIDTH=256&HEIGHT=256&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&_t=${b}`
+      `&LAYERS=RADAR_1KM_RRAI&STYLES=&WIDTH=256&HEIGHT=256&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&_t=${b}`
     );
   }
   // CONUS (NOAA/NCEP MRMS composite reflectivity).

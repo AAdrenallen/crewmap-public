@@ -132,7 +132,13 @@ const ENGLISH_IER_WORDS = new Set([
  * so names like "Cartier", "Rue", "Chemin", "Boulevard", "Saint-Laurent", "Québec" sound natural instead
  * of anglicized or clipped.
  */
+// French road or place word in the line: only then are its names respelled (English names like Frazier stay as written).
+// Letter-aware boundaries: JS \b treats accented letters (î, é) as non-word characters.
+const FRENCH_MARKER =
+  /(?<!\p{L})(rue|ch|chemin|boul|boulevard|avenue|av|autoroute|c[oô]te|ch[aâ]teau|[iî]le|mont[ée]e|rang|ruelle|qu[ée]bec|montr[ée]al|de la|du|des)(?!\p{L})|(?<!\p{L})(saint|sainte|st|ste)-/iu;
+
 export function frenchRoadPhonetics(raw: string): string {
+  if (!FRENCH_MARKER.test(raw)) return raw;
   return raw
     .replace(/\bRue\b/gi, 'Roo')
     .replace(/\bBoul(?:evard)?\.?(?=\s)/gi, 'Bool-var')
@@ -143,7 +149,7 @@ export function frenchRoadPhonetics(raw: string): string {
     .replace(/\bCote\b/g, 'Coat')
     .replace(/\bChâteau\b/gi, 'Sha-toh')
     .replace(/\bChateau\b/gi, 'Sha-toh')
-    .replace(/\bÎle\b/gi, 'Eel')
+    .replace(/(?<!\p{L})[ÎI]le(?!\p{L})/giu, 'Eel')
     .replace(/\bSaint-/gi, 'San ')
     .replace(/\bSainte-/gi, 'Sant ')
     .replace(/\bSt-/gi, 'San ')
@@ -318,5 +324,22 @@ export function selectVoiceClipSequence(opts: {
   out.push(main);
   const thenClip = matchThenClip(norm);
   if (thenClip && opts.availableIds.has(thenClip)) out.push(thenClip);
-  return out;
+  // Only stitch when the clips say the whole line word for word; otherwise a street, name, price or distance would be
+  // dropped or changed ("Sam left work" -> "Turn left", "in 20 km" -> "in 5 km"), so the caller uses the full voice.
+  const spoken = out.map((id) => SPEC_TEXT.get(id) ?? '').join(' ');
+  return wordsOf(normalizeVoicePhrase(spoken)) === wordsOf(norm) ? out : [];
+}
+
+const SPEC_TEXT = new Map<string, string>(EN_VOICE_CLIP_SPECS.map((s) => [s.id, s.text]));
+
+/** Same words in any order ("Police ahead in 500 metres" = "In 500 metres, police ahead"). */
+function wordsOf(norm: string): string {
+  return canonUnits(norm).split(' ').sort().join(' ');
+}
+
+/** One spelling per unit so "2 km" and "2 kilometres" compare equal; the number itself must match exactly. */
+function canonUnits(norm: string): string {
+  return norm
+    .replace(/\b(\d+(?:\.\d+)?)\s*(kilometres?|kilometers?|km)\b/g, (_m, n: string) => `${Number(n)} km`)
+    .replace(/\b(\d+(?:\.\d+)?)\s*(metres?|meters?|m)\b/g, (_m, n: string) => `${Number(n)} m`);
 }

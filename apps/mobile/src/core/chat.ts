@@ -18,6 +18,7 @@ import {
 } from '@crewmap/p2p';
 import { t } from '@crewmap/shared/i18n';
 import { decodeRideCard } from '@crewmap/shared/driving';
+import { decodeEmoteChat } from '@crewmap/shared/emotes';
 import type { Crews } from './crews';
 import { chatDb } from './db';
 import { say } from './nav';
@@ -39,6 +40,10 @@ export class Chat {
   readonly store = new ChatStore(chatDb);
   /** Envelope id → chat id, for delivery acks (this session). */
   private readonly pending = new Map<string, string>();
+  /** Chat ids already confirmed delivered this session (prevents a late failed retry from downgrading). */
+  private readonly delivered = new Set<string>();
+  /** In-flight retry guard per chat id (prevents duplicate sends on rapid double-tap). */
+  private readonly retrying = new Set<string>();
   private readonly speechQueue = new ChatSpeechQueue();
   private offs: (() => void)[] = [];
   private deliveryHooked = false;
@@ -70,6 +75,8 @@ export class Chat {
         const id = this.pending.get(d.id);
         if (!id) return;
         this.pending.delete(d.id);
+        if (d.ok) this.delivered.add(id);
+        else if (this.delivered.has(id)) return;
         void chatDb.setStatus(id, d.ok ? 'delivered' : 'failed').then(() => this.bump());
       });
     }
@@ -104,11 +111,42 @@ export class Chat {
       if (pk) envId = (await this.crews.router?.sendTo(thread, 'chat', encodeChat(msg, unb64(pk)))) ?? '';
     }
     const row: StoredChat = { ...msg, thread, mine: true, status: envId ? 'sent' : 'failed', read: true };
-    await this.store.add(row);
-    // Crew messages are broadcast: no per-recipient ack, they stay "sent".
+    // Register pending ack before persisting so fast direct-link acks are never missed.
     if (envId && !crewId) this.pending.set(envId, msg.id);
+    await this.store.add(row);
     this.bump();
     return !!envId;
+  }
+
+  /** Re-transmit a failed message in place (updates its delivery status without duplicating the row). */
+  async retry(row: StoredChat): Promise<boolean> {
+    if (!row.mine || row.status !== 'failed' || this.retrying.has(row.id) || this.delivered.has(row.id)) return false;
+    this.retrying.add(row.id);
+    try {
+      const crewId = crewOfThread(row.thread);
+      const msg: ChatMessage = {
+        id: row.id,
+        from: row.from,
+        to: row.to,
+        text: row.text,
+        t: Date.now(),
+        ...(row.att ? { att: row.att } : {}),
+      };
+      let envId = '';
+      if (crewId) {
+        envId = await this.crews.broadcastIn(crewId, 'chat', encodeChat(msg));
+      } else {
+        const pk = this.crews.boxPkOf(row.thread);
+        if (pk) envId = (await this.crews.router?.sendTo(row.thread, 'chat', encodeChat(msg, unb64(pk)))) ?? '';
+      }
+      if (!envId) return false;
+      if (!crewId) this.pending.set(envId, row.id);
+      if (!this.delivered.has(row.id)) await chatDb.setStatus(row.id, 'sent');
+      this.bump();
+      return true;
+    } finally {
+      this.retrying.delete(row.id);
+    }
   }
 
   thread(thread: string): Promise<StoredChat[]> {
@@ -151,6 +189,8 @@ export class Chat {
     await this.refreshUnread();
     this.bump();
     if (viewing) return;
+    // Emote messages (1:1 and crew) are paired with live emote packets (which play sound/pop/notification); avoid double-notifying.
+    if (!m.att && decodeEmoteChat(m.text) !== null) return;
     const name = this.crews.doc.profile(m.from)?.name ?? s.allFriends[m.from]?.profile.name ?? '';
     const crewName = m.to === null ? (s.crews.find((c) => c.id === crewId)?.name ?? '') : '';
     const title = crewName ? t('notif.chatCrew', { name, crew: crewName }) : name;

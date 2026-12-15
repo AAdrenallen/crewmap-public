@@ -399,10 +399,11 @@ export class Navigator {
     // A "still there?" prompt must not outlive the navigation (it also ends automatically on arrival).
     if (this.pendingConfirm !== null) this.confirmAnswer();
     const st = useApp.getState();
+    const driven = st.nav?.route.geometry ?? [];
     const summary = this.summarize(st.nav?.destination ?? null);
     st.set(summary ? { nav: null, navSummary: summary } : { nav: null });
     this.tracking.setNavigating(false);
-    void cleanupTemporaryRegions();
+    void cleanupTemporaryRegions(driven);
   }
 
   /** Clears the end-of-navigation summary (the UI's dismiss). */

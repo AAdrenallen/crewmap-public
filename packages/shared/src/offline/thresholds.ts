@@ -37,6 +37,8 @@ export const OFFLINE_MAPS = {
   defaultStorageMB: 1000,
   /** Route corridor: half-width around the line, and the most boxes (tile regions) one corridor may use. */
   corridorBufferM: 3000,
+  /** A temporary route-corridor pack is deleted after this age even if no drive used it. */
+  tempMaxAgeMs: 7 * 24 * 3600_000,
   maxCorridorBoxes: 12,
   /** Corridor boxes are aligned to this zoom's tiles (= the 11–14 pack cells, so boxes never pull extra packs). */
   corridorZoom: 11,
