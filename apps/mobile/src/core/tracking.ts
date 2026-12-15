@@ -529,8 +529,8 @@ export class Tracking {
       // platform throws only when the service really isn't running.
       // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
       await syncNotificationLocale().catch(() => undefined);
-      // D105: in minimal heartbeat mode there is no continuous request; pings come from tick/transitions.
-      if (this.hb.minimal) await platform.location.stopBackground();
+      // D105: in minimal heartbeat mode there is no continuous request while still/walking; driving always keeps background fixes active.
+      if (this.hb.minimal && p !== 'driving') await platform.location.stopBackground();
       else {
         await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
       }

@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PanResponder, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Image } from 'expo-image';
 import Animated, {
   Easing,
@@ -116,7 +116,9 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
         {plan.pops.map((p, i) => (
           <EdgePiece key={`${current.id}-${i}`} p={p} emoji={emoji} progress={progress} life={life} size={size} soft={driving} still={reduceMotion} />
         ))}
+        {p === 'sleigh' && !reduceMotion && <SleighDropOverlay key={`sleigh-${current.id}`} width={screen.width} />}
       </View>
+      {p === 'snowball' && !driving && <SnowballWipeOverlay key={`snow-${current.id}`} width={screen.width} height={screen.height} onCleared={dismiss} />}
       {(
         <Animated.View
           key={current.id}
@@ -230,4 +232,126 @@ const styles = StyleSheet.create({
   countBig: { fontSize: 18 },
   thumb: { width: 26, height: 26, borderRadius: 6 },
   save: { color: '#9CC9FF', fontSize: 12, fontWeight: '800' },
+  snowSplat: {
+    position: 'absolute',
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    backgroundColor: 'rgba(240,248,255,0.88)',
+    borderWidth: 2,
+    borderColor: 'rgba(186,230,253,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sleighEmoji: { position: 'absolute', top: 64, left: 0, fontSize: 38 },
+  giftBox: {
+    position: 'absolute',
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
+
+const SNOW_SPLATS = [
+  { rx: 0.22, ry: 0.28 },
+  { rx: 0.62, ry: 0.24 },
+  { rx: 0.42, ry: 0.46 },
+  { rx: 0.18, ry: 0.62 },
+  { rx: 0.68, ry: 0.58 },
+];
+
+/** Non-driving snowball splat: swipe across snow patches to wipe them off the screen. */
+function SnowballWipeOverlay({ width, height, onCleared }: { width: number; height: number; onCleared: () => void }) {
+  const [wiped, setWiped] = useState<boolean[]>(() => SNOW_SPLATS.map(() => false));
+  const coords = useMemo(
+    () => SNOW_SPLATS.map((s) => ({ x: s.rx * width, y: s.ry * height })),
+    [width, height],
+  );
+  const coordsRef = useRef(coords);
+  coordsRef.current = coords;
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderMove: (_, g) => {
+        setWiped((cur) => {
+          let changed = false;
+          const next = cur.map((done, i) => {
+            if (done) return true;
+            const c = coordsRef.current[i]!;
+            const hit = Math.hypot(g.moveX - c.x, g.moveY - c.y) < 76;
+            if (hit) changed = true;
+            return hit;
+          });
+          if (changed && next.every(Boolean)) setTimeout(onCleared, 120);
+          return changed ? next : cur;
+        });
+      },
+    }),
+  ).current;
+
+  return (
+    <View {...pan.panHandlers} testID="snow-wipe-overlay" style={StyleSheet.absoluteFill}>
+      {coords.map((c, i) =>
+        wiped[i] ? null : (
+          <View key={i} style={[styles.snowSplat, { left: c.x - 55, top: c.y - 55 }]}>
+            <Text style={{ fontSize: 38 }}>❄️</Text>
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+const GIFT_COLORS = ['#EF4444', '#F59E0B', '#10B981', '#3B82F6'] as const;
+
+/** Sleigh flying across the top of the screen, dropping varied-colour gift boxes that fade away. */
+function SleighDropOverlay({ width }: { width: number }) {
+  const fly = useSharedValue(0);
+  useEffect(() => {
+    fly.value = 0;
+    fly.value = withTiming(1, { duration: 3200, easing: Easing.linear });
+  }, [fly]);
+
+  const sleighStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -60 + fly.value * (width + 120) }, { translateY: Math.sin(fly.value * Math.PI * 3) * 8 }],
+    opacity: fly.value > 0.85 ? (1 - fly.value) / 0.15 : 1,
+  }));
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Animated.Text style={[styles.sleighEmoji, sleighStyle]}>🛷</Animated.Text>
+      {GIFT_COLORS.map((color, i) => (
+        <GiftDrop key={color} color={color} startX={width * (0.18 + i * 0.21)} delayFrac={0.14 + i * 0.16} fly={fly} />
+      ))}
+    </View>
+  );
+}
+
+function GiftDrop({
+  color,
+  startX,
+  delayFrac,
+  fly,
+}: {
+  color: string;
+  startX: number;
+  delayFrac: number;
+  fly: SharedValue<number>;
+}) {
+  const style = useAnimatedStyle(() => {
+    const t = Math.max(0, Math.min(1, (fly.value - delayFrac) / 0.45));
+    return {
+      opacity: t <= 0 ? 0 : t > 0.72 ? (1 - t) / 0.28 : 1,
+      transform: [{ translateX: startX }, { translateY: 96 + t * 210 }, { rotate: `${(t - 0.5) * 18}deg` }],
+    };
+  });
+  return (
+    <Animated.View style={[styles.giftBox, { backgroundColor: color }, style]}>
+      <Text style={{ fontSize: 20 }}>🎁</Text>
+    </Animated.View>
+  );
+}

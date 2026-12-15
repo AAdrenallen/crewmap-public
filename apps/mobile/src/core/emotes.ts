@@ -231,11 +231,9 @@ export class Emotes {
     return !!p && p.act === 'automotive' && Date.now() - p.t < 5 * 60_000;
   }
 
-  /** ms until we may send to a driving friend again (0 = now). */
-  cooldown(friendId: string): number {
-    if (!this.isDriving(friendId)) return 0;
-    const last = this.sentAt.get(friendId);
-    return last === undefined ? 0 : Math.max(0, EMOTE_LIMITS.drivingIntervalMs - (Date.now() - last));
+  /** ms until we may send to a driving friend again (0 = no timeout; recipients can mute per crewmate). */
+  cooldown(_friendId: string): number {
+    return 0;
   }
 
   /**
