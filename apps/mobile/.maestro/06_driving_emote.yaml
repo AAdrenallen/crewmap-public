@@ -1,5 +1,5 @@
 appId: app.crewmap
-name: F3c — driving recipient — popup in a safe spot, no tap, auto-dismiss (replay)
+name: F3c — driving recipient — chat head (no popup spam), swipe down hides it (replay)
 ---
 - runFlow: subflows/dismiss_devmenu.yaml
 - runFlow: subflows/close_sheets.yaml
@@ -11,7 +11,12 @@ name: F3c — driving recipient — popup in a safe spot, no tap, auto-dismiss (
 - assertVisible:
     id: nav-main-banner
 - takeScreenshot: F3c-driving-emote
+# The head stays until handled: drag it (it starts at the right edge, ~1/3 down) to the bottom edge to hide it once.
+- swipe:
+    start: 96%, 32%
+    end: 96%, 97%
+    duration: 700
 - extendedWaitUntil:
     notVisible:
       id: emote-popup
-    timeout: 180000
+    timeout: 30000

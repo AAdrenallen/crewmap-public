@@ -36,6 +36,27 @@ export function verdicts(results: ScenarioResult[]): FunctionVerdict[] {
   return out;
 }
 
+/** Idle radio comparison (MODELLED): old close-all governor vs the sentinel socket, with and without a push app. */
+export function renderIdleRadioMarkdown(results: ScenarioResult[]): string {
+  const d = (x: ScenarioResult['emotes']) =>
+    `${pc(x.within5s)} / ${pc(x.rate)} · p50 ${f(x.p50S)} p95 ${f(x.p95S)} p99 ${f(x.p99S)} σ ${f(x.stdevS)}`;
+  const rows = results
+    .map(
+      (r) =>
+        `| ${r.name} | ${r.idleRadio} | ${r.push ? 'yes' : 'no'} | ${d(r.emotes)} | ${d(r.arrivals)} | ${f(r.idle.socketsAvg, 2)} | ${f(r.idle.keepalivesPerH)} | ${f(r.idle.wakesPerH)} | ${f(r.idle.widensPerH)} | ${r.idle.failovers} | ${r.wakePings} | ${f(r.bytesPerDelivered, 0)} |`,
+    )
+    .join('\n');
+  return `
+### Idle radio: close-all vs sentinel (modelled, not measured)
+
+Latency is send → ack back (round trip). Idle columns are per idle phone-hour.
+
+| Scenario | Idle radio | Push app | Emotes ≤5 s / ≤30 s, latency (s) | Arrivals ≤5 s / ≤30 s, latency (s) | Sockets held | Keep-alives/h | Reconnect windows/h | Widens/h | Failovers | Wake pings | Bytes / delivered |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+${rows}
+`;
+}
+
 export function renderBenchmarkMarkdown(results: ScenarioResult[]): string {
   const rows = results
     .map(

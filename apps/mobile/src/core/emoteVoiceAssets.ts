@@ -20,9 +20,9 @@ export const VOICE_LINES: Record<Lang, Record<EmotePreset, number[]>> = {
     chargeUp: [require('../../assets/emotes/voice/en/chargeUp-0.m4a'), require('../../assets/emotes/voice/en/chargeUp-1.m4a')],
     driveSafe: [require('../../assets/emotes/voice/en/driveSafe-0.m4a'), require('../../assets/emotes/voice/en/driveSafe-1.m4a')],
     thanks: [require('../../assets/emotes/voice/en/thanks-0.m4a'), require('../../assets/emotes/voice/en/thanks-1.m4a')],
-    snowball: [require('../../assets/emotes/voice/en/honkHonk-0.m4a'), require('../../assets/emotes/voice/en/honkHonk-1.m4a')],
-    sleigh: [require('../../assets/emotes/voice/en/onMyWay-0.m4a'), require('../../assets/emotes/voice/en/onMyWay-1.m4a')],
-    cocoa: [require('../../assets/emotes/voice/en/thinkingOfYou-0.m4a'), require('../../assets/emotes/voice/en/thinkingOfYou-1.m4a')],
+    snowball: [require('../../assets/emotes/voice/en/snowball-0.m4a'), require('../../assets/emotes/voice/en/snowball-1.m4a')],
+    sleigh: [require('../../assets/emotes/voice/en/sleigh-0.m4a'), require('../../assets/emotes/voice/en/sleigh-1.m4a')],
+    cocoa: [require('../../assets/emotes/voice/en/cocoa-0.m4a'), require('../../assets/emotes/voice/en/cocoa-1.m4a')],
   },
   fr: {
     getMeFood: [require('../../assets/emotes/voice/fr/getMeFood-0.m4a'), require('../../assets/emotes/voice/fr/getMeFood-1.m4a')],
@@ -40,9 +40,9 @@ export const VOICE_LINES: Record<Lang, Record<EmotePreset, number[]>> = {
     chargeUp: [require('../../assets/emotes/voice/fr/chargeUp-0.m4a'), require('../../assets/emotes/voice/fr/chargeUp-1.m4a')],
     driveSafe: [require('../../assets/emotes/voice/fr/driveSafe-0.m4a'), require('../../assets/emotes/voice/fr/driveSafe-1.m4a')],
     thanks: [require('../../assets/emotes/voice/fr/thanks-0.m4a'), require('../../assets/emotes/voice/fr/thanks-1.m4a')],
-    snowball: [require('../../assets/emotes/voice/fr/honkHonk-0.m4a'), require('../../assets/emotes/voice/fr/honkHonk-1.m4a')],
-    sleigh: [require('../../assets/emotes/voice/fr/onMyWay-0.m4a'), require('../../assets/emotes/voice/fr/onMyWay-1.m4a')],
-    cocoa: [require('../../assets/emotes/voice/fr/thinkingOfYou-0.m4a'), require('../../assets/emotes/voice/fr/thinkingOfYou-1.m4a')],
+    snowball: [require('../../assets/emotes/voice/fr/snowball-0.m4a'), require('../../assets/emotes/voice/fr/snowball-1.m4a')],
+    sleigh: [require('../../assets/emotes/voice/fr/sleigh-0.m4a'), require('../../assets/emotes/voice/fr/sleigh-1.m4a')],
+    cocoa: [require('../../assets/emotes/voice/fr/cocoa-0.m4a'), require('../../assets/emotes/voice/fr/cocoa-1.m4a')],
   },
   ru: {
     getMeFood: [require('../../assets/emotes/voice/ru/getMeFood-0.m4a'), require('../../assets/emotes/voice/ru/getMeFood-1.m4a')],
@@ -60,9 +60,9 @@ export const VOICE_LINES: Record<Lang, Record<EmotePreset, number[]>> = {
     chargeUp: [require('../../assets/emotes/voice/ru/chargeUp-0.m4a'), require('../../assets/emotes/voice/ru/chargeUp-1.m4a')],
     driveSafe: [require('../../assets/emotes/voice/ru/driveSafe-0.m4a'), require('../../assets/emotes/voice/ru/driveSafe-1.m4a')],
     thanks: [require('../../assets/emotes/voice/ru/thanks-0.m4a'), require('../../assets/emotes/voice/ru/thanks-1.m4a')],
-    snowball: [require('../../assets/emotes/voice/ru/honkHonk-0.m4a'), require('../../assets/emotes/voice/ru/honkHonk-1.m4a')],
-    sleigh: [require('../../assets/emotes/voice/ru/onMyWay-0.m4a'), require('../../assets/emotes/voice/ru/onMyWay-1.m4a')],
-    cocoa: [require('../../assets/emotes/voice/ru/thinkingOfYou-0.m4a'), require('../../assets/emotes/voice/ru/thinkingOfYou-1.m4a')],
+    snowball: [require('../../assets/emotes/voice/ru/snowball-0.m4a'), require('../../assets/emotes/voice/ru/snowball-1.m4a')],
+    sleigh: [require('../../assets/emotes/voice/ru/sleigh-0.m4a'), require('../../assets/emotes/voice/ru/sleigh-1.m4a')],
+    cocoa: [require('../../assets/emotes/voice/ru/cocoa-0.m4a'), require('../../assets/emotes/voice/ru/cocoa-1.m4a')],
   },
 };
 

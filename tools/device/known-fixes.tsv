@@ -13,3 +13,7 @@ element-timeout:trip-map	2026-12-01	Flow 03: scroll timeout sized for a ~30 s sw
 element-timeout:trip-row-0		Flow 03 found the trip by list position: address the replayed trip through a dev link, not trip-row-0 (LEARNINGS F3/F6)
 element-timeout:emote-popup		Flow 06 (F4): dump dev/state during the drive replay to see if the emote was sent before touching the popup code
 maestro-unknown		Maestro reported "Unknown error": read .cache/maestro/maestro.log tail; usually a driver hiccup, re-run that one flow once and record it
+not-onboarded	2026-12-15	Fresh dev install or wiped data sits on the onboarding screen and flows loop there: run-maestro.sh now runs 01_onboarding first when dev/state reports onboarded:false and crew:null (SKIP_BOOTSTRAP=1 disables)
+no-device-adb	2026-12-16	adb lost the phone: bash tools/device/adb-heal.sh (kill-server, start-server). run-maestro and pnpm android run it automatically (LEARNINGS L13)
+chooser-dialog	2026-12-16	Android asks CrewMap vs CrewMap preview: something launched without a package. Use bash tools/dev-relaunch.sh or pnpm android (tools/android-dev.sh); adb: am start -a android.intent.action.VIEW -d <url> app.crewmap (L16)
+raw-i18n-keys		A screen shows keys like set.wake: stale Metro bundle after a packages/shared edit. bash tools/dev-relaunch.sh (L15)

@@ -32,6 +32,7 @@
     "./emotes": "./src/emotes.ts",
     "./emoteCombo": "./src/emoteCombo.ts",
     "./emoteBurst": "./src/emoteBurst.ts",
+    "./chatHead": "./src/chatHead.ts",
     "./emoteSuggest": "./src/emoteSuggest.ts",
     "./rideMutes": "./src/rideMutes.ts",
     "./friend": "./src/friend.ts",

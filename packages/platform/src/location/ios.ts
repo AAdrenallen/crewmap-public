@@ -36,8 +36,9 @@ TaskManager.defineTask<{ locations: Location.LocationObject[] }>(LOCATION_TASK, 
 
 /**
  * Battery-thrifty iOS CoreLocation profiles:
- * - `still` & `walking` enable `pausesUpdatesAutomatically: true` so iOS powers down GNSS when stationary
- *   and hides the blue background-location pill (`showsBackgroundLocationIndicator: false`).
+ * - `walking` enables `pausesUpdatesAutomatically: true` so iOS powers down GNSS when stationary; `still` keeps
+ *   a never-paused kilometre-accuracy request so the process (and its sentinel socket) stays alive. Both hide the
+ *   blue background-location pill (`showsBackgroundLocationIndicator: false`).
  * - `driving` & `navigating` use `AutomotiveNavigation` so iOS keeps fixes continuous during trips.
  */
 export const IOS_PROFILES: Record<SamplingProfile, Location.LocationTaskOptions> = {
@@ -68,13 +69,15 @@ export const IOS_PROFILES: Record<SamplingProfile, Location.LocationTaskOptions>
     showsBackgroundLocationIndicator: false,
   },
   still: {
-    // Fitness activityType enables CoreLocation stationary auto-pause; deferred distance/interval batches background wakes.
+    // Never auto-paused: a paused request lets iOS suspend the app, which kills the sentinel relay socket (engine.ts),
+    // and the free-account sideload build has no APNs to wake it. Kilometre accuracy keeps GNSS off (cell/Wi-Fi only);
+    // deferred distance/interval batches background wakes. Unverified on a real iPhone (docs/PROGRESS.md).
     accuracy: Location.LocationAccuracy.Low,
     timeInterval: 300_000,
     distanceInterval: 100,
     deferredUpdatesInterval: 900_000,
     deferredUpdatesDistance: 100,
-    pausesUpdatesAutomatically: true,
+    pausesUpdatesAutomatically: false,
     activityType: Location.ActivityType.Fitness,
     showsBackgroundLocationIndicator: false,
   },

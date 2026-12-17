@@ -17,6 +17,8 @@ import {
   pruneSurroundings,
   surroundingsQuery,
   type CheckInAction,
+  type WatchAction,
+  WatchHome,
   type Stop,
   type StopContext,
   type Surroundings,
@@ -47,12 +49,16 @@ export interface CheckInAlert {
 
 interface CheckInView {
   /** My own pending "are you OK?" (in-app card). */
-  ask: { since: number; crash: boolean } | null;
+  ask: { since: number; crash: boolean; watch?: boolean } | null;
+  /** My watch-me-home ask (own slot and notification, so D66 and the watch never clear each other). */
+  watchAsk: { deadline: number } | null;
+  /** My watch-me-home deadline (epoch ms) while one is running. */
+  watchUntil: number | null;
   /** Crewmates whose check-in went unanswered, by deviceId. */
   alerts: Record<string, CheckInAlert>;
 }
 
-export const useCheckIn = create<CheckInView>(() => ({ ask: null, alerts: {} }));
+export const useCheckIn = create<CheckInView>(() => ({ ask: null, alerts: {}, watchAsk: null, watchUntil: null }));
 
 const NOTIF_ID = 'checkin';
 const SURR_KEY = 'checkInSurroundings.v1';
@@ -253,7 +259,9 @@ function apply(actions: CheckInAction[]): void {
         void notify(t('checkIn.ask'), t('checkIn.stoppedAt', { time: formatClock(a.stop.since) }), { channel: 'alerts', data: { type: 'checkIn' }, identifier: NOTIF_ID });
         break;
       case 'alert':
-        void sendAlert(a.stop);
+        void sendAlert(a.stop).then((sent) => {
+          alertedTo = sent;
+        });
         break;
       case 'dismiss':
         if (a.how === 'ok') rememberOk(monitor.snapshot().stop);
@@ -262,7 +270,7 @@ function apply(actions: CheckInAction[]): void {
       case 'resolve':
         if (a.how === 'ok') rememberOk(a.stop);
         clearAsk();
-        void sendResolve();
+        void sendResolve(alertedTo.splice(0));
         break;
     }
   }
@@ -273,8 +281,8 @@ function clearAsk(): void {
   void Notifications.dismissNotificationAsync(NOTIF_ID).catch(() => undefined);
 }
 
-async function sendAlert(s: Stop): Promise<void> {
-  if (!crews) return;
+async function sendAlert(s: Stop): Promise<string[]> {
+  if (!crews) return [];
   await beforeSend().catch(() => undefined);
   const value: CheckInValue = { v: 1, s: 'alert', lat: s.lat, lng: s.lng, acc: Math.round(s.acc), since: s.since, crash: s.crash, t: now() };
   // Dead-zone outbox (D106): SMS fallback armed before sending (a send that gets out disarms it), beacon if stranded.
@@ -284,17 +292,16 @@ async function sendAlert(s: Stop): Promise<void> {
   for (const to of crews.checkInRecipients()) {
     if (await crews.companionSend(to, 'check-in', () => value, b).catch(() => false)) sent.push(to);
   }
-  alertedTo = sent;
+  return sent;
 }
 
-async function sendResolve(): Promise<void> {
+async function sendResolve(to: string[]): Promise<void> {
   disarmSmsFallback();
-  if (!crews || !alertedTo.length) return;
+  if (!crews || !to.length) return;
   await beforeSend().catch(() => undefined);
   const value: CheckInValue = { v: 1, s: 'ok', t: now() };
   const b = beacon.fromCheckIn(value);
-  for (const to of alertedTo) await crews.companionSend(to, 'check-in', () => value, b).catch(() => false);
-  alertedTo = [];
+  for (const r of to) await crews.companionSend(r, 'check-in', () => value, b).catch(() => false);
 }
 
 // --- receiving ------------------------------------------------------------------------------------------------------
@@ -357,4 +364,134 @@ export function startCheckInReceiver(c: Crews, me: DeviceIdentity): void {
   receiving = true;
   r.on('check-in', (m) => onIncoming(me, m));
   r.on('beacon', (m) => onBeacon(me, m));
+}
+
+// --- watch me home --------------------------------------------------------------------------------------------------
+
+const watch = new WatchHome();
+let watchTimer: ReturnType<typeof setTimeout> | null = null;
+let lastFix: Fix | null = null;
+/** Crewmates told by the watch's alert (the D66 monitor keeps its own list). */
+let watchTo: string[] = [];
+/** The deadline passed unanswered but there was nobody to tell or no position yet: send as soon as there is. */
+let watchAlertPending = false;
+const WATCH_KEY = 'watchHome.v1';
+const WATCH_NOTIF = 'watchhome';
+
+interface WatchSaved {
+  phase: string;
+  deadline: number | null;
+  askedAt: number | null;
+  to: string[];
+  pending: boolean;
+}
+
+function watchSync(): void {
+  const s = watch.snapshot();
+  useCheckIn.setState({ watchUntil: s.phase === 'armed' || s.phase === 'asked' ? s.deadline : null });
+  const saved: WatchSaved | null = s.phase === 'none' ? null : { ...s, to: watchTo, pending: watchAlertPending };
+  void db.kvSet(WATCH_KEY, saved).catch(() => undefined);
+  if (watchTimer) clearTimeout(watchTimer);
+  watchTimer = null;
+  const due = watch.dueAt();
+  if (due !== null) watchTimer = setTimeout(watchPump, Math.max(1000, Math.min(due - Date.now(), 2 ** 30)));
+}
+
+function clearWatchAsk(): void {
+  useCheckIn.setState({ watchAsk: null });
+  void Notifications.dismissNotificationAsync(WATCH_NOTIF).catch(() => undefined);
+}
+
+function showWatchAsk(deadline: number): void {
+  useCheckIn.setState({ watchAsk: { deadline } });
+  void notify(t('watch.ask'), t('watch.expected', { time: formatClock(deadline) }), { channel: 'alerts', data: { type: 'checkIn' }, identifier: WATCH_NOTIF });
+}
+
+/** The freshest usable position, or null. */
+function bestFix(): Fix | null {
+  const cand = [lastFix, useApp.getState().fix].filter((f): f is Fix => !!f && f.accuracy <= CHECK_IN.maxAccuracyM);
+  return cand.sort((a, b) => b.t - a.t)[0] ?? null;
+}
+
+async function watchSendAlert(deadline: number): Promise<void> {
+  const f = bestFix();
+  if (!f || !crews) {
+    watchAlertPending = true;
+    recordError('js', new Error('watch-home alert deferred: ' + (f ? 'no crew yet' : 'no position')));
+    watchSync();
+    return;
+  }
+  watchAlertPending = false;
+  watchTo = await sendAlert({ lat: f.lat, lng: f.lng, acc: Math.round(f.accuracy), since: deadline, crash: false, approach: [] });
+  watchSync();
+}
+
+function watchApply(actions: WatchAction[]): void {
+  for (const a of actions) {
+    if (a.kind === 'ask') showWatchAsk(a.deadline);
+    else if (a.kind === 'alert') void watchSendAlert(a.deadline);
+    else {
+      clearWatchAsk();
+      watchAlertPending = false;
+      if (a.kind === 'resolve') void sendResolve(watchTo.splice(0));
+      else watchTo = [];
+    }
+  }
+  watchSync();
+}
+
+function watchPump(): void {
+  watchApply(watch.tick(Date.now()));
+}
+
+/** Start watching me home: ask at the deadline, tell the crew if unanswered. Replaces any watch in progress. */
+export function startWatchHome(minutes: number): void {
+  if (watch.snapshot().phase !== 'none') watchApply(watch.cancel());
+  watch.arm(Date.now(), minutes);
+  watchSync();
+}
+
+export function cancelWatchHome(): void {
+  watchApply(watch.cancel());
+}
+
+/** "I'm home / I'm OK" on the watch card. */
+export function answerWatchHome(): void {
+  watchApply(watch.answer());
+}
+
+/** "+15 min": pushes the deadline out and clears the ask. */
+export function extendWatchHome(): void {
+  if (watch.extend(Date.now())) {
+    clearWatchAsk();
+    watchSync();
+  }
+}
+
+/** Feeds a fix: reaching MY home place ends the watch; also drives the clock (timers can stall in the background). */
+export function watchHomeFix(f: Fix): void {
+  lastFix = f;
+  const phase = watch.snapshot().phase;
+  if (phase === 'none') return;
+  const me = useApp.getState().me?.deviceId;
+  const homes = places()
+    .filter((p) => p.type === 'home' && (!p.owner || p.owner === me))
+    .map((p) => ({ lat: p.lat, lng: p.lng, radiusM: p.radiusM }));
+  const ended = watch.fix({ lat: f.lat, lng: f.lng, accuracy: f.accuracy }, homes);
+  if (ended.length) return watchApply(ended);
+  if (watchAlertPending) void watchSendAlert(watch.snapshot().deadline ?? Date.now());
+  watchPump();
+}
+
+/** Restores a watch after an app restart: an asked one shows its card again, an alerted one can still be resolved. */
+export async function restoreWatchHome(): Promise<void> {
+  const s = await db.kvGet<WatchSaved | null>(WATCH_KEY, null).catch(() => null);
+  if (!s || s.deadline === null || watch.snapshot().phase !== 'none') return;
+  if (s.phase !== 'armed' && s.phase !== 'asked' && s.phase !== 'alerted') return;
+  watchTo = s.to ?? [];
+  watchAlertPending = !!s.pending;
+  watch.restore(s.deadline, s.askedAt, s.phase === 'alerted');
+  if (s.phase === 'asked') showWatchAsk(s.deadline);
+  watchPump();
+  watchSync();
 }

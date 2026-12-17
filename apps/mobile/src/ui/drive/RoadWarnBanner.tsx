@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
-import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
+import Animated, { SlideInUp, SlideOutUp } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { lang, t } from '@crewmap/shared/i18n';
 import type { RoadWarnKind } from '@crewmap/shared/navigation';
@@ -48,8 +48,8 @@ export function RoadWarnBanner() {
   if (blocked || !n) return null;
   const label = t('hz.ahead', { type: t(`rwarn.${n.kind}`, { kph: n.speedKph ?? 0 }), dist: formatDistance(n.distanceM, lang()) });
   return (
-    <Animated.View entering={ZoomIn.springify().damping(14)} exiting={FadeOut.duration(150)} style={styles.card} testID="road-warn" accessibilityRole="alert" accessibilityLabel={label}>
-      <Svg width={36} height={36} viewBox="0 0 24 24">
+    <Animated.View entering={SlideInUp.springify().damping(18)} exiting={SlideOutUp.duration(180)} style={styles.card} testID="road-warn" accessibilityRole="alert" accessibilityLabel={label}>
+      <Svg width={26} height={26} viewBox="0 0 24 24">
         <Circle cx={12} cy={12} r={11} fill="#F59E0B" />
         <Path d={GLYPH[n.kind]} stroke="#111624" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />
       </Svg>
@@ -61,6 +61,6 @@ export function RoadWarnBanner() {
 }
 
 const styles = StyleSheet.create({
-  card: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: 'rgba(17,22,36,0.96)', borderRadius: 24, paddingVertical: 12, paddingHorizontal: 16, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', maxWidth: 420, shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 8 },
-  title: { color: '#fff', fontSize: 18, fontWeight: '800', flexShrink: 1 },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(17,22,36,0.96)', borderRadius: 18, paddingVertical: 7, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', maxWidth: 360, shadowColor: '#000', shadowOpacity: 0.28, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 8 },
+  title: { color: '#fff', fontSize: 15, fontWeight: '700', flexShrink: 1 },
 });

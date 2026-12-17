@@ -157,6 +157,7 @@ const config: ExpoConfig = {
     './plugins/withLibsodiumIosFix',
     './plugins/withOrtGradle9Fix',
     './plugins/withMapboxToken',
+    './plugins/withOkHttpPing',
   ],
   experiments: { typedRoutes: false },
   extra: {

@@ -81,7 +81,8 @@ export interface DirectLinks {
 export interface WakeService {
   /** This device's push endpoint (shared with the circle inside the encrypted doc), or null if unavailable. */
   endpoint(): Promise<string | null>;
-  ping(endpoint: string): Promise<boolean>;
+  /** `urgent`: a person is waiting (manual refresh, message retry): the highest ntfy priority; routine pings stay at 4. */
+  ping(endpoint: string, urgent?: boolean): Promise<boolean>;
 }
 
 export interface Clock {

@@ -191,3 +191,41 @@ export function shareOp(id: string, fix: { lat: number; lng: number; acc: number
   const m = Math.min(Math.max(1, minutes), max);
   return { v: 1, op: 'share', id, lat: fix.lat, lng: fix.lng, acc: fix.acc, t: now, until: now + m * 60_000 };
 }
+
+/**
+ * "Ring my phone": a sealed one-to-one op that makes a crewmate's phone play a loud tone for `RING.durationMs` so it
+ * can be found (Find My play-sound). Stateless: no entries, just rate limits on both ends and a clock-skew check.
+ */
+export const RING = {
+  durationMs: 20_000,
+  /** Sender refuses and receiver drops a second ring from the same pair sooner than this. */
+  gapMs: 30_000,
+  /** A ring older than this when it arrives (relay catch-up) is not played. */
+  maxAgeMs: 60_000,
+} as const;
+
+export interface RingOp {
+  v: 1;
+  op: 'ring';
+  id: string;
+  t: number;
+}
+
+export function parseRingOp(raw: unknown): RingOp | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  if (o.v !== 1 || o.op !== 'ring' || typeof o.id !== 'string' || o.id.length === 0 || o.id.length > 64 || !finite(o.t)) return null;
+  return { v: 1, op: 'ring', id: o.id, t: o.t };
+}
+
+/** May a ring from `from` play now? `last` = when the previous accepted ring from this sender played. */
+export function ringAccepted(op: RingOp, last: number | null, now: number, opts: { muted: boolean; allowed: boolean }): boolean {
+  if (opts.muted || !opts.allowed) return false;
+  if (now - op.t > RING.maxAgeMs || op.t - now > ASK.skewMs) return false;
+  return last === null || now - last >= RING.gapMs;
+}
+
+/** May I send another ring to this peer? `last` = when I last rang them. */
+export function ringSendOk(last: number | null, now: number): boolean {
+  return last === null || now - last >= RING.gapMs;
+}

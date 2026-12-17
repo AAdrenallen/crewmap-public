@@ -36,3 +36,5 @@ Request timed out \(60 seconds\)|Overlong response from network
 # Our own error log's info entries (expected, recorded once for Diagnostics): e.g. Android 12+ refusing a location
 # foreground-service start while the app is backgrounded; tracking retries on the next foreground.
 CMERRLOG \{"t":[0-9]+,"kind":"info"
+# Dev client: Metro stopped (hot-reload socket gives up after max retries); never happens in preview/release.
+Error happened from the WebSocket connection: Exceeded max retries

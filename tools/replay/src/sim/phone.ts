@@ -11,6 +11,9 @@ import {
 } from '@crewmap/p2p';
 import { mulberry32 } from '../synth';
 import type { SimClock } from './clock';
+
+/** Mirrors apps/mobile/src/core/relayPool.ts SENTINEL_PING_MS (the sim cannot import the app). */
+export const SENTINEL_PING_MS = 270_000;
 import type { SimDirectNet, SimRelayNet } from './network';
 
 /**
@@ -18,9 +21,11 @@ import type { SimDirectNet, SimRelayNet } from './network';
  * - `foreground`: app open; connections up.
  * - `sharing`: backgrounded but the location foreground service keeps connections up (normal Android state).
  * - `doze`: backgrounded, not sharing; no connections except short wake windows (ntfy ping, 15-min periodic sync).
+ * - `sentinel`: backgrounded + still with a live process: ONE relay socket per transport mode stays subscribed
+ *   (router sentinel mode, engine.ts narrowRadio); wake-worthy arrivals widen to every relay for 45 s.
  * - `offline`: no network.
  */
-export type PhoneState = 'foreground' | 'sharing' | 'doze' | 'offline';
+export type PhoneState = 'foreground' | 'sharing' | 'doze' | 'sentinel' | 'offline';
 
 export interface Received {
   kind: string;
@@ -34,14 +39,15 @@ export class SimWakeNet {
   private readonly rnd = mulberry32(5);
   readonly phones = new Map<string, SimPhone>();
   pings = 0;
-  constructor(private readonly clock: SimClock) {}
+  /** `push: false` models phones with no UnifiedPush distributor installed (pings go nowhere). */
+  constructor(private readonly clock: SimClock, private readonly push = true) {}
   serviceFor(): WakeService {
     return {
       endpoint: async () => null,
       ping: async (endpoint) => {
         this.pings++;
         const target = this.phones.get(endpoint);
-        if (!target || this.rnd() < 0.01) return false;
+        if (!this.push || !target || this.rnd() < 0.01) return false;
         this.clock.setTimeout(() => target.wake('push'), 500 + this.rnd() * 2500);
         return true;
       },
@@ -55,6 +61,12 @@ export class SimPhone {
   circle: CircleState;
   readonly received: Received[] = [];
   private wakeUntil = 0;
+  /** Sentinel phones: times a wake-worthy arrival widened the radio. */
+  widens = 0;
+  keepalives = 0;
+  /** Doze phones: radio windows opened (push or periodic): each is a full reconnect + replay. */
+  wakes = 0;
+  failovers = 0;
   private lastOnlineS = 0;
 
   constructor(
@@ -88,8 +100,19 @@ export class SimPhone {
         this.received.push({ kind, sender: m.sender, sentAt: m.sentAt, receivedAt: m.receivedAt, payload: fromUtf8(m.payload) }),
       );
     }
+    this.router.onSentinelWake(() => this.widen());
     this.setNet(true);
     this.router.start(Math.floor(clock.now() / 1000) - 60);
+    // Sentinel keep-alive (relayPool.ts SENTINEL_PING_MS): one ping per interval; no pong → fail over + replay.
+    clock.every(SENTINEL_PING_MS, () => {
+      if (this.state !== 'sentinel' || !this.router.inSentinel || !this.connected) return;
+      this.keepalives++;
+      const dead = this.router.sentinelRelays().some((u) => !this.relays.isUp(u));
+      if (dead) {
+        this.failovers++;
+        this.router.failoverSentinel(Math.floor(this.clock.now() / 1000) - 600);
+      }
+    });
     // WorkManager periodic sync while dozing (Android minimum interval: 15 min).
     clock.every(15 * 60_000, () => {
       if (this.state === 'doze') this.wake('periodic');
@@ -99,17 +122,44 @@ export class SimPhone {
   private readonly reconnectPool: () => void;
 
   get connected(): boolean {
-    return this.state === 'foreground' || this.state === 'sharing' || (this.state === 'doze' && this.clock.now() < this.wakeUntil);
+    return (
+      this.state === 'foreground' ||
+      this.state === 'sharing' ||
+      this.state === 'sentinel' ||
+      (this.state === 'doze' && this.clock.now() < this.wakeUntil)
+    );
+  }
+
+  /** Relay sockets this phone holds right now (`all`: the full set), for the socket-time metric. */
+  sockets(all: number): number {
+    if (!this.connected) return 0;
+    if (this.state === 'sentinel' && this.router.inSentinel) return this.router.sentinelRelays().length;
+    return all;
   }
 
   setState(s: PhoneState): void {
+    const since = Math.floor(this.clock.now() / 1000) - 60;
+    if (this.state === 'sentinel' && s !== 'sentinel') this.router.exitSentinel(since);
     this.state = s;
     this.setNet(this.connected);
+    if (s === 'sentinel') this.router.enterSentinel(since);
+  }
+
+  /** Sentinel: a wake-worthy arrival opens every relay for 45 s, then narrows again. */
+  private widen(): void {
+    if (this.state !== 'sentinel') return;
+    this.widens++;
+    this.router.exitSentinel(Math.floor(this.clock.now() / 1000) - 600);
+    this.wakeUntil = this.clock.now() + 45_000;
+    this.clock.setTimeout(() => {
+      if (this.state === 'sentinel' && this.clock.now() >= this.wakeUntil) this.router.enterSentinel(Math.floor(this.clock.now() / 1000) - 60);
+    }, 45_000);
   }
 
   /** A wake-up opens connections for a short window and catches up on stored events. */
   wake(_reason: 'push' | 'periodic'): void {
     if (this.state !== 'doze') return;
+    if (this.clock.now() >= this.wakeUntil) this.wakes++;
     this.wakeUntil = this.clock.now() + 45_000;
     this.setNet(true);
     this.clock.setTimeout(() => {

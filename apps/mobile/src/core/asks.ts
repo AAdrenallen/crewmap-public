@@ -7,6 +7,9 @@ import {
   minutesLeft,
   newAsk,
   parseAskOp,
+  parseRingOp,
+  ringAccepted,
+  ringSendOk,
   receiveAsk,
   resolveIncoming,
   shareOp,
@@ -16,6 +19,7 @@ import {
   type AskPlace,
 } from '@crewmap/shared/companions';
 import { t } from '@crewmap/shared/i18n';
+import { startRing } from './ringPhone';
 import { useAsks } from './asksStore';
 import type { Crews } from './crews';
 import { kvGet, kvSet } from './db';
@@ -162,10 +166,37 @@ export class Asks {
     this.set(dismissAsk(useAsks.getState().entries, id), false);
   }
 
+  // --- ring my phone ---------------------------------------------------------------------------------------------
+
+  private ringSent = new Map<string, number>();
+  private ringHeard = new Map<string, number>();
+
+  /** Make a crewmate's phone play a loud tone for 20 s. Rate-limited per peer. */
+  async ring(friendId: string): Promise<'ok' | 'wait' | 'offline' | 'old'> {
+    if (!this.crews.router) return 'offline';
+    if (peerSupports(useApp.getState().allFriends[friendId]?.presence, 'ring') === false) return 'old';
+    const now = Date.now();
+    if (!ringSendOk(this.ringSent.get(friendId) ?? null, now)) return 'wait';
+    const id = `ring-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    if (!(await this.crews.companionSend(friendId, 'where-ask', () => ({ v: 1, op: 'ring', id, t: now })))) return 'offline';
+    this.ringSent.set(friendId, now);
+    return 'ok';
+  }
+
   // --- receiving -------------------------------------------------------------------------------------------------
 
   private async onMessage(m: Incoming): Promise<void> {
-    const op = parseAskOp(openJson(this.me, m.payload));
+    const raw = openJson(this.me, m.payload);
+    const ring = parseRingOp(raw);
+    if (ring) {
+      const now = Date.now();
+      const s = useApp.getState().settings;
+      if (!ringAccepted(ring, this.ringHeard.get(m.sender) ?? null, now, { muted: isAskMuted(m.sender), allowed: s.allowRing })) return;
+      this.ringHeard.set(m.sender, now);
+      void startRing(m.sender, useApp.getState().allFriends[m.sender]?.profile.name ?? '');
+      return;
+    }
+    const op = parseAskOp(raw);
     if (!op) return;
     const now = Date.now();
     const res = receiveAsk(useAsks.getState().entries, m.sender, op, now, isAskMuted(m.sender));

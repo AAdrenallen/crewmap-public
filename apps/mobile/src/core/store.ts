@@ -76,6 +76,8 @@ export interface Settings {
   retentionDays: number;
   drivingEmoteSound: boolean;
   drivingEmotePopups: boolean;
+  /** Crewmates may ring this phone (20 s loud tone) to find it. */
+  allowRing: boolean;
   /** D110: walkie-horn pill (hold to talk to the convoy / nearby crew). */
   walkieEnabled: boolean;
   /** D110: play received walkie clips aloud when I am a car's speaker. */
@@ -291,6 +293,7 @@ export const useApp = create<AppState>((set) => ({
     retentionDays: 30,
     drivingEmoteSound: true,
     drivingEmotePopups: true,
+    allowRing: true,
     walkieEnabled: true,
     walkieAutoPlay: true,
     moments: true,

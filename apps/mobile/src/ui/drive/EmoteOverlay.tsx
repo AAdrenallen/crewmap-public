@@ -19,6 +19,7 @@ import { muteForRide, setMuteAllForRide } from '../../core/rideMutes';
 import { useApp } from '../../core/store';
 import { Icon } from '../kitIcons';
 import { AvatarStill } from '../map/Sprites';
+import { ChatHeads } from './ChatHeads';
 import { useReduceMotion } from '../useReduceMotion';
 
 const CHIP = { w: 196, h: 34 };
@@ -79,7 +80,9 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
     if (!current || (driving && !drivingPopups)) return;
     progress.value = 0;
     progress.value = withTiming(animMs, { duration: animMs, easing: Easing.linear });
-    const ms = driving ? EMOTE_LIMITS.drivingDismissMs : Math.max(EMOTE_LIMITS.idleDismissMs, animMs + 1500);
+    // Driving: chat heads stay until the driver swipes them away (or the ride ends and the normal chip timer applies).
+    if (driving) return;
+    const ms = Math.max(EMOTE_LIMITS.idleDismissMs, animMs + 1500);
     const timer = setTimeout(() => {
       const list = useApp.getState().emotes;
       if (list[0]?.id === current.id) useApp.getState().set({ emotes: list.slice(1) });
@@ -119,7 +122,9 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
         {p === 'sleigh' && !reduceMotion && <SleighDropOverlay key={`sleigh-${current.id}`} width={screen.width} />}
       </View>
       {p === 'snowball' && !driving && <SnowballWipeOverlay key={`snow-${current.id}`} width={screen.width} height={screen.height} onCleared={dismiss} />}
-      {(
+      {driving ? (
+        <ChatHeads />
+      ) : (
         <Animated.View
           key={current.id}
           entering={reduceMotion ? FadeIn.duration(160) : ZoomIn.springify().damping(14)}
@@ -271,6 +276,13 @@ function SnowballWipeOverlay({ width, height, onCleared }: { width: number; heig
   );
   const coordsRef = useRef(coords);
   coordsRef.current = coords;
+  // A recipient who ignores the snow must never be locked out of the screen.
+  const clearedRef = useRef(onCleared);
+  clearedRef.current = onCleared;
+  useEffect(() => {
+    const id = setTimeout(() => clearedRef.current(), 8000);
+    return () => clearTimeout(id);
+  }, []);
 
   const pan = useRef(
     PanResponder.create({

@@ -50,6 +50,32 @@ export default function Settings() {
     };
   }, []);
 
+  // Optional push wake (Android): shown only when a UnifiedPush distributor is already installed. CrewMap never asks
+  // users to install another app; the sentinel relay socket (engine.ts) delivers without one.
+  const [wake, setWake] = useState<'ok' | 'finish' | null>(null);
+  const checkWake = () => {
+    if (platform.os !== 'android') return setWake(null);
+    setWake(platform.wake.endpoint() ? 'ok' : platform.wake.distributors().length === 0 ? null : 'finish');
+  };
+  useEffect(() => {
+    checkWake();
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && checkWake());
+    const off = platform.wake.onEndpoint(() => checkWake());
+    return () => {
+      sub.remove();
+      off();
+    };
+  }, []);
+  const fixWake = async () => {
+    if (wake === 'finish') {
+      await platform.wake.register().catch(() => false);
+      checkWake();
+    } else {
+      // Working: still the usual place where phone makers freeze the push app, so one tap opens that list.
+      await Linking.sendIntent('android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS').catch(() => undefined);
+    }
+  };
+
   const fixBackground = async () => {
     if (bgIssue === 'battery') {
       platform.power.requestIgnoreBatteryOptimizations();
@@ -108,6 +134,16 @@ export default function Settings() {
             label={t('set.bgLimited')}
             value={t(bgIssue === 'battery' ? 'set.bgFixBattery' : 'set.bgFixLocation')}
             onPress={() => void fixBackground()}
+          />
+        )}
+        {wake && (
+          <ListRow
+            testID="set-wake"
+            icon="bell"
+            tint={th.accent}
+            label={t('set.wake')}
+            value={t(wake === 'ok' ? 'set.wakeOn' : 'set.wakeFinish')}
+            onPress={() => void fixWake()}
           />
         )}
         {crews.map((c) => {

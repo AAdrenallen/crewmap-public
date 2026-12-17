@@ -359,7 +359,7 @@ export class Hazards {
       const r = this.net.doc.reports.get(id);
       if (!r) continue;
       const prev = r.votes[me];
-      this.net.doc.reports.set(id, { ...r, votes: { ...r.votes, [me]: up ? 1 : -1 } });
+      this.net.doc.reports.set(id, { ...r, votes: { ...r.votes, [me]: up ? 1 : -1 }, ...(up ? { confirmedAt: Date.now() } : {}) });
       undos.push(() => {
         const cur = this.net.doc.reports.get(id);
         if (!cur) return;

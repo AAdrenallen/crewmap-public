@@ -195,11 +195,14 @@ export class Crews {
   }
 
   /** Start the device mailbox early (even with 0 crews) so a newly invited phone auto-adopts its crew. */
+  /** Relays the mailbox listens on while the radio is narrowed (null = the normal relay list). */
+  private mailboxRelays: string[] | null = null;
+
   async startMailbox(): Promise<void> {
     if (this.mailbox) return;
     const mb = new Mailbox(
       this.pool,
-      this.relays,
+      () => this.mailboxRelays ?? this.relays(),
       this.me,
       (circleId, ops) => {
         this.mailboxChain = this.mailboxChain
@@ -264,11 +267,52 @@ export class Crews {
     this.running = false;
     this.mailbox?.stop();
     this.mailbox = null;
+    this.mailboxRelays = null;
     for (const [id, c] of this.crews) {
       this.detach(id);
       c.net.stop();
       c.circle.stop();
     }
+  }
+
+  /** Union of every crew's sentinel relays (usually one public relay, plus the PC relay when a function uses it). */
+  sentinelRelays(): string[] {
+    const set = new Set<string>();
+    for (const c of this.crews.values()) for (const r of c.net.sentinelRelays()) set.add(r);
+    return [...set];
+  }
+
+  /**
+   * Sentinel mode: every crew router narrows to its sentinel relays (still receiving and acking), direct links close,
+   * and the mailbox pauses (joins are rare; it restarts on widen). `onWake` fires for wake-worthy arrivals.
+   */
+  enterSentinel(onWake: () => void): void {
+    if (!this.running) return;
+    // Key rotations and membership changes arrive through the mailbox: keep it, on the sentinel relays only.
+    this.mailbox?.stop();
+    this.mailbox = null;
+    for (const c of this.crews.values()) c.net.enterSentinel(onWake);
+    this.mailboxRelays = this.sentinelRelays();
+    if (this.mailboxRelays.length === 0) this.mailboxRelays = null;
+    void this.startMailbox();
+  }
+
+  async failoverSentinel(): Promise<void> {
+    if (!this.running) return;
+    await Promise.all([...this.crews.values()].map((c) => c.net.failoverSentinel()));
+    this.mailboxRelays = this.sentinelRelays();
+    this.mailbox?.stop();
+    this.mailbox = null;
+    await this.startMailbox();
+  }
+
+  async exitSentinel(): Promise<void> {
+    if (!this.running) return;
+    await Promise.all([...this.crews.values()].map((c) => c.net.exitSentinel()));
+    this.mailbox?.stop();
+    this.mailbox = null;
+    this.mailboxRelays = null;
+    await this.startMailbox();
   }
 
   async catchUp(): Promise<void> {

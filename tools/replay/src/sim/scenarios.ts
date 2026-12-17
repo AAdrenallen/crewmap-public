@@ -25,6 +25,36 @@ export interface ScenarioResult {
   relayEventsPublished: number;
   directShare: number;
   wakePings: number;
+  idleRadio: 'closed' | 'sentinel';
+  push: boolean;
+  /** Idle (doze/sentinel) phones only, per phone-hour: relay sockets held (time-average), keep-alives, widenings, failovers. */
+  idle: { socketsAvg: number; keepalivesPerH: number; widensPerH: number; failovers: number; wakesPerH: number };
+  /** Bytes sent (all phones) per delivered acked message. */
+  bytesPerDelivered: number;
+  /** Mobile data per phone, relay payload only (no TLS/TCP framing, add ~10-20 %): modelled. */
+  data: DataReport;
+}
+
+export interface DataReport {
+  eventsInKBPerH: number;
+  eventsOutKBPerH: number;
+  keepaliveKBPerH: number;
+  totalKBPerH: number;
+  mbPerDay: number;
+}
+
+const PING_BYTES = 260; // REQ + EOSE + CLOSE of one nostr-tools keep-alive
+
+function dataReport(ids: string[], relays: SimRelayNet, durationMin: number, sentinel: boolean): DataReport {
+  const hours = Math.max(1e-9, (ids.length * durationMin) / 60);
+  const sum = (m: Map<string, number>) => ids.reduce((a, id) => a + (m.get(id) ?? 0), 0);
+  const eventsIn = sum(relays.bytesIn) / 1024 / hours;
+  const eventsOut = sum(relays.bytesOut) / 1024 / hours;
+  // Full mode holds a socket per public relay and pings every 2 min; the sentinel one socket every 4.5 min.
+  const pings = sentinel ? (1 * 3600) / 270 : (4 * 3600) / 120;
+  const keepalive = (pings * PING_BYTES) / 1024;
+  const total = eventsIn + eventsOut + keepalive;
+  return { eventsInKBPerH: eventsIn, eventsOutKBPerH: eventsOut, keepaliveKBPerH: keepalive, totalKBPerH: total, mbPerDay: (total * 24) / 1024 };
 }
 
 export interface Delivery {
@@ -33,6 +63,9 @@ export interface Delivery {
   rate: number;
   p50S: number;
   p95S: number;
+  within5s: number;
+  p99S: number;
+  stdevS: number;
 }
 
 function pct(xs: number[], p: number): number {
@@ -47,6 +80,10 @@ export interface ScenarioOptions {
   phones?: number;
   durationMin?: number;
   seed?: number;
+  /** Backgrounded + still phones: 'closed' (old governor: everything shut) or 'sentinel' (one socket). */
+  idleRadio?: 'closed' | 'sentinel';
+  /** Whether phones have a UnifiedPush distributor (ntfy) installed. */
+  push?: boolean;
 }
 
 /**
@@ -64,7 +101,10 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
   for (const r of publicRelays) relays.addRelay(r, PUBLIC_RELAY);
   relays.addRelay(pcRelays[0]!, PC_RELAY);
   const direct = new SimDirectNet(clock, relays.online);
-  const wakeNet = new SimWakeNet(clock);
+  const idleRadio = o.idleRadio ?? 'closed';
+  const push = o.push ?? true;
+  const idleState: PhoneState = idleRadio === 'sentinel' ? 'sentinel' : 'doze';
+  const wakeNet = new SimWakeNet(clock, push);
   const config: TransportConfig =
     o.mode === 'p2p'
       ? { ...DEFAULT_TRANSPORT_CONFIG }
@@ -80,7 +120,18 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
   // Idle: every phone is backgrounded and still, so the radio governor has closed its relays (docs/BATTERY.md): it is
   // reachable only via wake pings / the 15-min sync, and opens the app (foreground) to send.
   const idleAll = o.name === 'idle-8h';
-  const initial: PhoneState[] = phones.map((_, i) => (idleAll ? 'doze' : i === 0 ? 'foreground' : i <= 3 ? 'sharing' : 'doze'));
+  const initial: PhoneState[] = phones.map((_, i) => (idleAll ? idleState : i === 0 ? 'foreground' : i <= 3 ? 'sharing' : idleState));
+  const idleIdx = phones.map((_, i) => i).filter((i) => initial[i] === idleState);
+  let socketSamples = 0;
+  let socketSum = 0;
+  clock.every(60_000, () => {
+    for (const i of idleIdx) {
+      const p = phones[i]!;
+      if (p.state === 'foreground') continue;
+      socketSamples++;
+      socketSum += p.sockets(o.mode === 'p2p' ? publicRelays.length : 1);
+    }
+  });
   phones.forEach((p, i) => p.setState(initial[i]!));
 
   const reports: DeliveryReport[] = [];
@@ -125,9 +176,9 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
   clock.every(120_000, () => {
     const from = phones[1 + Math.floor(rnd() * 3)]!;
     const to = phones[4 + Math.floor(rnd() * (n - 4))]!;
-    if (idleAll && from.state === 'doze') {
+    if (idleAll && from.state === idleState) {
       from.setState('foreground');
-      clock.setTimeout(() => from.state === 'foreground' && from.setState('doze'), 60_000);
+      clock.setTimeout(() => from.state === 'foreground' && from.setState(idleState), 60_000);
     }
     void from.sendEmote(to.id.deviceId, 'Where are you?').then((id) => id && emoteIds.push(id));
   });
@@ -158,8 +209,15 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
       rate: sentIds.length ? ok.length / sentIds.length : 1,
       p50S: pct(lat, 50),
       p95S: pct(lat, 95),
+      within5s: sentIds.length ? rs.filter((r) => r.ok && r.latencyMs <= 5_000).length / sentIds.length : 1,
+      p99S: pct(lat, 99),
+      stdevS: lat.length ? Math.sqrt(lat.reduce((a, x) => a + (x - lat.reduce((s, y) => s + y, 0) / lat.length) ** 2, 0) / lat.length) : NaN,
     };
   };
+  const idleHours = Math.max(1e-9, (idleIdx.length * (endAt + 60_000 - T0)) / 3_600_000);
+  const sumIdle = (f: (p: SimPhone) => number) => idleIdx.reduce((a, i) => a + f(phones[i]!), 0);
+  const delivered = reports.filter((r) => r.ok).length;
+  const bytes = phones.reduce((a, p) => a + p.router.stats.bytesOut, 0);
   const st = phones.reduce(
     (a, p) => ({ d: a.d + p.router.stats.sentDirect, r: a.r + p.router.stats.sentNostr + p.router.stats.sentRelay }),
     { d: 0, r: 0 },
@@ -175,5 +233,16 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
     relayEventsPublished: st.r,
     directShare: st.d / Math.max(1, st.d + st.r),
     wakePings: wakeNet.pings,
+    idleRadio,
+    push,
+    idle: {
+      socketsAvg: socketSamples ? socketSum / socketSamples : 0,
+      keepalivesPerH: sumIdle((p) => p.keepalives) / idleHours,
+      widensPerH: sumIdle((p) => p.widens) / idleHours,
+      failovers: sumIdle((p) => p.failovers),
+      wakesPerH: sumIdle((p) => p.wakes) / idleHours,
+    },
+    bytesPerDelivered: delivered ? bytes / delivered : NaN,
+    data: dataReport(phones.map((p) => p.id.deviceId), relays, durationMin, idleRadio === 'sentinel'),
   };
 }

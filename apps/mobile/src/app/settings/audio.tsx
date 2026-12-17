@@ -9,6 +9,7 @@ import { useApp } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
 import { KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
+import { stopRing } from '../../core/ringPhone';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
 import { palette, useTheme } from '../../ui/theme';
 
@@ -72,6 +73,7 @@ export default function AudioAndLanguageSettings() {
       <Group>
         <SwitchRow icon="volume" tint={palette.pop} label={t('set.drivingSound')} value={s.drivingEmoteSound} onChange={(v) => set({ drivingEmoteSound: v })} />
         <SwitchRow icon="popup" tint={palette.pop} label={t('set.drivingPopups')} value={s.drivingEmotePopups} onChange={(v) => set({ drivingEmotePopups: v })} />
+        <SwitchRow icon="bell" tint={palette.pop} label={t('set.allowRing')} value={s.allowRing} onChange={(v) => { set({ allowRing: v }); if (!v) stopRing(); }} />
         <SwitchRow testID="set-walkie" icon="wave" tint={palette.pop} label={t('wk.setEnabled')} value={s.walkieEnabled} onChange={(v) => set({ walkieEnabled: v })} />
         {s.walkieEnabled && (
           <SwitchRow testID="set-walkie-autoplay" icon="volume" tint={palette.pop} label={t('wk.setAutoPlay')} value={s.walkieAutoPlay} onChange={(v) => set({ walkieAutoPlay: v })} />

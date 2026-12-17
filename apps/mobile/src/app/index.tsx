@@ -554,13 +554,25 @@ export default function Home() {
               <NavFooterSlot endDp={plan.primaryDp} dangerBg={th.danger} onShare={() => router.push('/drive-along')} />
             </View>
           )}
-          <View style={[styles.still, { bottom: insets.bottom + (wide ? 112 : 140) }]}>
+          <View
+            style={[
+              styles.still,
+              {
+                bottom: insets.bottom + (wide ? 112 : 140),
+                // Stay between the speed/limit-sign column and the report column: a wide banner must never cover either.
+                left: layout.speed ? layout.speed.x + layout.speed.width + 8 : 14,
+                right: layout.report ? Math.max(14, lay.width - layout.report.x + 8) : 14,
+              },
+            ]}
+          >
             <FasterOffer motion={motion} />
             {navActive && <BestStopButton />}
             <CopilotPrompt />
             <CopilotBar />
             <StillThere />
             <RouteNoticeBanner />
+          </View>
+          <View pointerEvents="box-none" style={[styles.roadWarn, { top: chromeBottom + 6, left: lay.gutterL + 60, right: lay.gutterR + 124 }]}>
             <RoadWarnBanner />
           </View>
           <WeatherCorner style={{ top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, right: lay.gutterR }} />
@@ -751,7 +763,8 @@ const styles = StyleSheet.create({
   carousel: { position: 'absolute', left: 0, right: 0 },
   speed: { position: 'absolute', left: 14, gap: 10, alignItems: 'flex-start' },
   report: { position: 'absolute', right: 14 },
-  still: { position: 'absolute', alignSelf: 'center' },
+  still: { position: 'absolute', alignItems: 'center' },
+  roadWarn: { position: 'absolute', alignItems: 'flex-start' },
   navFooter: {
     position: 'absolute',
     left: 130,

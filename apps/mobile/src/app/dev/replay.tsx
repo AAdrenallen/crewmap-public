@@ -17,6 +17,24 @@ export default function DevReplay() {
   const [state, setState] = useState('');
   useEffect(() => {
     if (!__DEV__ || !name) return;
+    if (name === 'ring') {
+      router.replace('/');
+      void import('../../core/ringPhone').then(({ startRing }) => startRing('dev', 'Alex'));
+      return;
+    }
+    if (name === 'ghostOffer') {
+      // Forces the ghost-PB offer chip into the ETA footer (layout checks).
+      void import('../../core/ghost').then(({ useGhost }) => useGhost.setState({ stage: 'offer' }));
+      return;
+    }
+    if (name === 'roadWarn') {
+      // Fires one curve warning at the banner (flow 10): the real detector needs a specific road.
+      router.replace('/');
+      void import('../../core/roadWarnings').then(({ roadWarnings }) => {
+        for (const l of roadWarnings.listeners) l({ id: 'dev-curve', kind: 'curve', alongM: 0, speedKph: 40, sharp: true, distanceM: 300 });
+      });
+      return;
+    }
     setState(`replay ${name}`);
     router.replace('/');
     void import('../../core/devReplay').then(({ runReplay, stopReplay }) =>

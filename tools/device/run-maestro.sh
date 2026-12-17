@@ -64,6 +64,10 @@ if [ $RC -eq 124 ]; then
 elif [ $RC -ne 0 ]; then
   echo "run-maestro: FAIL adb devices exited $RC: $DEVS"; exit 3
 fi
+# adb often drops a plugged-in phone: restart its server once before giving up (tools/device/adb-heal.sh).
+if ! printf '%s\n' "$DEVS" | grep -qE $'\tdevice$'; then
+  if bash "$(dirname "$0")/adb-heal.sh" >&2; then DEVS="$(timeout "$ADB_TIMEOUT" "$ADB" devices 2>&1)"; fi
+fi
 if ! printf '%s\n' "$DEVS" | grep -qE $'\tdevice$'; then
   echo "run-maestro: FAIL no device in 'adb devices' (unauthorized/offline or unplugged):"
   printf '%s\n' "$DEVS" | sed 1d; exit 3
@@ -76,6 +80,21 @@ if [ -z "$LOSS" ] || [ "$LOSS" -gt 0 ] || [ "${AVG:-9999}" -gt 300 ]; then
 fi
 
 rm -rf "$OUTDIR"; mkdir -p "$OUTDIR/out"
+
+# Bootstrap: a fresh dev install (or wiped data) sits on the onboarding screen, so every flow that opens a demo link
+# loops there. Only when the app itself reports onboarded:false AND no crew, nothing real can be lost: run the
+# onboarding flow once (it is tagged destructive, so the normal run excludes it). An onboarded app is never touched.
+if [ -z "${SKIP_BOOTSTRAP:-}" ] && "$ADB" shell pm list packages 2>/dev/null | grep -q 'package:app.crewmap\r\?$'; then
+  ST="$(bash "$ROOT/tools/device/dev-link.sh" 'state?action=dump' 2>/dev/null | tail -n 1)"
+  if printf '%s' "$ST" | grep -q '"onboarded":false' && printf '%s' "$ST" | grep -q '"crew":null'; then
+    echo "run-maestro: app not onboarded (fresh install): running 01_onboarding first"
+    # No clearState: the app is already empty, and OnePlus denies `pm clear` without the security-debugging toggle.
+    sed -e '/clearState: true/d' -e '0,/- launchApp:/s//- launchApp/' "$FLOWS/01_onboarding.yaml" >"$FLOWS/.bootstrap_onboarding.yaml"
+    timeout -k 10 300 maestro test "$FLOWS/.bootstrap_onboarding.yaml" >"$OUTDIR/bootstrap.log" 2>&1 \
+      || { rm -f "$FLOWS/.bootstrap_onboarding.yaml"; echo "run-maestro: FAIL bootstrap 01_onboarding (see $OUTDIR/bootstrap.log)"; tail -n 5 "$OUTDIR/bootstrap.log"; exit 4; }
+    rm -f "$FLOWS/.bootstrap_onboarding.yaml"
+  fi
+fi
 
 # Phone settings changed for the run: snapshot first, then restore exactly those values on any exit.
 gset() { timeout "$ADB_TIMEOUT" "$ADB" shell settings get global "$1" 2>/dev/null | tr -d '\r'; }

@@ -89,6 +89,32 @@ export interface Incoming extends Opened {
   receivedAt: number;
 }
 
+/** Quiet for this long with no direct link: treated as asleep and woken as soon as something acked is sent. */
+export const ASLEEP_AFTER_MS = 45_000;
+/** Wake pings to one peer are at least this far apart (early send and retry share it). */
+export const EARLY_WAKE_GAP_MS = 15_000;
+
+/**
+ * Sentinel mode (backgrounded + still): the fewest relays that still receive every function's traffic. Senders write
+ * `p2p` functions to all public relays (backup copies to relay[0] only) and `relay` functions to the PC relays, so one
+ * public relay (index 0) is needed while any function is `p2p`, plus the first PC relay while any is `relay`.
+ */
+export function sentinelRelays(config: TransportConfig, publicRelays: string[], pcRelays: string[], failover = 0): string[] {
+  const modes = new Set(Object.values(config));
+  const out: string[] = [];
+  // `failover` > 0: relay[0] died under the sentinel; move to the next public relay (senders write to all of them).
+  const pub = publicRelays.length ? publicRelays[failover % publicRelays.length] : undefined;
+  if (modes.has('p2p') && pub) out.push(pub);
+  if (modes.has('relay') && pcRelays[0] && !out.includes(pcRelays[0])) out.push(pcRelays[0]);
+  return out;
+}
+
+/** Kinds that, arriving on the sentinel, should widen the radio (someone expects an answer or a live fix). */
+export function wakesFromSentinel(kind: string): boolean {
+  if (kind === 'ack') return false;
+  return Boolean((KINDS as Record<string, { ack: boolean } | undefined>)[kind]?.ack);
+}
+
 export interface RouterOptions {
   self: DeviceIdentity;
   circle: () => CircleState;
@@ -157,6 +183,12 @@ export class Router {
   private readonly clock: Clock;
   private readonly retryMs: number[];
   private running = false;
+  /** Sentinel mode: subscribe and publish on `sentinelRelays()` only, no direct links. */
+  private sentinel = false;
+  private readonly sentinelWakeListeners = new Set<(kind: Kind) => void>();
+  get inSentinel(): boolean {
+    return this.sentinel;
+  }
   /** Messages sent and not yet acknowledged (retry queue). */
   get queued(): number {
     return this.pending.size;
@@ -236,6 +268,64 @@ export class Router {
     this.directRetry.clear();
     for (const p of this.pending.values()) if (p.timer) this.clock.clearTimeout(p.timer);
     this.pending.clear();
+    this.sentinel = false;
+  }
+
+  /** Relays the sentinel keeps (empty when alone in the crew). */
+  sentinelRelays(): string[] {
+    return this.hasPeers() ? sentinelRelays(this.config, this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS, this.pcRelays, this.failover) : [];
+  }
+
+  private failover = 0;
+  /**
+   * The sentinel relay stopped answering (keep-alive failed / half-open socket): move to the next public relay and
+   * replay from `sinceS` so nothing published during the gap is lost. Back to relay[0] on the next widen.
+   */
+  failoverSentinel(sinceS: number): void {
+    if (!this.sentinel) return;
+    this.failover++;
+    this.resubscribe(sinceS);
+  }
+
+  /**
+   * Narrow to the sentinel relays: handlers, acks and retries keep running, direct links close, and every publish
+   * goes to the sentinel set only (so the pool never reopens the other sockets behind the governor's back).
+   */
+  enterSentinel(sinceS: number): void {
+    if (!this.running || this.sentinel) return;
+    this.sentinel = true;
+    this.o.direct?.close();
+    this.directRetry.clear();
+    this.resubscribe(sinceS);
+  }
+
+  /** Back to every relay, replaying from `sinceS` (the last stamp taken while fully online). */
+  exitSentinel(sinceS: number): void {
+    if (!this.sentinel) return;
+    this.sentinel = false;
+    this.failover = 0;
+    if (this.running) this.resubscribe(sinceS);
+  }
+
+  /** A wake-worthy kind (see `wakesFromSentinel`) arrived while in sentinel mode. */
+  onSentinelWake(h: (kind: Kind) => void): () => void {
+    this.sentinelWakeListeners.add(h);
+    return () => this.sentinelWakeListeners.delete(h);
+  }
+
+  /**
+   * Publish targets in sentinel mode. Unacked kinds (acks, presence, sync) go to the sentinel set only, so replies
+   * never reopen the other sockets. An acked kind is something the user sent and expects delivered: it goes to every
+   * relay (a sentinel recipient may sit on a different relay after failover) and widens the radio for its retries.
+   */
+  private targets(all: string[], kind: Kind): string[] {
+    if (!this.sentinel) return all;
+    if (KINDS[kind].ack) {
+      for (const l of this.sentinelWakeListeners) l(kind);
+      return all;
+    }
+    const keep = new Set(this.sentinelRelays());
+    return all.filter((r) => keep.has(r));
   }
 
   on(kind: Kind, h: (m: Incoming) => void): () => void {
@@ -279,7 +369,7 @@ export class Router {
     const mode = this.config[spec.fn];
     const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
     const ev = this.carrier.buildEvent(this.o.circle(), env, this.clock.now(), { durable: spec.durable, ttlS: spec.ttlS, to: peer });
-    const ok = await raceRelays(this.o.pool, direct ? all.slice(0, 1) : all, ev);
+    const ok = await raceRelays(this.o.pool, this.targets(direct ? all.slice(0, 1) : all, kind), ev);
     if (ok) this.stats.bytesOut += ev.content.length;
     return ok || direct;
   }
@@ -290,7 +380,7 @@ export class Router {
   }
 
   /** Send a content-free wake ping (UnifiedPush / ntfy) to peers so sleeping phones publish a fresh fix (rate-limited). */
-  wakePeers(peers: string[], minGapMs = 60_000): void {
+  wakePeers(peers: string[], minGapMs = 60_000, urgent = false): void {
     if (!this.running || !this.o.wake || !this.o.wakeEndpointOf) return;
     const now = this.clock.now();
     for (const peer of peers) {
@@ -299,7 +389,7 @@ export class Router {
       if (!ep) continue;
       this.wakeSentAt.set(peer, now);
       this.stats.wakes++;
-      void this.o.wake.ping(ep).catch(() => false);
+      void this.o.wake.ping(ep, urgent).catch(() => false);
     }
   }
 
@@ -336,10 +426,26 @@ export class Router {
     // Register before transmitting: on a fast link the ack can arrive before transmit() resolves.
     const p: Pending | null = KINDS[kind].ack ? { id, kind, to: peer, env, sentAt: now, attempts: 1, timer: null } : null;
     if (p) this.pending.set(id, p);
+    // A peer that has gone quiet is probably dozing: start its wake-up now, in parallel with the send, instead of after
+    // the first ack timeout. The message waits on the relay, so it is there the moment the phone connects.
+    if (p && this.peerLooksAsleep(peer, now)) this.wakeEarly(peer, now);
     const reached = await this.transmit(peer, kind, env, now);
     if (p) this.emitOutgoing(p, reached);
     if (p && this.pending.has(id)) this.scheduleRetry(p);
     return id;
+  }
+
+  /** No direct link and not heard from for `ASLEEP_AFTER_MS` (or never): likely backgrounded. */
+  private peerLooksAsleep(peer: string, now: number): boolean {
+    if (this.o.direct?.connected().includes(peer)) return false;
+    const seen = this.lastSeen.get(peer);
+    return seen === undefined || now - seen > ASLEEP_AFTER_MS;
+  }
+
+  /** One urgent wake ping per peer per `EARLY_WAKE_GAP_MS`; the retry's later ping skips if this one just went out. */
+  private wakeEarly(peer: string, now: number): void {
+    if (now - (this.wakeSentAt.get(peer) ?? -Infinity) < EARLY_WAKE_GAP_MS) return;
+    this.wakePeers([peer], EARLY_WAKE_GAP_MS, true);
   }
 
   private readonly liveRelayAt = new Map<string, number>();
@@ -386,7 +492,7 @@ export class Router {
     const spec = KINDS[kind];
     const mode = this.config[spec.fn];
     const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
-    const relays = maxRelays ? all.slice(0, maxRelays) : all;
+    const relays = this.targets(maxRelays ? all.slice(0, maxRelays) : all, kind);
     const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS };
     const ev = this.carrier.buildEvent(this.o.circle(), env, now, opts);
     const ok = await this.carrier.publish(relays, ev);
@@ -411,7 +517,7 @@ export class Router {
         // Acked meanwhile: nothing to keep.
         if (reached || this.pending.has(p.id)) this.emitOutgoing(p, reached);
       });
-      if (p.attempts === 2) void this.wakePeer(p.to);
+      if (p.attempts >= 2) this.wakeEarly(p.to, this.clock.now());
       this.scheduleRetry(p);
     }, delay);
   }
@@ -433,11 +539,11 @@ export class Router {
   }
 
   /** Content-free wake ping to a backgrounded peer. */
-  async wakePeer(peer: string): Promise<boolean> {
+  async wakePeer(peer: string, urgent = false): Promise<boolean> {
     const ep = this.o.wakeEndpointOf?.(peer);
     if (!ep || !this.o.wake) return false;
     this.stats.wakes++;
-    return this.o.wake.ping(ep);
+    return this.o.wake.ping(ep, urgent);
   }
 
   /** Entry point for envelopes from any carrier. */
@@ -469,12 +575,13 @@ export class Router {
         this.stats.rejected++;
       }
     }
+    if (this.sentinel && wakesFromSentinel(kind)) for (const l of this.sentinelWakeListeners) l(kind);
     if (via === 'direct') this.directRetry.delete(m.sender);
     // Open a direct WebRTC link only for live/high-rate traffic (never on passive presence/watch/sync-sv).
     const wantDirect = kind === 'presence-live' || kind === 'copilot-sync' || kind === 'walkie' || kind === 'drive-along';
     // Either side may dial: live traffic is often one-way (the watched phone sends, the viewer only receives), and the
     // links layer resolves glare (both offering) by device id, so restricting this to the lower id lost one direction.
-    if (wantDirect && via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
+    if (wantDirect && !this.sentinel && via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
       const retry = this.directRetry.get(m.sender);
       if (!retry || now >= retry.nextAt) {
         const step = retry ? Math.min(retry.step + 1, 5) : 0;
@@ -492,6 +599,7 @@ export class Router {
   }
 
   private subscribedRelays(): string[] {
+    if (this.sentinel) return this.sentinelRelays();
     const set = new Set<string>();
     const modes = new Set(Object.values(this.config));
     if (modes.has('p2p')) for (const r of this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS) set.add(r);

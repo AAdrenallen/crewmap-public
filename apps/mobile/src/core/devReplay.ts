@@ -1,6 +1,6 @@
 import type { Fix } from '@crewmap/platform';
 import { parseMapboxRoute } from '@crewmap/shared/navigation';
-import { pointAlong } from '@crewmap/shared/geo';
+import { bearingDeg, pointAlong } from '@crewmap/shared/geo';
 import { engine } from './engine';
 import { pace, ReplayTimeline, setReplayRate } from './replayClock';
 import { useApp } from './store';
@@ -67,7 +67,10 @@ async function play(
     let i = 0;
     for (let s = 0; s <= total; s += v, i++) {
       const p = pointAlong(route.geometry, route.cum, s);
-      const fix: Fix = { t: now + i * 1000, lat: p.lat, lng: p.lng, speed: v, heading: null, accuracy: 5, altitude: null };
+      // Face along the road: a null heading leaves the car sprite and camera sideways.
+      const ahead = pointAlong(route.geometry, route.cum, Math.min(total, s + 15));
+      const heading = s + 1 < total ? bearingDeg(p, ahead) : null;
+      const fix: Fix = { t: now + i * 1000, lat: p.lat, lng: p.lng, speed: v, heading, accuracy: 5, altitude: null };
       if (my !== generation) return;
       await pace(wallBase, i * 1000, speedup);
       if (my !== generation) return;

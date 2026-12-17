@@ -24,7 +24,7 @@ import { Walkie } from './walkie';
 import { watchTrip } from './tripGate';
 import { Crews } from './crews';
 import { roadKnowledge } from './roadKnowledge';
-import { createRelayPool } from './relayPool';
+import { createRelayPool, onRelayDropped, PING_EVERY_MS, radioStats, sameRelay, SENTINEL_PING_MS, setRelayPing } from './relayPool';
 import * as db from './db';
 import { Emotes } from './emotes';
 import { Hazards } from './hazards';
@@ -85,6 +85,8 @@ class Engine {
   private lastStillBgSyncAt = 0;
   private radioTimer: ReturnType<typeof setTimeout> | null = null;
   private radioOffs: (() => void)[] = [];
+  /** full: every relay + direct links; sentinel: one socket per transport mode; closed: nothing (no live process). */
+  private radioMode: 'full' | 'sentinel' | 'closed' = 'full';
 
   boot(): Promise<void> {
     this.booted ??= this.doBoot();
@@ -234,6 +236,7 @@ class Engine {
     }));
     // Trip-only sharing: a drive or convoy starting or ending shows or hides me now, not at the next fix.
     this.radioOffs.push(watchTrip(() => void this.publishFixNow()));
+    this.radioOffs.push(onRelayDropped(this.onRelayGone));
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     this.tracking.onBackgroundFix = () => {
@@ -266,18 +269,17 @@ class Engine {
       }),
       // While the relays are closed this is the only listener for pushes from a live JS context.
       platform.wake.onPing(() => {
-        if (!this.crews.started) void this.radioWindow();
+        if (this.radioMode !== 'full') void this.radioWindow();
       }),
     );
     this.governRadio();
   }
 
   /**
-   * Background + still + no drive-along + nothing awaiting an ack, for RADIO_LINGER_MS: close every relay socket and
-   * WebRTC link (no keep-alives, no ICE consent checks, no radio tail). Friends reach us with an ntfy wake ping (acked
-   * kinds after their first retry) or the 15-min WorkManager sync, exactly like a dozing phone; we reopen on
-   * foreground, on moving, on a ping or before sending. Replay on reopen starts from the crew's last-online stamp,
-   * which stops advancing while closed, so durable events are never skipped.
+   * Background + still + no drive-along + nothing awaiting an ack, for RADIO_LINGER_MS: narrow to the sentinel socket
+   * (narrowRadio) or, without a live process, close every relay socket and WebRTC link. We widen on foreground, on
+   * moving, on a wake-worthy arrival, on an optional push ping or before sending. Replay on widen starts from the
+   * crew's last-online stamp, which stops advancing while narrowed/closed, so durable events are never skipped.
    */
   private governRadio(): void {
     if (!this.running) return;
@@ -300,10 +302,10 @@ class Engine {
     }
     if (!idle) {
       this.windowClose = false;
-      if (!this.crews.started) void this.reopenRadio();
+      if (this.radioMode !== 'full') void this.reopenRadio();
       return;
     }
-    if (!this.crews.started) return;
+    if (this.radioMode !== 'full') return;
     const stopRelaysNow = () => {
       if (this.crews.connectivity().queued > 0) return this.governRadio();
       const safetyNow =
@@ -321,9 +323,7 @@ class Engine {
         return this.governRadio();
       }
       this.windowClose = false;
-      this.crews.stop();
-      const urls = [...(this.pool.listConnectionStatus?.().keys() ?? [])];
-      if (urls.length) this.pool.close?.(urls);
+      void this.narrowRadio();
     };
     if (this.windowClose && this.crews.connectivity().queued === 0) {
       this.windowClose = false;
@@ -337,10 +337,76 @@ class Engine {
     }, RADIO_LINGER_MS);
   }
 
+  /**
+   * Idle radio (D5 follow-up, "sentinel"): with a live process (Android location foreground service, or iOS
+   * continuous still-profile updates) keep ONE relay socket per transport mode subscribed to our topics and close the
+   * rest plus every WebRTC link; friends' emotes, chat, asks and SOS arrive on it with no push app. Wake-worthy
+   * arrivals widen the radio. Without a live process the socket would die in Doze/suspension anyway: close everything
+   * (the old behaviour; ntfy pings and the 15-min sync still reopen it).
+   */
+  private async narrowRadio(): Promise<void> {
+    const live = await platform.location.isBackgroundRunning().catch(() => false);
+    if (this.radioMode !== 'full' || !this.crews.started) return;
+    // The app may have come to the foreground, started moving or raised a safety alert during the await.
+    if (!this.radioIdleNow()) return this.governRadio();
+    const keep = live ? this.crews.sentinelRelays() : [];
+    if (keep.length > 0) {
+      this.crews.enterSentinel(() => {
+        radioStats.sentinelWakes++;
+        void this.radioWindow();
+      });
+      radioStats.sentinelEnters++;
+      this.radioMode = 'sentinel';
+    } else {
+      this.crews.stop();
+      this.radioMode = 'closed';
+      radioStats.closedFallbacks++;
+    }
+    const urls = [...(this.pool.listConnectionStatus?.().keys() ?? [])].filter((u) => !keep.some((k) => sameRelay(k, u)));
+    if (urls.length) this.pool.close?.(urls);
+    this.sentinelKeep = keep;
+    if (keep.length) setRelayPing(this.pool, keep, SENTINEL_PING_MS);
+    radioStats.mode = this.radioMode;
+  }
+
+  /** The relays the sentinel kept when it narrowed, so exactly those get their normal keep-alive back. */
+  private sentinelKeep: string[] = [];
+  private lastFailoverAt = 0;
+
+  /** A sentinel socket was dropped (dead, half-open, closed): move the sentinel to the next relay (at most every 30 s). */
+  private onRelayGone = (url: string): void => {
+    if (this.radioMode !== 'sentinel' || !this.sentinelKeep.some((k) => sameRelay(k, url))) return;
+    if (Date.now() - this.lastFailoverAt < 30_000) return;
+    this.lastFailoverAt = Date.now();
+    void this.crews.failoverSentinel().then(() => {
+      this.sentinelKeep = this.crews.sentinelRelays();
+      setRelayPing(this.pool, this.sentinelKeep, SENTINEL_PING_MS);
+    });
+  };
+
+  /** Still backgrounded, still, nothing awaiting, no safety alert, no radio window: safe to narrow or close. */
+  private radioIdleNow(): boolean {
+    const safety =
+      Boolean(useSos.getState().mine) ||
+      Object.keys(useSos.getState().alerts).length > 0 ||
+      Boolean(useCheckIn.getState().ask) ||
+      Object.keys(useCheckIn.getState().alerts).length > 0;
+    return AppState.currentState !== 'active' && this.tracking.currentProfile === 'still' && !useDriveAlong.getState().session && !safety && Date.now() >= this.radioUntil;
+  }
+
   private reopening: Promise<void> | null = null;
   private reopenRadio(): Promise<void> {
     this.reopening ??= (async () => {
-      await this.crews.start();
+      const mode = this.radioMode;
+      this.radioMode = 'full';
+      radioStats.mode = 'full';
+      radioStats.widens++;
+      if (mode === 'sentinel') {
+        setRelayPing(this.pool, this.sentinelKeep, PING_EVERY_MS);
+        this.sentinelKeep = [];
+        await this.crews.exitSentinel();
+      }
+      else await this.crews.start();
       this.crews.setForeground(AppState.currentState === 'active');
       // Avoid forcing a 4-relay broadcast on every stationary iOS background wake; moving wakes still publish immediately.
       if (AppState.currentState !== 'active' && this.tracking.currentProfile === 'still') {
@@ -362,7 +428,7 @@ class Engine {
       clearTimeout(this.radioTimer);
       this.radioTimer = null;
     }
-    const wasClosed = !this.crews.started;
+    const wasClosed = this.radioMode !== 'full';
     if (wasClosed) await this.reopenRadio();
     else await this.crews.catchUp();
     if (this.windowTimer) clearTimeout(this.windowTimer);
@@ -397,6 +463,7 @@ class Engine {
     this.musicQueues.stop();
     this.memories.stop();
     this.crews.stop();
+    this.radioMode = 'full';
     await this.tracking.stop().catch(() => undefined);
     if (this.purgeTimer) clearInterval(this.purgeTimer);
     this.running = false;
@@ -449,8 +516,10 @@ class Engine {
       (await db.kvGet('onboarded', false)) &&
       (reason === 'boot' || reason === 'activity' || (await platform.location.isBackgroundRunning().catch(() => false)))
     ) {
+      const wasRunning = this.running;
       await this.run();
-      return;
+      // Already running (sentinel mode included): fall through to the catch-up below, so the 15-min sync heals a dead socket.
+      if (!wasRunning) return;
     }
     if (!this.running) {
       await this.crews.start();
@@ -486,7 +555,7 @@ class Engine {
       }
       return;
     }
-    if (!this.crews.started) {
+    if (this.radioMode === 'closed') {
       // Relays closed by the radio governor: open them for this sync window only (bounded so WorkManager/BGAppRefresh releases fast).
       await Promise.race([this.radioWindow(), new Promise<void>((r) => setTimeout(r, 6_000))]);
       return void (await new Promise((r) => setTimeout(r, 3_000)));
@@ -669,6 +738,7 @@ class Engine {
     this.copilot.stop();
     this.walkie.stop();
     this.crews.stop();
+    this.radioMode = 'full';
     if (this.purgeTimer) clearInterval(this.purgeTimer);
     this.purgeTimer = null;
     platform.wake.unregister();

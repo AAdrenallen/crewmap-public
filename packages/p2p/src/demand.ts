@@ -67,7 +67,7 @@ export class ViewerDemand {
   /** Manual refresh: immediately broadcast watch + wake sleeping peers so they publish a fresh fix. */
   pingNow(): void {
     if (this.open) void this.send(true);
-    this.router.wakePeers(this.members(), 15_000);
+    this.router.wakePeers(this.members(), 15_000, true);
   }
 
   onDemand(cb: (viewer: string) => void): () => void {

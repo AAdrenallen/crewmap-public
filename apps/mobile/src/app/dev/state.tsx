@@ -3,6 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useLeaveSelf } from '../../ui/goBack';
 import { getErrorRoute } from '../../core/errorLog';
 import { useApp } from '../../core/store';
+import { radioStats } from '../../core/relayPool';
 
 
 /**
@@ -42,6 +43,7 @@ export default function DevState() {
             : null,
           emotes: s.emotes.length,
           chatOpen: s.chatOpen,
+          radio: { ...radioStats, hours: Math.round((Date.now() - radioStats.since) / 36_000) / 100 },
         })}`,
       );
     }

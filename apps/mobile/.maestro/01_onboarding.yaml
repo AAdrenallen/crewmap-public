@@ -12,6 +12,7 @@ tags:
     id: onb-next
 - tapOn:
     id: perm-fg
+    optional: true
 - runFlow:
     when:
       visible: While using the app
@@ -19,6 +20,7 @@ tags:
       - tapOn: While using the app
 - tapOn:
     id: perm-motion
+    optional: true
 - runFlow:
     when:
       visible: Allow

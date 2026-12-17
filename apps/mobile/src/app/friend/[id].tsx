@@ -372,6 +372,22 @@ export default function FriendSheet() {
           )}
           {!compact && (
             <Action
+              testID="friend-ring"
+              icon="bell"
+              label={t('ring.action')}
+              color={palette.sun}
+              onPress={() =>
+                void engine.asks.ring(id).then((r) =>
+                  setToast({
+                    message: r === 'ok' ? t('ring.sent', { name: f.profile.name }) : r === 'wait' ? t('ask.tooSoon') : r === 'old' ? t('ask.needsUpdate') : t('friend.etaFailed'),
+                    tone: r === 'ok' ? 'neutral' : 'danger',
+                  }),
+                )
+              }
+            />
+          )}
+          {!compact && (
+            <Action
               testID="friend-ask-mute"
               icon="alert"
               label={askMuted ? t('ask.unmute') : t('ask.mute')}

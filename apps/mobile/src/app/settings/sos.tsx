@@ -4,7 +4,9 @@ import { cleanPhone } from '@crewmap/p2p';
 import { platform } from '@crewmap/platform';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
-import { CHECK_IN, sosIncludes, type SosRecipientPrefs } from '@crewmap/shared/safety';
+import { CHECK_IN, sosIncludes, WATCH_HOME, type SosRecipientPrefs } from '@crewmap/shared/safety';
+import { formatClock } from '@crewmap/shared/units';
+import { cancelWatchHome, startWatchHome, useCheckIn } from '../../core/checkIn';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
 import { Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
@@ -36,6 +38,7 @@ export default function SosSettings() {
   const setPerson = (id: string, v: boolean) => put({ ...prefs, people: { ...prefs.people, [id]: v } });
   const setCrash = (v: boolean) => set({ crashCrewAlert: v });
   const access = useReceiveAccess();
+  const watchUntil = useCheckIn((x) => x.watchUntil);
   return (
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 12, paddingBottom: insets.bottom + 30 }}>
       <ScreenHeader title={t('sosSet.title')} />
@@ -78,6 +81,25 @@ export default function SosSettings() {
               value={String(s.checkInWaitMin)}
               onChange={(v) => set({ checkInWaitMin: Number(v) })}
               options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
+            />
+          </View>
+        )}
+      </Group>
+      <Group title={t('watch.title')}>
+        {watchUntil !== null ? (
+          <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 8 }}>
+            <Text testID="watch-active" style={{ fontSize: 15, fontWeight: '600', color: th.text }}>{t('watch.until', { time: formatClock(watchUntil) })}</Text>
+            <Segmented testIDPrefix="watch-cancel-" value="" onChange={cancelWatchHome} options={[{ key: 'x', label: t('watch.cancel') }]} />
+          </View>
+        ) : !engine.net.checkInConfigured() ? (
+          <Text style={{ padding: 14, fontSize: 14, color: th.textSoft }}>{t('watch.needCrew')}</Text>
+        ) : (
+          <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+            <Segmented
+              testIDPrefix="watch-start-"
+              value=""
+              onChange={(v) => startWatchHome(Number(v))}
+              options={WATCH_HOME.choicesMin.slice(0, 4).map((m) => ({ key: String(m), label: t('watch.min', { n: m }) }))}
             />
           </View>
         )}

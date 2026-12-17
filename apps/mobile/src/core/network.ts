@@ -23,15 +23,16 @@ import type { CircleManager } from './circle';
 import { CircleDoc } from './doc';
 import { kvGet, kvSet, ydocStore } from './db';
 import { useApp, type FriendView, type Profile } from './store';
+import { sameRelay } from './relayPool';
 import { onTripNow } from './tripGate';
 
 /** UnifiedPush endpoints are plain HTTPS URLs (ntfy topic); a ping is an empty POST. */
 const ntfyWake: WakeService = {
   endpoint: async () => platform.wake.endpoint(),
-  ping: async (endpoint) => {
+  ping: async (endpoint, urgent) => {
     if (!/^https:\/\//.test(endpoint)) return false;
     try {
-      const res = await fetch(endpoint, { method: 'POST', body: '', headers: { 'X-Priority': '4' } });
+      const res = await fetch(endpoint, { method: 'POST', body: '', headers: { 'X-Priority': urgent ? '5' : '4' } });
       return res.ok;
     } catch {
       return false;
@@ -73,6 +74,7 @@ export class Network {
   /** Leaderboard aggregates, sealed per recipient (protocol 9, D57). */
   aggs: StatsAggChannel | null = null;
   private offs: (() => void)[] = [];
+  private sentinelOff: (() => void) | null = null;
   private readonly seenNostrIds = new Set<string>();
   private readonly seenEnvelopeIds = new Set<string>();
   private docHydrated = false;
@@ -148,7 +150,9 @@ export class Network {
     const sinceS = needWideReplay ? Math.min(nowS - 7200, baseSince) : baseSince;
     this.hasLoadedPresence = true;
     router.start(sinceS);
+    // Frozen while in sentinel mode: one socket up is not "online on every relay", and widening replays from here.
     const markOnline = () => {
+      if (router.inSentinel) return this.checkSentinel(router, onlineKey);
       if (this.connectivity().relaysUp > 0) void kvSet(onlineKey, Math.floor(Date.now() / 1000));
     };
     const untrack = trackOnline(markOnline);
@@ -177,7 +181,11 @@ export class Network {
         if (cur && (cur.epoch !== lastEpoch || cur.members.size !== lastMembers)) {
           lastEpoch = cur.epoch;
           lastMembers = cur.members.size;
-          router.resubscribe(Math.floor(Date.now() / 1000) - 600);
+          // From the last stamp taken fully online (frozen while narrowed): new-epoch events from the quiet gap are kept.
+          void kvGet<number>(onlineKey, 0).then((l) => {
+            const nowS = Math.floor(Date.now() / 1000);
+            router.resubscribe(Math.max(nowS - 3 * 86_400, Math.min(nowS - 600, l - 600)));
+          });
         }
         this.onFriends();
       }),
@@ -199,6 +207,8 @@ export class Network {
   stop(): void {
     for (const o of this.offs) o();
     this.offs = [];
+    this.sentinelOff?.();
+    this.sentinelOff = null;
     this.demand?.stop();
     this.demand = null;
     this.aggs?.stop();
@@ -216,6 +226,52 @@ export class Network {
     const lookbackS = !this.hasLoadedPresence && (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 3600;
     this.router.resubscribe(Math.floor(Date.now() / 1000) - lookbackS);
     await this.sync?.announce();
+  }
+
+  /** Every 5 min while narrowed: if the sentinel relay's socket is down (dead or half-open, the ping failed), move to the next relay. */
+  private checkSentinel(router: Router, onlineKey: string): void {
+    const keep = router.sentinelRelays();
+    const status = this.pool.listConnectionStatus?.();
+    if (!status || keep.length === 0) return;
+    const up = [...status].some(([url, ok]) => ok && keep.some((k) => sameRelay(k, url)));
+    if (up) return;
+    void kvGet<number>(onlineKey, 0).then((l) => router.failoverSentinel(Math.max(0, Math.min(Math.floor(Date.now() / 1000) - 600, l - 600))));
+  }
+
+  /** The sentinel relay's socket is gone: move to the next relay and replay what the gap may have held. */
+  async failoverSentinel(): Promise<void> {
+    const r = this.router;
+    const st = this.circle.state;
+    if (!r || !st || !r.inSentinel) return;
+    const l = await kvGet<number>(`lastOnline:${st.circleId}`, 0);
+    r.failoverSentinel(Math.max(0, Math.min(Math.floor(Date.now() / 1000) - 600, l - 600)));
+  }
+
+  /** Sentinel relay set of this crew (empty when stopped or alone). */
+  sentinelRelays(): string[] {
+    return this.router?.sentinelRelays() ?? [];
+  }
+
+  /** Narrow to the sentinel relays; `onWake` fires when a wake-worthy kind arrives there. */
+  enterSentinel(onWake: () => void): void {
+    const r = this.router;
+    const st = this.circle.state;
+    if (!r || !st) return;
+    this.sentinelOff?.();
+    this.sentinelOff = r.onSentinelWake(() => onWake());
+    r.enterSentinel(Math.floor(Date.now() / 1000) - 600);
+  }
+
+  /** Widen back to every relay, replaying from the last stamp taken while fully online (frozen in sentinel). */
+  async exitSentinel(): Promise<void> {
+    const r = this.router;
+    const st = this.circle.state;
+    this.sentinelOff?.();
+    this.sentinelOff = null;
+    if (!r || !st || !r.inSentinel) return;
+    const lastOnline = await kvGet<number>(`lastOnline:${st.circleId}`, 0);
+    const nowS = Math.floor(Date.now() / 1000);
+    r.exitSentinel(Math.max(nowS - 3 * 86_400, Math.min(nowS - 3600, lastOnline - 600)));
   }
 
   applyTransportSettings(): void {

@@ -50,7 +50,7 @@ import { recordError } from './errorLog';
 import { postRideCards } from './rideCard';
 import { headingToMe, type EtaView } from '@crewmap/shared/etaRefresh';
 import { exploreFix } from './explore';
-import { checkInActivity, checkInCrash, checkInDeparture, checkInFix, startCheckIn } from './checkIn';
+import { checkInActivity, checkInCrash, checkInDeparture, checkInFix, restoreWatchHome, startCheckIn, watchHomeFix } from './checkIn';
 import { sosCrashSpike, sosFix } from './sos';
 import { forgetParkedFromTrip, parkingFix, parkingTick, parkingTripEnded, parkingTripStarted } from './parking';
 import { mergeDriveRoughness, recordTripInsights } from './tripInsights';
@@ -335,6 +335,7 @@ export class Tracking {
     );
     this.battery = await platform.power.battery();
     await startCheckIn(this.net, () => this.relevantPlaces(), () => this.beforeSend());
+    void restoreWatchHome();
     for (const id of await db.kvGet<string[]>(ARRIVALS_INSIDE_KEY, []).catch(() => [])) this.arrivals.seed(id, true);
 
     this.gov.set('still', Date.now());
@@ -599,6 +600,7 @@ export class Tracking {
       if (this.pipeline.state === 'driving' && !isCopilotPassenger()) this.onDeparture(this.departure.fix(f));
       exploreFix(f);
       checkInFix(f);
+      watchHomeFix(f);
       sosFix(f);
       await this.arrivalEvents(this.arrivals.onFix(f));
       // On iOS without CoreMotion activity updates, infer walking cleanly from pedestrian GPS speed (0.7–3.0 m/s).
@@ -684,7 +686,7 @@ export class Tracking {
     }
     void this.hb.tick();
     const fix = useApp.getState().fix;
-    if (fix && !this.hb.minimal) void this.maybePresence(fix);
+    if (fix && (!this.hb.minimal || this.profile === 'driving' || this.profile === 'navigating')) void this.maybePresence(fix);
     void this.refreshEtas();
     this.checkFriendsNear();
     this.checkLocationChurn();
@@ -935,7 +937,8 @@ export class Tracking {
       acc: Math.round(f.accuracy),
       spd: f.speed,
       hdg: f.heading,
-      act: (this.pipeline.state === 'driving' ? 'automotive' : st.activity) as Activity,
+      // Trip over: a lagging OS 'automotive' reading must not keep friends' map showing the car at the old spot.
+      act: (this.pipeline.state === 'driving' ? 'automotive' : st.activity === 'automotive' ? 'still' : st.activity) as Activity,
       bat: this.battery.level,
       chg: this.battery.charging,
       t: f.t,
@@ -1063,6 +1066,8 @@ export class Tracking {
         },
       });
     this.tripStartFix = null;
+    // Friends must see the parked position now, not the last driving fix (also from the background).
+    if (this.pipeline.state !== 'driving') void this.publishNow().catch((e: unknown) => recordError('js', e));
     void this.adaptProfile();
     void parkingTripEnded(trip, this.myPlaces()).catch((e: unknown) => recordError('js', e));
     // Background only, and never while a new drive is already under way.

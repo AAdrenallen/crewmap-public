@@ -15,6 +15,8 @@ export interface FriendReport {
   street: string | null;
   at: number;
   votes: Record<string, 1 | -1>;
+  /** Last "still there?" confirmation: the report counts as seen then, so its confidence decay restarts. */
+  confirmedAt?: number;
   /** Nostr event id of the anonymous public copy, when the reporter opted in (dedupe only; D41). */
   anonId?: string;
 }
@@ -23,7 +25,7 @@ export function reportExpiresAt(r: FriendReport): number {
   // Each upvote extends police/hazard reports by half their base TTL (like Waze "still there").
   const ups = Object.values(r.votes).filter((v) => v === 1).length;
   const base = DEFAULT_TTL_MS[r.type as HazardType];
-  const lastUp = r.at;
+  const lastUp = Math.max(r.at, r.confirmedAt ?? 0);
   return lastUp + base + ups * (base / 2);
 }
 
@@ -52,7 +54,7 @@ export function hazardsFromReports(reports: FriendReport[], now: number): Hazard
         lng: r.lng,
         heading: r.heading,
         street: r.street,
-        reportedAt: r.at,
+        reportedAt: Math.max(r.at, r.confirmedAt ?? 0),
         expiresAt: reportExpiresAt(r),
         reliability: Math.max(0, Math.min(10, 6 + up - 2 * down)),
         confirmations: up,

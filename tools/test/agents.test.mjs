@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { agents, stats, suggest } from '../agent/ledger.mjs';
+import { readFileSync } from 'node:fs';
 import { preamble, guard, lessons, commonFailures } from '../agent/agents.mjs';
 
 const now = Date.parse('2026-12-02T12:00:00Z');
@@ -52,10 +53,20 @@ test('preamble: definition of done, other agents, common failures, lessons', () 
   assert.match(text, /wired \(1x\)/);
   assert.match(text, /L5: Wire it end-to-end\./);
   assert.match(text, /CREWMAP_AGENT=b/);
+  // Error protocol: every agent is told to look errors up first and to record the ones it has no knowledge of.
+  assert.match(text, /error protocol/);
+  assert.match(text, /known-fixes\.tsv/);
+  assert.match(text, /add a LEARNINGS row/);
   const wt = preamble({ ...list.find((x) => x.id === 'b'), mode: 'worktree' }, { all: list, lessonText: '', fixes: '' });
   assert.match(wt, /pnpm i --frozen-lockfile --prefer-offline/);
   assert.match(wt, /tools\/agent\/land\.sh/);
   assert.deepEqual(lessons('| L1 | **One.** a |\n| x | **no** |\n'), ['L1: One. a']);
+});
+
+test('the real LEARNINGS file carries the recurring-error rows the agents are pointed at', () => {
+  const all = lessons(readFileSync(new URL('../../docs/LEARNINGS.md', import.meta.url), 'utf8'));
+  for (const id of ['L13', 'L14', 'L15', 'L16', 'L17']) assert.ok(all.some((l) => l.startsWith(id + ':')), id + ' missing');
+  assert.ok(all.some((l) => /adb server/.test(l)));
 });
 
 test('guard: hot files wait for the lead while other shared agents are open; worktrees are exempt', () => {

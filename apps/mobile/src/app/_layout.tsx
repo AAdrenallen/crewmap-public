@@ -26,6 +26,7 @@ import { RecapCard } from '../ui/memories/RecapCard';
 import { CheckInCard } from '../ui/safety/CheckInCard';
 import { SosBanner } from '../ui/safety/SosBanner';
 import { CrashCountdown } from '../ui/safety/CrashCountdown';
+import { RingBanner } from '../ui/safety/RingBanner';
 import { answerCheckIn } from '../core/checkIn';
 import { turnOffOverlay } from '../core/overlay';
 import { commandFor, navigatePath, readData, type NotifCommand } from '../core/notifRoutes';
@@ -229,6 +230,7 @@ export default function RootLayout() {
         {onboarded && <CheckInCard />}
         {onboarded && <SosBanner />}
         {onboarded && <CrashCountdown />}
+        {onboarded && <RingBanner />}
         {engineFailed && <EngineBanner onRetry={retry} busy={retrying} />}
       </SafeAreaProvider>
     </GestureHandlerRootView>

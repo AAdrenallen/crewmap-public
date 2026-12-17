@@ -27,13 +27,14 @@ tools/blender        headless Blender avatar/car pipeline
 
 ## Commands (run `. tools/env.ps1` or `source tools/env.sh` first — toolchain is portable under `.tools/`)
 - `pnpm i` — install · `pnpm lint` · `pnpm typecheck` · `pnpm test` (Vitest, all packages) · `pnpm verify` (all gates) · `pnpm test:tools`
+- **Errors: look them up first.** `docs/LEARNINGS.md` "Recurring errors" and `tools/device/known-fixes.tsv` list the fixes for errors that keep happening (adb losing the phone, `node` not on PATH, stale Metro bundle, variant chooser). Not listed? Diagnose, fix, and add a row there in the same commit.
 - `pnpm loop` — one pass of the improvement loop's bookkeeping (incl. metrics trend + worst metric, done-check of recent
   Dnn, device failure signatures); red `docs`/`handoff` lines are fixed before new work.
 - **Mandatory Risk-Budgeted Adversarial Self-Review (automatic):** Before committing, run `node tools/loop/predict-risks.mjs` (0 tokens) and follow its tier (`skip`=0, `focused`=1, `deep`=2 read-only adversarial subagents scoped strictly to its printed checklist). Fix confirmed findings and include an `Adversarial:` commit trailer (`node tools/loop/next-iteration.mjs` auto-queues `[adversarial-audit]` for any recent commit missing it).
 - `node tools/done-check.mjs Dnn` — feature definition-of-done (logic+test, app import, en/fr/ru keys, docs).
 - `node tools/device/failure-sig.mjs` — classify failed device flows; known fixes in `tools/device/known-fixes.tsv`.
 - `node tools/decision-id.mjs reserve "<title>"` — claim a DECISIONS number before citing it anywhere (shared by worktrees).
-- `pnpm android` — build + install debug on device/emulator · `pnpm sim` — multi-peer simulator
+- `pnpm android` — build + install the debug dev client and launch exactly that app (`tools/android-dev.sh`: adb heal, Gradle `installDebug`, `tools/dev-relaunch.sh`; no "CrewMap or CrewMap preview?" chooser) · `pnpm sim` — multi-peer simulator
 - `pnpm relay` — start the optional relay locally (or `docker compose -f relay/docker-compose.yml up`)
 - `bash tools/dev-relaunch.sh` — restart Metro (clean cache) and relaunch the dev client on the USB phone. Its launch URL
   marks the dev menu onboarding finished (no tools sheet at launch, no rebuild). The `expo-dev-client` plugin options in

@@ -4,3 +4,4 @@ export * from './surroundings';
 export * from './sos';
 export * from './crashAlert';
 export * from './sosMute';
+export * from './watchHome';

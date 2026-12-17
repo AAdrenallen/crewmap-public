@@ -91,6 +91,9 @@ export function preamble(a, { all = [], lessonText = readDoc('docs/LEARNINGS.md'
       if (sig && fix) L.push(`- ${sig}: ${fix}`);
     }
   }
+  L.push('', '### When a command or build fails (error protocol)');
+  L.push('- Look the error up first: the Recurring errors section of docs/LEARNINGS.md and tools/device/known-fixes.tsv. Apply the recorded fix before debugging from scratch.');
+  L.push('- If you have no recorded knowledge of it: diagnose the cause, fix it in a script where you can, and add a LEARNINGS row plus a known-fixes line in the same commit, so the next agent does not rediscover it.');
   L.push('', `### Report (short): the done-check line, commit sha(s), Verified:/Unverified: lines, files left uncommitted.`);
   return L.join('\n');
 }

@@ -1,0 +1,33 @@
+appId: app.crewmap
+name: Driving chat head — tap opens chat, top edge hides for the ride; road warning banner under the turn tabs
+---
+- runFlow: subflows/dismiss_devmenu.yaml
+- runFlow: subflows/close_sheets.yaml
+- openLink: crewmapdev://dev/replay?name=drivingEmote&speedup=1.5
+- extendedWaitUntil:
+    visible:
+      id: emote-popup
+    timeout: 180000
+- openLink: crewmapdev://dev/replay?name=roadWarn
+- extendedWaitUntil:
+    visible:
+      id: road-warn
+    timeout: 20000
+- takeScreenshot: roadwarn-top-banner
+# Tap the head: the crewmate's chat opens.
+- tapOn:
+    id: emote-popup
+- extendedWaitUntil:
+    visible:
+      id: chat-quick-getMeFood
+    timeout: 20000
+- back
+# Drag it to the top edge: hidden for the rest of the ride.
+- swipe:
+    start: 96%, 32%
+    end: 96%, 3%
+    duration: 700
+- extendedWaitUntil:
+    notVisible:
+      id: emote-popup
+    timeout: 20000

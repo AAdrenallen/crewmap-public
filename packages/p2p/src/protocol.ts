@@ -58,6 +58,8 @@ export const CAPS = {
   beacon: 2097152,
   /** Walkie-horn ('walkie': ephemeral voice clip / horn emote to the convoy; D110). Only sent to peers that advertise it. */
   walkie: 4194304,
+  /** Ring my phone ('where-ask' op 'ring'). Only sent to peers that advertise it; older builds would drop it silently. */
+  ring: 8388608,
 } as const;
 
 export type Capability = keyof typeof CAPS;
@@ -65,7 +67,7 @@ export type Capability = keyof typeof CAPS;
 /** What a protocol-1 build (no `pv` / `cp` on the wire) is known to do. */
 export const BASELINE_CAPS: Capability[] = ['precisePresence', 'hazards', 'arrivals'];
 
-export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie'];
+export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie', 'ring'];
 
 export function capMask(caps: Capability[]): number {
   return caps.reduce((m, c) => m | CAPS[c], 0);
