@@ -111,6 +111,10 @@ export class Network {
       wakeEndpointOf: (id) => this.doc.profile(id)?.wake ?? null,
       seenNostrIds: this.seenNostrIds,
       seenEnvelopeIds: this.seenEnvelopeIds,
+      // Capability masks from friends' last presence (persisted in the presence cache): unknown keeps the circle topic.
+      peerCaps: (id) => this.presenceBook?.get(id)?.cp,
+      // Newest fix held per friend (same cache): an app-open fetch asks only for fixes after it.
+      presenceHeldAt: (id) => this.presenceBook?.get(id)?.t,
     });
     this.router = router;
     this.sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));

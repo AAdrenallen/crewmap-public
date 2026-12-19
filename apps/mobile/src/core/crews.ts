@@ -343,7 +343,11 @@ export class Crews {
   /** My app is open (true) or not: tells every crew, and every crew started later. */
   setForeground(open: boolean): void {
     this.foreground = open;
-    for (const c of this.crews.values()) c.net.demand?.setForeground(open);
+    for (const c of this.crews.values()) {
+      c.net.demand?.setForeground(open);
+      // Opening the app fetches each friend's newest fix (presence topic); background resubscribes do not.
+      c.net.router?.setForeground(open);
+    }
   }
 
   /** A friend just opened the app (from "nobody watching"). */
@@ -394,6 +398,7 @@ export class Crews {
     const alreadyAttached = this.attached.has(id);
     await c.circle.startNetwork();
     await c.net.start();
+    c.net.router?.setForeground(this.foreground);
     if (alreadyAttached || this.attached.has(id)) return;
     this.attach(id, c);
     const demand = c.net.demand;

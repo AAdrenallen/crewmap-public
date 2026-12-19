@@ -1,4 +1,7 @@
 import {
+  circleTopic,
+  LOCAL_CAP_MASK,
+  presenceTopic,
   replay,
   Router,
   utf8,
@@ -36,11 +39,13 @@ export interface Received {
 }
 
 export class SimWakeNet {
-  private readonly rnd = mulberry32(5);
+  private readonly rnd: () => number;
   readonly phones = new Map<string, SimPhone>();
   pings = 0;
   /** `push: false` models phones with no UnifiedPush distributor installed (pings go nowhere). */
-  constructor(private readonly clock: SimClock, private readonly push = true) {}
+  constructor(private readonly clock: SimClock, private readonly push = true, seed = 5) {
+    this.rnd = mulberry32(seed);
+  }
   serviceFor(): WakeService {
     return {
       endpoint: async () => null,
@@ -77,10 +82,11 @@ export class SimPhone {
     private readonly relays: SimRelayNet,
     private readonly direct: SimDirectNet,
     wakeNet: SimWakeNet,
-    cfg: { config: TransportConfig; publicRelays: string[]; pcRelays: string[] },
+    cfg: { config: TransportConfig; publicRelays: string[]; pcRelays: string[]; oldBuild?: boolean },
   ) {
     this.circle = replay(log, id);
-    const pool = this.relays.poolFor(id.deviceId);
+    this.oldBuild = !!cfg.oldBuild;
+    const pool = this.relays.poolFor(id.deviceId, (ev) => this.classify(ev));
     this.reconnectPool = pool.reconnect;
     wakeNet.phones.set(id.deviceId, this);
     this.router = new Router({
@@ -94,6 +100,15 @@ export class SimPhone {
       wake: wakeNet.serviceFor(),
       wakeEndpointOf: (peer) => peer,
       clock,
+      // Old builds (protocol < 16) know no presence topic: never publish there, never subscribe to it.
+      ...(this.oldBuild ? {} : { peerCaps: (peer: string) => this.caps.get(peer), presenceHeldAt: (peer: string) => this.heldAt.get(peer) }),
+    });
+    if (this.oldBuild) this.router.setPresenceInterest(false);
+    this.router.on('presence', (m) => {
+      const { cp, t } = JSON.parse(fromUtf8(m.payload)) as { cp?: number; t: number };
+      this.heldAt.set(m.sender, Math.max(this.heldAt.get(m.sender) ?? 0, t));
+      if (typeof cp === 'number') this.caps.set(m.sender, cp);
+      else this.caps.delete(m.sender);
     });
     for (const kind of ['presence', 'emote', 'arrival'] as const) {
       this.router.on(kind, (m) =>
@@ -120,6 +135,26 @@ export class SimPhone {
   }
 
   private readonly reconnectPool: () => void;
+  readonly oldBuild: boolean;
+  private readonly caps = new Map<string, number>();
+  /** Newest presence fix time held per friend. */
+  readonly heldAt = new Map<string, number>();
+  /** Newest fix this phone published (sender time). */
+  lastSentT = 0;
+  readonly widenListeners = new Set<() => void>();
+  /** The app came to the foreground. */
+  readonly openListeners = new Set<() => void>();
+
+  /** Byte-report class of an inbound event, by its topic tag. */
+  private classify(ev: { tags: string[][] }): string {
+    const t = ev.tags.find((x) => x[0] === 't')?.[1];
+    const day = Math.floor(this.clock.now() / 86_400_000);
+    for (const d of [day - 1, day, day + 1]) {
+      if (t === presenceTopic(this.circle, this.circle.epoch, d)) return 'presence-topic';
+      if (t === circleTopic(this.circle, this.circle.epoch, d)) return 'circle-topic';
+    }
+    return 'unicast';
+  }
 
   get connected(): boolean {
     return (
@@ -140,8 +175,11 @@ export class SimPhone {
   setState(s: PhoneState): void {
     const since = Math.floor(this.clock.now() / 1000) - 60;
     if (this.state === 'sentinel' && s !== 'sentinel') this.router.exitSentinel(since);
+    const opened = s === 'foreground' && this.state !== 'foreground';
     this.state = s;
+    this.router.setForeground(s === 'foreground');
     this.setNet(this.connected);
+    if (opened) for (const l of this.openListeners) l();
     if (s === 'sentinel') this.router.enterSentinel(since);
   }
 
@@ -149,6 +187,7 @@ export class SimPhone {
   private widen(): void {
     if (this.state !== 'sentinel') return;
     this.widens++;
+    for (const l of this.widenListeners) l();
     this.router.exitSentinel(Math.floor(this.clock.now() / 1000) - 600);
     this.wakeUntil = this.clock.now() + 45_000;
     this.clock.setTimeout(() => {
@@ -171,9 +210,8 @@ export class SimPhone {
     const was = this.relays.online.get(this.id.deviceId) === 'online';
     this.relays.online.set(this.id.deviceId, on ? 'online' : 'offline');
     if (on && !was) {
-      // Re-subscribe with `since` = last time we were online, so durable events are replayed.
-      this.router.resubscribe(this.lastOnlineS - 60);
-      this.reconnectPool();
+      // As the app's closed-radio wake (a fresh router started from lastOnline - 10 min, network.ts start()).
+      this.router.resubscribe(this.lastOnlineS - 600);
     }
     if (!on && was) {
       this.lastOnlineS = Math.floor(this.clock.now() / 1000);
@@ -183,7 +221,8 @@ export class SimPhone {
 
   async sendPresence(lat: number, lng: number, speed: number): Promise<void> {
     if (!this.connected) return;
-    await this.router.broadcast('presence', utf8(JSON.stringify({ lat, lng, speed, t: this.clock.now() })));
+    this.lastSentT = this.clock.now();
+    await this.router.broadcast('presence', utf8(JSON.stringify({ lat, lng, speed, t: this.clock.now(), ...(this.oldBuild ? {} : { pv: 16, cp: LOCAL_CAP_MASK }) })));
   }
 
   async sendEmote(to: string, preset: string): Promise<string | null> {

@@ -24,17 +24,28 @@ export type PhoneNet = 'online' | 'offline';
 /** In-process Nostr relays (the real RelayCore) with simulated network conditions. */
 export class SimRelayNet {
   private readonly relays = new Map<string, { core: RelayCore; profile: LinkProfile; downUntil: number }>();
-  private readonly rnd = mulberry32(1234);
+  private readonly rnd: () => number;
   readonly online = new Map<string, PhoneNet>();
   /** Payload bytes per phone as relay frames (no TLS/TCP framing): events received (duplicates from several relays included), events published. */
   readonly bytesIn = new Map<string, number>();
   readonly bytesOut = new Map<string, number>();
+  /** Inbound bytes per phone per class: 'dup' (an event id this phone already downloaded), 'ok' (publish answers), else the classifier's label. */
+  readonly bytesInByClass = new Map<string, Map<string, number>>();
+  private readonly gotIds = new Map<string, Set<string>>();
+  private countClass(phone: string, cls: string, n: number): void {
+    const m = this.bytesInByClass.get(phone) ?? new Map<string, number>();
+    m.set(cls, (m.get(cls) ?? 0) + n);
+    this.bytesInByClass.set(phone, m);
+  }
   private count(m: Map<string, number>, phone: string, n: number): void {
     m.set(phone, (m.get(phone) ?? 0) + n);
   }
   private connSeq = 0;
 
-  constructor(private readonly clock: SimClock) {}
+  /** `seed`: network randomness (latency, loss, outage windows); scenarios derive it from their seed. */
+  constructor(private readonly clock: SimClock, seed = 1234) {
+    this.rnd = mulberry32(seed);
+  }
 
   addRelay(url: string, profile: LinkProfile): void {
     const core = new RelayCore(new MemoryStore(), { trustSignatures: true, now: () => this.clock.now() });
@@ -74,8 +85,10 @@ export class SimRelayNet {
   }
 
   /** A RelayPool for one phone. Its subscriptions are live only while the phone is online. */
-  poolFor(phone: string): RelayPool & { reconnect(): void } {
-    const subs: { relays: string[]; filter: NostrFilter; onevent: (e: NostrEvent) => void; conns: string[] }[] = [];
+  poolFor(phone: string, classify: (ev: NostrEvent) => string = () => 'event'): RelayPool & { reconnect(): void } {
+    const subs: { relays: string[]; filter: NostrFilter; onevent: (e: NostrEvent) => void; oneose?: () => void; conns: string[] }[] = [];
+    const got = this.gotIds.get(phone) ?? new Set<string>();
+    this.gotIds.set(phone, got);
     const attach = (s: (typeof subs)[number]) => {
       s.conns = [];
       for (const url of s.relays) {
@@ -84,14 +97,25 @@ export class SimRelayNet {
         const conn = `${phone}#${this.connSeq++}`;
         s.conns.push(conn);
         r.core.connect(conn, (m) => {
+          if (m[0] === 'EOSE') {
+            if (s.oneose) this.clock.setTimeout(() => s.oneose?.(), this.delay(r.profile));
+            return;
+          }
           if (m[0] !== 'EVENT') return;
           if (this.online.get(phone) !== 'online' || !this.up(url) || this.lost(r.profile)) return;
           const ev = m[2] as unknown as NostrEvent;
-          this.count(this.bytesIn, phone, JSON.stringify(m).length);
+          const len = JSON.stringify(m).length;
+          this.count(this.bytesIn, phone, len);
+          this.countClass(phone, got.has(ev.id) ? 'dup' : classify(ev), len);
+          got.add(ev.id);
           this.clock.setTimeout(() => {
             if (this.online.get(phone) === 'online') s.onevent(ev);
           }, this.delay(r.profile));
         });
+        // REQ out, EOSE in: subscription overhead counts too (author lists make some REQs large).
+        this.count(this.bytesOut, phone, JSON.stringify(['REQ', 'sub', s.filter]).length);
+        this.count(this.bytesIn, phone, 20);
+        this.countClass(phone, 'eose', 20);
         r.core.handle(conn, ['REQ', 'sub', s.filter as Filter]);
       }
     };
@@ -112,6 +136,7 @@ export class SimRelayNet {
               // Frame out + the relay's ["OK", id, true, ""] answer in.
               this.count(this.bytesOut, phone, JSON.stringify(['EVENT', ev]).length);
               this.count(this.bytesIn, phone, 90);
+              this.countClass(phone, 'ok', 90);
               this.clock.setTimeout(() => {
                 const conn = `pub-${phone}-${this.connSeq++}`;
                 r.core.connect(conn, () => undefined);
@@ -122,13 +147,13 @@ export class SimRelayNet {
             }),
         ),
       subscribe: (relays, filter, params) => {
-        const s = { relays, filter, onevent: params.onevent, conns: [] as string[] };
+        const s = { relays, filter, onevent: params.onevent, oneose: params.oneose, conns: [] as string[] };
         subs.push(s);
         if (this.online.get(phone) === 'online') attach(s);
         return {
           close: () => {
             detach(s);
-            subs.splice(subs.indexOf(s), 1);
+            if (subs.includes(s)) subs.splice(subs.indexOf(s), 1);
           },
         };
       },
@@ -145,7 +170,7 @@ export class SimRelayNet {
 
 /** Virtual direct links. A pair can connect only if both are online and NAT traversal succeeds for that pair. */
 export class SimDirectNet {
-  private readonly rnd = mulberry32(99);
+  private readonly rnd: () => number;
   private readonly links = new Map<string, SimDirect>();
   readonly reachable = new Map<string, boolean>();
 
@@ -154,7 +179,10 @@ export class SimDirectNet {
     private readonly online: Map<string, PhoneNet>,
     /** Probability that two phones can open a direct channel (carrier CGNAT often blocks it). */
     private readonly natSuccess = 0.55,
-  ) {}
+    seed = 99,
+  ) {
+    this.rnd = mulberry32(seed);
+  }
 
   private pairKey(a: string, b: string): string {
     return a < b ? `${a}|${b}` : `${b}|${a}`;

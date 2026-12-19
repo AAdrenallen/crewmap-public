@@ -45,6 +45,7 @@ export interface NostrFilter {
   until?: number;
   limit?: number;
   ids?: string[];
+  authors?: string[];
 }
 
 /** The subset of nostr-tools' SimplePool we use, so the simulator can substitute an in-memory relay network. */

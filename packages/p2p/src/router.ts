@@ -3,6 +3,7 @@ import { open, sealWithId, type Opened } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
 import { fromUtf8, utf8 } from './crypto/sodium';
 import { raceRelays } from './outbox';
+import { CAPS } from './protocol';
 import { NostrCarrier } from './transport/nostr';
 import {
   DEFAULT_PUBLIC_RELAYS,
@@ -84,6 +85,15 @@ export const KINDS = {
 
 export type Kind = keyof typeof KINDS;
 
+/** Broadcast kinds that move to the presence topic once every member advertises `presenceTopic` (superseded by the next fix). */
+export const PRESENCE_TOPIC_KINDS: ReadonlySet<Kind> = new Set<Kind>(['presence', 'presence-tier']);
+/**
+ * Relay copies of one presence-topic fix (null = every relay, as before). Each subscriber downloads one copy per relay
+ * that holds the event, so this is the inbound multiplier for the dominant traffic class. A failed publish falls
+ * through to the remaining relays. Only presence-topic events use it: inbox kinds keep every relay.
+ */
+export const PRESENCE_RELAY_COPIES: number | null = 2;
+
 export interface Incoming extends Opened {
   via: 'direct' | 'nostr' | 'relay';
   receivedAt: number;
@@ -133,6 +143,10 @@ export interface RouterOptions {
   /** Optional persistent deduplication sets preserved across radio stop/start sleep cycles. */
   seenNostrIds?: Set<string>;
   seenEnvelopeIds?: Set<string>;
+  /** A member's advertised capability mask (from its last presence), undefined when unknown. Enables the presence topic. */
+  peerCaps?: (deviceId: string) => number | null | undefined;
+  /** Sender time (ms) of the newest fix already held from a member (persisted presence cache): the catch-up fetch starts there. */
+  presenceHeldAt?: (deviceId: string) => number | null | undefined;
 }
 
 export interface DeliveryReport {
@@ -230,6 +244,8 @@ export class Router {
 
   start(sinceS: number): void {
     this.running = true;
+    this.fetchedSinceStart = false;
+    this.presenceGap = true;
     this.resubscribe(sinceS);
     this.scheduleDayRollover();
   }
@@ -254,6 +270,74 @@ export class Router {
     // topics and the mailbox), so no relay subscription is held until a member appears (the caller resubscribes then).
     const relays = this.hasPeers() ? this.subscribedRelays() : [];
     this.carrier.subscribe(relays, this.o.circle(), this.clock.now(), sinceS, (env) => this.receive(env, 'nostr'));
+    this.refreshPresence();
+  }
+
+  private foreground = true;
+  /**
+   * The presence-topic stream was off (start, sentinel, interest off) since the last newest-fix fetch, so fixes may be
+   * missing. Cleared by a fetch, which runs only when someone may look at the map: the app is in the foreground, or the
+   * first refresh after a start (cold start / closed-radio wake). A background widen only reopens the live stream.
+   */
+  private presenceGap = true;
+  /** App in the foreground (default true: callers that never say keep the always-fresh behaviour). Opening fetches if there is a gap. */
+  setForeground(open: boolean): void {
+    const was = this.foreground;
+    this.foreground = open;
+    if (open && !was && this.running && this.presenceGap) this.refreshPresence();
+  }
+
+  private presenceInterest = true;
+  private fetchedSinceStart = false;
+  /**
+   * Whether this phone wants friends' presence-topic fixes. Off (and always off in sentinel mode) = inbox only: acked,
+   * unicast and circle-topic traffic (SOS, check-in, emotes, chat, asks, ETA, sync, membership, watch, and presence from
+   * members still on the circle topic) is untouched.
+   */
+  setPresenceInterest(on: boolean): void {
+    if (this.presenceInterest === on) return;
+    this.presenceInterest = on;
+    if (this.running) this.refreshPresence();
+  }
+
+  /** Re-issue the presence-topic live subscription, plus the newest-fix fetch when there is a gap someone may look at. */
+  refreshPresence(): void {
+    const on = this.running && this.presenceInterest && !this.sentinel && this.hasPeers();
+    if (!on) this.presenceGap = true;
+    // Mixed crew (someone without the cap, as we see it): presence stays on the circle topic, which the main
+    // subscription already replays, so no fetch. The live stream stays open either way (caps can disagree for a moment).
+    const fetch = on && this.presenceGap && (this.foreground || !this.fetchedSinceStart) && this.presenceTopicReady();
+    if (fetch) {
+      this.presenceGap = false;
+      this.fetchedSinceStart = true;
+    }
+    const st = this.o.circle();
+    const relays = this.config.presence === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
+    // Fixes are written to the first PRESENCE_RELAY_COPIES relays (the rest only when those fail): fetch from those.
+    const fetchRelays = fetch ? (PRESENCE_RELAY_COPIES ? relays.slice(0, PRESENCE_RELAY_COPIES) : relays) : [];
+    const friends = [...st.members.keys()]
+      .filter((m) => m !== this.o.self.deviceId)
+      .map((id) => {
+        const t = this.o.presenceHeldAt?.(id);
+        return typeof t === 'number' && Number.isFinite(t) ? { id, heldS: Math.floor(t / 1000) } : { id };
+      });
+    // A fetched (historic) fix says nothing about whether its sender is awake now: it must not suppress the early wake.
+    this.carrier.subscribePresence(relays, st, this.clock.now(), friends, on, fetchRelays, (env, _ev, historic) => this.receive(env, 'nostr', undefined, historic));
+  }
+
+  /** Every other member advertises `presenceTopic` (unknown = no): only then may presence leave the circle topic. */
+  presenceTopicReady(): boolean {
+    const caps = this.o.peerCaps;
+    if (!caps) return false;
+    const st = this.o.circle();
+    let any = false;
+    for (const id of st.members.keys()) {
+      if (id === this.o.self.deviceId) continue;
+      any = true;
+      const cp = caps(id);
+      if (typeof cp !== 'number' || (cp & CAPS.presenceTopic) === 0) return false;
+    }
+    return any;
   }
 
   stop(): void {
@@ -492,10 +576,17 @@ export class Router {
     const spec = KINDS[kind];
     const mode = this.config[spec.fn];
     const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
-    const relays = this.targets(maxRelays ? all.slice(0, maxRelays) : all, kind);
-    const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS };
+    const presenceTopic = !to && PRESENCE_TOPIC_KINDS.has(kind) && this.presenceTopicReady();
+    const copies = maxRelays ?? (presenceTopic ? (PRESENCE_RELAY_COPIES ?? undefined) : undefined);
+    const relays = this.targets(copies ? all.slice(0, copies) : all, kind);
+    const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS, presenceTopic };
     const ev = this.carrier.buildEvent(this.o.circle(), env, now, opts);
-    const ok = await this.carrier.publish(relays, ev);
+    let ok = await this.carrier.publish(relays, ev);
+    // Presence-topic copies all failed: fall through to the remaining relays (subscribers listen on every relay).
+    if (!ok && presenceTopic && copies && !maxRelays) {
+      const rest = this.targets(all.slice(copies), kind);
+      if (rest.length) ok = await this.carrier.publish(rest, ev);
+    }
     if (ok) {
       if (mode === 'relay') this.stats.sentRelay++;
       else this.stats.sentNostr++;
@@ -547,7 +638,7 @@ export class Router {
   }
 
   /** Entry point for envelopes from any carrier. */
-  receive(env: Uint8Array, via: Incoming['via'], directPeer?: string): void {
+  receive(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false): void {
     let m: Opened;
     try {
       m = open(this.o.circle(), env);
@@ -560,7 +651,7 @@ export class Router {
       return;
     }
     const now = this.clock.now();
-    this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));
+    if (!historic) this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));
     const kind = m.kind as Kind;
     // Ack even duplicates (the first ack may have been lost).
     if (KINDS[kind]?.ack) void this.sendTo(m.sender, 'ack', utf8(m.id));

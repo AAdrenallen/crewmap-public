@@ -33,6 +33,17 @@ export function circleTopic(st: CircleState, epoch: number, day: number): string
   return hex(keyedHash(st.epochKeys.get(epoch)!, 'topic', u32be(day))).slice(0, 32);
 }
 
+/**
+ * Presence-only broadcast topic (cap `presenceTopic`): live fixes travel apart from the inbox traffic, so a phone that
+ * is not showing the map skips them and a phone that opens it fetches only the latest fix per friend.
+ */
+export function presenceTopic(st: CircleState, epoch: number, day: number): string {
+  return hex(keyedHash(st.epochKeys.get(epoch)!, 'presence-topic', u32be(day))).slice(0, 32);
+}
+
+/** How far back a catch-up fetch looks for a friend's latest fix (the presence TTL). */
+export const LATEST_PRESENCE_LOOKBACK_S = 28_800;
+
 /** Unicast hint for a recipient on a day. */
 export function recipientTopic(st: CircleState, epoch: number, deviceId: string, day: number): string {
   return hex(keyedHash(st.epochKeys.get(epoch)!, 'to', utf8(deviceId), u32be(day))).slice(0, 32);
@@ -44,6 +55,8 @@ export interface PublishOptions {
   ttlS: number;
   /** Unicast recipient device id. */
   to?: string;
+  /** Broadcast on the presence topic instead of the circle topic (every member advertises `presenceTopic`). */
+  presenceTopic?: boolean;
 }
 
 /**
@@ -52,6 +65,7 @@ export interface PublishOptions {
  */
 export class NostrCarrier {
   private subs: { close(): void }[] = [];
+  private presenceSubs: { close(): void }[] = [];
   private readonly seen: Set<string>;
   private authorCache: { epoch: number; day: number; sk: Uint8Array } | null = null;
   private topicCache = new Map<string, string>();
@@ -73,16 +87,16 @@ export class NostrCarrier {
     return sk;
   }
 
-  private cachedTopic(st: CircleState, day: number, to?: string): string {
+  private cachedTopic(st: CircleState, day: number, to?: string, presence = false): string {
     if (this.topicCacheDay !== day || this.topicCacheEpoch !== st.epoch) {
       this.topicCache.clear();
       this.topicCacheDay = day;
       this.topicCacheEpoch = st.epoch;
     }
-    const key = to ?? '';
+    const key = to ?? (presence ? ' presence' : '');
     let topic = this.topicCache.get(key);
     if (!topic) {
-      topic = to ? recipientTopic(st, st.epoch, to, day) : circleTopic(st, st.epoch, day);
+      topic = to ? recipientTopic(st, st.epoch, to, day) : presence ? presenceTopic(st, st.epoch, day) : circleTopic(st, st.epoch, day);
       this.topicCache.set(key, topic);
     }
     return topic;
@@ -91,7 +105,7 @@ export class NostrCarrier {
   buildEvent(st: CircleState, envelope: Uint8Array, now: number, opts: PublishOptions): NostrEvent {
     const day = dayIndex(now);
     const sk = this.cachedAuthor(st, day);
-    const tags: string[][] = [['t', this.cachedTopic(st, day, opts.to)]];
+    const tags: string[][] = [['t', this.cachedTopic(st, day, opts.to, !opts.to && !!opts.presenceTopic)]];
     if (opts.durable) tags.push(['expiration', String(Math.floor(now / 1000) + opts.ttlS)]);
     return finalizeEvent(
       { kind: opts.durable ? KIND_DURABLE : KIND_EPHEMERAL, created_at: Math.floor(now / 1000), tags, content: b64(envelope) },
@@ -124,7 +138,8 @@ export class NostrCarrier {
    * plus our unicast topics. `sinceS` replays durable events we missed while offline.
    */
   subscribe(relays: string[], st: CircleState, now: number, sinceS: number, onEnvelope: (env: Uint8Array, ev: NostrEvent) => void): void {
-    this.close();
+    for (const s of this.subs) s.close();
+    this.subs = [];
     if (relays.length === 0) return;
     const day = dayIndex(now);
     const topics: string[] = [];
@@ -150,9 +165,76 @@ export class NostrCarrier {
     );
   }
 
+  /**
+   * Presence-topic interest: a live subscription from now (no history) plus, per friend, one small REQ for the newest
+   * fix not already held (`since` = the held fix's second, else the presence TTL; `limit` covers the broadcast plus
+   * every tier copy of one fix). Both filter on the friends' derived author keys, so our own echoes are never
+   * downloaded. `historic` marks events from the per-friend fetch. `on` false (or no friends) closes it.
+   */
+  subscribePresence(
+    relays: string[],
+    st: CircleState,
+    now: number,
+    friends: { id: string; heldS?: number }[],
+    on: boolean,
+    fetchRelays: string[],
+    onEnvelope: (env: Uint8Array, ev: NostrEvent, historic: boolean) => void,
+  ): void {
+    this.closePresence();
+    if (!on || relays.length === 0 || friends.length === 0) return;
+    const day = dayIndex(now);
+    const nowS = Math.floor(now / 1000);
+    const epochs = [st.epoch, st.epoch - 1].filter((ep) => st.epochKeys.has(ep));
+    // Topics and author keys follow the sender's UTC day. Live stream: today, plus the neighbouring day within an hour of
+    // midnight (skew grace; the router re-subscribes just after midnight). Fetch: every day the lookback window touches.
+    const msInDay = now - day * DAY_MS;
+    const tomorrow = msInDay > DAY_MS - 3_600_000 ? [day + 1] : [];
+    const liveDays = [day, ...(msInDay < 3_600_000 ? [day - 1] : []), ...tomorrow];
+    const firstFetchDay = dayIndex(now - LATEST_PRESENCE_LOOKBACK_S * 1000 - 3_600_000);
+    const fetchDays = [...Array.from({ length: day - firstFetchDay + 1 }, (_, i) => firstFetchDay + i), ...tomorrow];
+    const topicsFor = (days: number[]) => epochs.flatMap((ep) => days.map((d) => presenceTopic(st, ep, d)));
+    const authorsFor = (id: string, days: number[]) => epochs.flatMap((ep) => days.map((d) => getPublicKey(authorKey(st, ep, id, d))));
+    const handler = (historic: boolean) => (e: NostrEvent) => {
+      if (this.markSeen(e.id)) return;
+      try {
+        onEnvelope(unb64(e.content), e, historic);
+      } catch {
+        // Not base64 / not ours: ignore.
+      }
+    };
+    const have = (id: string) => this.seen.has(id);
+    const live: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topicsFor(liveDays), authors: friends.flatMap((f) => authorsFor(f.id, liveDays)), since: nowS };
+    this.presenceSubs.push(this.pool.subscribe(relays, live, { alreadyHaveEvent: have, onevent: handler(false) }));
+    const limit = friends.length + 2;
+    for (const f of fetchRelays.length ? friends : []) {
+      const sinceS = Math.max(nowS - LATEST_PRESENCE_LOOKBACK_S, f.heldS ?? 0);
+      if (sinceS >= nowS) continue;
+      // Only the days from the held fix (or the lookback) on.
+      const days = fetchDays.filter((d) => d >= dayIndex(sinceS * 1000) - 1);
+      const filter: NostrFilter = { kinds: [KIND_DURABLE], '#t': topicsFor(days), authors: authorsFor(f.id, days), since: sinceS, until: nowS - 1, limit };
+      const box: { sub: { close(): void } | null; done: boolean } = { sub: null, done: false };
+      box.sub = this.pool.subscribe(fetchRelays, filter, {
+        alreadyHaveEvent: have,
+        onevent: handler(true),
+        oneose: () => {
+          box.done = true;
+          box.sub?.close();
+        },
+      });
+      if (box.done) box.sub.close();
+      else this.presenceSubs.push(box.sub);
+    }
+  }
+
+  closePresence(): void {
+    for (const s of this.presenceSubs) s.close();
+    this.presenceSubs = [];
+  }
+
   close(): void {
     for (const s of this.subs) s.close();
     this.subs = [];
+    this.closePresence();
   }
 
   private markSeen(id: string): boolean {

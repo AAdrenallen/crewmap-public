@@ -183,6 +183,7 @@ describe('battery: nothing on the radio when alone in a crew', () => {
     let st = replay(log, me);
     const inner = net.pool(me.deviceId);
     const calls = { relaysSubscribed: 0, publish: 0 };
+    const relaysHeld = new Set<string>();
     const pool: RelayPool = {
       publish: (r, e) => {
         calls.publish++;
@@ -190,6 +191,7 @@ describe('battery: nothing on the radio when alone in a crew', () => {
       },
       subscribe: (r, f, p) => {
         calls.relaysSubscribed += r.length;
+        r.forEach((x) => relaysHeld.add(x));
         return inner.subscribe(r, f, p);
       },
     };
@@ -204,7 +206,8 @@ describe('battery: nothing on the radio when alone in a crew', () => {
     st = replay(log, me);
     router.resubscribe(Math.floor(Date.now() / 1000) - 60);
     await pub.publish(here, { ghost: false });
-    expect(calls.relaysSubscribed).toBe(1);
+    // One relay socket (main REQ + presence-topic REQs share it).
+    expect(relaysHeld.size).toBe(1);
     expect(calls.publish).toBeGreaterThan(0);
   });
 });
