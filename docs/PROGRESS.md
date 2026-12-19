@@ -954,3 +954,24 @@ Read-only review of the 54 commits since 2026-12-12 (three reviewers + direct ch
 - Step 2 (Wi-Fi/home and shared-location work) has not started; a subagent on it was reported still running by the owner, nothing of it is committed here.
 - Lessons recorded: L21 (uncommitted work misses builds), L22 (scratch scripts), L23 (public repo is what Gemini sees) in `docs/LEARNINGS.md`.
 - Unverified: data-saving numbers on a real phone (modelled only).
+
+## Status 2026-12-19 — D135 home Wi-Fi boost + group relay hub (MODELLED)
+- Home Wi-Fi: at a place flagged home on Wi-Fi, housemates' direct links stay warm (also while the radio is narrowed) and a bulk catch-up runs once per 6 h (24 h replay, doc state exchange, outbox flush). Off home Wi-Fi nothing changes (property test on `linkPlan`, router trace test: identical pool and direct calls).
+- Group hub: crewmates beside each other (≤ 80 m, fresh precise fixes, both on protocol 17 with `groupHub`) elect one phone (Wi-Fi, then charger, then battery; hysteresis 15 points) that holds the relay connection and forwards. Members hand it their own signed events; the hub forwards envelopes unchanged and never signs; forged or modified forwards are rejected. Old builds keep their own relays.
+- Fallback: link drop → next 3 s tick (sim 0.3 s); frozen hub → 25 s timeout (sim 26 s); members replay their own relays from the hub's last good moment, so durable messages arrive.
+- Settings → Sharing: "Home Wi-Fi boost" and "Share one connection nearby" (en/fr/ru), both on by default. Event-driven (`LinkBoost`: network, battery, own fix, friends, settings), no new timer.
+- Sim (`SIM_ONLY=group pnpm sim -- .cache/group.md`, MODELLED, 4 together + 2 outside, 60 min, per phone): car (cellular) mobile 5729 → 3788 KB/h mean (hub phone 9054 worst), sockets 3 → 0.75; host Wi-Fi + cellular guests 146 → 141 KB/h, sockets 3 → 0.93; home Wi-Fi 0 → 0 mobile, sockets 3 → 0.93. All acked messages delivered ≤ 30 s, outside fixes 100 % seen (no-kill runs).
+- Adversarial review (deep, 2 reviewers) fixed: follower presence interest and link changes reach the hub at once; the hub forwards a broadcast it first had directly; a hub stepping down (setting off, sentinel) says so at once; a member leaving tells its old hub; downlinks only from a peer that claims to hub; uplinks verify against the previous epoch too; a fully linked circle sends ephemeral broadcasts to no relay (durable: one copy), as without a hub; bulk catch-up is used up only when it ran (else on the next radio widen); deferred re-plan inside the 30 s gap; warm/near links dropped when LinkBoost stops.
+- Known limits: an uplink the hub cannot publish (relay down, member a rotation ahead) is not reported back; acked messages recover via retries that skip the hub, durable doc state via the next sync announce.
+- Tests: `packages/p2p/test/hub.test.ts` (28: election properties, forwarding properties, forgery / foreign uplink rejection, hub kill and frozen hub fallback timing, join coverage, hysteresis, old build, bounded maps, sentinel, near peers, frame round trip, cellular trace), `packages/shared/test/linkBoost.test.ts` (4), `tools/replay/test/sim.test.ts` group cases (2).
+- Unverified on a phone: D135 warm housemate links at home on Wi-Fi survive the narrowed radio on the OnePlus (WebRTC consent checks while backgrounded) and their battery cost per hour.
+- Unverified on a phone: D135 group hub forms in a real car with two or more phones on protocol 17 (WebRTC between phones on cellular through carrier NAT may fail; then nobody groups and nothing changes).
+- Unverified on a phone: D135 hub fallback on a real phone when the hub's app is killed (ICE consent failure timing vs the 25 s silence timeout).
+- Unverified on a phone: D135 real mobile-data counters with the hub on vs off (sim numbers only), and the hub phone's extra data and battery.
+- Unverified on a phone: D135 home Wi-Fi bulk catch-up runs once per stay and does not spike CPU (24 h replay through the dedupe sets).
+
+## Status 2026-12-19 — D135 landed (handoff)
+- Landed D135 (Wi-Fi home boost + group relay hub) from the `wifi-hub` agent: 4 commits, done-check pass, verify green (1861 tests). Adversarial deep review (2 reviewers) fixed before landing.
+- Needs a rebuild of the app (JS-only) to be on the phone; the data-saving work (706ed30) is in the same build.
+- Known limit: a hub that cannot publish a member's event does not tell the member; acked messages recover by retry, broadcasts may be lost.
+- Next: PRODUCT-GAPS #1, device burn-down of `docs/UNVERIFIED.md` (phone needed). D135 numbers are MODELLED only; hub phone uses more data in an all-cellular car (worst 9054 vs 5729 KB/h).

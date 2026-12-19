@@ -29,3 +29,4 @@ export * from './regroup';
 export * from './music';
 export * from './rideCardPlan';
 export * from './outbox';
+export * from './hub';

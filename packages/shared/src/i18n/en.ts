@@ -288,6 +288,8 @@ export const en = {
   'set.sharing': 'Sharing',
   'set.ghost': 'Ghost mode',
   'set.batteryHeartbeat': 'Low-battery pings',
+  'set.homeWifi': 'Home Wi-Fi boost',
+  'set.groupHub': 'Share one connection nearby',
   'set.bgLimited': 'Background sharing limited',
   'set.bgFixLocation': 'Allow all the time',
   'set.bgFixBattery': 'Turn off battery optimization',

@@ -23,6 +23,8 @@ import { Copilot } from './copilot';
 import { Walkie } from './walkie';
 import { watchTrip } from './tripGate';
 import { Crews } from './crews';
+import { LinkBoost } from './linkBoost';
+import { flushOutboxNow } from './outbox';
 import { roadKnowledge } from './roadKnowledge';
 import { createRelayPool, onRelayDropped, PING_EVERY_MS, radioStats, sameRelay, SENTINEL_PING_MS, setRelayPing } from './relayPool';
 import * as db from './db';
@@ -75,6 +77,7 @@ class Engine {
   musicQueues!: MusicQueues;
   memories!: Memories;
   private places: Place[] = [];
+  private linkBoost: LinkBoost | null = null;
   private booted: Promise<void> | null = null;
   private running = false;
   private purgeTimer: ReturnType<typeof setInterval> | null = null;
@@ -237,6 +240,14 @@ class Engine {
     // Trip-only sharing: a drive or convoy starting or ending shows or hides me now, not at the next fix.
     this.radioOffs.push(watchTrip(() => void this.publishFixNow()));
     this.radioOffs.push(onRelayDropped(this.onRelayGone));
+    // D135 home Wi-Fi boost + group relay hub (event-driven, no timer).
+    const links = new LinkBoost(this.crews, () => this.places, () => flushOutboxNow());
+    this.linkBoost = links;
+    void links.start();
+    this.radioOffs.push(() => {
+      links.stop();
+      if (this.linkBoost === links) this.linkBoost = null;
+    });
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     this.tracking.onBackgroundFix = () => {
@@ -408,6 +419,8 @@ class Engine {
       }
       else await this.crews.start();
       this.crews.setForeground(AppState.currentState === 'active');
+      // D135: a home Wi-Fi bulk catch-up that came due while narrowed runs now.
+      this.linkBoost?.refresh(true);
       // Avoid forcing a 4-relay broadcast on every stationary iOS background wake; moving wakes still publish immediately.
       if (AppState.currentState !== 'active' && this.tracking.currentProfile === 'still') {
         await this.tracking.maybePublishCurrent().catch(() => undefined);
@@ -595,6 +608,7 @@ class Engine {
     if (p.autoSwitchFaster === true && useApp.getState().nav?.faster) this.nav?.acceptFaster();
     if (p.checkInWaitMin !== undefined) updateCheckInWait(p.checkInWaitMin);
     if (p.batteryHeartbeat !== undefined) this.tracking.heartbeatRefresh();
+    if (p.homeWifiBoost !== undefined || p.groupHub !== undefined) this.linkBoost?.refresh(true);
     if (p.moments === false) useApp.getState().set({ moments: [] });
     if (p.drivingEmotePopups === false && (useApp.getState().driving || useApp.getState().nav?.active === true)) {
       useApp.getState().set({ emotes: [] });

@@ -1,6 +1,7 @@
 import {
   circleTopic,
   LOCAL_CAP_MASK,
+  PROTOCOL_VERSION,
   presenceTopic,
   replay,
   Router,
@@ -82,7 +83,7 @@ export class SimPhone {
     private readonly relays: SimRelayNet,
     private readonly direct: SimDirectNet,
     wakeNet: SimWakeNet,
-    cfg: { config: TransportConfig; publicRelays: string[]; pcRelays: string[]; oldBuild?: boolean },
+    cfg: { config: TransportConfig; publicRelays: string[]; pcRelays: string[]; oldBuild?: boolean; groupHub?: boolean },
   ) {
     this.circle = replay(log, id);
     this.oldBuild = !!cfg.oldBuild;
@@ -102,6 +103,8 @@ export class SimPhone {
       clock,
       // Old builds (protocol < 16) know no presence topic: never publish there, never subscribe to it.
       ...(this.oldBuild ? {} : { peerCaps: (peer: string) => this.caps.get(peer), presenceHeldAt: (peer: string) => this.heldAt.get(peer) }),
+      // D135 group relay hub (old builds know nothing of it).
+      groupHub: !this.oldBuild && !!cfg.groupHub,
     });
     if (this.oldBuild) this.router.setPresenceInterest(false);
     this.router.on('presence', (m) => {
@@ -169,6 +172,8 @@ export class SimPhone {
   sockets(all: number): number {
     if (!this.connected) return 0;
     if (this.state === 'sentinel' && this.router.inSentinel) return this.router.sentinelRelays().length;
+    // D135: a member of a group hub holds no relay subscription (the hub carries its traffic).
+    if (this.router.hubCovered) return 0;
     return all;
   }
 
@@ -222,7 +227,7 @@ export class SimPhone {
   async sendPresence(lat: number, lng: number, speed: number): Promise<void> {
     if (!this.connected) return;
     this.lastSentT = this.clock.now();
-    await this.router.broadcast('presence', utf8(JSON.stringify({ lat, lng, speed, t: this.clock.now(), ...(this.oldBuild ? {} : { pv: 16, cp: LOCAL_CAP_MASK }) })));
+    await this.router.broadcast('presence', utf8(JSON.stringify({ lat, lng, speed, t: this.clock.now(), ...(this.oldBuild ? {} : { pv: PROTOCOL_VERSION, cp: LOCAL_CAP_MASK }) })));
   }
 
   async sendEmote(to: string, preset: string): Promise<string | null> {

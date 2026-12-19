@@ -2,6 +2,7 @@ import type { CircleState } from './crypto/circle';
 import { open, sealWithId, type Opened } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
 import { fromUtf8, utf8 } from './crypto/sodium';
+import { GroupHub, HUB, HUB_FRAME, type HubChange, type HubRole, type HubStatus } from './hub';
 import { raceRelays } from './outbox';
 import { CAPS } from './protocol';
 import { NostrCarrier } from './transport/nostr';
@@ -147,6 +148,8 @@ export interface RouterOptions {
   peerCaps?: (deviceId: string) => number | null | undefined;
   /** Sender time (ms) of the newest fix already held from a member (persisted presence cache): the catch-up fetch starts there. */
   presenceHeldAt?: (deviceId: string) => number | null | undefined;
+  /** D135 group relay hub: take part in hub election over direct links (off unless set; see `setGroupHub`). */
+  groupHub?: boolean;
 }
 
 export interface DeliveryReport {
@@ -207,7 +210,13 @@ export class Router {
   get queued(): number {
     return this.pending.size;
   }
-  readonly stats = { sentDirect: 0, sentNostr: 0, sentRelay: 0, received: 0, rejected: 0, wakes: 0, bytesOut: 0 };
+  readonly stats = { sentDirect: 0, sentNostr: 0, sentRelay: 0, received: 0, rejected: 0, wakes: 0, bytesOut: 0, sentHub: 0 };
+  /** D135 group hub (null until enabled). */
+  private hub: GroupHub | null = null;
+  /** D135 home Wi-Fi: housemates whose direct links are kept warm (empty = old behaviour). */
+  private warm = new Set<string>();
+  /** `o.direct` with sends noted for the hub's liveness. */
+  private readonly direct: DirectLinks | undefined;
 
   constructor(private readonly o: RouterOptions) {
     this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds);
@@ -216,12 +225,189 @@ export class Router {
     this.pcRelays = [...(o.pcRelays ?? [])];
     this.clock = o.clock ?? systemClock;
     this.retryMs = o.retryMs ?? [4000, 10_000, 20_000];
-    o.direct?.onMessage((peer, bytes) => this.receive(bytes, 'direct', peer));
+    this.direct = o.direct ? this.watchDirect(o.direct) : undefined;
+    o.direct?.onMessage((peer, bytes) => {
+      // D135: a raw hub frame (uplink / downlink) rather than a sealed envelope.
+      if (bytes[0] === HUB_FRAME) {
+        if (this.hub) this.hub.onFrame(peer, bytes);
+        else this.stats.rejected++;
+        return;
+      }
+      this.receive(bytes, 'direct', peer);
+    });
     o.direct?.onSignal((peer, signal) => {
       void this.sendTo(peer, 'signal', utf8(JSON.stringify(signal)));
     });
     this.on('signal', (m) => o.direct?.handleSignal(m.sender, JSON.parse(fromUtf8(m.payload))));
     this.on('ack', (m) => this.handleAck(m));
+    if (o.groupHub) this.setGroupHub(true);
+  }
+
+  /** D135: take part in group relay hub election (direct links only). Off = old behaviour, own relays always. */
+  setGroupHub(on: boolean): void {
+    if (!on) {
+      this.near.clear();
+      this.hub?.setEnabled(false);
+      return;
+    }
+    if (!this.hub) {
+      this.hub = new GroupHub(this.hubHost());
+    }
+    this.hub.setEnabled(true);
+    this.hub.setActive(this.running && !this.sentinel);
+  }
+
+  /** D135: battery, charger and Wi-Fi for hub election. */
+  setHubStatus(s: HubStatus): void {
+    this.hub?.setStatus(s);
+  }
+
+  /** D135 group hub role of this phone in this circle. */
+  get hubRole(): HubRole {
+    return this.hub?.role ?? 'off';
+  }
+
+  /** D135: the hub this phone follows in this circle (null = own relays, or it is the hub). */
+  get hubOf(): string | null {
+    return this.hub?.following ?? null;
+  }
+
+  /** D135: this phone's inbox is carried by its hub (its own relay subscription is closed). */
+  get hubCovered(): boolean {
+    return this.hub?.covered ?? false;
+  }
+
+  get hubStats(): GroupHub['stats'] | null {
+    return this.hub?.stats ?? null;
+  }
+
+  /**
+   * D135 home Wi-Fi: keep direct links to these housemates warm (dialled now and re-dialled with back-off; kept through
+   * sentinel). Empty = old behaviour.
+   */
+  setWarmPeers(ids: string[]): void {
+    const st = this.o.circle();
+    const next = ids.filter((id) => id !== this.o.self.deviceId && st.members.has(id) && !st.removed.has(id)).slice(0, HUB.maxWarm);
+    this.warm = new Set(next);
+    if (!this.running || !this.direct || this.warm.size === 0) return;
+    const conn = new Set(this.direct.connected());
+    const now = this.clock.now();
+    for (const p of this.warm) if (!conn.has(p)) this.dial(p, now);
+    this.hub?.poke();
+  }
+
+  /** Housemates currently kept warm. */
+  get warmPeers(): string[] {
+    return [...this.warm];
+  }
+
+  /** D135 group hub: crewmates beside me (same place or car) that advertise `groupHub`; dialled so a group can form. */
+  private near = new Set<string>();
+
+  /**
+   * D135: crewmates right beside me. Only with the group hub on and the radio fully up: their direct links are dialled
+   * (back-off as for live traffic) so hub election can run; not kept through sentinel. Empty = old behaviour.
+   */
+  setNearPeers(ids: string[]): void {
+    const st = this.o.circle();
+    const caps = this.o.peerCaps;
+    const capable = (id: string) => {
+      const cp = caps?.(id);
+      return typeof cp === 'number' && (cp & CAPS.groupHub) !== 0;
+    };
+    const next = ids.filter((id) => id !== this.o.self.deviceId && st.members.has(id) && !st.removed.has(id) && capable(id)).slice(0, HUB.maxGroup);
+    this.near = new Set(next);
+    if (!this.running || this.sentinel || !this.direct || !this.hub || this.near.size === 0) return;
+    const conn = new Set(this.direct.connected());
+    const now = this.clock.now();
+    for (const p of this.near) if (!conn.has(p)) this.dial(p, now);
+    this.hub.poke();
+  }
+
+  /** The links layer, with every successful send noted for the hub (no beat needed while traffic flows). */
+  private watchDirect(d: DirectLinks): DirectLinks {
+    return {
+      connected: () => d.connected(),
+      send: (peer, bytes) => {
+        const ok = d.send(peer, bytes);
+        if (ok) this.hub?.sent(peer);
+        return ok;
+      },
+      onMessage: (h) => d.onMessage(h),
+      handleSignal: (peer, sig) => d.handleSignal(peer, sig),
+      onSignal: (h) => d.onSignal(h),
+      connect: (peer) => d.connect(peer),
+      disconnect: (peer) => d.disconnect(peer),
+      close: () => d.close(),
+    };
+  }
+
+  private hubHost(): ConstructorParameters<typeof GroupHub>[0] {
+    const count = (ok: boolean, n: number) => {
+      if (ok) {
+        this.stats.sentDirect++;
+        this.stats.bytesOut += n;
+      }
+      return ok;
+    };
+    return {
+      self: this.o.self.deviceId,
+      clock: this.clock,
+      isMember: (id) => {
+        const st = this.o.circle();
+        return id !== this.o.self.deviceId && st.members.has(id) && !st.removed.has(id);
+      },
+      connected: () => this.direct?.connected() ?? [],
+      capable: (id) => {
+        const cp = this.o.peerCaps?.(id);
+        return typeof cp === 'number' && (cp & CAPS.groupHub) !== 0;
+      },
+      sendFrame: (peer, frame) => !!this.direct && count(this.direct.send(peer, frame), frame.length),
+      publish: async (relays, ev) => {
+        const ok = await this.carrier.publish(relays, ev);
+        if (ok) this.stats.bytesOut += ev.content.length;
+        return ok;
+      },
+      opened: (env) => {
+        try {
+          const m = open(this.o.circle(), env);
+          return { sender: m.sender, kind: m.kind };
+        } catch {
+          return null;
+        }
+      },
+      rebuild: (sender, t, env) => this.carrier.rebuildEvent(this.o.circle(), sender, env, t),
+      relaysFor: (kind, copies, presenceTopic) => {
+        const spec = (KINDS as Record<string, { fn: FunctionName } | undefined>)[kind];
+        const all = spec && this.config[spec.fn] === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
+        return { first: copies ? all.slice(0, copies) : all, rest: copies && presenceTopic ? all.slice(copies) : [] };
+      },
+      topicOf: (ev, followers) => this.carrier.classify(this.o.circle(), ev, this.clock.now(), followers),
+      deliverUp: (ev, env, from) => {
+        // The hub's own copy of a member's uplink: only if addressed to the circle or to me, never another's inbox.
+        // Same peer list as the relay path (one classify cache entry); a follower's inbox classifies as that follower.
+        const t = this.carrier.classify(this.o.circle(), ev, this.clock.now(), this.hub?.followers() ?? []);
+        if (t === 'circle' || t === 'presence' || t === this.o.self.deviceId) this.receive(env, 'direct', from);
+      },
+      deliverDown: (evId, env, historic) => {
+        // Down from my hub: open() checks the original sender's signature; held ids skip a later own replay.
+        const r = this.accept(env, 'nostr', undefined, historic);
+        if (r !== 'bad') this.carrier.noteSeen(evId);
+      },
+      presenceInterest: () => this.presenceInterest,
+      interestChanged: () => {
+        if (this.running) this.refreshPresence();
+      },
+      changed: (c) => this.onHubChange(c),
+    };
+  }
+
+  private onHubChange(c: HubChange): void {
+    if (!this.running) return;
+    const nowS = Math.floor(this.clock.now() / 1000);
+    // Fell back (or swapped hubs): replay my own relays from the last moment the hub was known good.
+    if (c.wasCovered) this.resubscribe(Math.min(nowS - HUB.replayMarginS, c.okAtS - HUB.replayMarginS));
+    else if (c.covered || c.followersChanged) this.resubscribe(nowS - HUB.joinReplayS);
   }
 
   get transportConfig(): TransportConfig {
@@ -248,6 +434,7 @@ export class Router {
     this.presenceGap = true;
     this.resubscribe(sinceS);
     this.scheduleDayRollover();
+    this.hub?.setActive(true);
   }
 
   private rolloverTimer: unknown = null;
@@ -268,9 +455,34 @@ export class Router {
   resubscribe(sinceS: number): void {
     // Alone in the crew: nobody can address us on these topics (joins and removals travel through the invite
     // topics and the mailbox), so no relay subscription is held until a member appears (the caller resubscribes then).
-    const relays = this.hasPeers() ? this.subscribedRelays() : [];
-    this.carrier.subscribe(relays, this.o.circle(), this.clock.now(), sinceS, (env) => this.receive(env, 'nostr'));
+    // D135: a member of a group hub holds none either (the hub's subscription carries its inbox).
+    const relays = this.hasPeers() && !this.hub?.covered ? this.subscribedRelays() : [];
+    const followers = this.hub?.followers() ?? [];
+    if (followers.length === 0) {
+      this.carrier.subscribe(relays, this.o.circle(), this.clock.now(), sinceS, (env) => this.receive(env, 'nostr'));
+    } else {
+      this.carrier.subscribe(relays, this.o.circle(), this.clock.now(), sinceS, (env, ev) => this.fromRelay(env, ev, false), followers);
+    }
     this.refreshPresence();
+  }
+
+  /** D135 hub: an event from my relays. A follower's inbox goes down only; the rest is mine and goes down too. */
+  private fromRelay(env: Uint8Array, ev: Parameters<GroupHub['forward']>[0], historic: boolean): void {
+    const hub = this.hub;
+    const fs = hub?.followers() ?? [];
+    if (!hub || fs.length === 0) {
+      this.receive(env, 'nostr', undefined, historic);
+      return;
+    }
+    const t = this.carrier.classify(this.o.circle(), ev, this.clock.now(), fs);
+    if (t !== null && t !== 'circle' && t !== 'presence' && t !== this.o.self.deviceId) {
+      hub.forward(ev, env, null, historic);
+      return;
+    }
+    let sender: string | null = null;
+    const r = this.accept(env, 'nostr', undefined, historic, (s) => (sender = s));
+    // 'dup' too: I may have had it directly from a peer my followers are not linked to (links decide in forward).
+    if (r !== 'bad') hub.forward(ev, env, sender, historic, r === 'dup');
   }
 
   private foreground = true;
@@ -298,11 +510,13 @@ export class Router {
     if (this.presenceInterest === on) return;
     this.presenceInterest = on;
     if (this.running) this.refreshPresence();
+    this.hub?.interestChanged();
   }
 
   /** Re-issue the presence-topic live subscription, plus the newest-fix fetch when there is a gap someone may look at. */
   refreshPresence(): void {
-    const on = this.running && this.presenceInterest && !this.sentinel && this.hasPeers();
+    const hubWants = this.hub?.followersWantPresence() ?? false;
+    const on = this.running && (this.presenceInterest || hubWants) && !this.sentinel && this.hasPeers();
     if (!on) this.presenceGap = true;
     // Mixed crew (someone without the cap, as we see it): presence stays on the circle topic, which the main
     // subscription already replays, so no fetch. The live stream stays open either way (caps can disagree for a moment).
@@ -315,14 +529,21 @@ export class Router {
     const relays = this.config.presence === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
     // Fixes are written to the first PRESENCE_RELAY_COPIES relays (the rest only when those fail): fetch from those.
     const fetchRelays = fetch ? (PRESENCE_RELAY_COPIES ? relays.slice(0, PRESENCE_RELAY_COPIES) : relays) : [];
+    // D135 hub: my followers' fixes reach me directly (I publish them), so their relay echoes are not fetched.
+    const mine = new Set(this.hub?.followers() ?? []);
     const friends = [...st.members.keys()]
-      .filter((m) => m !== this.o.self.deviceId)
+      .filter((m) => m !== this.o.self.deviceId && !mine.has(m))
       .map((id) => {
         const t = this.o.presenceHeldAt?.(id);
         return typeof t === 'number' && Number.isFinite(t) ? { id, heldS: Math.floor(t / 1000) } : { id };
       });
     // A fetched (historic) fix says nothing about whether its sender is awake now: it must not suppress the early wake.
-    this.carrier.subscribePresence(relays, st, this.clock.now(), friends, on, fetchRelays, (env, _ev, historic) => this.receive(env, 'nostr', undefined, historic));
+    const following = !!this.hub?.covered;
+    if (!hubWants) {
+      this.carrier.subscribePresence(relays, st, this.clock.now(), friends, on, fetchRelays, (env, _ev, historic) => this.receive(env, 'nostr', undefined, historic), !following);
+    } else {
+      this.carrier.subscribePresence(relays, st, this.clock.now(), friends, on, fetchRelays, (env, ev, historic) => this.fromRelay(env, ev, historic));
+    }
   }
 
   /** Every other member advertises `presenceTopic` (unknown = no): only then may presence leave the circle topic. */
@@ -346,9 +567,10 @@ export class Router {
       this.clock.clearTimeout(this.rolloverTimer);
       this.rolloverTimer = null;
     }
+    this.hub?.setActive(false);
     this.carrier.close();
     // Idle peer connections still send ICE consent checks every few seconds: a stopped router drops them.
-    this.o.direct?.close();
+    this.direct?.close();
     this.directRetry.clear();
     for (const p of this.pending.values()) if (p.timer) this.clock.clearTimeout(p.timer);
     this.pending.clear();
@@ -378,8 +600,15 @@ export class Router {
   enterSentinel(sinceS: number): void {
     if (!this.running || this.sentinel) return;
     this.sentinel = true;
-    this.o.direct?.close();
-    this.directRetry.clear();
+    // D135: no group hub while narrowed; home Wi-Fi keeps its housemates' links (a little battery, instant delivery).
+    this.hub?.setActive(false);
+    if (this.warm.size === 0) {
+      this.direct?.close();
+      this.directRetry.clear();
+    } else if (this.direct) {
+      for (const p of this.direct.connected()) if (!this.warm.has(p)) this.direct.disconnect(p);
+      for (const p of [...this.directRetry.keys()]) if (!this.warm.has(p)) this.directRetry.delete(p);
+    }
     this.resubscribe(sinceS);
   }
 
@@ -389,6 +618,7 @@ export class Router {
     this.sentinel = false;
     this.failover = 0;
     if (this.running) this.resubscribe(sinceS);
+    if (this.running) this.hub?.setActive(true);
   }
 
   /** A wake-worthy kind (see `wakesFromSentinel`) arrived while in sentinel mode. */
@@ -444,7 +674,7 @@ export class Router {
   async resend(peer: string, kind: Kind, env: Uint8Array): Promise<boolean> {
     if (!this.running) return false;
     let direct = false;
-    if (this.o.direct?.connected().includes(peer) && this.o.direct.send(peer, env)) {
+    if (this.direct?.connected().includes(peer) && this.direct.send(peer, env)) {
       direct = true;
       this.stats.sentDirect++;
       this.stats.bytesOut += env.length;
@@ -486,18 +716,30 @@ export class Router {
     const spec = KINDS[kind];
     const members = [...st.members.keys()].filter((m) => m !== this.o.self.deviceId);
     if (members.length === 0) return id;
-    const direct = new Set(this.o.direct?.connected() ?? []);
+    const direct = new Set(this.direct?.connected() ?? []);
     let sentDirectCount = 0;
+    // D135: the followed hub gets this broadcast inside the uplink below, not a second time directly.
+    const viaHub = this.hub?.following ?? null;
+    this.hub?.poke();
     for (const m of members) {
-      if (direct.has(m) && this.o.direct!.send(m, env)) {
+      if (m === viaHub && direct.has(m)) continue;
+      if (direct.has(m) && this.direct!.send(m, env)) {
         sentDirectCount++;
         this.stats.sentDirect++;
         this.stats.bytesOut += env.length;
       }
     }
-    const allDirect = sentDirectCount === members.length;
+    const skippedHub = viaHub !== null && direct.has(viaHub);
+    const allDirect = sentDirectCount === members.length - (skippedHub ? 1 : 0);
+    // Everyone else got it directly and it is ephemeral: the hub just gets its direct copy (no relay, as without a hub).
+    const hubDirect = skippedHub && allDirect && !spec.durable;
     // Everyone got it directly: a durable kind keeps one relay copy for catch-up instead of one per relay.
-    if (spec.durable || !allDirect) await this.viaNostr(kind, env, now, undefined, allDirect ? 1 : undefined);
+    const ok = hubDirect ? false : spec.durable || !allDirect ? await this.viaNostr(kind, env, now, undefined, allDirect ? 1 : undefined) : true;
+    // The hub copy did not go (direct-only, or the link dropped mid-send): the hub still gets it directly when it can.
+    if (!ok && viaHub && direct.has(viaHub) && this.direct!.send(viaHub, env)) {
+      this.stats.sentDirect++;
+      this.stats.bytesOut += env.length;
+    }
     return id;
   }
 
@@ -521,7 +763,7 @@ export class Router {
 
   /** No direct link and not heard from for `ASLEEP_AFTER_MS` (or never): likely backgrounded. */
   private peerLooksAsleep(peer: string, now: number): boolean {
-    if (this.o.direct?.connected().includes(peer)) return false;
+    if (this.direct?.connected().includes(peer)) return false;
     const seen = this.lastSeen.get(peer);
     return seen === undefined || now - seen > ASLEEP_AFTER_MS;
   }
@@ -542,11 +784,11 @@ export class Router {
     const spec = KINDS[kind];
     if (!this.running || spec.durable || spec.ack) return 'dropped';
     const now = this.clock.now();
-    const direct = this.o.direct?.connected().includes(peer) ?? false;
+    const direct = this.direct?.connected().includes(peer) ?? false;
     const key = `${kind} ${peer}`;
     if (!direct && now - (this.liveRelayAt.get(key) ?? -Infinity) < relayGapMs) return 'dropped';
     const env = sealWithId(this.o.circle(), this.o.self, kind, payload, now).wire;
-    if (direct && this.o.direct!.send(peer, env)) {
+    if (direct && this.direct!.send(peer, env)) {
       this.stats.sentDirect++;
       this.stats.bytesOut += env.length;
       return 'direct';
@@ -556,23 +798,24 @@ export class Router {
     return (await this.viaNostr(kind, env, now, peer)) ? 'relay' : 'dropped';
   }
 
-  private async transmit(peer: string, kind: Kind, env: Uint8Array, now: number): Promise<boolean> {
+  private async transmit(peer: string, kind: Kind, env: Uint8Array, now: number, attempt = 1): Promise<boolean> {
     const spec = KINDS[kind];
     let sentDirect = false;
     // Signalling must always travel over Nostr so half-open direct channels never deadlock.
-    if (kind !== 'signal' && this.o.direct?.connected().includes(peer)) {
-      sentDirect = this.o.direct.send(peer, env);
+    if (kind !== 'signal' && this.direct?.connected().includes(peer)) {
+      sentDirect = this.direct.send(peer, env);
       if (sentDirect) {
         this.stats.sentDirect++;
         this.stats.bytesOut += env.length;
       }
     }
-    if (!sentDirect || spec.durable) return (await this.viaNostr(kind, env, now, peer, sentDirect ? 1 : undefined)) || sentDirect;
+    // D135: a retry (attempt 2+) skips the hub and publishes itself, so a hub that drops traffic cannot black-hole it.
+    if (!sentDirect || spec.durable) return (await this.viaNostr(kind, env, now, peer, sentDirect ? 1 : undefined, attempt >= 2)) || sentDirect;
     return sentDirect;
   }
 
   /** `maxRelays`: already delivered directly, so the relay copy is only a backup (fewer sockets and radio bursts). */
-  private async viaNostr(kind: Kind, env: Uint8Array, now: number, to?: string, maxRelays?: number): Promise<boolean> {
+  private async viaNostr(kind: Kind, env: Uint8Array, now: number, to?: string, maxRelays?: number, skipHub = false): Promise<boolean> {
     const spec = KINDS[kind];
     const mode = this.config[spec.fn];
     const all = mode === 'relay' ? this.pcRelays : (this.o.publicRelays ?? DEFAULT_PUBLIC_RELAYS);
@@ -581,6 +824,13 @@ export class Router {
     const relays = this.targets(copies ? all.slice(0, copies) : all, kind);
     const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS, presenceTopic };
     const ev = this.carrier.buildEvent(this.o.circle(), env, now, opts);
+    // D135: following a group hub: it publishes this exact event (my author key, my sealed and signed envelope).
+    if (!skipHub && this.hub?.following) {
+      if (this.hub.uplink(ev, env, { presenceTopic: !!presenceTopic, copies: copies ?? 0, to: to ?? null })) {
+        this.stats.sentHub++;
+        return true;
+      }
+    }
     let ok = await this.carrier.publish(relays, ev);
     // Presence-topic copies all failed: fall through to the remaining relays (subscribers listen on every relay).
     if (!ok && presenceTopic && copies && !maxRelays) {
@@ -604,7 +854,7 @@ export class Router {
     p.timer = this.clock.setTimeout(() => {
       if (!this.pending.has(p.id)) return;
       p.attempts++;
-      void this.transmit(p.to, p.kind, p.env, this.clock.now()).then((reached) => {
+      void this.transmit(p.to, p.kind, p.env, this.clock.now(), p.attempts).then((reached) => {
         // Acked meanwhile: nothing to keep.
         if (reached || this.pending.has(p.id)) this.emitOutgoing(p, reached);
       });
@@ -639,23 +889,29 @@ export class Router {
 
   /** Entry point for envelopes from any carrier. */
   receive(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false): void {
+    this.accept(env, via, directPeer, historic);
+  }
+
+  /** `receive`, telling whether the envelope was new, a duplicate, or rejected (bad / not a member / wrong peer). */
+  private accept(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false, senderOut?: (s: string) => void): 'new' | 'dup' | 'bad' {
     let m: Opened;
     try {
       m = open(this.o.circle(), env);
     } catch {
       this.stats.rejected++;
-      return;
+      return 'bad';
     }
     if (directPeer && m.sender !== directPeer) {
       this.stats.rejected++;
-      return;
+      return 'bad';
     }
+    senderOut?.(m.sender);
     const now = this.clock.now();
     if (!historic) this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));
     const kind = m.kind as Kind;
     // Ack even duplicates (the first ack may have been lost).
     if (KINDS[kind]?.ack) void this.sendTo(m.sender, 'ack', utf8(m.id));
-    if (this.markSeen(m.id)) return;
+    if (this.markSeen(m.id)) return 'dup';
     this.stats.received++;
     const inc: Incoming = { ...m, via, receivedAt: now };
     // A handler that chokes on a payload from a different app version must not drop the rest of the envelope.
@@ -667,20 +923,33 @@ export class Router {
       }
     }
     if (this.sentinel && wakesFromSentinel(kind)) for (const l of this.sentinelWakeListeners) l(kind);
-    if (via === 'direct') this.directRetry.delete(m.sender);
-    // Open a direct WebRTC link only for live/high-rate traffic (never on passive presence/watch/sync-sv).
+    if (via === 'direct') {
+      this.directRetry.delete(m.sender);
+      this.hub?.heard(m.sender);
+      this.hub?.poke();
+    }
+    // Open a direct WebRTC link only for live/high-rate traffic (never on passive presence/watch/sync-sv), and to
+    // home Wi-Fi housemates (D135, also while narrowed).
     const wantDirect = kind === 'presence-live' || kind === 'copilot-sync' || kind === 'walkie' || kind === 'drive-along';
+    const warm = this.warm.has(m.sender);
+    const near = !!this.hub && this.near.has(m.sender);
     // Either side may dial: live traffic is often one-way (the watched phone sends, the viewer only receives), and the
     // links layer resolves glare (both offering) by device id, so restricting this to the lower id lost one direction.
-    if (wantDirect && !this.sentinel && via !== 'direct' && this.o.direct && !this.o.direct.connected().includes(m.sender)) {
-      const retry = this.directRetry.get(m.sender);
-      if (!retry || now >= retry.nextAt) {
-        const step = retry ? Math.min(retry.step + 1, 5) : 0;
-        const backoffMs = Math.min(5 * 60_000, 15_000 * 2 ** step);
-        this.directRetry.set(m.sender, { nextAt: now + backoffMs, step });
-        this.o.direct.connect(m.sender);
-      }
+    if ((((wantDirect || near) && !this.sentinel) || warm) && via !== 'direct' && this.direct && !this.direct.connected().includes(m.sender)) {
+      this.dial(m.sender, now);
     }
+    return 'new';
+  }
+
+  /** Dial a direct link with per-peer back-off (15 s doubling to 5 min). */
+  private dial(peer: string, now: number): void {
+    if (!this.direct) return;
+    const retry = this.directRetry.get(peer);
+    if (retry && now < retry.nextAt) return;
+    const step = retry ? Math.min(retry.step + 1, 5) : 0;
+    const backoffMs = Math.min(5 * 60_000, 15_000 * 2 ** step);
+    this.directRetry.set(peer, { nextAt: now + backoffMs, step });
+    this.direct.connect(peer);
   }
 
   private hasPeers(): boolean {

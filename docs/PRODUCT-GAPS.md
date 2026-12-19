@@ -178,6 +178,7 @@ Each iteration of `IMPROVEMENT-LOOP.md` appends one line: date, item done or dem
 - 2026-12-08 re-rank: road departure + idle check-ins (D128, unverified on device): GPS swerve-and-stop asks the driver after 90 s, friends hear only if unanswered; idle phones check in by charger, battery and place, and a crewmate beside you can carry your check-ins.
 - 2026-12-09 re-rank: background profile switches (D129, emulator-verified): a drive that starts with the screen off now gets the driving request without opening the app (patched expo-location); iOS adds an app-refresh wake; road departure ignores GPS glitches. Next: phone check on the OnePlus (OEM kill + activity transition) and a compile-only iOS run.
 - 2026-12-09 re-rank: D131 removes Mapbox's 1 Hz GPS request whenever the app is hidden (emulator-verified; the largest background drain found), retries refused background starts on the next fix or transition, and surfaces missing background permissions in Settings. Next: OnePlus battery-window before/after and a real drive with the screen off.
+- 2026-12-19 re-rank: home Wi-Fi boost + group relay hub (D135, unverified on device, MODELLED): crewmates in one car or place share one relay connection (car mean −29 % mobile data, sockets 3 → 0.75; the hub phone carries more), housemates at home on Wi-Fi keep instant direct links; next is a two-phone car test and real data counters.
 
 ## New candidates (search 2026-12-05)
 Not in Life360, Google Maps or Waze; each fits P2P, free tiers and existing modules. Sources checked 2026-12-05 unless marked (?).

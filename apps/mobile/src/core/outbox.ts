@@ -62,6 +62,11 @@ export async function startDelayOutbox(c: Crews): Promise<void> {
   void flush(false);
 }
 
+/** D135 home Wi-Fi bulk catch-up: send whatever is due now. */
+export function flushOutboxNow(): void {
+  if (box.size) void flush(true);
+}
+
 /** Sends due rows (`all` on the online transition). */
 async function flush(all: boolean): Promise<void> {
   if (timer) clearTimeout(timer);

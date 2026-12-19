@@ -9,7 +9,7 @@
  * - Presence carries `pv` (protocol version) and `cp` (capability bitmask). Absent means a pre-capability build
  *   (protocol 1) that supports the baseline kinds only.
  */
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 
 export const CAPS = {
   /** 'presence-precise' + 'sender-key' (per-friend precision). */
@@ -62,6 +62,8 @@ export const CAPS = {
   ring: 8388608,
   /** Presence on its own topic (protocol 16): used only once every member advertises it; older builds keep the circle topic. */
   presenceTopic: 16777216,
+  /** Group relay hub (protocol 17, D135): 'hub-beat' / 'hub-ev' over direct links. Unknown = never in a group; keeps its own relays. */
+  groupHub: 33554432,
 } as const;
 
 export type Capability = keyof typeof CAPS;
@@ -69,7 +71,7 @@ export type Capability = keyof typeof CAPS;
 /** What a protocol-1 build (no `pv` / `cp` on the wire) is known to do. */
 export const BASELINE_CAPS: Capability[] = ['precisePresence', 'hazards', 'arrivals'];
 
-export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie', 'ring', 'presenceTopic'];
+export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie', 'ring', 'presenceTopic', 'groupHub'];
 
 export function capMask(caps: Capability[]): number {
   return caps.reduce((m, c) => m | CAPS[c], 0);

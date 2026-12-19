@@ -173,6 +173,18 @@ export class SimDirectNet {
   private readonly rnd: () => number;
   private readonly links = new Map<string, SimDirect>();
   readonly reachable = new Map<string, boolean>();
+  /** Direct-link payload bytes per phone (D135: on cellular these are mobile data too). */
+  readonly bytesOut = new Map<string, number>();
+  readonly bytesIn = new Map<string, number>();
+
+  /** Frozen phones (app hung, ICE consent not failed yet): their links look up, nothing gets through. */
+  readonly muted = new Set<string>();
+  private readonly lastAt = new Map<string, number>();
+
+  /** Same place / same car: this pair can always open a channel while both are online. */
+  forceReachable(a: string, b: string): void {
+    this.reachable.set(this.pairKey(a, b), true);
+  }
 
   constructor(
     private readonly clock: SimClock,
@@ -208,7 +220,15 @@ export class SimDirectNet {
     if (!this.canConnect(from, to) || this.rnd() < DIRECT.loss) return false;
     const target = this.links.get(to);
     if (!target) return false;
-    this.clock.setTimeout(() => target.inbound(from, bytes), DIRECT.latencyMs[0] + this.rnd() * (DIRECT.latencyMs[1] - DIRECT.latencyMs[0]));
+    if (this.muted.has(from) || this.muted.has(to)) return true;
+    // Data-channel framing (SCTP/DTLS) adds ~60 bytes per message.
+    this.bytesOut.set(from, (this.bytesOut.get(from) ?? 0) + bytes.length + 60);
+    this.bytesIn.set(to, (this.bytesIn.get(to) ?? 0) + bytes.length + 60);
+    // A data channel is ordered: a message never overtakes an earlier one on the same pair.
+    const key = `${from}>${to}`;
+    const at = Math.max(this.lastAt.get(key) ?? 0, this.clock.now() + DIRECT.latencyMs[0] + this.rnd() * (DIRECT.latencyMs[1] - DIRECT.latencyMs[0]));
+    this.lastAt.set(key, at);
+    this.clock.setTimeout(() => target.inbound(from, bytes), at - this.clock.now());
     return true;
   }
 

@@ -47,9 +47,9 @@ export interface DataReport {
   inByClassKBPerH: Record<string, number>;
 }
 
-const PING_BYTES = 260; // REQ + EOSE + CLOSE of one nostr-tools keep-alive
+export const PING_BYTES = 260; // REQ + EOSE + CLOSE of one nostr-tools keep-alive
 
-function dataReport(ids: string[], relays: SimRelayNet, durationMin: number, keepaliveBytes: number): DataReport {
+export function dataReport(ids: string[], relays: SimRelayNet, durationMin: number, keepaliveBytes: number): DataReport {
   const hours = Math.max(1e-9, (ids.length * durationMin) / 60);
   const sum = (m: Map<string, number>) => ids.reduce((a, id) => a + (m.get(id) ?? 0), 0);
   const eventsIn = sum(relays.bytesIn) / 1024 / hours;

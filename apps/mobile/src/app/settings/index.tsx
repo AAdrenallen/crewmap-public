@@ -168,6 +168,22 @@ export default function Settings() {
           label={t('set.batteryHeartbeat')}
           value={s.batteryHeartbeat}
           onChange={(v) => set({ batteryHeartbeat: v })}
+        />
+        <SwitchRow
+          testID="set-home-wifi"
+          icon="home"
+          tint={th.accent}
+          label={t('set.homeWifi')}
+          value={s.homeWifiBoost}
+          onChange={(v) => set({ homeWifiBoost: v })}
+        />
+        <SwitchRow
+          testID="set-group-hub"
+          icon="users"
+          tint={th.accent}
+          label={t('set.groupHub')}
+          value={s.groupHub}
+          onChange={(v) => set({ groupHub: v })}
           last
         />
       </Group>

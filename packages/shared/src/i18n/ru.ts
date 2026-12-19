@@ -279,6 +279,8 @@ export const ru: Record<I18nKey, string> = {
   'set.sharing': 'Доступ',
   'set.ghost': 'Режим невидимки',
   'set.batteryHeartbeat': 'Сигнал при низком заряде',
+  'set.homeWifi': 'Ускорение по Wi-Fi дома',
+  'set.groupHub': 'Общее подключение рядом',
   'set.bgLimited': 'Фоновая передача ограничена',
   'set.bgFixLocation': 'Разрешить всегда',
   'set.bgFixBattery': 'Отключить оптимизацию батареи',

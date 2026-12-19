@@ -12,6 +12,7 @@ import {
   ViewerDemand,
   type DeviceIdentity,
   type FriendPresence,
+  type HubStatus,
   type Presence,
   type RelayPool,
   type SharingPolicy,
@@ -56,6 +57,14 @@ function trackOnline(write: () => void): () => void {
       onlineTimer = null;
     }
   };
+}
+
+/** D135 link state from LinkBoost, applied to every crew router. */
+export interface LinkState {
+  groupHub: boolean;
+  status: HubStatus;
+  warm: string[];
+  near: string[];
 }
 
 /**
@@ -115,6 +124,8 @@ export class Network {
       peerCaps: (id) => this.presenceBook?.get(id)?.cp,
       // Newest fix held per friend (same cache): an app-open fetch asks only for fixes after it.
       presenceHeldAt: (id) => this.presenceBook?.get(id)?.t,
+      // D135 group relay hub (setting; status and near crewmates come from LinkBoost via applyLinks).
+      groupHub: s.groupHub,
     });
     this.router = router;
     this.sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));
@@ -276,6 +287,27 @@ export class Network {
     const lastOnline = await kvGet<number>(`lastOnline:${st.circleId}`, 0);
     const nowS = Math.floor(Date.now() / 1000);
     r.exitSentinel(Math.max(nowS - 3 * 86_400, Math.min(nowS - 3600, lastOnline - 600)));
+  }
+
+  /** D135: group hub on/off and status, warm housemates and crewmates beside me (kept to this crew's members). */
+  applyLinks(l: LinkState): void {
+    const r = this.router;
+    if (!r) return;
+    const mine = (ids: string[]) => ids.filter((id) => this.has(id));
+    r.setGroupHub(l.groupHub);
+    r.setHubStatus(l.status);
+    r.setWarmPeers(mine(l.warm));
+    r.setNearPeers(l.groupHub ? mine(l.near) : []);
+  }
+
+  /** D135 home Wi-Fi bulk catch-up: a wide replay and a doc state exchange while the data is free. */
+  /** False when it could not run (no router, or narrowed to sentinel). */
+  bulkCatchUp(replayS: number): boolean {
+    const r = this.router;
+    if (!r || r.inSentinel) return false;
+    r.resubscribe(Math.floor(Date.now() / 1000) - replayS);
+    void this.sync?.announce();
+    return true;
   }
 
   applyTransportSettings(): void {

@@ -64,7 +64,7 @@ import { hasMapboxToken, matrixFrom } from './mapbox';
 import { loadCrewBias, setCrewBias } from './etaTruth';
 import { DRIVE_SAMPLES_KEY } from './tracking';
 import { crewBiasOf, fitClassModels, sampleObs, type DriveSample } from '@crewmap/shared/navigation';
-import { Network } from './network';
+import { Network, type LinkState } from './network';
 import { syncPulseWidget } from './pulseWidget';
 import { useAsks, withOnceShares } from './asksStore';
 import { useApp, type AppFriendAggs, type CrewInfo, type FriendView, type Profile } from './store';
@@ -360,6 +360,21 @@ export class Crews {
     for (const c of this.crews.values()) c.net.applyTransportSettings();
   }
 
+  private links: LinkState | null = null;
+
+  /** D135 (LinkBoost): group hub setting and status, warm housemates, crewmates beside me; every crew, and crews started later. */
+  applyLinks(l: LinkState): void {
+    this.links = l;
+    for (const c of this.crews.values()) c.net.applyLinks(l);
+  }
+
+  /** D135 home Wi-Fi bulk catch-up on every crew; false when none could run (radio narrowed or closed). */
+  bulkCatchUp(replayS: number): boolean {
+    let ran = false;
+    for (const c of this.crews.values()) if (c.net.bulkCatchUp(replayS)) ran = true;
+    return ran;
+  }
+
   async rotateIfStale(): Promise<void> {
     for (const c of this.crews.values()) await c.circle.rotateIfStale();
   }
@@ -399,6 +414,7 @@ export class Crews {
     await c.circle.startNetwork();
     await c.net.start();
     c.net.router?.setForeground(this.foreground);
+    if (this.links) c.net.applyLinks(this.links);
     if (alreadyAttached || this.attached.has(id)) return;
     this.attach(id, c);
     const demand = c.net.demand;
@@ -917,7 +933,7 @@ export class Crews {
 
   /** Summed transport counters over all crews (developer screen). */
   statsSum(): RouterStats {
-    const out: RouterStats = { sentDirect: 0, sentNostr: 0, sentRelay: 0, received: 0, rejected: 0, wakes: 0, bytesOut: 0 };
+    const out: RouterStats = { sentDirect: 0, sentNostr: 0, sentRelay: 0, received: 0, rejected: 0, wakes: 0, bytesOut: 0, sentHub: 0 };
     for (const c of this.crews.values()) {
       const st = c.net.router?.stats;
       if (st) for (const k of Object.keys(out) as (keyof RouterStats)[]) out[k] += st[k];

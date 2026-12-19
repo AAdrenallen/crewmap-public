@@ -1,4 +1,4 @@
-import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent, getEventHash, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import type { CircleState } from '../crypto/circle';
 import { b64, hex, keyedHash, u32be, unb64, utf8 } from '../crypto/sodium';
 import { KIND_DURABLE, KIND_EPHEMERAL, type NostrEvent, type NostrFilter, type RelayPool } from './types';
@@ -137,7 +137,15 @@ export class NostrCarrier {
    * Subscribe to the circle topics for yesterday, today and tomorrow (clock skew around midnight), for the current and previous epoch (rotation grace),
    * plus our unicast topics. `sinceS` replays durable events we missed while offline.
    */
-  subscribe(relays: string[], st: CircleState, now: number, sinceS: number, onEnvelope: (env: Uint8Array, ev: NostrEvent) => void): void {
+  subscribe(
+    relays: string[],
+    st: CircleState,
+    now: number,
+    sinceS: number,
+    onEnvelope: (env: Uint8Array, ev: NostrEvent) => void,
+    /** D135 hub: also the unicast topics of these followers (their inbox comes down through this phone). */
+    alsoFor: readonly string[] = [],
+  ): void {
     for (const s of this.subs) s.close();
     this.subs = [];
     if (relays.length === 0) return;
@@ -147,6 +155,7 @@ export class NostrCarrier {
       if (!st.epochKeys.has(ep)) continue;
       for (const d of [day - 1, day, day + 1]) {
         topics.push(circleTopic(st, ep, d), recipientTopic(st, ep, this.selfId, d));
+        for (const f of alsoFor) topics.push(recipientTopic(st, ep, f, d));
       }
     }
     const filter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topics, since: sinceS };
@@ -179,6 +188,8 @@ export class NostrCarrier {
     on: boolean,
     fetchRelays: string[],
     onEnvelope: (env: Uint8Array, ev: NostrEvent, historic: boolean) => void,
+    /** False (D135 member of a hub): no live stream, only the per-friend newest-fix fetch. */
+    live = true,
   ): void {
     this.closePresence();
     if (!on || relays.length === 0 || friends.length === 0) return;
@@ -203,8 +214,8 @@ export class NostrCarrier {
       }
     };
     const have = (id: string) => this.seen.has(id);
-    const live: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topicsFor(liveDays), authors: friends.flatMap((f) => authorsFor(f.id, liveDays)), since: nowS };
-    this.presenceSubs.push(this.pool.subscribe(relays, live, { alreadyHaveEvent: have, onevent: handler(false) }));
+    const liveFilter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topicsFor(liveDays), authors: friends.flatMap((f) => authorsFor(f.id, liveDays)), since: nowS };
+    if (live) this.presenceSubs.push(this.pool.subscribe(relays, liveFilter, { alreadyHaveEvent: have, onevent: handler(false) }));
     const limit = friends.length + 2;
     for (const f of fetchRelays.length ? friends : []) {
       const sinceS = Math.max(nowS - LATEST_PRESENCE_LOOKBACK_S, f.heldS ?? 0);
@@ -235,6 +246,88 @@ export class NostrCarrier {
     for (const s of this.subs) s.close();
     this.subs = [];
     this.closePresence();
+  }
+
+  /**
+   * D135: what an event's topic tag is to this circle: a unicast recipient among `peers` (or self), the presence topic,
+   * the circle topic, or null (not ours). Cached per day / epoch / peer set.
+   */
+  classify(st: CircleState, ev: NostrEvent, now: number, peers: readonly string[]): string | 'presence' | 'circle' | null {
+    const t = ev.tags.find((x) => x[0] === 't')?.[1];
+    if (!t) return null;
+    const day = dayIndex(now);
+    const key = `${day}|${st.epoch}|${peers.join(',')}`;
+    if (this.classKey !== key) {
+      this.classKey = key;
+      this.classMap = new Map();
+      for (const ep of [st.epoch, st.epoch - 1]) {
+        if (!st.epochKeys.has(ep)) continue;
+        for (const d of [day - 1, day, day + 1]) {
+          this.classMap.set(circleTopic(st, ep, d), 'circle');
+          this.classMap.set(presenceTopic(st, ep, d), 'presence');
+          for (const p of [this.selfId, ...peers]) this.classMap.set(recipientTopic(st, ep, p, d), p);
+        }
+      }
+    }
+    return this.classMap.get(t) ?? null;
+  }
+
+  /**
+   * D135 hub: a member's event rebuilt from its uplink (its envelope, its signature, created_at / kind / expiration).
+   * Byte-identical to what the member built with `buildEvent` (same author key, topic, tags, content); null unless the
+   * member's signature verifies. Nothing is signed here.
+   */
+  rebuildEvent(
+    st: CircleState,
+    sender: string,
+    envelope: Uint8Array,
+    t: { createdAt: number; durable: boolean; expiration: number | null; presenceTopic: boolean; to: string | null; sig: string },
+  ): NostrEvent | null {
+    if (t.to !== null && !st.members.has(t.to)) return null;
+    // Current epoch, then the previous one (a member that has not seen a rotation yet signs with its old author key).
+    for (const ep of [st.epoch, st.epoch - 1]) {
+      if (!st.epochKeys.has(ep)) continue;
+      const ev = this.rebuildAt(st, ep, sender, envelope, t);
+      if (ev) return ev;
+    }
+    return null;
+  }
+
+  private rebuildAt(
+    st: CircleState,
+    ep: number,
+    sender: string,
+    envelope: Uint8Array,
+    t: { createdAt: number; durable: boolean; expiration: number | null; presenceTopic: boolean; to: string | null; sig: string },
+  ): NostrEvent | null {
+    const day = dayIndex(t.createdAt * 1000);
+    const pkKey = `${sender}|${ep}|${day}`;
+    let pubkey = this.pubkeyCache.get(pkKey);
+    if (!pubkey) {
+      pubkey = getPublicKey(authorKey(st, ep, sender, day));
+      if (this.pubkeyCache.size >= 64) this.pubkeyCache.delete(this.pubkeyCache.keys().next().value!);
+      this.pubkeyCache.set(pkKey, pubkey);
+    }
+    const topic = t.to ? recipientTopic(st, ep, t.to, day) : t.presenceTopic ? presenceTopic(st, ep, day) : circleTopic(st, ep, day);
+    const tags: string[][] = [['t', topic]];
+    if (t.expiration !== null) tags.push(['expiration', String(t.expiration)]);
+    const base = { kind: t.durable ? KIND_DURABLE : KIND_EPHEMERAL, created_at: t.createdAt, tags, content: b64(envelope), pubkey };
+    const ev = { ...base, id: getEventHash(base), sig: t.sig } as NostrEvent;
+    try {
+      return verifyEvent(ev) ? ev : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private readonly pubkeyCache = new Map<string, string>();
+
+  private classKey = '';
+  private classMap = new Map<string, string>();
+
+  /** Record an event id as held (D135: a forward from the hub, so a later own subscription skips it). */
+  noteSeen(id: string): void {
+    this.markSeen(id);
   }
 
   private markSeen(id: string): boolean {

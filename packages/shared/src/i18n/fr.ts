@@ -290,6 +290,8 @@ export const fr: Record<I18nKey, string> = {
   'set.sharing': 'Partage',
   'set.ghost': 'Mode fantôme',
   'set.batteryHeartbeat': 'Signal batterie faible',
+  'set.homeWifi': 'Boost Wi-Fi maison',
+  'set.groupHub': 'Connexion partagée à proximité',
   'set.bgLimited': 'Partage en arrière-plan limité',
   'set.bgFixLocation': 'Toujours autoriser',
   'set.bgFixBattery': "Désactiver l'optimisation de la batterie",

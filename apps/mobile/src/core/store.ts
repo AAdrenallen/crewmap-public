@@ -73,6 +73,10 @@ export interface Settings {
   ghost: boolean;
   /** D105: on low battery / power-save, replace continuous location with a coarse ping every 12 min. */
   batteryHeartbeat: boolean;
+  /** D135: at a home place on Wi-Fi, keep direct links to housemates warm and catch up in bulk. */
+  homeWifiBoost: boolean;
+  /** D135: with crewmates beside me (same place or car), one phone holds the relay connection for the group. */
+  groupHub: boolean;
   retentionDays: number;
   drivingEmoteSound: boolean;
   drivingEmotePopups: boolean;
@@ -290,6 +294,8 @@ export const useApp = create<AppState>((set) => ({
   settings: {
     ghost: false,
     batteryHeartbeat: true,
+    homeWifiBoost: true,
+    groupHub: true,
     retentionDays: 30,
     drivingEmoteSound: true,
     drivingEmotePopups: true,
