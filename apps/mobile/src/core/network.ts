@@ -2,6 +2,7 @@ import { platform } from '@crewmap/platform';
 import {
   CircleSync,
   DEFAULT_PUBLIC_RELAYS,
+  docStatsPolicy,
   PresenceBook,
   PresencePublisher,
   peerSupports,
@@ -99,6 +100,7 @@ export class Network {
     readonly policy: () => SharingPolicy,
     private readonly overrides: () => Readonly<Record<string, UserOverride>>,
     private readonly onFriends: () => void,
+    private readonly allFriendsOverride: () => UserOverride | null = () => null,
   ) {
     this.pool = pool;
   }
@@ -138,14 +140,18 @@ export class Network {
     const cachedPresence = await kvGet<FriendPresence[]>(cacheKey, []);
     if (cachedPresence.length) this.presenceBook.hydrate(cachedPresence);
     let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    let presenceCacheDirty = false;
     const flushPresenceCache = () => {
       if (cacheSaveTimer) {
         clearTimeout(cacheSaveTimer);
         cacheSaveTimer = null;
       }
-      if (this.presenceBook) void kvSet(cacheKey, this.presenceBook.snapshot()).catch(() => undefined);
+      if (!presenceCacheDirty || !this.presenceBook) return;
+      presenceCacheDirty = false;
+      void kvSet(cacheKey, this.presenceBook.snapshot()).catch(() => undefined);
     };
     const schedulePresenceCache = () => {
+      presenceCacheDirty = true;
       if (cacheSaveTimer) return;
       cacheSaveTimer = setTimeout(flushPresenceCache, 5_000);
     };
@@ -188,7 +194,7 @@ export class Network {
       return;
     }
     let lastEpoch = st.epoch;
-    let lastMembers = st.members.size;
+    let lastMemberSig = [...st.members.keys()].sort().join(',');
     this.offs.push(
       this.presenceBook.on(() => {
         schedulePresenceCache();
@@ -197,9 +203,15 @@ export class Network {
       this.doc.onChange(() => this.onFriends()),
       this.circle.onChange(() => {
         const cur = this.circle.state;
-        if (cur && (cur.epoch !== lastEpoch || cur.members.size !== lastMembers)) {
+        const memberSig = cur ? [...cur.members.keys()].sort().join(',') : '';
+        if (cur && (cur.epoch !== lastEpoch || memberSig !== lastMemberSig)) {
+          const membersChanged = memberSig !== lastMemberSig;
           lastEpoch = cur.epoch;
-          lastMembers = cur.members.size;
+          lastMemberSig = memberSig;
+          if (membersChanged) {
+            const me = useApp.getState().me;
+            if (me) this.writeProfile(me);
+          }
           // From the last stamp taken fully online (frozen while narrowed): new-epoch events from the quiet gap are kept.
           void kvGet<number>(onlineKey, 0).then((l) => {
             const nowS = Math.floor(Date.now() / 1000);
@@ -331,12 +343,13 @@ export class Network {
     return deviceId !== this.me.deviceId && !!this.circle.state?.members.has(deviceId);
   }
 
-  /** Writes my full profile, reduced to what this crew may see. */
+  /** Writes my full profile, reduced to what this crew's doc may safely hold (respecting All Friends floor). */
   writeProfile(full: Profile): void {
-    this.doc.setProfile(profileForPolicy(full, this.policy()));
+    const pol = docStatsPolicy(this.policy(), this.friendIds(), this.overrides(), this.allFriendsOverride());
+    this.doc.setProfile(profileForPolicy(full, pol));
   }
 
-  async publishPresence(p: Presence): Promise<void> {
+  async publishPresence(p: Presence, opts?: { onlyHidden?: boolean }): Promise<void> {
     if (!this.router || !this.presencePub) return;
     const s = useApp.getState().settings;
     const members = this.circle.state?.members;
@@ -345,6 +358,8 @@ export class Network {
       onTrip: onTripNow(),
       policy: this.policy(),
       overrides: this.overrides(),
+      allFriendsOverride: this.allFriendsOverride(),
+      ...(opts?.onlyHidden ? { onlyHidden: true } : {}),
       boxPkOf: (id) => {
         const pk = members?.get(id)?.boxPk;
         return pk ? unb64(pk) : null;

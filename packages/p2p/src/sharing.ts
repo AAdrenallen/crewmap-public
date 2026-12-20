@@ -82,6 +82,35 @@ export interface UserOverride {
 
 export const OVERRIDE_KEYS = ['location', 'speed', 'battery', 'driveAlong', 'stats', 'trips', 'statsVis', 'checkIn', 'rideCard', 'tripOnly'] as const satisfies readonly (keyof UserOverride)[];
 
+/** Synthetic crew ID representing the automatic "All Friends" group (shown once the user has >= 1 friend). */
+export const ALL_FRIENDS_CREW_ID = '__all_friends__';
+export const isAllFriendsCrew = (id: string | null | undefined): boolean => id === ALL_FRIENDS_CREW_ID;
+
+/** Merge two override layers: `top` wins over `base`; `statsVis` merges per field. */
+export function mergeOverrides(
+  base: UserOverride | null | undefined,
+  top: UserOverride | null | undefined,
+): UserOverride | null {
+  const b = base ? cleanOverride(base) : null;
+  const t = top ? cleanOverride(top) : null;
+  if (!b) return t;
+  if (!t) return b;
+  const statsVis = b.statsVis || t.statsVis ? { ...(b.statsVis ?? {}), ...(t.statsVis ?? {}) } : undefined;
+  return cleanOverride({ ...b, ...t, ...(statsVis ? { statsVis } : {}) });
+}
+
+/**
+ * 3-tier sharing resolution: individual friend override > All Friends policy > crew policy.
+ * Resolving sequentially ensures a higher tier's explicit location clears a lower tier's `tripOnly`.
+ */
+export function resolveShareChain(
+  pol: SharingPolicy,
+  allFriendsOv: UserOverride | null | undefined,
+  friendOv: UserOverride | null | undefined,
+): SharingPolicy {
+  return resolveShare(resolveShare(pol, allFriendsOv), friendOv);
+}
+
 /** Override ?? crew policy. */
 export function resolveShare(pol: SharingPolicy, ov: UserOverride | null | undefined): SharingPolicy {
   if (!ov) return pol;
@@ -111,9 +140,15 @@ export function applyTripOnly(pol: SharingPolicy, onTrip: boolean): SharingPolic
  * May a safety check-in alert (with the exact stop position) go to this friend (D66)? Only when the resolved policy
  * opts in. A friend hidden by their own override is left out unless that override opts them in explicitly.
  */
-export function checkInAllowed(resolved: SharingPolicy, ov?: UserOverride | null): boolean {
+export function checkInAllowed(
+  resolved: SharingPolicy,
+  ov?: UserOverride | null,
+  allFriendsOv?: UserOverride | null,
+): boolean {
   if (resolved.checkIn !== true) return false;
-  return ov?.location !== 'hidden' || ov.checkIn === true;
+  if (ov?.location === 'hidden' && ov.checkIn !== true) return false;
+  const effOv = mergeOverrides(allFriendsOv, ov);
+  return effOv?.location !== 'hidden' || effOv.checkIn === true;
 }
 
 /** Remove unset fields; null when nothing is overridden (the friend follows the crew). */
@@ -170,10 +205,11 @@ export function planPresence(
   overrides: Readonly<Record<string, UserOverride>>,
   canTier: (id: string) => boolean = () => true,
   onTrip = true,
+  allFriendsOv: UserOverride | null = null,
 ): PresencePlan {
-  const plan = planViews(members, pol, overrides, canTier, onTrip);
+  const plan = planViews(members, pol, overrides, canTier, onTrip, allFriendsOv);
   if (onTrip || plan.base.location !== 'hidden') return plan;
-  return planViews(members, pol, overrides, canTier, true).base.location !== 'hidden' ? { ...plan, offTrip: true } : plan;
+  return planViews(members, pol, overrides, canTier, true, allFriendsOv).base.location !== 'hidden' ? { ...plan, offTrip: true } : plan;
 }
 
 function planViews(
@@ -182,9 +218,10 @@ function planViews(
   overrides: Readonly<Record<string, UserOverride>>,
   canTier: (id: string) => boolean,
   onTrip: boolean,
+  allFriendsOv: UserOverride | null,
 ): PresencePlan {
   const crew = viewOf(applyTripOnly(pol, onTrip));
-  const views = members.map((m) => [m, viewOf(applyTripOnly(resolveShare(pol, overrides[m]), onTrip))] as const);
+  const views = members.map((m) => [m, viewOf(applyTripOnly(resolveShareChain(pol, allFriendsOv, overrides[m]), onTrip))] as const);
   if (views.every(([, v]) => viewKey(v) === viewKey(crew))) return { base: crew, tiers: [] };
   const capped = views.map(([m, v]) => [m, canTier(m) ? v : floorOf([v, crew])] as const);
   const base = floorOf(capped.map(([, v]) => v));
@@ -208,12 +245,33 @@ function floorOf(vs: PresenceView[]): PresenceView {
   };
 }
 
+const q5 = (n: number): number => (Number.isFinite(n) ? Math.round(n * 1e5) / 1e5 : 0);
+
+/** Quantize wire presence fields to cut payload bytes without losing perceptible map fidelity (~1.1 m, 0.1 m/s, 1 deg). */
+export function quantizePresence(p: Presence): Presence {
+  const out: Presence = {
+    ...p,
+    lat: q5(p.lat),
+    lng: q5(p.lng),
+    acc: Number.isFinite(p.acc) ? Math.round(p.acc) : 0,
+    spd: p.spd === null || !Number.isFinite(p.spd) ? null : Math.round(p.spd * 10) / 10,
+    hdg: p.hdg === null || !Number.isFinite(p.hdg) ? null : ((Math.round(p.hdg) % 360) + 360) % 360,
+    bat: p.bat === null || !Number.isFinite(p.bat) ? null : Math.round(p.bat),
+  };
+  if (p.trail?.length) {
+    out.trail = p.trail
+      .filter(([lat, lng, t]) => Number.isFinite(lat) && Number.isFinite(lng) && Number.isFinite(t))
+      .map(([lat, lng, t]) => [q5(lat), q5(lng), Math.round(t)]);
+  }
+  return out;
+}
+
 /** Presence as one view may see it; null = location hidden (nothing to send). */
 export function presenceForView(p: Presence, v: PresenceView): Presence | null {
   if (v.location === 'hidden') return null;
   const pol: SharingPolicy = { ...DEFAULT_SHARING, ...v };
   const stripped = stripPresence(p, pol);
-  return coarsenForPolicy(stripped, pol) ?? { ...stripped, prec: 'p' };
+  return quantizePresence(coarsenForPolicy(stripped, pol) ?? { ...stripped, prec: 'p' });
 }
 
 /** Drop the optional fields a policy forbids (location precision is handled by `coarsenForPolicy`). */
@@ -244,6 +302,32 @@ export function coarsenForPolicy(p: Presence, pol: SharingPolicy): Presence | nu
 }
 
 const PERIOD_TRIP_FIELDS = ['trips', 'longestTrip'] as const;
+
+/** Floor policy for crew-wide Yjs profile doc stats (never leaks stats restricted by All Friends or any member override). */
+export function docStatsPolicy(
+  pol: SharingPolicy,
+  members: readonly string[],
+  overrides: Readonly<Record<string, UserOverride>>,
+  allFriendsOv: UserOverride | null | undefined,
+): SharingPolicy {
+  const hasMemberStatsOv = members.some((m) => {
+    const o = overrides[m];
+    return o !== undefined && (o.stats !== undefined || o.trips !== undefined || o.statsVis !== undefined);
+  });
+  if (!allFriendsOv && !hasMemberStatsOv) return pol;
+  if (members.length === 0) return allFriendsOv ? resolveShare(pol, allFriendsOv) : pol;
+  const effs = members.map((m) => resolveShareChain(pol, allFriendsOv, overrides[m]));
+  const statsVis = { ...pol.statsVis };
+  for (const k of Object.keys(statsVis) as (keyof StatsVisibility)[]) {
+    statsVis[k] = effs.every((e) => e.statsVis[k]);
+  }
+  return {
+    ...pol,
+    stats: effs.every((e) => e.stats),
+    trips: effs.every((e) => e.trips),
+    statsVis,
+  };
+}
 
 /** The profile this crew may see: stats removed when off, trip fields removed when trips are off. */
 export function profileForPolicy<T extends { stats?: Record<string, SharedStats | undefined> }>(profile: T, pol: SharingPolicy): T {
@@ -313,6 +397,8 @@ export interface CrewStorageV2 {
   sharing: Record<string, SharingPolicy>;
   /** Per-friend overrides (D52), by deviceId. */
   overrides?: Record<string, UserOverride>;
+  /** All-Friends-wide sharing override: beats any crew policy, beaten by individual `overrides[deviceId]`. */
+  allFriendsPolicy?: UserOverride | null;
   /** 3 = global "friends can see" and per-friend precision folded into crews / overrides (D52). */
   ver?: number;
 }

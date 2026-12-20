@@ -3,6 +3,7 @@ import { AppState, Linking, Pressable, StyleSheet, Text, ToastAndroid, View } fr
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ALL_FRIENDS_CREW_ID } from '@crewmap/p2p';
 import { platform } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { useDashcam } from '../../core/dashcam';
@@ -23,6 +24,8 @@ export default function Settings() {
   const s = useApp((x) => x.settings);
   const crews = useApp((x) => x.crews);
   const sharing = useApp((x) => x.sharing);
+  const allFriendsCount = useApp((x) => Object.keys(x.allFriends).length);
+  const shareAllFriends = useApp((x) => x.shareAllFriends);
   const customMapboxKey = useApp((x) => x.customMapboxKey);
   const dashcamActive = useDashcam((x) => x.active);
   const dashcamFps = useDashcam((x) => x.fps);
@@ -144,6 +147,22 @@ export default function Settings() {
             label={t('set.wake')}
             value={t(wake === 'ok' ? 'set.wakeOn' : 'set.wakeFinish')}
             onPress={() => void fixWake()}
+          />
+        )}
+        {allFriendsCount > 0 && (
+          <ListRow
+            testID="set-sharing-all-friends"
+            icon="users"
+            tint={shareAllFriends ? palette.brand : th.accent}
+            label={t('crew.allFriends')}
+            value={
+              shareAllFriends?.location
+                ? t(`share.${shareAllFriends.location}` as Parameters<typeof t>[0])
+                : shareAllFriends
+                  ? t('share.custom')
+                  : t('share.followCrews')
+            }
+            onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: ALL_FRIENDS_CREW_ID } })}
           />
         )}
         {crews.map((c) => {

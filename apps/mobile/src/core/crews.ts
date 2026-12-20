@@ -3,6 +3,8 @@ import { driverTag, mergeEntries, type RoadEntries } from '@crewmap/shared/insig
 import {
   chatAllowed,
   checkInAllowed,
+  isAllFriendsCrew,
+  mergeOverrides,
   planRideCards,
   type RideCardTarget,
   companionKindAllowed,
@@ -20,7 +22,7 @@ import {
   migrateSharingGlobals,
   normalizePolicy,
   cleanOverride,
-  resolveShare,
+  resolveShareChain,
   type CircleState,
   type CrewStorageV1,
   type CrewStorageV2,
@@ -120,6 +122,8 @@ export class Crews {
   private sharing: Record<string, SharingPolicy> = {};
   /** Per-friend overrides (D52), applied in every crew that carries that friend. */
   private overrides: Record<string, UserOverride> = {};
+  /** All-Friends-wide sharing override: beats any crew policy, beaten by individual `overrides`. */
+  private allFriendsOv: UserOverride | null = null;
   private mailbox: Mailbox | null = null;
   private running = false;
   private foreground = false;
@@ -160,6 +164,7 @@ export class Crews {
     }
     this.sharing = Object.fromEntries(Object.entries(st.sharing).map(([k, v]) => [k, normalizePolicy(v)]));
     this.overrides = { ...(st.overrides ?? {}) };
+    this.allFriendsOv = st.allFriendsPolicy ? cleanOverride(st.allFriendsPolicy) : null;
     for (const id of st.circles) {
       const c = this.makeCrew();
       await c.circle.load(id);
@@ -246,6 +251,7 @@ export class Crews {
     this.adopt(c);
     await this.save();
     if (this.running) await this.startCrew(c);
+    this.publishState();
     this.refreshFriends();
     this.onPolicyChange(id);
     this.pushAggs(id);
@@ -395,7 +401,15 @@ export class Crews {
 
   private makeCrew(): Crew {
     const circle = new CircleManager(this.me, this.pool, () => this.mailbox, this.relays);
-    const net = new Network(this.me, circle, this.pool, () => this.policy(circle.state?.circleId ?? ''), () => this.overrides, () => this.scheduleRefreshFriends());
+    const net = new Network(
+      this.me,
+      circle,
+      this.pool,
+      () => this.policy(circle.state?.circleId ?? ''),
+      () => this.overrides,
+      () => this.scheduleRefreshFriends(),
+      () => this.allFriendsOv,
+    );
     return { circle, net };
   }
 
@@ -484,11 +498,19 @@ export class Crews {
     await chatDb.deleteThread(crewThread(id)).catch(() => undefined);
     if (useApp.getState().crewFilter === id) useApp.getState().set({ crewFilter: null });
     await this.save();
+    this.publishState();
     this.refreshFriends();
   }
 
   private async save(): Promise<void> {
-    const v2: CrewStorageV2 = { circles: this.order, invites: {}, sharing: this.sharing, overrides: this.overrides, ver: SHARING_STORAGE_VER };
+    const v2: CrewStorageV2 = {
+      circles: this.order,
+      invites: {},
+      sharing: this.sharing,
+      overrides: this.overrides,
+      ...(this.allFriendsOv ? { allFriendsPolicy: this.allFriendsOv } : {}),
+      ver: SHARING_STORAGE_VER,
+    };
     await kvSet(STORAGE_KEY, v2);
   }
 
@@ -501,6 +523,7 @@ export class Crews {
     if (opts.checkIn !== undefined) this.sharing[id] = { ...this.policy(id), checkIn: opts.checkIn };
     await this.save();
     await this.startCrew(c);
+    this.publishState();
     this.refreshFriends();
     this.onPolicyChange(id);
     this.pushAggs(id);
@@ -528,6 +551,7 @@ export class Crews {
       if (opts.checkIn !== undefined) this.sharing[id] = { ...this.policy(id), checkIn: opts.checkIn };
       await this.save();
       await this.startCrew(c);
+      this.publishState();
       this.refreshFriends();
       this.onPolicyChange(id);
       this.pushAggs(id);
@@ -572,9 +596,19 @@ export class Crews {
     await this.crews.get(id)?.circle.rename(name);
   }
 
-  /** Crew road knowledge (D81): writes my entries into every crew that shares location; policy 'hidden' keeps them local. */
+  /** True if every non-self member of `id` is allowed to see my location (crew policy + All Friends + overrides). */
+  private crewSharesLocation(id: string): boolean {
+    if (this.policy(id).location === 'hidden') return false;
+    if (this.allFriendsOv?.location !== 'hidden') return true;
+    const st = this.crews.get(id)?.circle.state;
+    if (!st) return false;
+    const others = [...st.members.keys()].filter((m) => m !== this.me.deviceId);
+    return others.length > 0 && others.every((m) => this.effective(id, m).location !== 'hidden');
+  }
+
+  /** Crew road knowledge (D81): writes my entries into every crew that shares location; hidden keeps them local. */
   putRoad(own: RoadEntries, nowMs: number): void {
-    for (const [id, c] of this.crews) if (this.policy(id).location !== 'hidden') c.net.doc.putRoad(own, nowMs);
+    for (const [id, c] of this.crews) if (this.crewSharesLocation(id)) c.net.doc.putRoad(own, nowMs);
   }
 
   /** All crews' road entries merged, and crewmate names by driver tag. */
@@ -609,12 +643,27 @@ export class Crews {
       const st = this.crews.get(id)?.circle.state;
       return st ? [{ id, members: [...st.members.keys()], policy: this.policy(id) }] : [];
     });
-    return planRideCards(list, this.me.deviceId, this.overrides);
+    return planRideCards(list, this.me.deviceId, this.overrides, this.allFriendsOv);
   }
 
-  /** What one friend may see through one crew: their override ?? that crew's policy (D52). */
+  /** Effective override for a friend: individual override > All Friends policy. */
+  effectiveOverride(friend: string): UserOverride | null {
+    return mergeOverrides(this.allFriendsOv, this.overrides[friend]);
+  }
+
+  /** What one friend may see through one crew: individual override > All Friends > crew policy. */
   effective(crewId: string, friend: string): SharingPolicy {
-    return resolveShare(this.policy(crewId), this.overrides[friend]);
+    return resolveShareChain(this.policy(crewId), this.allFriendsOv, this.overrides[friend]);
+  }
+
+  /** Set (or with null / empty fields, clear) the All-Friends-wide sharing override; re-publishes across every crew. */
+  async setAllFriendsOverride(ov: UserOverride | null): Promise<void> {
+    this.allFriendsOv = ov ? cleanOverride(ov) : null;
+    // Publish synchronously before KV await so rapid consecutive toggles never read stale Zustand state.
+    this.publishState();
+    await this.save();
+    this.onPolicyChange('');
+    for (const cid of this.order) this.pushAggs(cid);
   }
 
   /** Set (or with every field unset, clear) a friend's override; re-publishes like a policy change. */
@@ -622,14 +671,78 @@ export class Crews {
     const clean = cleanOverride(ov);
     if (clean) this.overrides[friend] = clean;
     else delete this.overrides[friend];
-    await this.save();
     this.publishState();
+    await this.save();
     this.onPolicyChange('');
     for (const cid of this.order) this.pushAggs(cid);
   }
 
+  /** True if we can remove `friendId` from at least one crew (admin of a crew containing them, or a 1:1 crew). */
+  canRemoveFriend(friendId: string): boolean {
+    for (const c of this.crews.values()) {
+      const st = c.circle.state;
+      if (!st || !st.members.has(friendId)) continue;
+      if (c.circle.isAdmin && st.ownerId !== friendId) return true;
+      if (st.members.size === 2 && st.members.has(this.me.deviceId) && (!c.circle.isAdmin || st.ownerId === friendId)) return true;
+    }
+    return false;
+  }
+
+  /** Remove a friend from every crew we manage (and leave any 1:1 crew shared only with them). */
+  async removeFriend(friendId: string): Promise<{ removedFrom: number; blocked: number }> {
+    let removedFrom = 0;
+    let blocked = 0;
+    for (const id of [...this.order]) {
+      const c = this.crews.get(id);
+      const st = c?.circle.state;
+      if (!c || !st || !st.members.has(friendId)) continue;
+      if (c.circle.isAdmin && st.ownerId !== friendId) {
+        await c.circle.remove(friendId);
+        removedFrom++;
+      } else if (st.members.size === 2 && st.members.has(this.me.deviceId) && (!c.circle.isAdmin || st.ownerId === friendId)) {
+        await this.leave(id);
+        removedFrom++;
+      } else {
+        blocked++;
+      }
+    }
+    if (blocked === 0 && this.overrides[friendId]) {
+      delete this.overrides[friendId];
+      await this.save();
+      this.publishState();
+    }
+    this.refreshFriends();
+    return { removedFrom, blocked };
+  }
+
+  /** Pick (or create) an inviteable crew for the quick "Add friend" flow. */
+  async ensureFriendCrew(defaultName = 'Friends', opts: { checkIn?: boolean } = {}): Promise<{ crewId: string; name: string }> {
+    const inviteable = this.order
+      .map((id) => this.crews.get(id))
+      .filter((c): c is Crew => !!c?.circle.state && c.circle.canInvite);
+    const preferred = inviteable.find((c) => c.circle.state!.name.toLowerCase() === defaultName.toLowerCase()) ?? inviteable[0];
+    if (preferred?.circle.state) return { crewId: preferred.circle.state.circleId, name: preferred.circle.state.name };
+    const myName = useApp.getState().me?.name || 'Me';
+    const crewId = await this.create(defaultName, myName, opts);
+    return { crewId, name: defaultName };
+  }
+
+  /** Create a 1-tap invite link/QR for adding a friend; auto-creates a Friends crew if none is inviteable. */
+  async addFriendInvite(defaultName = 'Friends', opts: { checkIn?: boolean; ttlMs?: number } = {}): Promise<{ crewId: string; name: string; link: string }> {
+    const { crewId, name } = await this.ensureFriendCrew(defaultName, opts);
+    const { link } = await this.crews.get(crewId)!.circle.invite(opts.ttlMs);
+    return { crewId, name, link };
+  }
+
+  /** Create a short timed join code for adding a friend; auto-creates a Friends crew if none is inviteable. */
+  async addFriendCode(defaultName = 'Friends', ttlMs?: number, opts: { checkIn?: boolean } = {}): Promise<{ crewId: string; name: string; code: string; expiresAt: number }> {
+    const { crewId, name } = await this.ensureFriendCrew(defaultName, opts);
+    const created = await this.crews.get(crewId)!.circle.codeInvite(ttlMs);
+    return { crewId, name, ...created };
+  }
+
   setFilter(id: string | null): void {
-    useApp.getState().set({ crewFilter: id && this.crews.has(id) ? id : null });
+    useApp.getState().set({ crewFilter: id && !isAllFriendsCrew(id) && this.crews.has(id) ? id : null });
     this.refreshFriends();
   }
 
@@ -654,6 +767,7 @@ export class Crews {
       crews,
       sharing: { ...this.sharing },
       shareOverrides: { ...this.overrides },
+      shareAllFriends: this.allFriendsOv ? { ...this.allFriendsOv } : null,
       circle: f ? { id: f.circleId, name: f.name, ownerId: f.ownerId, epoch: f.epoch } : null,
     });
   }
@@ -740,8 +854,8 @@ export class Crews {
     for (const c of this.crews.values()) c.net.writeProfile(next);
   }
 
-  async publishPresence(p: Presence): Promise<void> {
-    await Promise.all([...this.crews.values()].map((c) => c.net.publishPresence(p).catch(() => undefined)));
+  async publishPresence(p: Presence, opts?: { onlyHidden?: boolean }): Promise<void> {
+    await Promise.all([...this.crews.values()].map((c) => c.net.publishPresence(p, opts).catch(() => undefined)));
   }
 
   /** Each crew's collab store (shared editable places, D89) with its membership test. */
@@ -764,9 +878,11 @@ export class Crews {
       .map((id) => this.crews.get(id))
       .filter((c): c is Crew => {
         const id = c?.circle.state?.circleId ?? '';
-        // A friend set to Hidden gets no arrival / departure / driving-home either (they reveal where I am).
-        if (to && kind === 'arrival' && this.overrides[to]?.location === 'hidden') return false;
-        if (to && kind === 'check-in' && !checkInAllowed(this.effective(id, to), this.overrides[to])) return false;
+        const effOv = to ? this.effectiveOverride(to) : null;
+        // A friend set to Hidden (via individual override or All Friends) gets no arrival / departure / driving-home either.
+        if (to && kind === 'arrival' && effOv?.location === 'hidden') return false;
+        if (to && kind === 'check-in' && !checkInAllowed(this.effective(id, to), this.overrides[to], this.allFriendsOv)) return false;
+        if (!to && (kind === 'hazards' || kind === 'pois') && !this.crewSharesLocation(id)) return false;
         return !!c && !!c.net.router && (!to || c.net.has(to)) && kindAllowed(kind, to ? this.effective(id, to) : this.policy(id));
       });
   }
@@ -784,7 +900,7 @@ export class Crews {
       for (const m of c.circle.state?.members.keys() ?? []) {
         if (m === this.me.deviceId) continue;
         const pol = this.effective(id, m);
-        if (kindAllowed('check-in', pol) && checkInAllowed(pol, this.overrides[m])) return true;
+        if (kindAllowed('check-in', pol) && checkInAllowed(pol, this.overrides[m], this.allFriendsOv)) return true;
       }
     return false;
   }
@@ -988,7 +1104,7 @@ export class Crews {
     reports: {
       get: (id) => this.firstOf((c) => c.net.doc.reports.get(id)),
       set: (id, r) => {
-        for (const [cid, c] of this.crews) if (r.by !== this.me.deviceId || this.policy(cid).location !== 'hidden') c.net.doc.reports.set(id, r);
+        for (const [cid, c] of this.crews) if (r.by !== this.me.deviceId || this.crewSharesLocation(cid)) c.net.doc.reports.set(id, r);
       },
     },
     allReports: () => {

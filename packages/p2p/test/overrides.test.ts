@@ -118,7 +118,7 @@ describe('per-friend overrides on the wire (3 peers)', () => {
     await pub.publish({ ...here, t: here.t + 1 }, s);
     await tick();
     expect(bookG.get(me!.id.deviceId)!.prec).toBe('p');
-    expect(bookG.get(me!.id.deviceId)!.lat).toBeCloseTo(here.lat, 6);
+    expect(bookG.get(me!.id.deviceId)!.lat).toBeCloseTo(here.lat, 5);
     expect(bookO.get(me!.id.deviceId)!.prec).toBe('c');
     // Everything a crew member can open with the epoch key holds no exact position: the tier key is box-sealed.
     const crewReadable = net.published.flatMap((ev) => {

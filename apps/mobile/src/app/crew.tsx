@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
 import { t } from '@crewmap/shared/i18n';
@@ -8,7 +8,7 @@ import { extractInviteLink, toShareLink } from '@crewmap/shared/links';
 import type { AvatarConfig } from '@crewmap/shared/avatar';
 import { engine } from '../core/engine';
 import { useApp } from '../core/store';
-import { JOIN_CODE_TTL_MS, JOIN_CODE_TTL_OPTIONS_MS } from '@crewmap/p2p';
+import { ALL_FRIENDS_CREW_ID, isAllFriendsCrew, JOIN_CODE_TTL_MS, JOIN_CODE_TTL_OPTIONS_MS } from '@crewmap/p2p';
 import { Badge, BatteryIcon, Button, Card, Chip, EmptyState, Field, KeyboardScroll, ListItem, PresenceDot, presenceState, ScreenHeader, SectionLabel, Segmented, Toast } from '../ui/kit';
 import { pageX, useLayoutMode } from '../ui/layout';
 import { ListRow } from '../ui/screens-common/Layout';
@@ -43,22 +43,28 @@ function Avatar({ avatar, state }: { avatar: AvatarConfig; state: 'live' | 'stal
 
 export default function Crew() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ add?: string }>();
   const insets = useSafeAreaInsets();
   const th = useTheme();
   const lay = useLayoutMode();
   const crews = useApp((s) => s.crews);
   const focus = useApp((s) => s.circle);
   const friends = useApp((s) => s.allFriends);
+  const shareAllFriends = useApp((s) => s.shareAllFriends);
   const me = useApp((s) => s.me);
   const chatUnread = useApp((s) => s.chatUnread);
   const ready = useApp((s) => s.ready);
   const now = useNow(30_000);
+  const friendList = Object.values(friends);
+  const hasFriends = friendList.length > 0;
   const [selId, setSel] = useState<string | null>(focus?.id ?? null);
-  const circle = crews.find((c) => c.id === selId) ?? crews[0] ?? null;
-  const [invite, setInvite] = useState<string | null>(null);
+  const isAllFriends = hasFriends && isAllFriendsCrew(selId);
+  const circle = isAllFriends ? null : (crews.find((c) => c.id === selId) ?? crews[0] ?? null);
+  const [invite, setInvite] = useState<{ crewId: string; name: string; link: string } | null>(null);
+  const [addOpen, setAddOpen] = useState(params.add === '1');
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasted, setPasted] = useState('');
-  const [codes, setCodes] = useState<{ code: string; expiresAt: number }[]>([]);
+  const [codes, setCodes] = useState<{ code: string; expiresAt: number; crewId: string; crewName: string }[]>([]);
   const [codeTtlMs, setCodeTtlMs] = useState<number>(JOIN_CODE_TTL_MS);
   const [codeError, setCodeError] = useState<string | null>(null);
   const [pinging, setPinging] = useState(false);
@@ -69,12 +75,21 @@ export default function Crew() {
   const [edit, setEdit] = useState<'new' | 'rename' | null>(null);
   const [name, setName] = useState('');
   const [undo, setUndo] = useState<{ id: string; prev: string; name: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const isAdmin = circle?.isAdmin ?? false;
-  const members = Object.values(friends).filter((f) => !!circle && f.crews.includes(circle.id));
+  const members = isAllFriends ? friendList : friendList.filter((f) => !!circle && f.crews.includes(circle.id));
   const mountedRef = useRef(true);
   const selIdRef = useRef<string | null>(circle?.id ?? null);
   selIdRef.current = circle?.id ?? null;
   const pingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (params.add === '1') setAddOpen(true);
+  }, [params.add]);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), 5_000);
+    return () => clearTimeout(id);
+  }, [notice]);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -82,20 +97,44 @@ export default function Crew() {
       if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
     };
   }, []);
+  const selectionKey = isAllFriends ? ALL_FRIENDS_CREW_ID : (circle?.id ?? null);
+  const prevSelKeyRef = useRef<string | null>(selectionKey);
+  const codeLoadSeqRef = useRef(0);
   useEffect(() => {
-    setInvite(null);
+    const prev = prevSelKeyRef.current;
+    prevSelKeyRef.current = selectionKey;
+    // Clear stale QR/codes when switching between real selections (preserve freshly generated invite on 0→1 auto-create).
+    if (prev !== null && prev !== selectionKey) {
+      setInvite(null);
+      setCodes([]);
+    }
     setCodeError(null);
     let live = true;
+    const seq = ++codeLoadSeqRef.current;
     const mgr = circle ? engine.crews.manager(circle.id) : null;
-    if (mgr) {
-      void mgr.activeCodes().then((list) => live && setCodes(list)).catch(() => live && setCodes([]));
-    } else {
+    if (mgr && circle) {
+      const cid = circle.id;
+      const cname = circle.name;
+      void mgr
+        .activeCodes()
+        .then((list) => {
+          if (!live || seq !== codeLoadSeqRef.current) return;
+          setCodes((cur) => {
+            const byCode = new Map(cur.filter((c) => c.crewId === cid && c.expiresAt > Date.now()).map((c) => [c.code, c]));
+            for (const c of list) byCode.set(c.code, { ...c, crewId: cid, crewName: cname });
+            return [...byCode.values()];
+          });
+        })
+        .catch(() => {
+          if (live && seq === codeLoadSeqRef.current) setCodes([]);
+        });
+    } else if (!addOpen) {
       setCodes([]);
     }
     return () => {
       live = false;
     };
-  }, [circle?.id, circle?.memberIds.length]);
+  }, [selectionKey, circle?.memberIds.length, addOpen]);
   useEffect(() => {
     if (!undo) return;
     const id = setTimeout(() => setUndo(null), 6_000);
@@ -103,24 +142,39 @@ export default function Crew() {
   }, [undo]);
 
   const makeInvite = async () => {
-    if (!circle) return;
     setBusy(true);
     try {
-      setInvite((await engine.crews.manager(circle.id)!.invite()).link);
+      if (circle?.canInvite) {
+        const { link } = await engine.crews.manager(circle.id)!.invite();
+        if (mountedRef.current) setInvite({ crewId: circle.id, name: circle.name, link });
+      } else {
+        const created = await engine.crews.addFriendInvite('Friends', { checkIn: useCheckInChoice.getState().on });
+        if (mountedRef.current) setInvite(created);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   };
 
-  const makeCode = async () => {
-    if (!circle) return;
-    const targetId = circle.id;
+  const makeAddFriendInvite = async () => {
     setBusy(true);
     setCodeError(null);
     try {
-      const created = await engine.crews.manager(targetId)!.codeInvite(codeTtlMs);
-      if (mountedRef.current && selIdRef.current === targetId) {
-        setCodes((cur) => [...cur.filter((c) => c.expiresAt > Date.now() && c.code !== created.code), created]);
+      const created = await engine.crews.addFriendInvite('Friends', { checkIn: useCheckInChoice.getState().on });
+      if (mountedRef.current) setInvite(created);
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const makeAddFriendCode = async () => {
+    setBusy(true);
+    setCodeError(null);
+    try {
+      const created = await engine.crews.addFriendCode('Friends', codeTtlMs, { checkIn: useCheckInChoice.getState().on });
+      codeLoadSeqRef.current++;
+      if (mountedRef.current) {
+        setCodes((cur) => [...cur.filter((c) => c.expiresAt > Date.now() && c.code !== created.code), { code: created.code, expiresAt: created.expiresAt, crewId: created.crewId, crewName: created.name }]);
       }
     } catch (e) {
       if (mountedRef.current) setCodeError(inviteErrorMessage(e));
@@ -129,11 +183,33 @@ export default function Crew() {
     }
   };
 
-  const expireCode = async (c: string) => {
-    if (!circle) return;
-    const targetId = circle.id;
+  const makeCode = async () => {
+    const targetId = invite?.crewId ?? circle?.id;
+    const targetName = invite?.name ?? circle?.name ?? '';
+    if (!targetId) {
+      await makeAddFriendCode();
+      return;
+    }
+    setBusy(true);
+    setCodeError(null);
+    try {
+      const created = await engine.crews.manager(targetId)!.codeInvite(codeTtlMs);
+      codeLoadSeqRef.current++;
+      if (mountedRef.current) {
+        setCodes((cur) => [...cur.filter((c) => c.expiresAt > Date.now() && c.code !== created.code), { ...created, crewId: targetId, crewName: targetName }]);
+      }
+    } catch (e) {
+      if (mountedRef.current) setCodeError(inviteErrorMessage(e));
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
+  const expireCode = async (c: string, codeCrewId?: string) => {
+    const targetId = codeCrewId ?? circle?.id ?? invite?.crewId;
+    if (!targetId) return;
     await engine.crews.manager(targetId)?.revokeCode(c).catch(() => undefined);
-    if (mountedRef.current && selIdRef.current === targetId) {
+    if (mountedRef.current) {
       setCodes((cur) => cur.filter((x) => x.code !== c));
     }
   };
@@ -178,13 +254,56 @@ export default function Crew() {
   return (
     <View style={{ flex: 1, backgroundColor: th.bg }}>
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 12, paddingBottom: insets.bottom + 30 }}>
-      <ScreenHeader title={circle?.name ?? t('circle.title')} right={<SosButton />} />
+      <ScreenHeader
+        title={isAllFriends ? t('crew.allFriends') : (circle?.name ?? t('circle.title'))}
+        right={<SosButton />}
+      />
       <View style={styles.chips}>
+        {hasFriends && (
+          <Chip
+            testID="crew-all-friends"
+            label={`${t('crew.allFriends')} · ${friendList.length}`}
+            active={isAllFriends}
+            onPress={() => setSel(ALL_FRIENDS_CREW_ID)}
+          />
+        )}
         {crews.map((c) => (
-          <Chip key={c.id} testID={'crew-' + c.name} label={`${c.name} · ${c.memberIds.length}`} active={c.id === circle?.id} onPress={() => setSel(c.id)} />
+          <Chip key={c.id} testID={'crew-' + c.name} label={`${c.name} · ${c.memberIds.length}`} active={!isAllFriends && c.id === circle?.id} onPress={() => setSel(c.id)} />
         ))}
         <Chip testID="crew-new" icon="plus" label={t('crew.new')} active={edit === 'new'} onPress={() => setEdit(edit === 'new' ? null : 'new')} />
       </View>
+      <Button
+        testID="add-friend"
+        icon="plus"
+        kind={addOpen ? 'primary' : 'secondary'}
+        label={t('crew.addFriend')}
+        onPress={() => setAddOpen((o) => !o)}
+      />
+      {addOpen && (
+        <Card style={{ gap: 12 }}>
+          <View style={styles.inviteRow}>
+            <View style={{ flex: 1 }}>
+              <Button testID="add-friend-link" icon="share" loading={busy} label={t('circle.invite')} onPress={() => void makeAddFriendInvite()} />
+            </View>
+            <Button testID="add-friend-code" kind="secondary" icon="lock" loading={busy} label={t('code.button')} onPress={() => void makeAddFriendCode()} />
+          </View>
+          <View style={{ gap: 6 }}>
+            <Text style={[type.caption, { color: th.textSoft }]}>{t('code.expiry')}</Text>
+            <Segmented
+              testIDPrefix="add-ttl-"
+              value={String(codeTtlMs)}
+              onChange={(v) => setCodeTtlMs(Number(v))}
+              options={[
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[0]), label: t('code.ttl10m') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[1]), label: t('code.ttl1h') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[2]), label: t('code.ttl24h') },
+                { key: String(JOIN_CODE_TTL_OPTIONS_MS[3]), label: t('code.ttl7d') },
+              ]}
+            />
+          </View>
+          {codeError && <Text style={[type.caption, { color: th.danger }]}>{codeError}</Text>}
+        </Card>
+      )}
       {edit && (
         <Card style={{ gap: 12 }}>
           <Field testID="crew-name" label={edit === 'new' ? t('onb.crewName') : t('crew.rename')} value={name} onChangeText={setName} autoFocus />
@@ -237,9 +356,29 @@ export default function Crew() {
                       <Text style={[type.caption, { color: th.textSoft }]}>{t('map.battery', { pct: p.bat })}</Text>
                     </View>
                   )}
-                  {f.isOwner && <Badge tone="sun" label={t('circle.owner')} />}
+                  {f.isOwner && !isAllFriends && <Badge tone="sun" label={t('circle.owner')} />}
                   {circle && <InviterBadge crew={circle.id} id={f.profile.deviceId} />}
-                  {isAdmin && !f.isOwner && (
+                  {isAllFriends && f.crews.length > 1 && <Badge label={t('crew.inCrews', { n: f.crews.length })} />}
+                  {isAllFriends && engine.crews.canRemoveFriend(f.profile.deviceId) && (
+                    <Chip
+                      testID={`remove-${f.profile.name}`}
+                      label={t('circle.remove')}
+                      onPress={() =>
+                        setConfirm({
+                          title: f.profile.name,
+                          message: t('crew.removeFriendConfirm', { name: f.profile.name }),
+                          label: t('circle.remove'),
+                          run: () =>
+                            void engine.crews.removeFriend(f.profile.deviceId).then((res) => {
+                              if (mountedRef.current && res.blocked > 0 && res.removedFrom > 0) {
+                                setNotice(t('crew.removeFriendPartial', { n: res.removedFrom }));
+                              }
+                            }),
+                        })
+                      }
+                    />
+                  )}
+                  {!isAllFriends && isAdmin && !f.isOwner && (
                     <Chip
                       testID={`remove-${f.profile.name}`}
                       label={t('circle.remove')}
@@ -254,54 +393,56 @@ export default function Crew() {
           );
         })}
       </Card>
-      {(circle?.canInvite ?? false) && (
+      {(invite || (circle?.canInvite ?? false)) && (
         <>
           {invite ? (
             <Card style={{ alignItems: 'center', gap: 16, paddingVertical: 24 }}>
               <View style={styles.qr} testID="invite-qr">
                 {/* https form: a system camera without the app lands on the install page; the in-app scanner reads both. */}
-                <QRCode value={toShareLink(invite)} size={220} color="#0B0F1A" backgroundColor="#FFFFFF" />
+                <QRCode value={toShareLink(invite.link)} size={220} color="#0B0F1A" backgroundColor="#FFFFFF" />
               </View>
               <View style={styles.inviteRow}>
                 <View style={{ flex: 1 }}>
-                  <Button testID="invite-share" icon="share" label={t('circle.share')} onPress={() => void Share.share({ message: t('circle.shareMessage', { name: circle?.name ?? '', link: toShareLink(invite) }) })} />
+                  <Button testID="invite-share" icon="share" label={t('circle.share')} onPress={() => void Share.share({ message: t('circle.shareMessage', { name: invite.name, link: toShareLink(invite.link) }) })} />
                 </View>
-                <Button testID="invite-code-create" kind="secondary" icon="lock" label={t('code.button')} loading={busy} onPress={() => void makeCode()} />
+                {!addOpen && <Button testID="invite-code-create" kind="secondary" icon="lock" label={t('code.button')} loading={busy} onPress={() => void makeCode()} />}
               </View>
             </Card>
-          ) : (
+          ) : !addOpen ? (
             <View style={styles.inviteRow}>
               <View style={{ flex: 1 }}>
                 <Button testID="invite-create" icon="plus" loading={busy} label={t('circle.invite')} onPress={() => void makeInvite()} />
               </View>
               <Button testID="invite-code-create" kind="secondary" icon="lock" label={t('code.button')} loading={busy} onPress={() => void makeCode()} />
             </View>
+          ) : null}
+          {!addOpen && (
+            <View style={{ gap: 6 }}>
+              <Text style={[type.caption, { color: th.textSoft }]}>{t('code.expiry')}</Text>
+              <Segmented
+                testIDPrefix="code-ttl-"
+                value={String(codeTtlMs)}
+                onChange={(v) => setCodeTtlMs(Number(v))}
+                options={[
+                  { key: String(JOIN_CODE_TTL_OPTIONS_MS[0]), label: t('code.ttl10m') },
+                  { key: String(JOIN_CODE_TTL_OPTIONS_MS[1]), label: t('code.ttl1h') },
+                  { key: String(JOIN_CODE_TTL_OPTIONS_MS[2]), label: t('code.ttl24h') },
+                  { key: String(JOIN_CODE_TTL_OPTIONS_MS[3]), label: t('code.ttl7d') },
+                ]}
+              />
+            </View>
           )}
-          <View style={{ gap: 6 }}>
-            <Text style={[type.caption, { color: th.textSoft }]}>{t('code.expiry')}</Text>
-            <Segmented
-              testIDPrefix="code-ttl-"
-              value={String(codeTtlMs)}
-              onChange={(v) => setCodeTtlMs(Number(v))}
-              options={[
-                { key: String(JOIN_CODE_TTL_OPTIONS_MS[0]), label: t('code.ttl10m') },
-                { key: String(JOIN_CODE_TTL_OPTIONS_MS[1]), label: t('code.ttl1h') },
-                { key: String(JOIN_CODE_TTL_OPTIONS_MS[2]), label: t('code.ttl24h') },
-                { key: String(JOIN_CODE_TTL_OPTIONS_MS[3]), label: t('code.ttl7d') },
-              ]}
-            />
-          </View>
           {codes.map((c) => (
             <JoinCodeCard
               key={c.code}
               code={c.code}
               expiresAt={c.expiresAt}
-              crewName={circle?.name ?? ''}
+              crewName={c.crewName}
               onExpired={() => setCodes((cur) => cur.filter((x) => x.code !== c.code))}
-              onExpireNow={() => void expireCode(c.code)}
+              onExpireNow={() => void expireCode(c.code, c.crewId)}
             />
           ))}
-          {codeError && <Text style={[type.caption, { color: th.danger }]}>{codeError}</Text>}
+          {!addOpen && codeError && <Text style={[type.caption, { color: th.danger }]}>{codeError}</Text>}
         </>
       )}
       <Button kind="secondary" icon="qr" label={t('circle.scan')} onPress={() => router.push('/scan')} />
@@ -337,7 +478,25 @@ export default function Crew() {
           }}
         />
       )}
-      {circle && (
+      {isAllFriends && (
+        <Card style={{ paddingVertical: 0, overflow: 'hidden' }}>
+          <ListRow
+            testID="crew-sees-all-friends"
+            icon="eye"
+            last
+            label={t('crew.allFriendsSees')}
+            value={
+              shareAllFriends?.location
+                ? t(`share.${shareAllFriends.location}` as Parameters<typeof t>[0])
+                : shareAllFriends
+                  ? t('share.custom')
+                  : t('share.followCrews')
+            }
+            onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: ALL_FRIENDS_CREW_ID } })}
+          />
+        </Card>
+      )}
+      {!isAllFriends && circle && (
         <Card style={{ paddingVertical: 0, overflow: 'hidden' }}>
           <ListRow testID="open-chat" icon="users" label={t('chat.crew')} value={chatUnread[`crew:${circle.id}`] ? String(chatUnread[`crew:${circle.id}`]) : undefined} onPress={() => router.push({ pathname: '/chat/[id]', params: { id: `crew:${circle.id}` } })} />
           <ListRow testID="crew-drive-along" icon="car" label={t('da.title')} onPress={() => router.push({ pathname: '/drive-along', params: { crew: circle.id } })} />
@@ -381,6 +540,14 @@ export default function Crew() {
             void engine.crews.rename(undo.id, undo.prev);
             setUndo(null);
           }}
+        />
+      )}
+      {notice && !undo && (
+        <Toast
+          testID="crew-notice"
+          message={notice}
+          style={{ position: 'absolute', left: lay.gutterL + 16, right: lay.gutterR + 16, bottom: insets.bottom + 20 }}
+          onPress={() => setNotice(null)}
         />
       )}
     </View>

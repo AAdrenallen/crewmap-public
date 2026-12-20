@@ -4,7 +4,7 @@ import type { Router, Incoming } from './router';
 import type { DeviceIdentity } from './crypto/identity';
 import { b64, concat, fromUtf8, sodium, unb64, utf8 } from './crypto/sodium';
 import { openJson, sealJson } from './companions';
-import { applyTripOnly, DEFAULT_SHARING, mergePresence, resolveShare, planPresence, presenceForView, type PresenceTier, type SharingPolicy, type UserOverride } from './sharing';
+import { applyTripOnly, DEFAULT_SHARING, mergePresence, resolveShareChain, planPresence, presenceForView, type PresenceTier, type SharingPolicy, type UserOverride } from './sharing';
 import { protocolStamp, type PeerProtocol } from './protocol';
 
 /** What a phone shares about itself. Compact keys keep relay events small. */
@@ -50,12 +50,16 @@ export interface SharingSettings {
   policy?: SharingPolicy;
   /** Per-friend overrides (D52), by deviceId. */
   overrides?: Readonly<Record<string, UserOverride>>;
+  /** All-Friends-wide sharing override (beats crew policy, beaten by individual overrides). */
+  allFriendsOverride?: UserOverride | null;
   /** A member's box key (tier keys are box-sealed to it). Members without one stay on the broadcast. */
   boxPkOf?: (deviceId: string) => Uint8Array | null;
   /** Whether a member reads tiers (capability `userShare`; unknown = yes). */
   canTier?: (deviceId: string) => boolean;
   /** On a drive or in a convoy (trip-only sharing). Absent = yes. */
   onTrip?: boolean;
+  /** When true (no GPS fix yet), only transmit hidden/"paused" markers — never publish a dummy coordinate. */
+  onlyHidden?: boolean;
 }
 
 /**
@@ -86,17 +90,20 @@ export class PresencePublisher {
       return this.announceGhost(raw.t, 'ghost');
     }
     const boxPkOf = s.boxPkOf ?? (() => null);
-    const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id), s.onTrip ?? true);
+    const stamp = protocolStamp();
+    const afOv = s.allFriendsOverride ?? null;
+    const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id), s.onTrip ?? true, afOv);
     const base = presenceForView(raw, plan.base);
     if (base) {
+      if (s.onlyHidden) return;
       this.ghostAnnounced = null;
       this.ghostTold.clear();
-      await this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...protocolStamp() })));
+      await this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...stamp })));
     } else {
       // Hidden by their own override: always plain "paused" (never trip timing), and the rest of the crew is told
       // one by one so a per-crewmate setting never hides me from everyone else.
       const pol = s.policy ?? DEFAULT_SHARING;
-      const always = new Set(friends.filter((f) => resolveShare(pol, s.overrides?.[f]).location === 'hidden'));
+      const always = new Set(friends.filter((f) => resolveShareChain(pol, afOv, s.overrides?.[f]).location === 'hidden'));
       if (plan.tiers.length === 0 && always.size === 0) return this.announceGhost(raw.t, plan.offTrip ? 'trip' : 'ghost');
       this.ghostAnnounced = null;
       const tiered = new Set(plan.tiers.flatMap((t) => t.members));
@@ -104,7 +111,7 @@ export class PresencePublisher {
       for (const f of friends) {
         if (tiered.has(f)) continue;
         // A member capped out of a tier (older build, no box key) is hidden only by someone else's override: no "paused".
-        if (!always.has(f) && applyTripOnly(resolveShare(pol, s.overrides?.[f]), s.onTrip ?? true).location !== 'hidden') continue;
+        if (!always.has(f) && applyTripOnly(resolveShareChain(pol, afOv, s.overrides?.[f]), s.onTrip ?? true).location !== 'hidden') continue;
         told.set(f, !always.has(f) && plan.offTrip ? 'trip' : 'ghost');
       }
       const fresh = [...told].filter(([f, why]) => this.ghostTold.get(f) !== why);
@@ -112,21 +119,23 @@ export class PresencePublisher {
       await Promise.all(
         fresh.map(([f, why]) => {
           const pk = boxPkOf(f);
-          const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() };
+          const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...stamp };
           // Sealed to them when they can open it; an older build or keyless member gets it plain (it says only "paused").
           const sealed = pk && (s.canTier?.(f) ?? true);
           return this.router.sendTo(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg)));
         }),
       );
     }
-    for (const tier of plan.tiers) {
-      const p = presenceForView(raw, tier.view);
-      if (!p) continue;
-      const key = await this.ensureTierKey(tier, boxPkOf);
-      const sd = sodium();
-      const nonce = sd.randombytes_buf(24);
-      const box = sd.crypto_secretbox_easy(utf8(JSON.stringify({ ...p, ...protocolStamp() })), nonce, key);
-      await this.router.broadcast('presence-tier', concat(nonce, box));
+    if (!s.onlyHidden) {
+      for (const tier of plan.tiers) {
+        const p = presenceForView(raw, tier.view);
+        if (!p) continue;
+        const key = await this.ensureTierKey(tier, boxPkOf);
+        const sd = sodium();
+        const nonce = sd.randombytes_buf(24);
+        const box = sd.crypto_secretbox_easy(utf8(JSON.stringify({ ...p, ...stamp })), nonce, key);
+        await this.router.broadcast('presence-tier', concat(nonce, box));
+      }
     }
     for (const k of [...this.tierKeys.keys()]) if (!plan.tiers.some((t) => t.key === k)) this.tierKeys.delete(k);
   }

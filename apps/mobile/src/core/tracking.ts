@@ -324,6 +324,7 @@ export class Tracking {
         }
         if (now - this.lastReconnectAt < DEMAND_MIN_GAP_MS) return;
         this.lastReconnectAt = now;
+        void this.net.catchUp().catch(() => undefined);
         // A queued dead-zone trail goes out at once; a Wi-Fi↔cell flap with nothing queued only follows the cadence.
         if (this.offlineTrail.length) void this.publishNow();
         else {
@@ -959,7 +960,7 @@ export class Tracking {
       // Spaced points (30 s / 50 m), not every 1 Hz fix: a long dead zone keeps its whole shape within the cap.
       const last = this.offlineTrail[this.offlineTrail.length - 1];
       if (keepTrailPoint(last ? { lat: last[0], lng: last[1], t: last[2] } : null, f)) {
-        this.offlineTrail.push([f.lat, f.lng, f.t]);
+        this.offlineTrail.push([Math.round(f.lat * 1e5) / 1e5, Math.round(f.lng * 1e5) / 1e5, Math.round(f.t)]);
         if (this.offlineTrail.length > PRESENCE_CADENCE.trailCap) this.offlineTrail.shift();
       }
       return;

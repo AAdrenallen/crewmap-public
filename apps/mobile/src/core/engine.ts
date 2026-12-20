@@ -649,7 +649,10 @@ class Engine {
   /** Publish the last fix now under the current sharing (a hidden view sends its marker). */
   private async publishFixNow(): Promise<void> {
     const fix = useApp.getState().fix;
-    if (fix && this.net.router) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+    if (this.net.router) {
+      if (fix) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+      else await this.net.publishPresence({ lat: 0, lng: 0, acc: 0, spd: null, hdg: null, act: 'unknown', bat: null, chg: false, t: Date.now(), prec: 'p' }, { onlyHidden: true });
+    }
   }
 
   /** A crew's policy changed (or a crew was added): re-apply places, profile and presence under the new policy. */
@@ -659,7 +662,10 @@ class Engine {
     if (me) this.net.publishProfile({});
     useApp.getState().set({ places: this.allPlaces() });
     const fix = useApp.getState().fix;
-    if (fix && this.net.router) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+    if (this.net.router) {
+      if (fix) await this.net.publishPresence({ lat: fix.lat, lng: fix.lng, acc: fix.accuracy, spd: fix.speed, hdg: fix.heading, act: useApp.getState().activity, ...(await currentBattery()), t: Date.now(), prec: 'p' });
+      else await this.net.publishPresence({ lat: 0, lng: 0, acc: 0, spd: null, hdg: null, act: 'unknown', bat: null, chg: false, t: Date.now(), prec: 'p' }, { onlyHidden: true });
+    }
   }
 
   async finishOnboarding(): Promise<void> {
@@ -805,6 +811,8 @@ class Engine {
       crews: [],
       crewFilter: null,
       sharing: {},
+      shareOverrides: {},
+      shareAllFriends: null,
       allFriends: {},
       friends: {},
       onboarded: false,

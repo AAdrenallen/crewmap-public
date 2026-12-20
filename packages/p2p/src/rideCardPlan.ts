@@ -1,5 +1,5 @@
 import { minVis, type RideCardVis } from '@crewmap/shared/driving';
-import { resolveShare, SHARE_CELL_M, type SharingPolicy, type UserOverride } from './sharing';
+import { resolveShareChain, SHARE_CELL_M, type SharingPolicy, type UserOverride } from './sharing';
 import { statsAllowed } from './shareSummary';
 
 /**
@@ -29,13 +29,14 @@ export function planRideCards(
   crews: readonly { id: string; members: readonly string[]; policy: SharingPolicy }[],
   me: string,
   overrides: Readonly<Record<string, UserOverride>>,
+  allFriendsOv: UserOverride | null = null,
 ): RideCardTarget[] {
   const out: RideCardTarget[] = [];
   const done = new Set<string>();
   for (const c of crews) {
     const others = c.members.filter((m) => m !== me);
     const ok = others
-      .map((m) => ({ m, eff: resolveShare(c.policy, overrides[m]) }))
+      .map((m) => ({ m, eff: resolveShareChain(c.policy, allFriendsOv, overrides[m]) }))
       .filter((x) => x.eff.rideCard === true && x.eff.location !== 'hidden' && rideCardVis(x.eff).distance);
     if (!ok.length) continue;
     if (ok.length === others.length && new Set(ok.map((x) => x.eff.location)).size === 1) {

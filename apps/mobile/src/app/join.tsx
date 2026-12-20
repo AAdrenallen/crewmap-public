@@ -42,6 +42,7 @@ export default function Join() {
 
   const alive = useRef(true);
   const busy = useRef(false);
+  const genRef = useRef(0);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -51,32 +52,46 @@ export default function Join() {
 
   const go = async () => {
     if (!link || !me || busy.current) return;
+    const myGen = ++genRef.current;
+    const targetLink = link;
     busy.current = true;
     resetJoinProgress();
     setState('joining');
     try {
-      const id = await engine.crews.join(link, me.name, { checkIn: useCheckInChoice.getState().on });
-      consumed.add(link);
+      const id = await engine.crews.join(targetLink, me.name, { checkIn: useCheckInChoice.getState().on });
+      consumed.add(targetLink);
       await inviteStash.clear();
       await engine.finishOnboarding();
       // One last choice before the map: the safety check-in for this crew (D66).
-      if (alive.current) {
+      if (alive.current && myGen === genRef.current) {
         setJoinedId(id);
         setState('joined');
       }
     } catch (e) {
-      if (alive.current) {
+      if (alive.current && myGen === genRef.current) {
         setError(inviteErrorMessage(e));
         setState('error');
       }
     } finally {
-      busy.current = false;
+      if (myGen === genRef.current) busy.current = false;
     }
   };
 
+  const prevLinkRef = useRef(rawLink);
+  useEffect(() => {
+    if (prevLinkRef.current !== rawLink) {
+      prevLinkRef.current = rawLink;
+      genRef.current++;
+      busy.current = false;
+      setError('');
+      setJoinedId(null);
+      setState('idle');
+    }
+  }, [rawLink]);
+
   useEffect(() => {
     if (link && me && state === 'idle') void go();
-  }, [link, me]);
+  }, [link, me, state]);
 
   // Hardware back: previous screen, or home when this screen is the whole history.
   useEffect(() => {
@@ -123,7 +138,7 @@ export default function Join() {
       {state === 'error' && (
         <>
           <T style={{ color: th.danger, textAlign: 'center' }}>{error}</T>
-          <Button icon="link" label={t('common.retry')} onPress={() => void go()} />
+          <Button testID="join-retry" icon="link" label={t('common.retry')} onPress={() => void go()} />
         </>
       )}
       {state === 'idle' && me && !link && <Button kind="secondary" icon="qr" label={t('circle.scan')} onPress={() => router.replace('/scan')} />}

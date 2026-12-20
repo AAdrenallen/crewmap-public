@@ -217,6 +217,8 @@ export interface AppState {
   sharing: Record<string, SharingPolicy>;
   /** Per-friend overrides of the crew policies (D52), by deviceId. */
   shareOverrides: Record<string, UserOverride>;
+  /** All-Friends-wide sharing override: beats any crew policy, beaten by individual `shareOverrides`. */
+  shareAllFriends: UserOverride | null;
   /** Leaderboard aggregates received from friends (D57); a friend who never sent one is absent. */
   friendAggs: AppFriendAggs;
   /** Every friend across crews (merged); friends is this filtered by crewFilter. */
@@ -282,6 +284,7 @@ export const useApp = create<AppState>((set) => ({
   crewFilter: null,
   sharing: {},
   shareOverrides: {},
+  shareAllFriends: null,
   friendAggs: {},
   allFriends: {},
   friends: {},

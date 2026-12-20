@@ -82,6 +82,7 @@ export function CrewFilterMenu() {
                 <Option key={c.id} testID={`crew-filter-option-${i + 1}`} label={c.name} count={c.memberIds.length} color={crewColor(c.id)} initial={crewInitial(c.name)} selected={crewFilter === c.id} onPress={() => choose(c.id)} />
               ))}
               <View style={[styles.sep, { backgroundColor: th.separator }]} />
+              <Option testID="crew-filter-add-friend" label={t('crew.addFriend')} icon="plus" onPress={() => hide(() => router.push({ pathname: '/crew', params: { add: '1' } }))} />
               <Option testID="crew-filter-manage" label={t('crew.manage')} icon="settings" onPress={() => hide(() => router.push('/crew'))} />
             </ScrollView>
           </Animated.View>
@@ -91,7 +92,7 @@ export function CrewFilterMenu() {
   );
 }
 
-function Option({ label, count, color, initial, icon, selected, onPress, testID }: { label: string; count?: number; color?: string; initial?: string; icon?: 'settings'; selected?: boolean; onPress: () => void; testID: string }) {
+function Option({ label, count, color, initial, icon, selected, onPress, testID }: { label: string; count?: number; color?: string; initial?: string; icon?: 'settings' | 'plus'; selected?: boolean; onPress: () => void; testID: string }) {
   const th = useTheme();
   return (
     <Bouncy testID={testID} haptic="select" onPress={onPress} accessibilityLabel={label} accessibilityState={{ selected: !!selected }} scaleTo={0.98} style={styles.opt}>

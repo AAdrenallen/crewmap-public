@@ -98,23 +98,36 @@ const CELLULAR_CHORE_EVERY_MS = 10 * 60_000;
 const HAZARD_SHARE_MAX_BYTES = 28_000;
 
 /** Pack hazards under the Nostr relay payload limit (dropping verbose lines if needed so relays never reject). */
+const q5 = (v: number): number => Math.round(v * 1e5) / 1e5;
+
+/** Quantize coordinates to 5 decimals (~1.1 m) and heading to integer degrees to cut relay/cellular bytes. */
+function quantizeHazard(h: Hazard): Hazard {
+  return {
+    ...h,
+    lat: q5(h.lat),
+    lng: q5(h.lng),
+    heading: h.heading === null ? null : Math.round(h.heading),
+    ...(h.line ? { line: h.line.map(([a, b]) => [q5(a), q5(b)] as [number, number]) } : {}),
+  };
+}
+
 function packHazards(list: Hazard[]): Uint8Array {
-  const out: Hazard[] = [];
+  const parts: string[] = [];
   let bytes = 2;
   for (const h of list) {
-    let raw = JSON.stringify(h);
-    let item = h;
-    if (raw.length > 1200 && h.line) {
-      const { line: _line, ...slim } = h;
+    let item = quantizeHazard(h);
+    let raw = JSON.stringify(item);
+    if (raw.length > 1200 && item.line) {
+      const { line: _line, ...slim } = item;
       item = slim;
       raw = JSON.stringify(item);
     }
     const n = utf8(raw).length + 1;
     if (bytes + n > HAZARD_SHARE_MAX_BYTES) break;
-    out.push(item);
+    parts.push(raw);
     bytes += n;
   }
-  return utf8(JSON.stringify(out));
+  return utf8(`[${parts.join(',')}]`);
 }
 
 /** Paid-fallback spend persisted per calendar month. */

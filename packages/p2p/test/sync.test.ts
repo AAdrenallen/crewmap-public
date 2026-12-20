@@ -100,7 +100,7 @@ describe('X2 presence: ghost mode and per-friend precision', () => {
     const p = bookP.get(me!.id.deviceId)!;
     const a = bookA.get(me!.id.deviceId)!;
     expect(p.prec).toBe('p');
-    expect(p.lat).toBeCloseTo(here.lat, 6);
+    expect(p.lat).toBeCloseTo(here.lat, 5);
     expect(a.prec).toBe('a');
     expect(Math.abs(a.lat - here.lat)).toBeGreaterThan(0.0001);
     expect(a.spd).toBeNull();
