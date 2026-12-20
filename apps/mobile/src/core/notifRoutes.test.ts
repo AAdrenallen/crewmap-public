@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ACTION, categoryFor, commandFor, navigatePath, readData, routeFor, type NotifData } from './notifRoutes';
+import { ACTION, CATEGORY, categoryFor, commandFor, navigatePath, readData, routeFor, type NotifData } from './notifRoutes';
 
 describe('readData', () => {
   it('keeps only known string fields', () => {
@@ -13,7 +13,9 @@ describe('routeFor', () => {
   const cases: [NotifData, string][] = [
     [{ type: 'emote', friendId: 'f1' }, '/friend/f1'],
     [{ type: 'chat', chatId: 'crew:x' }, '/chat/crew%3Ax'],
-    [{ type: 'arrival', friendId: 'f1', placeId: 'p1' }, '/friend/f1'],
+    [{ type: 'arrival', friendId: 'f1', placeId: 'p1' }, '/place/p1'],
+    [{ type: 'departure', friendId: 'f1', placeId: 'p1' }, '/place/p1'],
+    [{ type: 'arrival', friendId: 'f1' }, '/friend/f1'],
     [{ type: 'departure', placeId: 'p1' }, '/place/p1'],
     [{ type: 'hazard', hazardId: 'h1' }, '/hazard/h1'],
     [{ type: 'trip', tripId: 't1' }, '/trips/t1'],
@@ -36,7 +38,8 @@ describe('categoryFor', () => {
     expect(categoryFor({ type: 'arrival', friendId: 'f' })).toBe('arrival');
     expect(categoryFor({ type: 'emote', friendId: 'f', preset: 'honkHonk' })).toBe('emote');
     expect(categoryFor({ type: 'emote', friendId: 'f', preset: 'custom' })).toBeUndefined();
-    expect(categoryFor({ type: 'departure', friendId: 'f' })).toBeUndefined();
+    expect(categoryFor({ type: 'departure', friendId: 'f' })).toBe('arrival');
+    expect(categoryFor({ type: 'departure' })).toBeUndefined();
   });
 });
 
@@ -80,5 +83,17 @@ describe('nav overlay actions', () => {
   it('keeps the overlay type through readData and has no route of its own', () => {
     expect(readData({ type: 'overlay' }).type).toBe('overlay');
     expect(routeFor({ type: 'overlay' })).toBeNull();
+  });
+});
+
+describe('crew ping notification (D139)', () => {
+  it('keeps its type, gets the reply category, and its buttons answer the pinger', () => {
+    const d = readData({ type: 'crewPing', friendId: 'f' });
+    expect(d).toEqual({ type: 'crewPing', friendId: 'f' });
+    expect(categoryFor(d)).toBe(CATEGORY.crewPing);
+    expect(routeFor(d)).toBe('/friend/f');
+    expect(commandFor(ACTION.pingOmw, d)).toEqual({ kind: 'sendBack', friendId: 'f', preset: 'onMyWay' });
+    expect(commandFor(ACTION.pingHere, d)).toEqual({ kind: 'sendBack', friendId: 'f', preset: 'imHere' });
+    expect(categoryFor({ type: 'crewPing' })).toBeUndefined();
   });
 });

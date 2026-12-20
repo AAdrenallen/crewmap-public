@@ -1,6 +1,6 @@
 /** Pure notification routing: what a notification (or one of its action buttons) opens or does. No platform imports. */
 
-export type NotifType = 'overlay' | 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music' | 'copilot';
+export type NotifType = 'overlay' | 'emote' | 'chat' | 'arrival' | 'departure' | 'hazard' | 'trip' | 'moment' | 'crash' | 'driveAlong' | 'friendAlert' | 'parked' | 'sos' | 'music' | 'copilot' | 'crewPing';
 
 /** Safety check-in (D66): my own "are you OK?" ask, and a crewmate's unanswered one. */
 export type CheckInNotifType = 'checkIn' | 'checkInAlert';
@@ -25,6 +25,7 @@ export const ACTION = {
   sendBack: 'sendBack',
   pingThink: 'pingThink',
   pingOmw: 'pingOmw',
+  pingHere: 'pingHere',
   imOk: 'imOk',
   copilotBrake: 'copilotBrake',
   copilotPothole: 'copilotPothole',
@@ -32,10 +33,10 @@ export const ACTION = {
   overlayOff: 'overlayOff',
 } as const;
 /** Quick pings offered on every emote notification next to "Send back" (Android shows at most 3 buttons). */
-export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay' };
-export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot', overlayAsk: 'overlayAsk' } as const;
+export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay', [ACTION.pingHere]: 'imHere' };
+export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot', overlayAsk: 'overlayAsk', crewPing: 'crewPing' } as const;
 
-const TYPES: readonly string[] = ['overlay', 'emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot'];
+const TYPES: readonly string[] = ['overlay', 'emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot', 'crewPing'];
 const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName'] as const;
 
 /** Narrows an untyped notification payload to NotifData (string fields only). */
@@ -64,7 +65,8 @@ export function routeFor(d: NotifData): string | null {
       return d.tripId ? `/trips/${seg(d.tripId)}` : null;
     case 'arrival':
     case 'departure':
-      return d.friendId ? `/friend/${seg(d.friendId)}` : d.placeId ? `/place/${seg(d.placeId)}` : null;
+      // D142: the place, not the friend ("X left Home" opens Home); the app falls back to the friend if the place is gone.
+      return d.placeId ? `/place/${seg(d.placeId)}` : d.friendId ? `/friend/${seg(d.friendId)}` : null;
     case 'driveAlong':
       return '/drive-along';
     case 'parked':
@@ -76,6 +78,7 @@ export function routeFor(d: NotifData): string | null {
     case 'emote':
     case 'moment':
     case 'friendAlert':
+    case 'crewPing':
     case 'checkInAlert':
     case 'sos':
       return d.friendId ? `/friend/${seg(d.friendId)}` : null;
@@ -88,9 +91,12 @@ export function routeFor(d: NotifData): string | null {
 export function categoryFor(d: NotifData): string | undefined {
   if (d.type === 'chat' && d.chatId) return CATEGORY.chat;
   if (d.type === 'checkIn' || d.type === 'crash') return CATEGORY.checkIn;
-  if (d.type === 'arrival' && d.friendId) return CATEGORY.arrival;
+  // D142: a departure gets the same buttons as an arrival (Navigate to the friend).
+  if ((d.type === 'arrival' || d.type === 'departure') && d.friendId) return CATEGORY.arrival;
   if (d.type === 'emote' && d.friendId && d.preset && d.preset !== 'custom') return CATEGORY.emote;
   if (d.type === 'copilot') return CATEGORY.copilot;
+  // Ping crew (D139): one-tap "On my way" / "I'm here" back to the pinger.
+  if (d.type === 'crewPing' && d.friendId) return CATEGORY.crewPing;
   return undefined;
 }
 

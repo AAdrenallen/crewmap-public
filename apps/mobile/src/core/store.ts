@@ -46,7 +46,13 @@ export interface CrewInfo {
   ownerId: string;
   epoch: number;
   memberIds: string[];
+  /** Full admin rights (remove members, rename). */
   isAdmin: boolean;
+  /** D137: may invite and answer joins (owner, admin or promoted inviter). */
+  canInvite: boolean;
+  isOwner: boolean;
+  /** D137: members (not the owner) who can invite. */
+  inviters: string[];
 }
 
 export interface IncomingEmote {
@@ -82,6 +88,12 @@ export interface Settings {
   drivingEmotePopups: boolean;
   /** Crewmates may ring this phone (20 s loud tone) to find it. */
   allowRing: boolean;
+  /** D139: crewmates' "Ping crew" alerts this phone (short notification; off = data refresh only). */
+  allowCrewPing: boolean;
+  /** D142: friend alerts (arrivals, emotes, moments) post silently from quietStart to quietEnd (minutes since midnight). */
+  quietHours: boolean;
+  quietStart: number;
+  quietEnd: number;
   /** D110: walkie-horn pill (hold to talk to the convoy / nearby crew). */
   walkieEnabled: boolean;
   /** D110: play received walkie clips aloud when I am a car's speaker. */
@@ -183,6 +195,11 @@ export interface NavSession {
   faster?: FasterOffer | null;
   /** Brief notice after `autoSwitchFaster` switched routes automatically. */
   autoSwitched?: { savesS: number; at: number } | null;
+  /**
+   * Destination is a crewmate (D140): with `on`, the route follows them when they move (Navigator + LiveDestination).
+   * `moved` is the brief "destination moved" notice (ETA delta, s); `area` = routed to an approximate position.
+   */
+  live?: { friendId: string; name: string; on: boolean; area: boolean; moved: { at: number; deltaS: number } | null } | null;
 }
 
 export type AppFriendAggs = Record<string, { t: number; a: AggSet }>;
@@ -300,6 +317,10 @@ export const useApp = create<AppState>((set) => ({
     drivingEmoteSound: true,
     drivingEmotePopups: true,
     allowRing: true,
+    allowCrewPing: true,
+    quietHours: false,
+    quietStart: 22 * 60,
+    quietEnd: 7 * 60,
     walkieEnabled: true,
     walkieAutoPlay: true,
     moments: true,

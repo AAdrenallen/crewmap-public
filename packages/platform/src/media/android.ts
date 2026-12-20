@@ -78,6 +78,16 @@ export const androidMedia: MediaService = {
     }
     return 'none';
   },
+  playUri: async (pkg, uri) => {
+    // D148: binaries built before D148 have no 'uri' kind in mediaPlayItem (it returns false): the caller falls back.
+    if (typeof native.mediaPlayItem !== 'function') return 'none';
+    try {
+      return native.mediaPlayItem(pkg ?? null, 'uri', uri) ? 'intent' : 'none';
+    } catch {
+      return 'none';
+    }
+  },
+  appleMusic: null,
   openSplit: async (pkg) => {
     const r = await native.mediaOpenSplit(pkg ?? null);
     return (r === 'split' || r === 'app' ? r : 'none') satisfies MediaOpenResult;

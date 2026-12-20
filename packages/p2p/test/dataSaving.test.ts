@@ -6,7 +6,7 @@ import { generateIdentity, publicIdentity, type DeviceIdentity } from '../src/cr
 import { fromUtf8, utf8 } from '../src/crypto/sodium';
 import { CAPS, LOCAL_CAP_MASK } from '../src/protocol';
 import { PRESENCE_RELAY_COPIES, Router, type Incoming } from '../src/router';
-import { circleTopic, dayIndex, presenceTopic } from '../src/transport/nostr';
+import { circleTopic, dayIndex, presenceTopic, ReplayCursors } from '../src/transport/nostr';
 import type { Clock, NostrEvent, RelayPool } from '../src/transport/types';
 import { tick } from './net';
 
@@ -17,6 +17,8 @@ class MultiNet {
   readonly cores = new Map(RELAYS.map((r) => [r, new RelayCore(new MemoryStore(), { trustSignatures: true })]));
   readonly down = new Set<string>();
   readonly online = new Map<string, boolean>();
+  /** `phone|relay` sockets that are half-open: the relay still takes events, nothing reaches this phone (D136). */
+  readonly deaf = new Set<string>();
   /** Inbound EVENT frames per phone (every relay copy and every replay counts: these are the bytes on the wire). */
   readonly frames = new Map<string, NostrEvent[]>();
   private seq = 0;
@@ -42,7 +44,7 @@ class MultiNet {
           const conn = `${phone}:${this.seq++}`;
           conns.push([core, conn]);
           core.connect(conn, (m) => {
-            if (this.down.has(url) || this.online.get(phone) === false) return;
+            if (this.down.has(url) || this.online.get(phone) === false || this.deaf.has(`${phone}|${url}`)) return;
             if (m[0] === 'EOSE') {
               if (++eose === conns.length) queueMicrotask(() => params.oneose?.());
               return;
@@ -95,6 +97,8 @@ function phone(
   caps: Map<string, number>,
   clock: Clock,
   extra: Partial<ConstructorParameters<typeof Router>[0]> = {},
+  /** Catch-up window of the first subscription (s back). */
+  startBackS = 60,
 ): Phone {
   const st = replay(log, id);
   const router = new Router({
@@ -115,7 +119,7 @@ function phone(
     recv(env, via, peer, historic);
   };
   for (const k of ['presence', 'emote', 'sos', 'check-in', 'chat'] as const) router.on(k, (m) => p.got.push(m));
-  router.start(Math.floor(clock.now() / 1000) - 60);
+  router.start(Math.floor(clock.now() / 1000) - startBackS);
   return p;
 }
 
@@ -352,4 +356,83 @@ describe('no durable or acked message lost (property)', () => {
       { numRuns: 40 },
     );
   }, 60_000);
+});
+
+describe('D136 replay cursors lose nothing (property)', () => {
+  it('half-open sockets, relay outages, resubscribes and a sender clock behind ours: every acked kind and the newest presence arrive', async () => {
+    let narrowed = 0;
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 15 * 60_000 }),
+        fc.array(
+          fc.record({
+            kind: fc.constantFrom<'sos' | 'check-in' | 'emote' | 'chat' | 'presence'>('sos', 'check-in', 'emote', 'chat', 'presence'),
+            deaf: fc.subarray(RELAYS),
+            down: fc.subarray(RELAYS, { maxLength: RELAYS.length - 1 }),
+            advanceS: fc.integer({ min: 1, max: 1200 }),
+            resub: fc.boolean(),
+          }),
+          { minLength: 1, maxLength: 10 },
+        ),
+        async (skewMs, steps) => {
+          const net = new MultiNet();
+          const clock = manualClock();
+          const behind: Clock = { now: () => clock.t - skewMs, setTimeout: () => null, clearTimeout: () => undefined };
+          const { ids, log } = crew(2);
+          // Caps unknown: presence rides the circle topic, i.e. the main subscription the cursors narrow (the presence-topic
+          // stream is not replayed by a resubscribe at all; its newest-fix fetch is tested above).
+          const caps = new Map<string, number>();
+          const cursors = new ReplayCursors();
+          const a = phone(net, ids[0]!, log, 'new', caps, behind);
+          // B starts with the same 1 h window as its resubscribes below. Relays apply `since` to live events too, so a
+          // sender further behind than the caller's window is cut by that window, not by the cursors: with the helper's
+          // 60 s start, a 61 s skew lost the first emote with no resubscribe and no cursor (seed 1412234012). The app
+          // never starts that tight (network.ts: lastOnline − 600 s at least, catchUp 3600 s).
+          const b = phone(net, ids[1]!, log, 'new', caps, clock, { replayCursors: cursors }, 3600);
+          const sent: string[] = [];
+          for (const s of steps) {
+            for (const r of s.deaf) net.deaf.add(`${b.id.deviceId}|${r}`);
+            for (const r of s.down) net.down.add(r);
+            clock.t += s.advanceS * 1000;
+            sent.push(s.kind === 'presence' ? await a.router.broadcast('presence', fix(clock.t)) : await a.router.sendTo(b.id.deviceId, s.kind, utf8('{}')));
+            await tick();
+            // The socket comes back (the app / nostr-tools re-subscribes after a dead socket or an outage).
+            const healed = s.deaf.length > 0 || s.down.length > 0;
+            net.deaf.clear();
+            net.down.clear();
+            if (healed || s.resub) {
+              if (Number.isFinite(cursors.marginS([a.id.deviceId])) && cursors.at.size) narrowed++;
+              b.router.resubscribe(Math.floor(clock.t / 1000) - 3600);
+              await tick();
+            }
+          }
+          const gotIds = new Set(b.got.map((m) => m.id));
+          steps.forEach((s, i) => {
+            if (s.kind !== 'presence') expect(gotIds.has(sent[i]!)).toBe(true);
+          });
+          const lastPres = steps.map((s, i) => (s.kind === 'presence' ? sent[i]! : '')).filter(Boolean).pop();
+          if (lastPres) expect(gotIds.has(lastPres)).toBe(true);
+        },
+      ),
+      { numRuns: 60 },
+    );
+    // The property ran with narrowed replays, not only with the old window.
+    expect(narrowed).toBeGreaterThan(0);
+  }, 90_000);
+
+  it('regression (seed 1412234012): a sender 61 s behind, one emote, no resubscribe, is delivered inside a 1 h window', async () => {
+    const net = new MultiNet();
+    const clock = manualClock();
+    clock.t = Math.floor(clock.t / 1000) * 1000; // whole second: the emote's created_at lands at start − 61 s
+    const skewMs = 61_159;
+    const behind: Clock = { now: () => clock.t - skewMs, setTimeout: () => null, clearTimeout: () => undefined };
+    const { ids, log } = crew(2);
+    const caps = new Map<string, number>();
+    const a = phone(net, ids[0]!, log, 'new', caps, behind);
+    const b = phone(net, ids[1]!, log, 'new', caps, clock, { replayCursors: new ReplayCursors() }, 3600);
+    clock.t += 1000;
+    const id = await a.router.sendTo(b.id.deviceId, 'emote', utf8('{}'));
+    await tick();
+    expect(b.got.map((m) => m.id)).toContain(id);
+  });
 });

@@ -12,7 +12,7 @@ import { highwayDrive, T0 } from '../fixtures';
 import { mulberry32 } from '../synth';
 import { SimClock } from './clock';
 import { PC_RELAY, PUBLIC_RELAY, SimDirectNet, SimRelayNet } from './network';
-import { SimPhone, SimWakeNet, type PhoneState } from './phone';
+import { PING_BYTES, SimPhone, SimWakeNet, type PhoneState } from './phone';
 
 export interface ScenarioResult {
   name: string;
@@ -35,6 +35,10 @@ export interface ScenarioResult {
   bytesPerDelivered: number;
   /** Mobile data per phone, relay payload only (no TLS/TCP framing, add ~10-20 %): modelled. */
   data: DataReport;
+  /** Durable unacked circle-topic broadcasts held within 60 s by the phones connected when sent (null = none sent). */
+  syncBroadcast60: number | null;
+  /** Broadcast-receiver pairs behind `syncBroadcast60`. */
+  syncBroadcastN: number;
 }
 
 export interface DataReport {
@@ -45,23 +49,41 @@ export interface DataReport {
   mbPerDay: number;
   /** Inbound KB per phone-hour by class: presence-topic, circle-topic, unicast, dup (same event again, from another relay or a replay), ok (publish answers). */
   inByClassKBPerH: Record<string, number>;
+  /** The 'dup' bytes split by `<class>/<cause>`: 'multi' = another relay's copy of a live event, 'replay' = re-sent on a re-subscribe. */
+  dupByClassKBPerH: Record<string, number>;
+  /** Battery proxy: cellular radio wake-ups (idle → active after a 10 s tail) per phone-hour, relay and direct traffic and keep-alives. */
+  radioWakesPerH: number;
+  /** Keep-alive pings per phone-hour (every held socket). */
+  keepalivesPerH: number;
 }
 
-export const PING_BYTES = 260; // REQ + EOSE + CLOSE of one nostr-tools keep-alive
+export { PING_BYTES };
 
 export function dataReport(ids: string[], relays: SimRelayNet, durationMin: number, keepaliveBytes: number): DataReport {
   const hours = Math.max(1e-9, (ids.length * durationMin) / 60);
   const sum = (m: Map<string, number>) => ids.reduce((a, id) => a + (m.get(id) ?? 0), 0);
   const eventsIn = sum(relays.bytesIn) / 1024 / hours;
   const eventsOut = sum(relays.bytesOut) / 1024 / hours;
-  // Keep-alives from the sockets each phone actually held (sampled per minute): 2 min pings, 4.5 min on the sentinel.
+  // Keep-alives from the sockets each phone actually held (phone.ts keep-alive model: 2 min pings, 4.5 min on the sentinel).
   const keepalive = keepaliveBytes / 1024 / hours;
   const total = eventsIn + eventsOut + keepalive;
-  const inByClassKBPerH: Record<string, number> = {};
-  for (const id of ids)
-    for (const [c, b] of relays.bytesInByClass.get(id) ?? []) inByClassKBPerH[c] = (inByClassKBPerH[c] ?? 0) + b / 1024 / hours;
-  for (const c of Object.keys(inByClassKBPerH)) inByClassKBPerH[c] = Math.round(inByClassKBPerH[c]! * 10) / 10;
-  return { eventsInKBPerH: eventsIn, eventsOutKBPerH: eventsOut, keepaliveKBPerH: keepalive, totalKBPerH: total, mbPerDay: (total * 24) / 1024, inByClassKBPerH };
+  const byClass = (src: Map<string, Map<string, number>>) => {
+    const out: Record<string, number> = {};
+    for (const id of ids) for (const [c, b] of src.get(id) ?? []) out[c] = (out[c] ?? 0) + b / 1024 / hours;
+    for (const c of Object.keys(out)) out[c] = Math.round(out[c]! * 10) / 10;
+    return out;
+  };
+  return {
+    eventsInKBPerH: eventsIn,
+    eventsOutKBPerH: eventsOut,
+    keepaliveKBPerH: keepalive,
+    totalKBPerH: total,
+    mbPerDay: (total * 24) / 1024,
+    inByClassKBPerH: byClass(relays.bytesInByClass),
+    dupByClassKBPerH: byClass(relays.dupByClass),
+    radioWakesPerH: sum(relays.meter.wakeups) / hours,
+    keepalivesPerH: keepaliveBytes / PING_BYTES / hours,
+  };
 }
 
 /** Raw latencies (s) behind each Delivery summary, for pooling across seeds. */
@@ -96,6 +118,10 @@ export interface ScenarioOptions {
   push?: boolean;
   /** Phones (from the last index down) running a pre-presence-topic build: mixed-crew check. */
   oldBuilds?: number;
+  /** Scripted outage of public relay `relay` (index) from minute `atMin` for `forMin` minutes (failover check). */
+  outage?: { relay: number; atMin: number; forMin: number };
+  /** Durable unacked circle-topic broadcast every this many minutes (0 = none): `syncBroadcast60`. */
+  syncEveryMin?: number;
 }
 
 /**
@@ -114,7 +140,9 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
   const pcRelays = ['wss://pc.sim'];
   for (const r of publicRelays) relays.addRelay(r, PUBLIC_RELAY);
   relays.addRelay(pcRelays[0]!, PC_RELAY);
+  if (o.outage) relays.forceOutage(publicRelays[o.outage.relay]!, T0 + o.outage.atMin * 60_000, o.outage.forMin * 60_000);
   const direct = new SimDirectNet(clock, relays.online, 0.55, netSeed === null ? 99 : 99 + netSeed * 104729);
+  direct.meter = relays.meter;
   const idleRadio = o.idleRadio ?? 'closed';
   const push = o.push ?? true;
   const idleState: PhoneState = idleRadio === 'sentinel' ? 'sentinel' : 'doze';
@@ -138,12 +166,7 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
   const idleIdx = phones.map((_, i) => i).filter((i) => initial[i] === idleState);
   let socketSamples = 0;
   let socketSum = 0;
-  let keepaliveBytes = 0;
   clock.every(60_000, () => {
-    for (const p of phones) {
-      const sentinelNow = p.state === 'sentinel' && p.router.inSentinel;
-      keepaliveBytes += (p.sockets(o.mode === 'p2p' ? publicRelays.length : 1) * 60 * PING_BYTES) / (sentinelNow ? 270 : 120);
-    }
     for (const i of idleIdx) {
       const p = phones[i]!;
       if (p.state === 'foreground') continue;
@@ -232,6 +255,29 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
     }, () => rnd() * 600_000);
   }
 
+  // Durable unacked circle-topic broadcasts (a CRDT sync update; no retry, so a lost relay copy is lost for good):
+  // every `syncEveryMin` a connected phone (in turn) sends one; every phone connected then and 60 s later should hold it.
+  let bcastWant = 0;
+  let bcastGot = 0;
+  if (o.syncEveryMin) {
+    let k = 0;
+    clock.every(o.syncEveryMin * 60_000, () => {
+      const live = phones.filter((p) => p.connected);
+      const from = live[k++ % Math.max(1, live.length)];
+      if (!from) return;
+      const tag = `s${k}`;
+      const before = phones.filter((p) => p !== from && p.connected);
+      void from.sendSync(tag);
+      clock.setTimeout(() => {
+        for (const p of before) {
+          if (!p.connected) continue;
+          bcastWant++;
+          if (p.received.some((r) => r.kind === 'sync-update' && r.payload.includes(`"${tag}"`))) bcastGot++;
+        }
+      }, 60_000);
+    });
+  }
+
   await clock.runUntil(endAt + 60_000);
 
   const summarize = (sentIds: string[]): Delivery => {
@@ -281,6 +327,8 @@ export async function runScenario(o: ScenarioOptions): Promise<ScenarioResult> {
     },
     appOpen: { p50S: pct(openDelays, 50), p95S: pct(openDelays, 95), samples: openDelays.length, misses: openMisses },
     bytesPerDelivered: delivered ? bytes / delivered : NaN,
-    data: dataReport(phones.map((p) => p.id.deviceId), relays, durationMin, keepaliveBytes),
+    data: dataReport(phones.map((p) => p.id.deviceId), relays, durationMin, phones.reduce((a, p) => a + p.kaBytes, 0)),
+    syncBroadcast60: bcastWant ? bcastGot / bcastWant : null,
+    syncBroadcastN: bcastWant,
   };
 }

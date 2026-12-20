@@ -9,7 +9,7 @@ import {
   todayTimeline,
   type FriendEvent,
 } from '@crewmap/shared/friend';
-import { isLowBattery, presenceFreshAt, staySince, togetherFreshAt } from '@crewmap/shared/location';
+import { isLowBattery, PRESENCE_STALE_MS, presenceFreshAt, staySince, togetherFreshAt } from '@crewmap/shared/location';
 import { formatClock, formatKm, formatSpeed, kph } from '@crewmap/shared/units';
 import { cityFor, loadFriendLogs, useFriendPrefs } from '../../core/friendPrefs';
 import { useApp, type FriendView } from '../../core/store';
@@ -112,7 +112,7 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
           .map((o) => ({ id: o.profile.deviceId, lat: o.presence!.lat, lng: o.presence!.lng, acc: o.presence!.acc, spd: o.presence!.spd, freshAt: presenceFreshAt(o.presence!) })),
     now,
   ).freshAt;
-  const stale = now - fresh > 5 * 60_000;
+  const stale = now - fresh > PRESENCE_STALE_MS;
   const ago = agoParts(fresh, now);
   const speed = kph(p.spd);
   // Idle phones update rarely by design (they wake when they leave), so a stay reads "since", not just an age.

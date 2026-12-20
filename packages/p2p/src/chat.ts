@@ -21,6 +21,11 @@ export interface ChatMessage {
    * the message field by field, so they drop `att` and show the text.
    */
   att?: ChatAttachment;
+  /**
+   * D139: an emote message paired with a live emote whose key `k` is this message's id (see emoteChat.ts). Either copy
+   * makes the bubble and the effect, once. Older builds drop the field and keep their behaviour.
+   */
+  em?: 1;
 }
 
 /** Route: destination, compact encoded line (precision 5), ETA, and the live share id to follow. Loc: a pin. */
@@ -99,7 +104,7 @@ export function decodeChat(payload: Uint8Array, sender: string, me: DeviceIdenti
     } else return null;
     if (m.from !== sender || !validateChat(m)) return null;
     const att = parseAttachment(m.att);
-    return { id: m.id, from: m.from, to: m.to, text: m.text, t: m.t, ...(att ? { att } : {}) };
+    return { id: m.id, from: m.from, to: m.to, text: m.text, t: m.t, ...(att ? { att } : {}), ...(m.em === 1 && !att ? { em: 1 as const } : {}) };
   } catch {
     return null;
   }
@@ -110,7 +115,17 @@ export const crewThread = (circleId: string) => `crew:${circleId}`;
 export const isCrewThread = (thread: string) => thread.startsWith('crew:');
 export const crewOfThread = (thread: string) => (isCrewThread(thread) ? thread.slice(5) : null);
 
-export type ChatStatus = 'sent' | 'delivered' | 'failed';
+/** `pending`: shown at once (local echo, D139) while the send is still going out. */
+export type ChatStatus = 'pending' | 'sent' | 'delivered' | 'failed';
+
+/** A row still `pending` after this was cut off mid-send (app killed): shown as failed, one tap retries it. */
+export const CHAT_PENDING_STALE_MS = 45_000;
+
+/** Status to show: a stale `pending` row reads as `failed`. */
+export function shownStatus(m: Pick<StoredChat, 'status' | 't' | 'mine'>, now: number): ChatStatus {
+  if (m.mine && m.status === 'pending' && now - m.t > CHAT_PENDING_STALE_MS) return 'failed';
+  return m.status;
+}
 
 export interface StoredChat extends ChatMessage {
   thread: string;

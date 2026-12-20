@@ -39,19 +39,23 @@ interface Hit {
   sub: string;
   lat: number;
   lng: number;
+  /** A crewmate's position: the route preview offers Live (D140). */
+  friendId?: string;
 }
 
 /** Search: "Your places" (mine + friends' shared, name/word/substring/type match) and friends first (local, free), then Mapbox Search Box (debounced 350 ms, ≥ 3 chars). */
 export default function Search() {
   const router = useRouter();
   /** Crewmates preselected for a group drive, or picking a custom starting point for /route. */
-  const { with: withIds, answer, pickOrigin, destName, destLat, destLng, fromName, fromLat, fromLng } = useLocalSearchParams<{
+  const { with: withIds, answer, pickOrigin, destName, destLat, destLng, destFriend, fromName, fromLat, fromLng } = useLocalSearchParams<{
     with?: string;
     answer?: string;
     pickOrigin?: string;
     destName?: string;
     destLat?: string;
     destLng?: string;
+    /** The destination being kept is a crewmate (D140). */
+    destFriend?: string;
     fromName?: string;
     fromLat?: string;
     fromLng?: string;
@@ -132,7 +136,7 @@ export default function Search() {
     if (ok) close();
     else setAnswerErr(true);
   };
-  const go = (name: string, lat: number, lng: number, place?: SavedPlace) => {
+  const go = (name: string, lat: number, lng: number, place?: SavedPlace, friendId?: string) => {
     if (place) void addRecent(place);
     if (answer) {
       void reply(name, lat, lng);
@@ -154,6 +158,7 @@ export default function Search() {
           fromName: name,
           fromLat: String(lat),
           fromLng: String(lng),
+          ...(destFriend ? { friend: destFriend } : {}),
           ...(withIds ? { with: withIds } : {}),
         },
       });
@@ -165,6 +170,7 @@ export default function Search() {
         name,
         lat: String(lat),
         lng: String(lng),
+        ...(friendId ? { friend: friendId } : {}),
         ...(fromLat && fromLng ? { fromName: fromName ?? '', fromLat, fromLng } : {}),
         ...(withIds ? { with: withIds } : {}),
       },
@@ -177,7 +183,7 @@ export default function Search() {
       ...(needle ? searchPlaces(q, places) : places).map((p) => ({ key: `p-${p.id}`, icon: 'pin' as IconName, placeType: p.type, tint: p.color, name: p.name, sub: [t(`placeType.${p.type}`), friends[p.owner]?.profile.name].filter(Boolean).join(' · '), lat: p.lat, lng: p.lng })),
       ...Object.values(friends)
         .filter((f) => f.presence && !f.paused && (!needle || f.profile.name.toLowerCase().includes(needle)))
-        .map((f) => ({ key: `f-${f.profile.deviceId}`, icon: 'person' as IconName, tint: palette.brand, avatar: f.profile.avatar, name: f.profile.name, sub: t(`act.${f.presence!.act}`), lat: f.presence!.lat, lng: f.presence!.lng })),
+        .map((f) => ({ key: `f-${f.profile.deviceId}`, icon: 'person' as IconName, tint: palette.brand, avatar: f.profile.avatar, name: f.profile.name, sub: t(`act.${f.presence!.act}`), lat: f.presence!.lat, lng: f.presence!.lng, friendId: f.profile.deviceId })),
     ];
     const r: Hit[] = remote.map((s) => ({ key: `r-${s.id}`, icon: s.category ? 'store' : 'pin', tint: s.category ? palette.mint : th.textSoft, place: toPlace(s), name: s.name, sub: s.address, lat: s.lat, lng: s.lng }));
     const asHit = (p: SavedPlace, prefix: string, isRecent: boolean): Hit => ({ key: `${prefix}-${p.id}`, icon: 'pin', tint: th.textSoft, place: p, recent: isRecent, name: p.name, sub: p.address, lat: p.lat, lng: p.lng });
@@ -257,7 +263,7 @@ export default function Search() {
             testID={`search-hit-${item.name}`}
             title={item.name}
             subtitle={item.sub}
-            onPress={() => go(item.name, item.lat, item.lng, item.place)}
+            onPress={() => go(item.name, item.lat, item.lng, item.place, item.friendId)}
             onLongPress={item.recent && item.place ? () => void drop(item.place!) : undefined}
             leading={
               item.placeType ? (

@@ -4,6 +4,8 @@ import { b64, hex, keyedHash, u32be, unb64, utf8 } from '../crypto/sodium';
 import { KIND_DURABLE, KIND_EPHEMERAL, type NostrEvent, type NostrFilter, type RelayPool } from './types';
 
 const DAY_MS = 86_400_000;
+/** Sender clock skew (behind) the live circle subscription still accepts (D136 follow-up). */
+export const LIVE_SKEW_S = 6 * 3600;
 
 export function dayIndex(t: number): number {
   return Math.floor(t / DAY_MS);
@@ -49,6 +51,72 @@ export function recipientTopic(st: CircleState, epoch: number, deviceId: string,
   return hex(keyedHash(st.epochKeys.get(epoch)!, 'to', utf8(deviceId), u32be(day))).slice(0, 32);
 }
 
+/**
+ * D136 replay cursors. A re-subscribe used to replay every relay from the caller's `since` (last online − 10 min, or
+ * an hour back): each relay re-sent everything already held in that overlap. Per relay we now keep the moment (our
+ * clock) up to which its main subscription is known complete, and replay that relay only from there minus a margin.
+ * "Known complete" = a live event (created after the subscription began, at least `settleMs` in) arrived on it: the
+ * relay sends stored events before live ones on one ordered socket, so everything before was already received. A dead
+ * or half-open socket stops advancing its cursor, so its gap is replayed in full. The caller's `since` stays a floor.
+ */
+export const REPLAY_CURSOR = {
+  /** Margin under a cursor (s): covers small clock skew and publish delays; plus the largest lag learned from senders. */
+  baseMarginS: 60,
+  /** Never more than the old fixed overlap. */
+  maxMarginS: 600,
+  /** A live event this soon after subscribing may still be part of the stored burst (newest first): not proof yet. */
+  settleMs: 10_000,
+  /** A member whose clock runs further behind than this (or a late replay counted as live) turns narrowing off. */
+  maxLagS: 600,
+  /** A member's smallest lag is re-learned after this long, so a clock drifting behind is noticed. */
+  lagWindowMs: 3_600_000,
+};
+
+/** Replay cursors and learned sender clock lag, kept by the app across router restarts (closed-radio wakes). */
+export class ReplayCursors {
+  /** Relay url → cursor (s, our clock) and the topics it is complete for. */
+  readonly at = new Map<string, { s: number; topics: ReadonlySet<string> }>();
+  /** A live skew REQ already went out once for this crew (D136 follow-up); later ones need a measured lag. */
+  skewChecked = false;
+  /** Member → smallest (our receive time − their send time) in the current hour, ms: how far behind their clock runs. */
+  private readonly lag = new Map<string, { ms: number; at: number }>();
+
+  /**
+   * Margin (s) under a cursor: the base plus the worst lag of `members`, capped at the old fixed overlap. Infinity (=
+   * no narrowing, the caller's window as before) while any member has no lag sample yet (never heard live) or its clock
+   * ran more than `maxLagS` behind: nothing such a member sent that the old replay would have caught is skipped.
+   */
+  marginS(members: Iterable<string>): number {
+    let behind = 0;
+    for (const id of members) {
+      const l = this.lag.get(id);
+      if (!l) return Infinity;
+      behind = Math.max(behind, l.ms);
+    }
+    if (behind > REPLAY_CURSOR.maxLagS * 1000) return Infinity;
+    return Math.min(REPLAY_CURSOR.maxMarginS, REPLAY_CURSOR.baseMarginS + Math.ceil(Math.max(0, behind) / 1000));
+  }
+
+  /** Worst known lag (s) of `members`; null while any has no sample yet. */
+  worstLagS(members: Iterable<string>): number | null {
+    let behind = 0;
+    for (const id of members) {
+      const l = this.lag.get(id);
+      if (!l) return null;
+      behind = Math.max(behind, l.ms);
+    }
+    return Math.ceil(behind / 1000);
+  }
+
+  /** A live message from `sender`, sent at `sentAt` (their clock), received at `now` (ours). A clock that drifts further behind shows within the hour. */
+  noteLag(sender: string, sentAt: number, now: number): void {
+    const ms = now - sentAt;
+    if (!Number.isFinite(ms)) return;
+    const prev = this.lag.get(sender);
+    if (!prev || ms < prev.ms || now - prev.at > REPLAY_CURSOR.lagWindowMs) this.lag.set(sender, { ms, at: now });
+  }
+}
+
 export interface PublishOptions {
   durable: boolean;
   /** For durable events: NIP-40 expiration, seconds from now. */
@@ -76,8 +144,19 @@ export class NostrCarrier {
     private readonly pool: RelayPool,
     private readonly selfId: string,
     seen = new Set<string>(),
+    /** D136 replay cursors (the app keeps one per crew across router restarts). */
+    readonly cursors = new ReplayCursors(),
+    private readonly clock: () => number = () => Date.now(),
   ) {
     this.seen = seen;
+  }
+
+  /** created_at of recently held event ids, so a duplicate copy from a slower relay still advances that relay's cursor. */
+  private readonly createdOf = new Map<string, number>();
+  private noteCreated(id: string, createdAt: number): void {
+    if (this.createdOf.has(id)) return;
+    this.createdOf.set(id, createdAt);
+    if (this.createdOf.size > 4000) this.createdOf.delete(this.createdOf.keys().next().value!);
   }
 
   private cachedAuthor(st: CircleState, day: number): Uint8Array {
@@ -118,6 +197,7 @@ export class NostrCarrier {
     if (relays.length === 0) return false;
     // Record our own event id first so relay echoes are dropped in alreadyHaveEvent before JSON.parse / Schnorr verify.
     this.markSeen(ev.id);
+    this.noteCreated(ev.id, ev.created_at);
     const bounded = this.pool.publish(relays, ev).map((p) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       return Promise.race([
@@ -158,20 +238,71 @@ export class NostrCarrier {
         for (const f of alsoFor) topics.push(recipientTopic(st, ep, f, d));
       }
     }
-    const filter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topics, since: sinceS };
-    this.subs.push(
-      this.pool.subscribe(relays, filter, {
-        alreadyHaveEvent: (id) => this.seen.has(id),
-        onevent: (e) => {
-          if (this.markSeen(e.id)) return;
-          try {
-            onEnvelope(unb64(e.content), e);
-          } catch {
-            // Not base64 / not ours: ignore.
-          }
-        },
-      }),
-    );
+    const kinds = [KIND_EPHEMERAL, KIND_DURABLE];
+    const topicSet: ReadonlySet<string> = new Set(topics);
+    const startMs = this.clock();
+    const startS = Math.floor(startMs / 1000);
+    const marginS = this.cursors.marginS([...st.members.keys()].filter((id) => id !== this.selfId && !st.removed.has(id)));
+    // D136: a live event on `url` after the settle time proves that relay's stream complete up to now.
+    const touch = (url: string, createdAt: number | undefined) => {
+      if (createdAt === undefined || createdAt < startS) return;
+      const t = this.clock();
+      if (t - startMs < REPLAY_CURSOR.settleMs) return;
+      this.cursors.at.set(url, { s: Math.floor(t / 1000), topics: topicSet });
+    };
+    const onevent = (url: string) => (e: NostrEvent) => {
+      touch(url, e.created_at);
+      this.noteCreated(e.id, e.created_at);
+      if (this.markSeen(e.id)) return;
+      try {
+        onEnvelope(unb64(e.content), e);
+      } catch {
+        // Not base64 / not ours: ignore.
+      }
+    };
+    const params = (url: string) => ({
+      alreadyHaveEvent: (id: string) => {
+        if (!this.seen.has(id)) return false;
+        touch(url, this.createdOf.get(id));
+        return true;
+      },
+      onevent: onevent(url),
+    });
+    // D136 follow-up: relays apply `since` to live events by the sender's created_at, so a sender whose clock runs
+    // behind loses live events. Per main REQ, a second one with `limit: 0` (no stored events) ending just below its
+    // `since` (disjoint: no duplicate download) takes live events stamped up to LIVE_SKEW_S in the past. Sent only where it
+    // can matter (the ratchet counts every REQ frame): on the crew's first subscribe while a member's clock is not
+    // yet measured, then only when a measured member lag exceeds that REQ's window.
+    const lagS = this.cursors.worstLagS([...st.members.keys()].filter((id) => id !== this.selfId && !st.removed.has(id)));
+    const cold = !this.cursors.skewChecked;
+    this.cursors.skewChecked = true;
+    const skew = (url: string, ts: string[], since: number) => {
+      const from = startS - LIVE_SKEW_S;
+      const needed = lagS === null ? cold : lagS > startS - since;
+      if (needed && from < since) this.subs.push(this.pool.subscribe([url], { kinds, '#t': ts, since: from, until: since - 1, limit: 0 }, params(url)));
+    };
+    // Group relays by what they need: one REQ per relay as before, plus one for topics new since its cursor.
+    const plain: string[] = [];
+    for (const url of relays) {
+      const c = Number.isFinite(marginS) ? this.cursors.at.get(url) : undefined;
+      const held = c ? topics.filter((t) => c.topics.has(t)) : [];
+      if (!c || held.length === 0) {
+        plain.push(url);
+        continue;
+      }
+      const fresh = topics.filter((t) => !c.topics.has(t));
+      const since = Math.max(sinceS, c.s - marginS);
+      this.subs.push(this.pool.subscribe([url], { kinds, '#t': held, since }, params(url)));
+      skew(url, held, since);
+      if (fresh.length) {
+        this.subs.push(this.pool.subscribe([url], { kinds, '#t': fresh, since: sinceS }, params(url)));
+        skew(url, fresh, sinceS);
+      }
+    }
+    for (const url of plain) {
+      this.subs.push(this.pool.subscribe([url], { kinds, '#t': topics, since: sinceS }, params(url)));
+      skew(url, topics, sinceS);
+    }
   }
 
   /**

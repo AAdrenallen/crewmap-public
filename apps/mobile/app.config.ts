@@ -91,7 +91,10 @@ const config: ExpoConfig = {
       NSMicrophoneUsageDescription: 'Record short audio emotes for your friends.',
       NSCameraUsageDescription: 'Scan a friend’s QR code to join their circle.',
       NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
-      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic'],
+      // D147: iOS asks before an app touches the LAN (home Wi-Fi warm links, D135) or the Apple Music library.
+      NSLocalNetworkUsageDescription: 'CrewMap connects to friends’ phones on the same Wi-Fi directly.',
+      NSAppleMusicUsageDescription: 'CrewMap plays the songs your crew queues in Apple Music.',
+      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic', 'deezer', 'amazonmusic', 'tidal', 'soundcloud', 'pandora'],
       // The refresh identifier is registered by patches/expo-background-task (D129): it must be listed, or iOS aborts at launch.
       BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing', 'com.expo.modules.backgroundtask.refresh'],
       UIBackgroundModes: ['location', 'fetch', 'processing', 'remote-notification', 'audio'],

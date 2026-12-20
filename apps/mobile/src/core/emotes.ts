@@ -204,6 +204,8 @@ export class Emotes {
           void notify(title, '', {
             channel: 'circle',
             silent: mode === 'silent',
+            // D142: one banner per friend + place; a leave replaces the arrival, GPS jitter does not stack.
+            identifier: a.kind === 'drivingHome' ? `drivehome:${m.sender}` : `arr:${m.sender}:${a.placeId ?? a.placeName}`,
             data: {
               type: a.kind === 'arrive' ? 'arrival' : a.kind === 'leave' ? 'departure' : 'moment',
               friendId: m.sender,
@@ -262,7 +264,8 @@ export class Emotes {
   async send(to: string, msg: EmoteMessage, opts?: { bypassCooldown?: boolean; haptic?: boolean }): Promise<boolean> {
     if (validateEmote(msg) || (!opts?.bypassCooldown && this.cooldown(to) > 0)) return false;
     this.sentAt.set(to, Date.now());
-    const k = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    // A chat emote (D139) brings its own key (= its chat id, the same for every crewmate); otherwise a fresh one.
+    const k = msg.k ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     const full: EmoteMessage = { ...msg, k };
     await this.loadOutbox();
     this.outbox.push({ to, msg: full, t: Date.now() });
@@ -276,9 +279,11 @@ export class Emotes {
 
   private async transmitEmote(to: string, msg: EmoteMessage, k: string): Promise<void> {
     const r = this.net.router;
-    if (!r || [...this.inflight.values()].includes(k)) return;
+    // In flight per recipient: one key may go to several crewmates (D139 crew chat emotes).
+    const key = `${to}|${k}`;
+    if (!r || [...this.inflight.values()].includes(key)) return;
     const id = await r.sendTo(to, 'emote', utf8(JSON.stringify(toWire(msg))));
-    this.inflight.set(id, k);
+    this.inflight.set(id, key);
   }
 
   private async loadOutbox(): Promise<void> {
@@ -292,8 +297,9 @@ export class Emotes {
     return kvSet('emoteOutbox', this.outbox);
   }
 
-  private async dropOutbox(k: string): Promise<void> {
-    this.outbox = this.outbox.filter((e) => e.msg.k !== k);
+  /** `key` = `to|k` (one crew chat emote is one outbox entry per crewmate). */
+  private async dropOutbox(key: string): Promise<void> {
+    this.outbox = this.outbox.filter((e) => `${e.to}|${e.msg.k}` !== key);
     await this.saveOutbox();
   }
 
@@ -402,6 +408,14 @@ export class Emotes {
     return platform.audio.stopRecording();
   }
 
+  /** D139: the bubble half of a chat emote whose live copy arrived (set by the engine to Chat.addPairedBubble). */
+  onPairedEmote?: (from: string, msg: EmoteMessage, sentAt: number) => void;
+
+  /** D139: a paired chat emote line arrived: run its effect, deduped with the live copy by sender:k. */
+  receivePaired(from: string, k: string, preset: EmotePreset, sentAt: number): void {
+    void this.receive(from, k, { preset, k }, sentAt).catch(() => undefined);
+  }
+
   private async receive(from: string, id: string, msg: EmoteMessage, sentAt: number): Promise<void> {
     if (validateEmote(msg)) return;
     // Dedupe by the sender's key (re-sent copies), never by emote type: rapid repeats all count.
@@ -411,6 +425,8 @@ export class Emotes {
     this.seenKeys.add(key);
     if (this.seenKeys.size > EMOTE_COMBO.seenCap) this.seenKeys.delete(this.seenKeys.values().next().value as string);
     this.saveSeenSoon();
+    // Sent from a chat: make sure its bubble exists too (the chat line may be late, or never come).
+    if (typeof msg.th === 'string') this.onPairedEmote?.(from, msg, sentAt);
     if (msg.preset === 'needRide' && !isMuted(from) && !rideMuted(from)) {
       this.onPickupRequest?.(from, sentAt);
     }

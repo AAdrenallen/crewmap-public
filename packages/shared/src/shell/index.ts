@@ -21,7 +21,10 @@ export function developerVisible(isDev: boolean, unlocked: boolean): boolean {
   return isDev || unlocked;
 }
 
-export type SyncState = { kind: 'offline' } | { kind: 'reconnecting' } | { kind: 'queued'; n: number } | null;
+export type SyncState = { kind: 'offline' } | { kind: 'reconnecting' } | { kind: 'degraded' } | { kind: 'queued'; n: number } | null;
+
+/** D143: how long fewer than half the relays may be up before the chip says so (a reconnect blip stays silent). */
+export const DEGRADED_AFTER_MS = 30_000;
 
 export interface Connectivity {
   /** Device has a network (store flag from the tracking loop). */
@@ -33,6 +36,20 @@ export interface Connectivity {
   relaysTotal: number;
   /** Messages sent but not acknowledged yet (router retry queue). */
   queued: number;
+  /** Time (ms) the relay set first fell below half up; 0 or absent while healthy. Feed it from `trackDegraded`. */
+  degradedSince?: number;
+  /** Clock for `degradedSince` (ms); defaults to 0, which never shows the degraded state. */
+  now?: number;
+}
+
+/** True when fewer than half of the known relays are connected (zero connected is `reconnecting`, not this). */
+export function relaysThin(c: Pick<Connectivity, 'relaysUp' | 'relaysTotal'>): boolean {
+  return c.relaysTotal >= 2 && c.relaysUp > 0 && c.relaysUp * 2 < c.relaysTotal;
+}
+
+/** Next `degradedSince`: keeps the first moment the relays went thin, clears when they recover. */
+export function trackDegraded(prev: number, c: Pick<Connectivity, 'relaysUp' | 'relaysTotal'>, now: number): number {
+  return relaysThin(c) ? prev || now : 0;
 }
 
 /** What the map chip shows; null when everything is fine (the chip stays hidden). */
@@ -41,6 +58,7 @@ export function syncState(c: Connectivity): SyncState {
   if (!c.started) return null;
   if (c.relaysTotal > 0 && c.relaysUp === 0) return { kind: 'reconnecting' };
   if (c.queued > 0) return { kind: 'queued', n: c.queued };
+  if (relaysThin(c) && c.degradedSince && (c.now ?? 0) - c.degradedSince >= DEGRADED_AFTER_MS) return { kind: 'degraded' };
   return null;
 }
 

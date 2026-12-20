@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIRST_TIME_PROMPTS, MAIN_SCREENS, TIPS, developerVisible, markTipSeen, tipForScreen, registerUnlockTap, syncState, type TapState } from '../src/shell';
+import { FIRST_TIME_PROMPTS, MAIN_SCREENS, TIPS, developerVisible, markTipSeen, tipForScreen, registerUnlockTap, syncState, trackDegraded, relaysThin, DEGRADED_AFTER_MS, type TapState } from '../src/shell';
 
 describe('developer unlock', () => {
   it('unlocks on the 7th quick tap', () => {
@@ -28,6 +28,20 @@ describe('syncState', () => {
   it('offline wins', () => expect(syncState({ ...ok, online: false, queued: 4 })).toEqual({ kind: 'offline' }));
   it('reconnecting when every relay socket is down', () => expect(syncState({ ...ok, relaysUp: 0 })).toEqual({ kind: 'reconnecting' }));
   it('queued count', () => expect(syncState({ ...ok, queued: 3 })).toEqual({ kind: 'queued', n: 3 }));
+  it('degraded only after the grace period', () => {
+    const thin = { ...ok, relaysUp: 1, relaysTotal: 4, degradedSince: 1000 };
+    expect(syncState({ ...thin, now: 1000 + DEGRADED_AFTER_MS - 1 })).toBeNull();
+    expect(syncState({ ...thin, now: 1000 + DEGRADED_AFTER_MS })).toEqual({ kind: 'degraded' });
+    expect(syncState({ ...thin, now: 99_000, queued: 2 })).toEqual({ kind: 'queued', n: 2 });
+    expect(syncState({ ...thin, relaysUp: 2, now: 99_000 })).toBeNull();
+    expect(syncState({ ...thin, relaysUp: 0, now: 99_000 })).toEqual({ kind: 'reconnecting' });
+  });
+  it('trackDegraded keeps the first moment and clears on recovery', () => {
+    expect(relaysThin({ relaysUp: 1, relaysTotal: 3 })).toBe(true);
+    expect(trackDegraded(0, { relaysUp: 1, relaysTotal: 3 }, 500)).toBe(500);
+    expect(trackDegraded(500, { relaysUp: 1, relaysTotal: 3 }, 900)).toBe(500);
+    expect(trackDegraded(500, { relaysUp: 2, relaysTotal: 3 }, 900)).toBe(0);
+  });
   it('not started: silent', () => expect(syncState({ ...ok, started: false, relaysUp: 0 })).toBeNull());
 });
 

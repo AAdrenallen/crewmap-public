@@ -13,12 +13,15 @@ import {
   type TransportConfig,
   type WakeService,
 } from '@crewmap/p2p';
-import { mulberry32 } from '../synth';
 import type { SimClock } from './clock';
 
 /** Mirrors apps/mobile/src/core/relayPool.ts SENTINEL_PING_MS (the sim cannot import the app). */
 export const SENTINEL_PING_MS = 270_000;
-import type { SimDirectNet, SimRelayNet } from './network';
+/** Mirrors apps/mobile/src/core/relayPool.ts PING_EVERY_MS. */
+export const PING_EVERY_MS = 120_000;
+/** REQ + EOSE + CLOSE of one nostr-tools keep-alive. */
+export const PING_BYTES = 260;
+import { SIM_NAMES, Streams, type SimDirectNet, type SimRelayNet } from './network';
 
 /**
  * App states that matter for delivery:
@@ -40,12 +43,12 @@ export interface Received {
 }
 
 export class SimWakeNet {
-  private readonly rnd: () => number;
+  private readonly streams: Streams;
   readonly phones = new Map<string, SimPhone>();
   pings = 0;
   /** `push: false` models phones with no UnifiedPush distributor installed (pings go nowhere). */
   constructor(private readonly clock: SimClock, private readonly push = true, seed = 5) {
-    this.rnd = mulberry32(seed);
+    this.streams = new Streams(seed);
   }
   serviceFor(): WakeService {
     return {
@@ -53,8 +56,10 @@ export class SimWakeNet {
       ping: async (endpoint) => {
         this.pings++;
         const target = this.phones.get(endpoint);
-        if (!this.push || !target || this.rnd() < 0.01) return false;
-        this.clock.setTimeout(() => target.wake('push'), 500 + this.rnd() * 2500);
+        // Loss and delay per target phone (its own stream).
+        const rnd = this.streams.get(`wake|${target?.name ?? endpoint}`);
+        if (!this.push || !target || rnd() < 0.01) return false;
+        this.clock.setTimeout(() => target.wake('push'), 500 + rnd() * 2500);
         return true;
       },
     };
@@ -85,6 +90,7 @@ export class SimPhone {
     wakeNet: SimWakeNet,
     cfg: { config: TransportConfig; publicRelays: string[]; pcRelays: string[]; oldBuild?: boolean; groupHub?: boolean },
   ) {
+    SIM_NAMES.set(id.deviceId, name);
     this.circle = replay(log, id);
     this.oldBuild = !!cfg.oldBuild;
     const pool = this.relays.poolFor(id.deviceId, (ev) => this.classify(ev));
@@ -113,7 +119,7 @@ export class SimPhone {
       if (typeof cp === 'number') this.caps.set(m.sender, cp);
       else this.caps.delete(m.sender);
     });
-    for (const kind of ['presence', 'emote', 'arrival'] as const) {
+    for (const kind of ['presence', 'emote', 'arrival', 'sync-update'] as const) {
       this.router.on(kind, (m) =>
         this.received.push({ kind, sender: m.sender, sentAt: m.sentAt, receivedAt: m.receivedAt, payload: fromUtf8(m.payload) }),
       );
@@ -135,6 +141,48 @@ export class SimPhone {
     clock.every(15 * 60_000, () => {
       if (this.state === 'doze') this.wake('periodic');
     });
+    const modes = new Set(Object.values(cfg.config));
+    this.allRelays = [...(modes.has('p2p') ? cfg.publicRelays : []), ...(modes.has('relay') ? cfg.pcRelays : [])];
+    // Keep-alive pings per held relay socket (nostr-tools pingpong), sampled every 5 s.
+    clock.every(5_000, () => this.keepaliveTick());
+  }
+
+  /** Relay URLs of this phone's sockets (p2p functions: public relays; relay functions: the PC relay). */
+  private readonly allRelays: string[];
+  /** Keep-alive payload bytes sent (REQ + EOSE + CLOSE, or a ping frame), and pings. */
+  kaBytes = 0;
+  kaPings = 0;
+  private readonly kaLast = new Map<string, number>();
+
+  /** Relay sockets held right now, by URL. */
+  socketSet(): string[] {
+    if (!this.connected) return [];
+    if (this.state === 'sentinel' && this.router.inSentinel) return this.router.sentinelRelays();
+    if (this.router.hubCovered) return [];
+    return this.allRelays;
+  }
+
+  private keepaliveTick(): void {
+    const now = this.clock.now();
+    const held = new Set(this.socketSet());
+    const interval = this.state === 'sentinel' && this.router.inSentinel ? SENTINEL_PING_MS : PING_EVERY_MS;
+    for (const url of this.allRelays) {
+      if (!held.has(url)) {
+        this.kaLast.delete(url);
+        continue;
+      }
+      const last = this.kaLast.get(url);
+      // Socket (re)opened: its keep-alive interval starts now (nostr-tools starts setInterval on connect).
+      if (last === undefined) {
+        this.kaLast.set(url, now);
+        continue;
+      }
+      if (now - last < interval) continue;
+      this.kaLast.set(url, now);
+      this.kaBytes += PING_BYTES;
+      this.kaPings++;
+      this.relays.radio(this.id.deviceId);
+    }
   }
 
   private readonly reconnectPool: () => void;
@@ -238,5 +286,11 @@ export class SimPhone {
   async sendArrival(to: string, place: string): Promise<string | null> {
     if (!this.connected) return null;
     return this.router.sendTo(to, 'arrival', utf8(JSON.stringify({ place, event: 'arrive' })));
+  }
+
+  /** A durable, unacked circle-topic broadcast (as a CRDT sync update): its id, or null when not connected. */
+  async sendSync(tag: string): Promise<string | null> {
+    if (!this.connected) return null;
+    return this.router.broadcast('sync-update', utf8(JSON.stringify({ tag })));
   }
 }

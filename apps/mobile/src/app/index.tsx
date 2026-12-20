@@ -32,6 +32,7 @@ import { NavBanners } from '../ui/drive/NavBanners';
 import { ReportBar, SpeedBadge, StillThere } from '../ui/drive/DrivingHud';
 import { WeatherCorner } from '../ui/drive/WeatherCorner';
 import { GhostChip } from '../ui/drive/GhostChip';
+import { LiveDestChip, LiveMovedNotice } from '../ui/nav/LiveDest';
 import { RouteNoticeBanner } from '../ui/drive/RouteNoticeBanner';
 import { RoadWarnBanner } from '../ui/drive/RoadWarnBanner';
 import { EmoteOverlay } from '../ui/drive/EmoteOverlay';
@@ -93,6 +94,7 @@ const NavFooterSlot = memo(function NavFooterSlot({
         onEnd={() => engine.nav.end()}
         onShare={onShare}
       >
+        <LiveDestChip />
         <GhostChip />
       </EtaPill>
     );
@@ -566,6 +568,7 @@ export default function Home() {
             ]}
           >
             <FasterOffer motion={motion} />
+            <LiveMovedNotice motion={motion} />
             {navActive && <BestStopButton />}
             <CopilotPrompt />
             <CopilotBar />

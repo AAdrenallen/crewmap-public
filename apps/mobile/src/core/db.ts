@@ -4,7 +4,7 @@ import { simplifyToCount, type Trip } from '@crewmap/shared/driving';
 import { decodePolyline, encodePolyline, type LatLng } from '@crewmap/shared/geo';
 import type { RouteTrace, TimedTrace } from '@crewmap/shared/navigation';
 import type { Place } from '@crewmap/shared/places';
-import type { TripSummary, Visit, WalkSummary } from '@crewmap/shared/stats';
+import { computeStats, foldLifetime, parseLifetime, recordBadges, type Lifetime, type TripSummary, type Visit, type WalkSummary } from '@crewmap/shared/stats';
 
 /**
  * On-device store. Raw location/trip history never leaves the phone (except inside the owner's encrypted backup).
@@ -60,6 +60,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE chat ADD COLUMN att TEXT;`,
   // Dead-zone outbox (D106): sealed envelopes that reached nobody, re-sent when the network is back, 48 h max.
   `CREATE TABLE IF NOT EXISTS delay_outbox (id TEXT PRIMARY KEY NOT NULL, target TEXT NOT NULL, kind TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL, attempts INTEGER NOT NULL, next_at INTEGER NOT NULL);`,
+  // Lifetime totals and earned badges (D144): counters only, folded in by the retention purge. One row.
+  `CREATE TABLE IF NOT EXISTS lifetime (id INTEGER PRIMARY KEY NOT NULL CHECK (id = 1), json TEXT NOT NULL);`,
 ];
 
 let db: SQLite.SQLiteDatabase | null = null;
@@ -334,8 +336,43 @@ export async function visits(): Promise<Visit[]> {
   return rows.map((r) => ({ t: r.t, placeKey: r.place_key, city: r.city }));
 }
 
-/** Retention purge (X2): drop raw history, trips, walks, visits, geocache & bench older than retention in one transaction. */
-export async function purgeOlderThan(days: number, now: number): Promise<{ history: number; trips: number }> {
+// --- lifetime totals (D144) -----------------------------------------------------------------------------------------
+
+export async function lifetime(): Promise<Lifetime> {
+  const r = await the().getFirstAsync<{ json: string }>('SELECT json FROM lifetime WHERE id = 1');
+  if (!r) return parseLifetime(null);
+  try {
+    return parseLifetime(JSON.parse(r.json));
+  } catch {
+    return parseLifetime(null);
+  }
+}
+
+export async function putLifetime(l: Lifetime): Promise<void> {
+  await the().runAsync('INSERT OR REPLACE INTO lifetime (id, json) VALUES (1, ?)', JSON.stringify(l));
+}
+
+/**
+ * Before the purge deletes trips, walks or visits: record the badges earned so far, then add the trips and walks
+ * about to go to the lifetime counters. Runs inside the purge transaction, so counters and deletes land together.
+ */
+async function foldBeforePurge(cutoff: number, now: number, tzOffsetMin: number): Promise<void> {
+  const r = await the().getFirstAsync<{ n: number }>(
+    'SELECT (SELECT COUNT(*) FROM trips WHERE ended_at < ?) + (SELECT COUNT(*) FROM walks WHERE ended_at < ?) + (SELECT COUNT(*) FROM visits WHERE t < ?) AS n',
+    cutoff, cutoff, cutoff,
+  );
+  if (!r || r.n === 0) return;
+  const input = { trips: await tripSummaries(), walks: await walks(), visits: await visits(), lifetime: await lifetime() };
+  let life = recordBadges(input.lifetime, computeStats(input, 'all', now, tzOffsetMin).badges, now);
+  life = foldLifetime(life, input.trips.filter((t) => t.endedAt < cutoff), input.walks.filter((w) => w.endedAt < cutoff), cutoff);
+  await putLifetime(life);
+}
+
+/**
+ * Retention purge (X2): drop raw history, trips, walks, visits, geocache & bench older than retention in one
+ * transaction. Totals and earned badges are folded into `lifetime` first (D144); the raw rows still go.
+ */
+export async function purgeOlderThan(days: number, now: number, tzOffsetMin = -new Date(now).getTimezoneOffset()): Promise<{ history: number; trips: number }> {
   const cutoff = now - days * 86_400_000;
   const geoCutoff = now - Math.min(days, 90) * 86_400_000;
   const benchCutoff = now - 7 * 86_400_000;
@@ -343,6 +380,7 @@ export async function purgeOlderThan(days: number, now: number): Promise<{ histo
   let trips = 0;
   let totalDeleted = 0;
   await tx(async () => {
+    await foldBeforePurge(cutoff, now, tzOffsetMin);
     history = (await the().runAsync('DELETE FROM history WHERE t < ?', cutoff)).changes;
     trips = (await the().runAsync('DELETE FROM trips WHERE ended_at < ?', cutoff)).changes;
     const walks = (await the().runAsync('DELETE FROM walks WHERE ended_at < ?', cutoff)).changes;
@@ -479,7 +517,7 @@ export async function benchAppend(kind: string, t: number, json: unknown): Promi
 
 /** Account + data deletion (X2): wipe every table. Keys are removed separately from secure storage. */
 export async function wipeAll(): Promise<void> {
-  const tables = ['kv', 'circle_ops', 'ydoc', 'trips', 'walks', 'visits', 'history', 'places', 'outbox', 'hazards', 'geocache', 'bench', 'route_traces', 'chat', 'mem_tracks', 'mem_events', 'memories', 'delay_outbox'];
+  const tables = ['kv', 'circle_ops', 'ydoc', 'trips', 'walks', 'visits', 'history', 'places', 'outbox', 'hazards', 'geocache', 'bench', 'route_traces', 'chat', 'mem_tracks', 'mem_events', 'memories', 'delay_outbox', 'lifetime'];
   await tx(async () => {
     for (const t of tables) await the().execAsync(`DELETE FROM ${t};`);
   });

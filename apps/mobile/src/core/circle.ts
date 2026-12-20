@@ -2,9 +2,7 @@ import { platform } from '@crewmap/platform';
 import {
   absorbLog,
   acceptJoinRequest,
-  buildJoinRequest,
   CircleAdmin,
-  completeJoin,
   createInvite,
   decodeInvite,
   DEFAULT_PUBLIC_RELAYS,
@@ -16,33 +14,48 @@ import {
   inviteTopics,
   b64,
   unb64,
-  publishSealed,
+  publishSealedCounted,
   publishJoinCode,
   retractJoinCode,
   generateJoinCode,
   JOIN_CODE_MAX_LIVE,
   JOIN_CODE_TTL_MS,
+  JOIN_FLOW,
+  openInviteShare,
   type PublishedCode,
   replay,
+  runJoin,
+  signInviteShare,
   subscribeSealed,
   type CircleOp,
   type CircleState,
   type DeviceIdentity,
+  type InviteShare,
   type InviteToken,
+  type JoinPhase,
   type PendingInvite,
   type RelayPool,
   type StoredInviteV1,
 } from '@crewmap/p2p';
 import { deleteCircleData, kvGet, kvSet, loadCircleOps, saveCircleOps } from './db';
+import { keepStoredIdentity } from './identityBinding';
 
 const IDENTITY_KEY = 'crewmap.identity.v1';
+/** D137: written to app storage (wiped on uninstall) once the Keychain identity is bound to this install. */
+const IDENTITY_BOUND_KEY = 'identityBound';
 
 export async function loadOrCreateIdentity(): Promise<DeviceIdentity> {
   await initSodium(platform.sodium);
   const stored = await platform.keys.get(IDENTITY_KEY);
-  if (stored) return importIdentity(stored);
+  const bound = (await kvGet<boolean>(IDENTITY_BOUND_KEY, false)) === true;
+  const hasAppData = (await kvGet<unknown>('profile', null)) !== null || (await kvGet<unknown>('crews.v2', null)) !== null;
+  if (stored && keepStoredIdentity(bound, hasAppData)) {
+    if (!bound) await kvSet(IDENTITY_BOUND_KEY, true);
+    return importIdentity(stored);
+  }
   const id = generateIdentity();
   await platform.keys.set(IDENTITY_KEY, exportIdentity(id));
+  await kvSet(IDENTITY_BOUND_KEY, true);
   return id;
 }
 
@@ -50,7 +63,8 @@ export async function deleteIdentity(): Promise<void> {
   await platform.keys.remove(IDENTITY_KEY);
 }
 
-type StoredInvite = StoredInviteV1;
+/** Stored pending invite. D137 adds the per-invite box key pair (crew-level invites any inviter can answer). */
+type StoredInvite = StoredInviteV1 & { boxPk?: string; boxSk?: string };
 export const invitesKey = (circleId: string) => `invites:${circleId}`;
 const codesKey = (circleId: string) => `joinCodes:${circleId}`;
 
@@ -61,7 +75,22 @@ export const codeRelays = (relays: string[]): string[] => [...new Set([...relays
 export interface CrewMail {
   sendLog(to: { boxPk: string }, circleId: string, ops: CircleOp[], now: number): Promise<boolean>;
   requestLog(admin: { boxPk: string }, circleId: string, fromSeq: number, now: number): Promise<boolean>;
+  shareInvite?(to: { boxPk: string }, share: InviteShare, now: number): Promise<boolean>;
 }
+
+const toPending = (inv: StoredInvite): PendingInvite => ({
+  inviteId: inv.inviteId,
+  secret: unb64(inv.secret),
+  expiresAt: inv.expiresAt,
+  used: inv.used,
+  ...(inv.boxPk && inv.boxSk ? { boxPk: unb64(inv.boxPk), boxSk: unb64(inv.boxSk) } : {}),
+});
+
+/** Owner or admin (incl. D137 invite-only admins): may create invites and answer joins. */
+export const canInvite = (st: CircleState | null, deviceId: string): boolean => {
+  const r = st?.members.get(deviceId)?.role;
+  return r === 'owner' || r === 'admin';
+};
 
 /**
  * One crew: membership log (persisted), derived state with epoch keys, invites (QR / one-time link), membership
@@ -71,8 +100,12 @@ export class CircleManager {
   ops: CircleOp[] = [];
   state: CircleState | null = null;
   private inviteSubs = new Map<string, { close(): void }>();
+  /** Listened invites by id: one object per invite, so "spent" seen in the log reaches the listener (D137). */
+  private readonly pendings = new Map<string, PendingInvite>();
   private readonly revokedInvites = new Set<string>();
   private readonly listeners = new Set<(st: CircleState | null) => void>();
+  /** D137 progress of a running join, for the Diagnostics log and the join screen. */
+  onJoinPhase: ((p: JoinPhase) => void) | null = null;
 
   constructor(
     readonly me: DeviceIdentity,
@@ -90,9 +123,19 @@ export class CircleManager {
     for (const l of this.listeners) l(this.state);
   }
 
+  /** Owner or admin: full admin rights (remove, rename) unless promoted only to invite (D137). */
   get isAdmin(): boolean {
     const m = this.state?.members.get(this.me.deviceId);
-    return m?.role === 'owner' || m?.role === 'admin';
+    return m?.role === 'owner' || (m?.role === 'admin' && m.scope !== 'invite');
+  }
+
+  /** May create invites and answer join requests (owner, admin, D137 inviter). */
+  get canInvite(): boolean {
+    return canInvite(this.state, this.me.deviceId);
+  }
+
+  get isOwner(): boolean {
+    return !!this.state && this.state.ownerId === this.me.deviceId;
   }
 
   async load(circleId: string): Promise<void> {
@@ -101,15 +144,17 @@ export class CircleManager {
     this.emit();
   }
 
-  /** Listen for this crew's pending invites. */
+  /** Listen for this crew's pending invites (our own and those other inviters shared with us). */
   async startNetwork(): Promise<void> {
-    if (!this.state) return;
+    if (!this.state || !this.canInvite) return;
     for (const inv of await kvGet<StoredInvite[]>(invitesKey(this.state.circleId), [])) if (!inv.used && inv.expiresAt > Date.now()) this.listenInvite(inv);
   }
 
   stop(): void {
     for (const s of this.inviteSubs.values()) s.close();
     this.inviteSubs.clear();
+    this.pendings.clear();
+    this.revokedInvites.clear();
   }
 
   async create(name: string, myName: string): Promise<void> {
@@ -117,15 +162,50 @@ export class CircleManager {
     await this.commit();
   }
 
-  /** New one-time invite: returns the `crewmap://join#…` link (also shown as a QR code). */
+  /** New one-time invite: returns the `crewmap://join#…` link (also shown as a QR code). Any inviter can answer it (D137). */
   async invite(ttlMs?: number): Promise<{ link: string; token: InviteToken }> {
-    if (!this.state) throw new Error('no circle');
+    if (!this.state || !this.canInvite) throw new Error('not an inviter');
     const key = invitesKey(this.state.circleId);
     const { token, pending } = createInvite(this.state, this.me, Date.now(), this.relays().slice(0, 3), ttlMs);
-    const stored: StoredInvite = { inviteId: pending.inviteId, secret: b64(pending.secret), expiresAt: pending.expiresAt, used: false };
+    const stored: StoredInvite = {
+      inviteId: pending.inviteId,
+      secret: b64(pending.secret),
+      expiresAt: pending.expiresAt,
+      used: false,
+      boxPk: b64(pending.boxPk!),
+      boxSk: b64(pending.boxSk!),
+    };
     await kvSet(key, [...(await kvGet<StoredInvite[]>(key, [])).filter((i) => i.expiresAt > Date.now()), stored]);
     this.listenInvite(stored);
+    void this.shareInvites([pending]).catch(() => undefined);
     return { link: encodeInvite(token), token };
+  }
+
+  /** D137: seal pending invites to every other inviter (or only `only`), so any of them can answer a join. */
+  private async shareInvites(pendings: PendingInvite[], only?: string): Promise<void> {
+    const mail = this.mail();
+    const st = this.state;
+    if (!mail?.shareInvite || !st) return;
+    const to = [...st.members.values()].filter((m) => m.deviceId !== this.me.deviceId && (m.role === 'owner' || m.role === 'admin') && (!only || m.deviceId === only));
+    for (const p of pendings) {
+      const share = signInviteShare(st, this.me, p);
+      if (!share) continue;
+      await Promise.all(to.map((m) => mail.shareInvite!(m, share, Date.now())));
+    }
+  }
+
+  /** D137: a pending invite another inviter shared with us (checked: signed by a current owner/admin, unexpired). */
+  async receiveShare(share: InviteShare): Promise<void> {
+    if (!this.state) return;
+    const p = openInviteShare(this.state, this.me.deviceId, share, Date.now());
+    if (!p || this.revokedInvites.has(p.inviteId)) return;
+    if (this.ops.some((o) => o.body.type === 'add' && o.body.inviteId === p.inviteId)) return;
+    const key = invitesKey(this.state.circleId);
+    const all = await kvGet<StoredInvite[]>(key, []);
+    if (all.some((i) => i.inviteId === p.inviteId)) return;
+    const stored: StoredInvite = { inviteId: p.inviteId, secret: share.secret, expiresAt: p.expiresAt, used: false, boxPk: share.boxPk, boxSk: share.boxSk };
+    await kvSet(key, [...all.filter((i) => i.expiresAt > Date.now()), stored]);
+    this.listenInvite(stored);
   }
 
   /**
@@ -165,10 +245,9 @@ export class CircleManager {
     this.revokedInvites.add(hit.inviteId);
     this.inviteSubs.get(hit.inviteId)?.close();
     this.inviteSubs.delete(hit.inviteId);
+    this.pendings.delete(hit.inviteId);
     await kvSet(cKey, all.filter((c) => c.code !== code && c.expiresAt > Date.now()));
-    const iKey = invitesKey(circleId);
-    const invs = await kvGet<StoredInvite[]>(iKey, []);
-    await kvSet(iKey, invs.map((i) => (i.inviteId === hit.inviteId ? { ...i, used: true } : i)));
+    await this.markUsed(circleId, [hit.inviteId]);
     await retractJoinCode(this.pool, codeRelays(this.relays()), hit).catch(() => undefined);
   }
 
@@ -182,82 +261,69 @@ export class CircleManager {
     await retractJoinCode(this.pool, codeRelays(this.relays()), hit);
   }
 
-  private listenInvite(inv: StoredInvite): void {
-    if (this.inviteSubs.has(inv.inviteId)) return;
-    const secret = unb64(inv.secret);
-    const topics = inviteTopics(secret);
-    const sub = subscribeSealed(this.pool, this.relays(), topics.request, Math.floor(Date.now() / 1000) - 86_400, (sealed) => {
-      void this.handleJoin(inv, sealed);
-    });
-    this.inviteSubs.set(inv.inviteId, sub);
+  private async markUsed(circleId: string, ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    for (const id of ids) {
+      const p = this.pendings.get(id);
+      if (p) p.used = true;
+    }
+    const key = invitesKey(circleId);
+    await kvSet(key, (await kvGet<StoredInvite[]>(key, [])).map((i) => (ids.includes(i.inviteId) ? { ...i, used: true } : i)));
   }
 
-  private async handleJoin(inv: StoredInvite, sealed: Uint8Array): Promise<void> {
-    if (!this.state || inv.used || this.revokedInvites.has(inv.inviteId) || !this.inviteSubs.has(inv.inviteId)) return;
-    const key = invitesKey(this.state.circleId);
-    const pending: PendingInvite = { inviteId: inv.inviteId, secret: unb64(inv.secret), expiresAt: inv.expiresAt, used: inv.used };
+  private listenInvite(inv: StoredInvite): void {
+    if (this.inviteSubs.has(inv.inviteId)) return;
+    const pending = toPending(inv);
+    this.pendings.set(inv.inviteId, pending);
+    const topics = inviteTopics(pending.secret);
+    const sub = subscribeSealed(this.pool, this.relays(), topics.request, Math.floor(Date.now() / 1000) - 86_400, (sealed) => {
+      void this.handleJoin(pending, sealed);
+    });
+    // Close at expiry (+1 min for late retries): one subscription per live invite, never more.
+    const timer = setTimeout(() => this.unlisten(inv.inviteId), Math.max(0, inv.expiresAt - Date.now()) + 60_000);
+    this.inviteSubs.set(inv.inviteId, { close: () => { clearTimeout(timer); sub.close(); } });
+  }
+
+  private unlisten(id: string): void {
+    this.inviteSubs.get(id)?.close();
+    this.inviteSubs.delete(id);
+    this.pendings.delete(id);
+  }
+
+  /**
+   * Answer one join request. Every authentic request gets a reply (D137): admit, re-send the log to someone already a
+   * member (a retry, a second inviter, a reinstall that kept its id), or a sealed refusal (removed device, spent or
+   * expired invite) so the joiner stops waiting. The listener stays open until the invite expires (or the app stops)
+   * so late retries of the admitted joiner are answered too; anyone else gets 'used'.
+   */
+  private async handleJoin(pending: PendingInvite, sealed: Uint8Array): Promise<void> {
+    const st = this.state;
+    if (!st || !this.canInvite || this.revokedInvites.has(pending.inviteId)) return;
     let res: ReturnType<typeof acceptJoinRequest>;
     try {
-      res = acceptJoinRequest(this.state, this.me, pending, sealed, Date.now());
+      res = acceptJoinRequest(st, this.me, pending, sealed, Date.now());
     } catch {
       return;
     }
-    inv.used = true;
-    await kvSet(key, (await kvGet<StoredInvite[]>(key, [])).map((i) => (i.inviteId === inv.inviteId ? { ...i, used: true } : i)));
-    this.inviteSubs.get(inv.inviteId)?.close();
-    this.inviteSubs.delete(inv.inviteId);
-    void this.retractCode(this.state.circleId, inv.inviteId).catch(() => undefined);
-    this.ops = [...this.ops, ...res.ops];
-    await this.commit();
-    await publishSealed(this.pool, this.relays(), inviteTopics(pending.secret).reply, res.reply, 86_400);
-    // Send full signed log to the new member's device mailbox too so they auto-adopt the crew even if they missed topics.reply.
-    await this.propagate(true);
+    if (res.status === 'admit') {
+      this.ops = [...this.ops, ...res.ops];
+      await this.commit();
+      await this.markUsed(st.circleId, [pending.inviteId]);
+      void this.retractCode(st.circleId, pending.inviteId).catch(() => undefined);
+    }
+    await publishSealedCounted(this.pool, this.relays(), inviteTopics(pending.secret).reply, res.reply, JOIN_FLOW.ttlS);
+    // Send the full signed log to the new member's device mailbox too so they auto-adopt the crew even if they missed topics.reply.
+    if (res.status === 'admit') await this.propagate(true);
   }
 
-  /** Joiner side: send the request (retried every 15 s) and wait up to 10 min for the issuer's reply (replaying full 24 h). */
-  async join(link: string, myName: string): Promise<void> {
+  /** Joiner side: send the request (retried every 15 s) and wait up to 10 min for any inviter's reply (D137 progress). */
+  async join(link: string, myName: string, adopted?: () => CircleState | null): Promise<void> {
     const token = decodeInvite(link);
     if (token.e < Date.now()) throw new Error('invite expired');
-    const secret = unb64(token.k);
-    const topics = inviteTopics(secret);
     const relays = [...new Set([...(token.r.length ? token.r : []), ...this.relays()])];
-    const reqPayload = buildJoinRequest(token, this.me, myName);
-    await new Promise<void>((resolve, reject) => {
-      let done = false;
-      let sub: { close(): void } | null = null;
-      let retryTimer: ReturnType<typeof setInterval> | null = null;
-      const cleanup = () => {
-        done = true;
-        clearTimeout(timer);
-        if (retryTimer) clearInterval(retryTimer);
-        retryTimer = null;
-        sub?.close();
-      };
-      const timer = setTimeout(() => {
-        if (done) return;
-        cleanup();
-        reject(new Error('no answer from the inviter'));
-      }, 10 * 60_000);
-      sub = subscribeSealed(this.pool, relays, topics.reply, Math.floor(Date.now() / 1000) - 86_400, (sealed) => {
-        if (done) return;
-        try {
-          const st = completeJoin(this.me, token, sealed);
-          cleanup();
-          this.ops = st.ops;
-          void this.commit().then(resolve, reject);
-        } catch {
-          // reply for someone else using the same topic: ignore
-        }
-      });
-      if (done) {
-        sub.close();
-        return;
-      }
-      void publishSealed(this.pool, relays, topics.request, reqPayload, 86_400);
-      retryTimer = setInterval(() => {
-        if (!done) void publishSealed(this.pool, relays, topics.request, reqPayload, 86_400);
-      }, 15_000);
-    });
+    const st = await runJoin({ pool: this.pool, relays, token, me: this.me, name: myName, onPhase: (p) => this.onJoinPhase?.(p), adopted });
+    this.ops = st.ops;
+    await this.commit();
   }
 
   async remove(deviceId: string): Promise<void> {
@@ -265,6 +331,33 @@ export class CircleManager {
     this.ops = [...this.ops, ...new CircleAdmin(this.me).remove(this.state, deviceId, Date.now())];
     await this.commit();
     await this.propagate();
+  }
+
+  /** Leaving admin or inviter removes itself (every build accepts an admin removing itself), so keys rotate for the rest. */
+  async leaveAsAdmin(): Promise<void> {
+    if (!this.state || !this.canInvite || this.isOwner) return;
+    // Only the remove: the rotation op CircleAdmin appends would be signed by a device no longer in the crew, which
+    // replay rejects. The owner's weekly rotation (or the next membership change) re-keys.
+    this.ops = [...this.ops, new CircleAdmin(this.me).remove(this.state, this.me.deviceId, Date.now())[0]!];
+    await this.propagate();
+  }
+
+  /** D137: the owner lets a member invite (and answer joins) or takes it back. */
+  async setInviter(deviceId: string, on: boolean): Promise<void> {
+    const st = this.state;
+    if (!st || !this.isOwner) throw new Error('not the owner');
+    const m = st.members.get(deviceId);
+    if (!m || m.role === 'owner') return;
+    if (on === (m.role === 'admin')) return;
+    // Full admins keep their rights: the inviter toggle only demotes invite-only admins.
+    if (!on && m.scope !== 'invite') return;
+    this.ops = [...this.ops, ...new CircleAdmin(this.me).setRole(st, deviceId, on ? 'admin' : 'member', Date.now(), on ? 'invite' : undefined)];
+    await this.commit();
+    await this.propagate();
+    if (on) {
+      const live = (await kvGet<StoredInvite[]>(invitesKey(st.circleId), [])).filter((i) => !i.used && i.expiresAt > Date.now() && i.boxSk);
+      await this.shareInvites(live.map(toPending), deviceId);
+    }
   }
 
   /** Admins rename the crew for everyone (a signed log op). */
@@ -313,9 +406,9 @@ export class CircleManager {
     }
   }
 
-  /** Admin: re-send the full signed membership log to every member's mailbox so any peer who missed a join reply recovers automatically. */
+  /** Inviters re-send the full signed membership log to every member's mailbox so any peer who missed a join reply recovers automatically. */
   async resyncMembers(): Promise<void> {
-    if (!this.state || !this.isAdmin) return;
+    if (!this.state || !this.canInvite) return;
     await this.propagate(true);
   }
 
@@ -331,7 +424,7 @@ export class CircleManager {
   }
 
   async answerLogRequest(from: string, fromSeq: number): Promise<void> {
-    if (!this.state || !this.isAdmin) return;
+    if (!this.state || !this.canInvite) return;
     const m = this.state.members.get(from);
     if (!m) return;
     await this.mail()?.sendLog(m, this.state.circleId, this.ops.slice(Math.max(0, fromSeq)), Date.now());
@@ -359,6 +452,10 @@ export class CircleManager {
     }
     this.state = st;
     await saveCircleOps(st.circleId, this.ops);
+    // D137: an invite another inviter already answered is spent here too; a demoted inviter stops listening.
+    const answered = st.ops.flatMap((o) => (o.body.type === 'add' && o.body.inviteId && this.pendings.get(o.body.inviteId)?.used === false ? [o.body.inviteId] : []));
+    if (answered.length) await this.markUsed(st.circleId, answered);
+    if (!this.canInvite) this.stop();
     this.emit();
   }
 }

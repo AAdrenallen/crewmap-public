@@ -1,4 +1,5 @@
 import { periodStart, type Period, type StatsVisibility, type TripSummary, type Visit, type WalkSummary } from './core';
+import type { Lifetime } from './lifetime';
 
 /**
  * Leaderboard aggregate (D56): counts and totals only, one per period. This is the whole payload of a 'stats-agg'
@@ -81,7 +82,7 @@ export function homeTransitions(visits: Visit[], homeIds: ReadonlySet<string>, f
 }
 
 export function aggregateFor(
-  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; riskingItAt?: number[] },
+  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; riskingItAt?: number[]; lifetime?: Lifetime | null },
   period: Period,
   now: number,
   tz: number,
@@ -115,27 +116,33 @@ export function aggregateFor(
   const driveHours = round1(drives.reduce((s, t) => s + t.durationS, 0) / 3600);
   const riskingIt = (input.riskingItAt ?? []).filter((ts) => ts >= from).length;
   const home = homeTransitions(input.visits, homeIds, from);
+  // 'All' adds the totals the retention purge folded away (D144); folded rows are deleted, so nothing counts twice.
+  const life = period === 'all' ? input.lifetime : null;
+  const lkm = km + (life?.drivenM ?? 0) / 1000;
+  const lskm = skm + (life?.scoredM ?? 0) / 1000;
+  const lscore = scored.reduce((s, t) => s + t.score! * t.distanceM, 0) + (life?.scoreDist ?? 0);
+  const levents = events + Object.values(life?.events ?? {}).reduce<number>((a, n) => a + (n ?? 0), 0);
   return {
     k: period === 'all' ? 0 : from,
-    drives: drives.length,
-    drivenKm: round1(km),
-    walks: walks.length,
-    walkedKm: round1(walks.reduce((s, w) => s + w.distanceM, 0) / 1000),
-    longestKm: round1(drives.reduce((m, t) => Math.max(m, t.distanceM), 0) / 1000),
-    score: skm > 0 ? Math.round(scored.reduce((s, t) => s + t.score! * t.distanceM, 0) / (skm * 1000)) : null,
-    scoredKm: round1(skm),
-    eventsPer100: km > 0 ? round1((events / km) * 100) : 0,
+    drives: drives.length + (life?.drives ?? 0),
+    drivenKm: round1(lkm),
+    walks: walks.length + (life?.walks ?? 0),
+    walkedKm: round1((walks.reduce((s, w) => s + w.distanceM, 0) + (life?.walkedM ?? 0)) / 1000),
+    longestKm: round1(Math.max(life?.longestM ?? 0, drives.reduce((m, t) => Math.max(m, t.distanceM), 0)) / 1000),
+    score: lskm > 0 ? Math.round(lscore / (lskm * 1000)) : null,
+    scoredKm: round1(lskm),
+    eventsPer100: lkm > 0 ? round1((levents / lkm) * 100) : 0,
     nightTrips: night,
     earlyTrips: early,
     places: new Set(input.visits.filter((v) => v.t >= from).map((v) => v.placeKey)).size,
     homeLeaves: home.leaves,
     homeReturns: home.returns,
     noBrakeStreak: noBrake,
-    topKph: drives.reduce((m, t) => Math.max(m, t.topSpeedKph), 0),
+    topKph: Math.max(life?.topKph ?? 0, drives.reduce((m, t) => Math.max(m, t.topSpeedKph), 0)),
     riskingIt,
     weekendKm: round1(weekendM / 1000),
     shortTrips,
-    driveHours,
+    driveHours: life ? round1((drives.reduce((s, t) => s + t.durationS, 0) + life.driveS) / 3600) : driveHours,
   };
 }
 

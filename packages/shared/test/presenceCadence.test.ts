@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alertBurstMs, atHomePlace, carriedBy, IDLE_CADENCE as I, idleEveryMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE as C, presenceEveryMs, stationaryHold, staySince, togetherFreshAt } from '../src/location/presenceCadence';
+import { alertBurstMs, atHomePlace, carriedBy, IDLE_CADENCE as I, idleEveryMs, keepTrailPoint, markerState, MARKER_LOW_BAT_PCT, pickWakeFix, PRESENCE_STALE_MS, PRESENCE_CADENCE as C, presenceEveryMs, stationaryHold, staySince, togetherFreshAt } from '../src/location/presenceCadence';
 
 // Public landmark: Place des Arts, Montréal. 0.0001° latitude ≈ 11 m.
 const base = { lat: 45.5081, lng: -73.5664, t: 1_000_000 };
@@ -92,6 +92,30 @@ describe('staySince', () => {
     expect(staySince({ t: now, spd: 0, stayFrom: now - 5 * 60_000 }, now)).toBeNull();
     expect(staySince({ t: now, spd: 0 }, now)).toBeNull();
     expect(staySince({ t: now - 13 * 3600_000, spd: 0, stayFrom: now - 20 * 3600_000 }, now)).toBeNull();
+  });
+});
+
+describe('markerState (D146)', () => {
+  const now = 50 * 3600_000;
+  const base = { spd: 0, bat: 80, chg: false };
+  it('is live while fresh, counting a later still check-in', () => {
+    expect(markerState({ ...base, t: now - 60_000 }, now)).toEqual({ stale: false, since: null, old: false, lowBat: false });
+    expect(markerState({ ...base, t: now - 3600_000, seen: now - 60_000, receivedAt: now }, now).stale).toBe(false);
+  });
+  it('fades a quiet friend after the stale time and says since when', () => {
+    const t = now - PRESENCE_STALE_MS - 1;
+    expect(markerState({ ...base, spd: 4, t }, now)).toEqual({ stale: true, since: t, old: false, lowBat: false });
+    expect(markerState({ ...base, spd: 4, t: now - 13 * 3600_000 }, now).old).toBe(true);
+  });
+  it('does not fade a friend in a stay (idle phones check in rarely)', () => {
+    const s = markerState({ ...base, t: now - 40 * 60_000, stayFrom: now - 2 * 3600_000 }, now);
+    expect(s).toEqual({ stale: false, since: now - 2 * 3600_000, old: false, lowBat: false });
+  });
+  it('flags low battery below the threshold, never while charging or unknown', () => {
+    expect(markerState({ ...base, t: now, bat: MARKER_LOW_BAT_PCT - 1 }, now).lowBat).toBe(true);
+    expect(markerState({ ...base, t: now, bat: MARKER_LOW_BAT_PCT }, now).lowBat).toBe(false);
+    expect(markerState({ ...base, t: now, bat: 4, chg: true }, now).lowBat).toBe(false);
+    expect(markerState({ ...base, t: now, bat: null }, now).lowBat).toBe(false);
   });
 });
 

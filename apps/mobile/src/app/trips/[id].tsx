@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { afterTransition } from '../../ui/afterTransition';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, CircleLayer, LineLayer, MapView, ShapeSource, StyleImport } from '@rnmapbox/maps';
 import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
 import { bboxOf } from '@crewmap/shared/geo';
-import { replayAt, speedSeries, type RiskyEvent, type Trip } from '@crewmap/shared/driving';
+import { eventPenalty, replayAt, scoreRules, speedSeries, type RiskyEvent, type Trip } from '@crewmap/shared/driving';
 import { formatClock, formatKm, formatMinutes, formatSpeed } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
 import { splitCost, tripFuelCost } from '@crewmap/shared/trips';
@@ -17,7 +17,7 @@ import * as db from '../../core/db';
 import { onMapboxLoadingError } from '../../core/errorLog';
 import { engine } from '../../core/engine';
 import { hasMapboxToken, reverseCity } from '../../core/mapbox';
-import { Bouncy, Button, Card, Chip } from '../../ui/kit';
+import { Bouncy, Button, Card, Chip, Toast } from '../../ui/kit';
 import { dateLocale, Glyph, Scrubber, ScoreRing, SpeedChart, speedColor } from '../../ui/charts';
 import { useTheme } from '../../ui/theme';
 import { EmptyState, SectionLabel, SwitchRow } from '../../ui/screens-common/Layout';
@@ -59,6 +59,15 @@ export default function TripDetail() {
   const [split, setSplit] = useState(1);
   const [chartW, setChartW] = useState(280);
   const [busy, setBusy] = useState(false);
+  // D145: score explainer sheet + brief confirmation when the passenger switch changes.
+  const [scoreOpen, setScoreOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const rules = useMemo(() => scoreRules(), []);
+  useEffect(() => {
+    if (!note) return;
+    const id = setTimeout(() => setNote(null), 2500);
+    return () => clearTimeout(id);
+  }, [note]);
 
   useEffect(() => {
     let live = true;
@@ -301,7 +310,16 @@ export default function TripDetail() {
           </Card>
           <Animated.View entering={FadeInDown.duration(300)}>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
-              <ScoreRing score={trip.score} size={116} label={t('trip.score')} />
+              {trip.passenger ? (
+                <View testID="trip-score-passenger" style={[styles.passenger, { backgroundColor: th.cardAlt }]}>
+                  <Icon name="users" color={th.textSoft} size={26} />
+                  <Text style={{ color: th.textSoft, fontSize: 15, fontWeight: '700' }}>{t('trip.passengerScore')}</Text>
+                </View>
+              ) : (
+                <Bouncy testID="trip-score" accessibilityRole="button" accessibilityLabel={t('score.how')} onPress={() => setScoreOpen(true)}>
+                  <ScoreRing score={trip.score} size={116} label={t('trip.score')} />
+                </Bouncy>
+              )}
               <View style={{ flex: 1, gap: 4 }}>
                 <Text style={[styles.date, { color: th.text }]}>
                   {formatClock(trip.startedAt)} – {formatClock(trip.endedAt)}
@@ -349,6 +367,9 @@ export default function TripDetail() {
                   <Bouncy key={e.id} testID={`trip-event-${e.id}`} accessibilityRole="button" onPress={() => pick(e)} style={styles.event}>
                     <IconTile name={evStyle(e.kind).icon} color={evStyle(e.kind).color} size={32} />
                     <Text style={[styles.evLabel, { color: th.text }]}>{t(`ev.${e.kind as EvKind}`)}</Text>
+                    {!trip.passenger && eventPenalty(e) > 0 && (
+                      <Text style={[styles.evTime, { color: th.danger }]}>{t('score.pts', { n: `−${Math.round(eventPenalty(e))}` })}</Text>
+                    )}
                     <Text style={[styles.evTime, { color: th.textSoft }]}>{formatClock(e.t)}</Text>
                   </Bouncy>
                 ))
@@ -360,10 +381,43 @@ export default function TripDetail() {
             <Button testID="trip-again" label={t('trip.again')} onPress={() => void driveAgain()} />
           </View>
           <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }]}>
-            <SwitchRow testID="trip-passenger" icon="users" tint="#6E56CF" label={t('trip.passenger')} value={trip.passenger} onChange={(v) => void engine.tracking.setPassenger(trip, v).then(setTrip)} last />
+            <SwitchRow testID="trip-passenger" icon="users" tint="#6E56CF" label={t('trip.passenger')} value={trip.passenger} onChange={(v) => void engine.tracking.setPassenger(trip, v).then((next) => { setTrip(next); setNote(t(v ? 'trip.passengerOn' : 'trip.passengerOff')); })} last />
           </View>
         </View>
       </ScrollView>
+      {note && <Toast testID="trip-passenger-note" icon="users" message={note} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16 }} />}
+      <Modal transparent visible={scoreOpen} animationType="fade" onRequestClose={() => setScoreOpen(false)}>
+        <Pressable style={styles.scrim} onPress={() => setScoreOpen(false)} accessibilityLabel={t('common.close')}>
+          <Pressable testID="trip-score-sheet" style={[styles.sheet, { backgroundColor: th.card, borderColor: th.border, marginBottom: insets.bottom + 16 }]}>
+            <Text style={[styles.date, { color: th.text }]}>{t('score.how')}</Text>
+            <Text style={[styles.howLine, { color: th.text }]}>{t('score.start')}</Text>
+            <Text style={[styles.howLine, { color: th.text }]}>{t('score.adds')}</Text>
+            {rules.rules.map((r) => (
+              <View key={r.kind} style={styles.ruleRow}>
+                <Icon name={evStyle(r.kind).icon} color={evStyle(r.kind).color} size={18} />
+                <Text style={[styles.howLine, { flex: 1, color: th.text }]}>{t(`ev.${r.kind}`)}</Text>
+                <Text style={[styles.evTime, { color: th.textSoft }]}>
+                  {r.min === r.max ? String(r.min) : t('score.range', { min: r.min, max: r.max })}
+                  {r.perSecond ? ` ${t('score.perSec')}` : ''}
+                </Text>
+              </View>
+            ))}
+            <Text style={[styles.howLine, { color: th.text }]}>{t('score.lower')}</Text>
+            <Text style={[styles.howLine, { color: th.text }]}>{t('score.long', { km: rules.exposureKm })}</Text>
+            {events.some((e) => eventPenalty(e) > 0) && (
+              <>
+                <Text style={[styles.sub, { color: th.textSoft }]}>{t('score.thisTrip')}</Text>
+                {events.filter((e) => eventPenalty(e) > 0).map((e) => (
+                  <View key={e.id} style={styles.ruleRow}>
+                    <Text style={[styles.howLine, { flex: 1, color: th.text }]}>{t(`ev.${e.kind as EvKind}`)} · {formatClock(e.t)}</Text>
+                    <Text style={[styles.evTime, { color: th.danger }]}>{t('score.pts', { n: `−${Math.round(eventPenalty(e))}` })}</Text>
+                  </View>
+                ))}
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -381,5 +435,10 @@ const styles = StyleSheet.create({
   event: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
   evLabel: { flex: 1, fontSize: 15, fontWeight: '600' },
   evTime: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  passenger: { width: 116, height: 116, borderRadius: 58, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)', paddingHorizontal: 12 },
+  sheet: { borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, padding: 18, gap: 8 },
+  howLine: { fontSize: 15, fontWeight: '600' },
+  ruleRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 28 },
   group: { borderRadius: 18, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
 });

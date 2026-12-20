@@ -29,7 +29,7 @@ import { CrashCountdown } from '../ui/safety/CrashCountdown';
 import { RingBanner } from '../ui/safety/RingBanner';
 import { answerCheckIn } from '../core/checkIn';
 import { turnOffOverlay } from '../core/overlay';
-import { commandFor, navigatePath, readData, type NotifCommand } from '../core/notifRoutes';
+import { commandFor, navigatePath, readData, type NotifCommand, type NotifData } from '../core/notifRoutes';
 import { syncNotificationLocale } from '../core/notify';
 import { useApp } from '../core/store';
 import { Button, T } from '../ui/kit';
@@ -58,10 +58,16 @@ void engine.boot().catch((e: unknown) => {
   useApp.setState({ ready: true });
 });
 
-async function execute(cmd: NotifCommand): Promise<void> {
+/** D142: an arrival/departure opens the place; a place not (or no longer) in my list opens the friend instead. */
+function placeOrFriend(path: string, d: NotifData): string {
+  if (!d.placeId || !d.friendId || !path.startsWith('/place/')) return path;
+  return useApp.getState().places.some((p) => p.id === d.placeId) ? path : `/friend/${encodeURIComponent(d.friendId)}`;
+}
+
+async function execute(cmd: NotifCommand, data: NotifData): Promise<void> {
   switch (cmd.kind) {
     case 'open':
-      rootRouter.push(cmd.path as never);
+      rootRouter.push(placeOrFriend(cmd.path, data) as never);
       return;
     case 'reply':
       await engine.chat.send(cmd.chatId, cmd.text);
@@ -185,11 +191,12 @@ export default function RootLayout() {
       const key = `${r.notification.request.identifier}|${r.actionIdentifier}|${r.notification.date}`;
       if (seen.current.has(key)) continue;
       seen.current.add(key);
-      const cmd = commandFor(r.actionIdentifier, readData(r.notification.request.content.data), (r as { userText?: string }).userText);
+      const data = readData(r.notification.request.content.data);
+      const cmd = commandFor(r.actionIdentifier, data, (r as { userText?: string }).userText);
       if (!cmd) continue;
       // A background action button leaves its notification up; clear it once the emote is queued.
       const done = cmd.kind === 'sendBack' ? () => Notifications.dismissNotificationAsync(r.notification.request.identifier) : () => undefined;
-      void execute(cmd).then(done).catch(() => undefined);
+      void execute(cmd, data).then(done).catch(() => undefined);
     }
   }, []);
   useEffect(() => {

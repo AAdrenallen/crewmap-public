@@ -975,3 +975,171 @@ Read-only review of the 54 commits since 2026-12-12 (three reviewers + direct ch
 - Needs a rebuild of the app (JS-only) to be on the phone; the data-saving work (706ed30) is in the same build.
 - Known limit: a hub that cannot publish a member's event does not tell the member; acked messages recover by retry, broadcasts may be lost.
 - Next: PRODUCT-GAPS #1, device burn-down of `docs/UNVERIFIED.md` (phone needed). D135 numbers are MODELLED only; hub phone uses more data in an all-cellular car (worst 9054 vs 5729 KB/h).
+
+## Status 2026-12-19 — iPhone USB + D136 pending (handoff)
+- Landed: PRODUCT-GAPS #9 (friend "not there" votes shorten report lifetime), commit b1f2172, not pushed yet.
+- D136 efficiency agent (worktree `.claude/worktrees/agent-aabba450675a53774`): one commit + ~700 uncommitted lines (ratchet, replay cursors, docs). Not landed, verify not run on it. Result is MODELLED only: data −4..−31 %, no 100x. Next: run `pnpm verify` in that worktree, commit, `bash tools/agent/land.sh <branch>`.
+- Owner's iPhone (SideStore was uninstalled, reinstall via iloader) does not enumerate on USB: Windows shows `USB\VID_0000&PID_0002` "Device Descriptor Request Failed". Gemini's PowerShell removed the Store "Apple Devices" app, deleted a driver package (oem103.inf), wiped `C:\ProgramData\Apple\Lockdown`. Reverted/cleaned: 9 stale device entries removed, Apple Mobile Device Support repaired (iTunes 12.13 driver is enough). Remaining fix is physical: Apple/known data cable, rear USB port, restart phone, unlock + Trust, check iTunes sees it, then iloader → SideStore.
+- After restart: `Get-PnpDevice -PresentOnly | ? InstanceId -match 'VID_05AC'` should show the iPhone Status OK. If still VID_0000: try another cable/port/PC; if it shows, run iloader.
+
+## Status 2026-12-19 — D136 simulator ratchet + replay cursors (MODELLED)
+- Goal (owner): better signalling, battery and mobile data, worse in none. Measured result: not 100x. The sim cannot show a 100x on any metric, and nothing here claims it. Real ratios are in the table, all MODELLED (tools/replay, 8 phones, 3 seeds pooled, per phone).
+- Ratchet: `pnpm sim:ratchet` (in `pnpm verify`) fails on any of ~20 metrics x 18 rows being worse than `tools/replay/baseline.json` beyond noise. Rates are judged by sample count. `--update` only moves metrics that got better. Baseline: written on the pre-D136 router, then replaced by this run (nothing worse, 18 better).
+- Replay cursors: a re-subscribe asks each relay only from the moment its stream was last proven complete, minus 60 s + learned clock lag. With an unheard member, a clock > 10 min behind, new topics or no cursor, the old window applies. In-memory only, no protocol change.
+
+| Row (per phone) | Before | After | Change |
+|---|---|---|---|
+| Drive 1 h, p2p (KB/h) | 1823 | 1730 | −5 % |
+| Drive, relay 0 down 10 min | 1702 | 1628 | −4 % |
+| Drive, mixed crew (2 old builds) | 4075 | 2826 | −31 % |
+| Drive, PC relay | 724 | 692 | −4 % |
+| Drive, sentinel | 1115 | 1070 | −4 % |
+| Idle 8 h, sentinel | 173 | 163 | −6 % |
+| Drive closed / idle p2p / car / home rows | = | = | within noise |
+| Delivery ≤5 s / ≤30 s, p95 latency, staleness, app-open, radio wake-ups, keep-alives, sockets | = | = | every row |
+
+- Withheld: one rotating presence copy while streaming fast. It would have taken drive 1823 → 1543 and car 5733 → 3378 KB/h, but radio wake-ups rose about 1/h on the drive rows (one lost frame = a 10 s gap). Details in D136.
+- Floors not reduced further:
+  - About 400 B of Nostr overhead per event.
+  - Keep-alive pings every 2 min per socket (4.5 min on the sentinel).
+  - The 5 s fix cadence while viewers watch.
+  - Inbox kinds on every relay (SOS).
+  - Circle-topic presence on every relay while caps are unknown.
+  - The second presence copy.
+  - Dozing phones' own wakes, which dominate the radio wake-ups in every row (13 to 37 per hour) and do not come from the router.
+- Battery (step 3): no change shipped. Merging keep-alives or skipping them during traffic slows dead-socket detection; the radio-tail meter shows no other router-caused wake-up to remove.
+- Tests:
+  - `packages/p2p/test/replayCursors.test.ts` (4): margin, lag window, settle time, floor and new topics, unheard member.
+  - `dataSaving.test.ts` fast-check property (half-open sockets, outages, re-subscribes, a sender clock up to 15 min behind: every acked kind and the newest presence arrive). A mutation that skips the margin fails it.
+  - `tools/replay/test/ratchet.test.ts` (7).
+- Unverified on a phone: D136 replay cursors cut re-subscribe downloads on the 4 public relays (real `since` handling, nostr-tools reconnects) and lose nothing after a half-open socket on cellular.
+- Unverified on a phone: D136 per-frame loss rate on relay WebSockets (the sim assumes 1 %), which decides whether the withheld single presence copy could ship.
+
+## Status 2026-12-19 — D138 crew row presence cue
+- The "—" between a crewmate's name and "Seen X ago" is now a presence cue: filled/half/hollow dot (live < 2 min, recent < 15 min, stale), the driving/walking/cycling glyph while moving, then the age. Paused/ghost shows the ghost glyph and the paused label with no age.
+- Logic `packages/shared/src/crew/seenCue.ts` (+ test), UI `apps/mobile/src/ui/crew/SeenCue.tsx`, wired in `apps/mobile/src/app/crew.tsx`; strings `crew.cue.*`, `crew.cueA11y` (en/fr/ru). Refresh: existing 30 s `useNow` (useActiveInterval).
+- Unverified on a phone: D138 the cue dot shapes, glyph size and alignment in the crew member rows (light and dark) and the TalkBack/VoiceOver label.
+
+## Status 2026-12-19 — D137 crew-level invites, inviter permission, join loop fix (tests only)
+- Join loop root cause (tests): the inviter dropped requests it could not admit without replying. iOS keeps the Keychain identity across a reinstall, so the iPhone came back as its old (still present, or removed) device id and got silence for 10 minutes. Now every authentic request is answered: log re-sent, or a sealed refusal ("This phone was removed from the crew"). A reinstall starts with a fresh identity (`identityBound` marker).
+- The join screen and onboarding show the real state: sending, sent to N of M relays, waiting for an inviter to open CrewMap, answer received, refused, timeout. Each phase is in Settings → Help → Diagnostics.
+- Any inviter answers: invites use a per-invite key, shared sealed to the crew's owner/admins over the device mailbox, so the creator need not be online. The owner promotes or demotes inviters in Crew → Edit crew; an "Inviter" badge shows in the member list. Edit crew also flags a same-name old device for one-tap removal.
+- Cross-version contract: frozen 2026-12-13 and 2026-11-24 code plus wire fixtures (`docs/P2P-COMPAT.md`).
+- Unverified on a phone: D137 a real iPhone (SideStore reinstall) joins an Android-created crew by code and by QR on the public relays.
+- Unverified on a phone: D137 a promoted Android inviter answers a join while the owner's phone is off.
+- Unverified on a phone: D137 the Keychain identity resets after an iOS reinstall (expo-secure-store items surviving app deletion).
+- Unverified on a phone: D137 relay accept counts on the real default relays (AUTH-only or silent relays counted as not accepted).
+
+## Status 2026-12-19 — iOS parity and Android <-> iOS interop audit
+- `docs/IOS-PARITY.md`: free-Apple-ID capability table (Apple source), feature inventory (shared TS / iOS adapter / no iOS adapter / Android-only by design), music-queue iOS player research, interop matrix with Test/Modelled/Unverified labels, ordered fix list, fresh-IPA CI steps. `docs/SIDESTORE.md` parity summary corrected (music queue is guest-grade on iOS).
+- Finding J1 (Modelled, handed to D137): the iPhone join loop matches iOS Keychain keeping the device identity across an app delete; the crew still holds that id (member or removed), the issuer's accept throws and is swallowed, and the joiner retries for 10 min.
+- Finding: `NSLocalNetworkUsageDescription` missing from `app.config.ts` (LAN WebRTC, D135 warm links).
+- Music: recommended iOS player path is `MPMusicPlayerController.systemMusicPlayer` + iTunes Search store ids (no entitlement); Spotify App Remote rejected (5-user Personal tier, disconnects in background).
+- Unverified on a phone: J1 root cause (iOS Keychain identity surviving a CrewMap delete and reinstall on the owner's iPhone).
+- Unverified on a phone: iOS process kept alive in background by the never-paused `still` location request (sentinel socket reachability, battery cost).
+- Unverified on a phone: iOS ring/emote clip playback started while CrewMap is in the background.
+
+## Status 2026-12-19 — D139 Ping crew alerts, emote in chat = bubble + effect, chat fluidity (tests only)
+- Ping crew now alerts: one sealed `where-ask` op `ping` per crewmate through the chosen crew (Ring's acked path: urgent early wake for a dozing phone, retries, sentinel widening), plus the old data refresh for everyone. Receiver: short HIGH-channel notification (no DND bypass, iOS `active`), "On my way" / "I'm here" buttons answer with that emote; drop when muted, "Allow crew pings" off (Settings → Audio), older than 10 min or within 30 s of the last one from that sender; driving follows the emote rules (silent). Capability `crewPing` (2^27): older builds are listed as "needs update" and get the refresh only.
+- Sender feedback under the button: "k/N got it" (acked), waiting (relay holds it), needs update, not reached (names), updated live.
+- An emote tapped in a chat: chat line (`em: 1`) and live emote (`k` = chat id, `th` = thread) share one id; the receiver makes one bubble and one effect from whichever arrives first. Older senders/receivers keep their behaviour (no doubles).
+- Chat: local echo (pending → sent/failed, stale pending shows failed with retry), follows new messages only near the bottom, else a "New messages" pill; memoised rows; haptic on send. Emote outbox keyed per recipient (`to|k`).
+- Logic `packages/shared/src/companions/crewPing.ts`, `packages/p2p/src/crewPing.ts`, `packages/p2p/src/emoteChat.ts` (+ tests with TestNet); wiring `apps/mobile/src/core/crewPing.ts`, `chat.ts`, `emotes.ts`, `engine.ts`, `notify.ts`, `notifRoutes.ts`, `app/crew.tsx`, `ui/CrewPingSummary.tsx`, `app/chat/[id].tsx`, `app/settings/audio.tsx`; strings `ping.*`, `set.allowCrewPing`, `chat.newMsgs`, `chat.sending` (en/fr/ru).
+- Unverified on a phone: D139 a backgrounded / dozing Android phone gets the crew ping notification with sound and vibration within seconds.
+- Unverified on a phone: D139 a backgrounded or suspended iPhone gets the crew ping (no push backend: only while iOS keeps CrewMap's sockets alive).
+- Unverified on a phone: D139 Do Not Disturb / iOS Focus silences the crew ping sound, and "On my way" / "I'm here" notification buttons reply from the lock screen.
+- Unverified on a phone: D139 an emote tapped in a 1:1 and a crew chat shows one bubble and one effect on the receiver (Android and iPhone, app open and backgrounded).
+- Unverified on a phone: D139 chat scroll pinning, the new-messages pill and keyboard behaviour on both platforms.
+
+## Status 2026-12-19 — D140 live crewmate destination
+- Navigating to a crewmate (friend sheet "Directions", locate pill, search hit) offers **Live** on the route preview (chip, on by default; fixed places never show it). During guidance a chip beside the ETA shows their name and position age and turns Live on/off. When they move far enough (≥ 150 m precise, scaled with remaining distance, confirmed by 2 updates or 30 s) the route follows them: at most one Directions call per minute (longer when far, ×2 on a lean budget, none when off, ≤ 20 per navigation), never inside the 200 m maneuver window, swapped atomically with one cue "Destination moved: <name>. N min later/sooner". Paused, ghost, gone or > 5 min old: keeps guiding to the last known position, shown stale. Arrival at their current precise position (also when they come to me); an approximate presence routes to an area and says so.
+- Logic `packages/shared/src/navigation/liveDest.ts` (+ `packages/shared/test/liveDest.test.ts`), replay `tools/replay/test/liveDest.test.ts` (store jump, parked jitter + outlier, ghost, stale, friend driving away with ok/lean/off budget, off-route reroute while Live); wiring `apps/mobile/src/core/nav.ts`, `core/store.ts`, `app/route.tsx`, `app/search.tsx`, `app/friend/[id].tsx`, `ui/home/LocatePill.tsx`, `ui/nav/LiveDest.tsx`, `app/index.tsx`; strings `nav.live*` (en/fr/ru).
+- Unverified on a phone: D140 a real drive to a crewmate who moves to another place mid-drive (one swap, cue spoken once, ETA delta plausible).
+- Unverified on a phone: D140 the Live chip on the route preview and the guidance chip (name, age, stale colour, toggle) in light and dark.
+- Unverified on a phone: D140 a crewmate who pauses or goes ghost mid-navigation (stale chip, guidance continues to the last known position).
+
+## Status 2026-12-19 — D141 crew music: player app, pinned playlist, keyless song search (tests only)
+- Player (music screen): music app picker (Spotify, Apple Music, YouTube Music, Deezer, Amazon Music, TIDAL, SoundCloud, Pandora or Automatic), Android playlist list from the app's media browser (filterable, tap to pin), playlist share-link pinning on both platforms (Spotify title/art via keyless oEmbed), pinned card with art/title and one-tap Play playlist. Crew sees app + pinned playlist.
+- Guests: song field searches the keyless iTunes catalog as they type (no app or subscription); a hit is queued with a provider-neutral ref (album, length, art, Apple id), additive in the sealed op. Player resolves: exact song link in Apple Music, title + artist search elsewhere.
+- Duplicate songs refused ("Already queued"); foreground resync for guests and host; limits and costs in DECISIONS D141 (Spotify login not built: owner must register a Personal-tier app, Premium, ≤ 5 allow-listed users).
+- Logic `packages/shared/src/music/catalog.ts` (+ `packages/shared/test/musicCatalog.test.ts`); wiring `apps/mobile/src/core/musicQueue.ts`, `apps/mobile/src/app/music.tsx`, `packages/platform/src/media/ios.ts`.
+- Unverified on a phone: D141 Android playlist list from real Spotify / YouTube Music / Apple Music media browsers (some apps restrict browse to allow-listed callers) and Play playlist.
+- Unverified on a phone: D141 guest catalog search results and rate limits on a real network, iOS and Android.
+- Unverified on a phone: D141 an Android guest queueing to an iOS player and the reverse; Apple Music exact-song links opening on both platforms.
+- Unverified on a phone: D141 end-of-track auto-next on Android with the new link path, and resync after the phone is locked or the player app is killed.
+
+## Status 2026-12-19 — D143 degraded relay chip, relay health in Diagnostics
+- Map chip: "Some relays down" when fewer than half of the relays are up for 30 s (a blip stays silent); offline, reconnecting and queued keep precedence. Diagnostics shows up/total, queued count and each relay in every build.
+- Tests: syncState degraded cases and `trackDegraded` in `packages/shared/test/shell.test.ts`.
+- Unverified on a phone: the chip appears about 30 s after most relays are blocked and clears on recovery.
+- Unverified on a phone: Diagnostics in a release build lists the relays and the queued count and updates while open.
+
+## Status 2026-12-19 — D147 iOS plist purpose strings
+- Added `NSLocalNetworkUsageDescription` and `NSAppleMusicUsageDescription` to the iOS `infoPlist` (IOS-PARITY section 4 item 3). No Bonjour keys (not used). fr/ru not localised: no InfoPlist.strings pipeline exists.
+- Unverified on a phone: the iOS local network and Apple Music prompts show this text on a real iPhone after a new IPA.
+
+## Status 2026-12-19 — D145 trip score explained, passenger label
+- Trip screen: tap the score for how it works (rules read from the score config via `scoreRules`) and this trip's events with points; event rows show points; passenger trips say "Passenger"; the passenger switch confirms with a toast.
+- Stats: clean streak is one tile in the grid, always.
+- Logic `packages/shared/src/driving/score.ts` (+ `packages/shared/test/scoreRules.test.ts`); UI `apps/mobile/src/app/trips/[id].tsx`, `apps/mobile/src/app/stats/index.tsx`.
+- Unverified on a phone: D145 score sheet layout, event point labels, passenger label and toast, stats tile grid (visual check).
+
+## Status 2026-12-19 — D144 retention keeps totals and badges (tests only)
+- The retention purge still deletes trips, walks, places visited and history, but first records the badges earned so far and adds the trips and walks it removes to one `lifetime` row (counters only: km, drives, time, scored km × score, top speed, longest drive, event counts, walks, two badge counters, badge ids with date). Same transaction as the deletes; runs only when the purge removes something.
+- "All" stats, badges, badge progress and the all-time leaderboard aggregate add the lifetime row to the stored rows (disjoint, no double count); week and month are unchanged. Encrypted backup carries it; restore keeps the one covering more and skips rows already counted; account deletion wipes it.
+- Privacy screen: caption under "Keep history" says what is deleted and that totals and badges stay; choosing a shorter period asks first; Restore with a short key shows "Paste the whole recovery key to restore."
+- Logic `packages/shared/src/stats/lifetime.ts` (+ `packages/shared/test/lifetime.test.ts`: All before purge = All after purge); wiring `apps/mobile/src/core/db.ts` (migration, fold in `purgeOlderThan`, `wipeAll`), `core/engine.ts` (stats publish, backup, restore), `ui/screens-common/useStatsData.ts`, `app/settings/privacy.tsx`; strings `set.retention*`, `set.restoreShort` (en/fr/ru).
+- Unverified on a phone: D144 a real purge with existing data (switch 365 → 7 days on a phone with older trips): confirm sheet, then "All" km, drives, score and badges unchanged, trips list shorter.
+- Unverified on a phone: D144 the migration on a phone with an existing database (schema upgrade, first purge folds once).
+- Unverified on a phone: D144 backup from a purged phone restored on a fresh install (totals and badges come back, old trips not counted twice).
+
+## Status 2026-12-19 — D142 friend alerts held while driving, collapse per place, quiet hours (tests only)
+- Non-safety notifications raised while I drive with CrewMap in the background (no nav / Free-Drive / Co-Pilot) are held (24 max, 3 h expiry, de-duplicated) instead of dropped; when the drive ends or the app opens, one is re-posted as it was, several become one "While you drove: n" summary; held leave reminders still ahead are rescheduled. SOS, crash and check-in stay immediate.
+- Arrival/leave banners use one identifier per friend + place (a leave replaces the arrival); tapping them opens the place (friend if the place is not in my list); departure gets the Navigate button too.
+- Quiet hours (Settings → Audio → Notifications, off by default, 30 min steps, may wrap midnight): circle-channel friend alerts post silent; never SOS, ring, check-in, chat or crew pings. `silent` now maps to the quiet channel on every Android channel (SOS never silent) and to `passive` on iOS.
+- The arrival chip hides when a background drive starts and comes back when it ends.
+- Logic `packages/shared/src/notifQueue.ts` (+ test); wiring `apps/mobile/src/core/notify.ts`, `notifRoutes.ts`, `emotes.ts`, `arrivalChip.ts`, `store.ts`, `app/_layout.tsx`, `app/settings/audio.tsx`; strings `notif.heldTitle`, `notif.heldMore`, `set.quietHours`, `set.quietFrom`, `set.quietTo` (en/fr/ru).
+- Unverified on a phone: D142 a friend's arrival during a backgrounded drive appears once (or in the summary) when the drive ends or CrewMap opens, on Android and iPhone.
+- Unverified on a phone: D142 a friend leaving a place replaces their arrival banner, and tapping it opens the place sheet.
+- Unverified on a phone: D142 quiet hours post friend alerts without sound or banner while SOS and ring still sound.
+## Status 2026-12-19 — D146 friend markers: freshness, battery, ETA chip (tests only)
+- Map markers: a friend quiet for over 5 min (not in a stay) fades to 45 % at the last position received, no dead reckoning, chip "since HH:MM" (age when over 12 h); a stay without ETA shows "since HH:MM"; below 20 % (not charging) a battery glyph + "N%". Name truncates first, ETA/countdown/since in its own fixed part. Screen-reader label: name, "Last known", ETA or since, battery. Paused friends (ghost, hidden from me, trip-only off a trip) still get no pin: the position is withdrawn by the sender.
+- Logic `markerState` / `PRESENCE_STALE_MS` / `MARKER_LOW_BAT_PCT` in `packages/shared/src/location/presenceCadence.ts` (+ `packages/shared/test/presenceCadence.test.ts`); wiring `apps/mobile/src/ui/map/CrewMapView.tsx` (one 60 s tick in `FriendMarkers`), `apps/mobile/src/ui/friend/FriendInfo.tsx`; strings `map.since`, `map.lastKnown`, `map.batteryA11y` (en/fr/ru).
+- Unverified on a phone: D146 marker look (fade, battery glyph, long name with ETA chip, "since" chip) in light and dark, Android and iPhone.
+- Unverified on a phone: D146 map keeps 60 fps with 20 friends and the 60 s marker tick (sim or demo crew).
+
+## Status 2026-12-20 — D148 crew music v2: any guest queues onto any player, Spotify PKCE, Apple Music module (tests only)
+- Guests (no app, account or key, any number): iTunes catalog search with More (limit paging), Apple rate-limit backoff ("busy") and offline lines; or paste a song link from Spotify, Apple Music, YouTube / YouTube Music, Deezer, SoundCloud, TIDAL or Amazon Music: ids read offline, title/art from iTunes lookup or Spotify / YouTube / SoundCloud oEmbed, Spotify titles then matched on iTunes so the guest taps the right artist. Every known id rides in the sealed add (additive, `v: 1`).
+- Player: each song goes through the best tier (exact id, Spotify Web API, Apple Music system player, Android media session, app search page + one tap), shown as a glyph with a spoken label. Unsure matches show up to 3 candidates; a session that starts another song shows "Different song?" (find in app / next). Apple ids are checked in the player's own storefront.
+- Spotify (allow-listed players only, PKCE, no secret): Connect / Disconnect on the music screen, own playlists with art and count, play by context, crew songs pushed one ahead into Spotify's queue so the playlist resumes; not-allowed and expired logins handled. iOS: Swift `CrewmapMusic` module (systemMusicPlayer) for exact songs, library playlists, now playing and auto next. Pinned playlist line says whether it continues, starts over or needs a tap after crew songs.
+- The player's session is saved on the phone (3 h) and restored after the app is killed; upcoming songs go out lean so a 60-song snapshot stays under the 72 kB hub limit.
+- Logic `packages/shared/src/music/{songlink,match,resolve,spotify,session}.ts` (+ `packages/shared/test/musicCatalog.test.ts`); platform `packages/platform/src/media/*`, `packages/platform/ios/CrewmapMusicModule.swift`, Android `MediaBridge.kt` (`uri` kind), OS SHA-256 for PKCE; app `apps/mobile/src/core/musicQueue.ts`, `apps/mobile/src/core/spotify.ts`, `apps/mobile/src/app/music.tsx`, `apps/mobile/src/app/spotify-auth.tsx`; strings `mq.*` (en/fr/ru).
+- Unverified on a phone: D148 Android exact-id play (`playFromUri` / VIEW with package) in Spotify, YouTube Music, Deezer, TIDAL, Amazon Music, SoundCloud, Apple Music; needs a native rebuild.
+- Unverified on a phone: D148 Swift CrewmapMusic module compiles (no Mac here) and plays store ids, lists library playlists, reports track ends on an iPhone with Apple Music.
+- Unverified on a phone: D148 song links from each service resolve (oEmbed, iTunes lookup, short links spotify.link / deezer.page.link) on a real network.
+- Unverified on a phone: D148 "Different song?" flag and candidate picker with real app results; host session restore after the player app is killed.
+- Unverified on a phone: D148 mixed crews: Android guest to iPhone player and iPhone guest to Android player, with each player app.
+- Drive drawer (mini player): Queue for crew reads song links and adds catalog ids on a sure match; one button when the player must act. (Spotify login and its CI variable removed by D149.)
+- Unverified on a phone: D148 drive drawer Queue for crew with a pasted link and with text, and the attention button (pick / open / different song).
+
+## Status 2026-12-20 — D149 crew music with no API, account or key (tests only)
+- Spotify PKCE login removed on the owner's request: no login row, no client id, no CI variable, no OS SHA-256; its code and tests are deleted. Nothing in music needs a key or account.
+- Music screen: "Open in {app}" launches the picked player from CrewMap (Android app launch, iOS URL scheme). Playlists come from the app's Android media browser, the iOS Apple Music library, or a pasted share link.
+- Leader's phone plays every queued song in its own app: Apple Music store id (iOS), exact link/URI, Android media session by title + artist, else the app's search page with one tap. A title-only song is matched in the keyless iTunes catalog first; unsure = the leader picks from up to 3.
+- Guests keep paste-a-link and keyless catalog search side by side.
+- Code `packages/shared/src/music/resolve.ts`, `apps/mobile/src/core/musicQueue.ts`, `apps/mobile/src/app/music.tsx`, `packages/platform/src/media/ios.ts`; test `packages/shared/test/musicCatalog.test.ts`.
+- Unverified on a phone: D149 "Open in {app}" opens each player (Android app launch, iOS scheme) and shows "not installed" when it fails.
+- Unverified on a phone: D149 title-only song (pasted Spotify link) matched via iTunes and played in a non-Spotify app; the 3-candidate picker on an unsure match.
+- Unverified on a phone: D149 native rebuild after removing `sha256B64Url` (Kotlin, Swift) still builds and starts.
+
+## Status 2026-12-20 — D136-D149 landed, music needs no API, clock-skew fix landed (handoff)
+- D148 crew music v2 landed, then D149 removed the Spotify login on the owner request: no client id, account or key anywhere; Spotify dashboard steps are obsolete (still rotate the client secret that was pasted in chat). Music: guests search iTunes or paste links, the leader phone adapts each song to its app, Open in {app} launches the player. Needs a native Android rebuild and a Mac/EAS build for the Swift module. iPhone denied Apple Music permission shows a disabled button with no explanation.
+- Clock-skew bug: landed (3ea3fc2). An extra relay request (limit 0, 6 h window) goes out only on a crew first subscribe while member clocks are unmeasured, or when a measured lag exceeds the window, because sending it every time made 15 ratchet metrics worse. Residual: after a resubscribe, an unmeasured skew can still drop events briefly; skew over 6 h is not covered. The gated version had no adversarial review (predict-risks tier skip). The earlier flaky test was a wrong test, fixed in 41ceb8b.
+- Landed on local `main`, NOT pushed (`pnpm verify` green, ratchet ok): D136 relay ratchet, D137 crew-level invites + inviter permission + join-loop fix, D138 crew row presence cue, D139 Ping crew alert + emote/chat pairing + chat fluidity, D140 live crewmate destination, D141 crew music (app picker, pinned playlist, keyless iTunes guest search), D142 driving alerts held + collapsed + quiet hours, D143 degraded relay chip + Diagnostics relay health, D144 retention keeps lifetime totals and badges (new lifetime table), D145 trip score sheet + passenger label, D146 marker freshness/battery/ETA chip, D147 iOS local-network and Apple Music plist strings. Push with `git push` or `bash tools/publish-public.sh` only when the owner says so. No agents are running.
+- Owner goal not met yet: any music app working cleanly in the Android overlay (no music in the overlay code today; iOS has no overlay by design, D123) and playlists for Apple Music, Spotify and others. Open: (1) music in the Android overlay (now playing, queue, Next, pinned playlist); (2) Spotify login (PKCE, no secret) needs the owner to register a free Spotify developer app (owner + 5 users, Premium) and set SPOTIFY_CLIENT_ID in .env; (3) iPhone Apple Music library playlists + auto next need a Swift module and a Mac/CI build.
+- Open notes: D142 quiet hours also silence location requests (shared alert type), held driving alerts live in memory only; D146 gives paused/ghost friends no pin on purpose; D147 plist strings are English only; D145 lines "Each event adds points" and "+ per second" read awkwardly; D144 migration untested on real data.
+- Next: owner decisions above; then a fresh Android preview APK and iOS IPA (`gh workflow run ios-sidestore.yml -f publish=false`, then publish; ios-preview IPA dates from 2026-12-13); remaining review backlog: speeding warning (nav.ts), denied-notification recovery + alerts-off banner (onboarding.tsx:437), tracking limits on the map, safety numbers, temporary crews, real-phone burn-down, a11y (kit.tsx seg 40 pt, Russian plurals unverified).
+- Owner rules: pass effort on every Agent call (low mechanical, medium features, high crypto/transport/nav; use the model/effort the owner names); no extra testing beyond repo gates; never claim phone/iOS behaviour works until it ran; promoted inviters are admin on the wire with a client-side scope only (D137); UI copy plain and short, no AI-sounding filler.
+- Owner iPhone: SideStore stable installed via iloader (CPU USB port; USB selective suspend and hub power-off disabled). Nightly refresh steps: docs/SIDESTORE.md section 3.
+- Real-phone checks for D137-D147 and the iPhone join are listed in docs/UNVERIFIED.md (generated).
+

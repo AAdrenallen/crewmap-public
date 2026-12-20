@@ -1,6 +1,7 @@
 import { canonical, mergeLogs, replay, type CircleOp } from './crypto/circle';
 import { openFrom, sealTo } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
+import type { InviteShare } from './crypto/invite';
 import { fromUtf8, hex, sodium, u32be, unb64, utf8, concat } from './crypto/sodium';
 import { publishSealed, subscribeSealedMany } from './transport/inviteChannel';
 import type { RelayPool } from './transport/types';
@@ -22,7 +23,12 @@ export const weekIndex = (t: number) => Math.floor(t / WEEK_MS);
 
 type MailMsg =
   | { type: 'log'; circleId: string; ops: CircleOp[]; part: number; parts: number; batch: string }
-  | { type: 'log-request'; circleId: string; from: string; fromSeq: number };
+  | { type: 'log-request'; circleId: string; from: string; fromSeq: number }
+  /**
+   * D137: a pending invite shared with another inviter. It also carries an empty log chunk (ops [], one part) because
+   * older builds read every non-'log-request' message as a log chunk: to them it is an empty log, a no-op.
+   */
+  | { type: 'invite-share'; circleId: string; share: InviteShare; ops: CircleOp[]; part: 0; parts: 1; batch: string };
 
 function chunkOps(ops: CircleOp[]): CircleOp[][] {
   const out: CircleOp[][] = [];
@@ -52,6 +58,7 @@ export class Mailbox {
     private readonly me: DeviceIdentity,
     private readonly onLog: (circleId: string, ops: CircleOp[]) => void,
     private readonly onLogRequest: (circleId: string, from: string, fromSeq: number) => void,
+    private readonly onInviteShare: (circleId: string, share: InviteShare) => void = () => undefined,
   ) {}
 
   /** Listen on this and the previous 4 weeks' topics in one combined subscription. */
@@ -94,7 +101,19 @@ export class Mailbox {
     return publishSealed(this.pool, this.relays(), mailboxTopic(pk, weekIndex(now)), sealTo(pk, utf8(JSON.stringify(msg))), 7 * 86_400, now);
   }
 
+  /** D137 inviter → inviter: a pending invite (sealed to that device; signed inside, checked on receipt). */
+  async shareInvite(to: { boxPk: string }, share: InviteShare, now: number): Promise<boolean> {
+    const pk = unb64(to.boxPk);
+    const msg: MailMsg = { type: 'invite-share', circleId: share.circleId, share, ops: [], part: 0, parts: 1, batch: hex(sodium().randombytes_buf(8)) };
+    const ttlS = Math.max(60, Math.ceil((share.expiresAt - now) / 1000));
+    return publishSealed(this.pool, this.relays(), mailboxTopic(pk, weekIndex(now)), sealTo(pk, utf8(JSON.stringify(msg))), ttlS, now);
+  }
+
   private handle(m: MailMsg): void {
+    if (m.type === 'invite-share') {
+      if (m.share) this.onInviteShare(m.circleId, m.share);
+      return;
+    }
     if (m.type === 'log-request') {
       this.onLogRequest(m.circleId, m.from, m.fromSeq);
       return;

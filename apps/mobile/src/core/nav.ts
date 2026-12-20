@@ -3,7 +3,7 @@ import { Asset } from 'expo-asset';
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
 import { selectVoiceClipId, selectVoiceClipSequence, type EnVoiceClipId } from '@crewmap/shared/voiceClip';
-import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute } from '@crewmap/shared/navigation';
+import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute, LiveDestination, liveDelta, type LiveSwap, type LiveTarget } from '@crewmap/shared/navigation';
 import { haversineM } from '@crewmap/shared/geo';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
@@ -11,7 +11,7 @@ import { tIn, withLang, type Lang } from '@crewmap/shared/i18n';
 import * as db from './db';
 import { directions, directionsQuery, snapToRoads } from './mapbox';
 import { ownReports } from './hazards';
-import { useApp } from './store';
+import { useApp, type NavSession } from './store';
 import { DRIVE_SAMPLES_KEY, LAST_PREVIEW_KEY, type Tracking } from './tracking';
 import { budgetLevel, countSaved } from './apiBudget';
 import { isCopilotPassenger } from './copilotGate';
@@ -224,12 +224,19 @@ export class Navigator {
   private etaCtx: EtaContext | null = null;
   private etaK = 1;
   private rerouteInFlight = false;
+  /** Destination is a crewmate (D140): decides when their move re-routes; null for fixed places. */
+  private live: LiveDestination<NavRoute> | null = null;
   readonly confirmListeners = new Set<(hazardId: string | null) => void>();
 
   constructor(private readonly tracking: Tracking) {}
 
   /** Route preview: every commonly-driven viable route (recursive alternatives + learned + cached vias), recommended first. */
-  async preview(dest: { name: string; lat: number; lng: number }, customOrigin?: { name: string; lat: number; lng: number } | null): Promise<RouteCandidate[]> {
+  async preview(
+    dest: { name: string; lat: number; lng: number },
+    customOrigin?: { name: string; lat: number; lng: number } | null,
+    /** The destination is this crewmate's position (D140); `on` = Live (route follows them). */
+    friend?: { id: string; on: boolean } | null,
+  ): Promise<RouteCandidate[]> {
     await refreshVoices();
     const want = useApp.getState().settings.voiceLang ?? useApp.getState().settings.lang;
     // Offer the system voice download once, while still parked at route preview.
@@ -287,8 +294,25 @@ export class Navigator {
     const first = candidates[0];
     if (!first) throw new Error('no route');
     void db.kvSet(LAST_PREVIEW_KEY, previewRecord(candidates, origin, dest, now));
-    useApp.getState().set({ nav: { route: first.route, candidates, destination: dest, progress: null, active: false, rerouting: false } });
+    // Only what their presence says: an approximate / city position is an area, shown as such.
+    const prec = friend ? useApp.getState().allFriends[friend.id]?.presence?.prec : undefined;
+    const live = friend ? { friendId: friend.id, name: dest.name, on: friend.on, area: prec !== undefined && prec !== 'p', moved: null } : null;
+    useApp.getState().set({ nav: { route: first.route, candidates, destination: dest, progress: null, active: false, rerouting: false, live } });
     return candidates;
+  }
+
+  /** Live crewmate destination on / off (route preview chip, or the guidance chip). */
+  setLiveOn(on: boolean): void {
+    const nav = useApp.getState().nav;
+    if (!nav?.live || nav.live.on === on) return;
+    this.live?.setOn(on);
+    useApp.getState().set({ nav: { ...nav, live: { ...nav.live, on } } });
+  }
+
+  /** Clears the "destination moved" notice. */
+  dismissLiveMoved(): void {
+    const nav = useApp.getState().nav;
+    if (nav?.live?.moved) useApp.getState().set({ nav: { ...nav, live: { ...nav.live, moved: null } } });
   }
 
   choose(route: NavRoute): void {
@@ -317,6 +341,7 @@ export class Navigator {
     this.reeval = { startedAt: Date.now(), lastCheckAt: null, checks: 0, busy: isBusy(jamAhead(nav.route, 0)) };
     this.reevalMem = emptyMemory();
     this.corridorIds = new Set();
+    this.live = nav.live ? new LiveDestination<NavRoute>({ lat: nav.destination.lat, lng: nav.destination.lng, prec: nav.live.area ? 'a' : 'p' }, nav.live.on) : null;
     const startedAt = Date.now();
     this.log = { startedAt, expectedS: nav.route.durationS, samples: [], routes: [nav.route], arrived: false };
     const ctx = etaContextOf(nav.route, startedAt);
@@ -394,6 +419,7 @@ export class Navigator {
     this.progress = null;
     this.offline = null;
     this.position = null;
+    this.live = null;
     this.tracking.imuTap = null;
     if (this.tick) clearInterval(this.tick);
     this.tick = null;
@@ -461,12 +487,12 @@ export class Navigator {
   }
 
   /** New route mid-trip; the announcer keeps what it already said. */
-  private switchTo(route: NavRoute, autoSwitchedSavesS?: number): void {
+  private switchTo(route: NavRoute, autoSwitchedSavesS?: number, patch?: Pick<NavSession, 'destination' | 'live'>): void {
     const prevProgress = this.progress;
     this.progress = new RouteProgress(route);
     this.position?.setRoute(route);
     this.offline = new OfflineNav(route, this.progress, this.position ?? undefined);
-    void db.kvSet(STORED_ROUTE_KEY, serializeStoredRoute(route, useApp.getState().nav?.destination ?? route.geometry[route.geometry.length - 1]!, Date.now()));
+    void db.kvSet(STORED_ROUTE_KEY, serializeStoredRoute(route, patch?.destination ?? useApp.getState().nav?.destination ?? route.geometry[route.geometry.length - 1]!, Date.now()));
     this.loadLaneMarkings(this.progress);
     roadWarnings.start(route, false);
     // Throttle: a fresh route that is immediately "off" must not trigger a burst of requests.
@@ -476,6 +502,8 @@ export class Navigator {
     useApp.getState().set({
       nav: {
         ...useApp.getState().nav!,
+        // A live destination move swaps route and destination in this one update (D140).
+        ...patch,
         route,
         faster: null,
         rerouting: false,
@@ -484,6 +512,37 @@ export class Navigator {
     });
     this.reevalMem = emptyMemory();
     this.refreshHazards();
+  }
+
+  /** A live destination move (D140): one Directions call; the route waits in `live` until it may replace the current one. */
+  private async requestLive(live: LiveDestination<NavRoute>, to: LiveTarget, fix: { lat: number; lng: number; speed: number | null; heading: number | null }, remainingS: number): Promise<void> {
+    try {
+      const routes = await directions(fix, to, (fix.speed ?? 0) >= 1.5 ? fix.heading : null, voiceLang(), excludeList(getRouteOptions()));
+      const label = { kind: 'letter', letter: '' } as const;
+      const best = recommend(
+        routes.map((route) => ({ route, source: 'base' as const, label })),
+        { learned: this.learned, samples: this.samples, now: Date.now(), hazardCostS: hazardCost, traces: this.traces, crew: crewBiases() },
+      )[0];
+      if (!best) throw new Error('no route');
+      if (this.live === live) live.resolved(best.route, to, (best.route.durationS - remainingS) * this.etaK, Date.now());
+    } catch {
+      // Offline or quota: keep guiding to where they were; the next request waits longer.
+      if (this.live === live) live.failed();
+    }
+  }
+
+  /** Swap to the route to their new position, with destination and notice in the same update, and one short cue. */
+  private swapLive(sw: LiveSwap<NavRoute>, vl: Lang): void {
+    const nav = useApp.getState().nav;
+    if (!nav?.live) return;
+    const name = nav.live.name;
+    this.arrivalSaid = false;
+    this.switchTo(sw.route, undefined, {
+      destination: { name: nav.destination.name, lat: sw.to.lat, lng: sw.to.lng },
+      live: { ...nav.live, area: sw.to.prec !== 'p', moved: { at: Date.now(), deltaS: sw.deltaS } },
+    });
+    const d = liveDelta(sw.deltaS);
+    say(`${tIn(vl, 'nav.live.movedSay', { name })} ${tIn(vl, d.key, { min: d.min })}`, 'guidance', [name]);
   }
 
   /**
@@ -648,7 +707,33 @@ export class Navigator {
     }
     const bw = s.settings.hazardAlerts ? roadWeather.border(nav.route, p.alongM, Date.now()) : null;
     if (bw) say(tIn(vl, bw.minutes > 0 ? 'border.wait' : 'border.none', { name: bw.office, min: bw.minutes }), 'alert', [bw.office]);
-    if (p.arrived || p.finished) {
+    // Live crewmate destination (D140): only on real fixes; it never claims a position their presence does not give.
+    const lv = this.live && !est && nav.live
+      ? this.live.tick({
+          now: Date.now(),
+          me: { lat: fix.lat, lng: fix.lng, speed: fix.speed },
+          remainingM: raw.remainingM,
+          remainingS: raw.remainingS,
+          nextManeuverM: p.next?.distanceM ?? null,
+          routeArrived: p.arrived || p.finished,
+          busy: this.rerouteInFlight || this.checking || p.offRoute || !s.online,
+          budget: budgetLevel('directions'),
+          friend: s.allFriends[nav.live.friendId],
+        })
+      : null;
+    if (lv?.arrival === 'arrived') {
+      if (!this.arrivalSaid) say(tIn(vl, 'nav.arrived'), 'guidance');
+      this.arrivalSaid = true;
+      if (this.log) this.log.arrived = true;
+      this.end();
+      return;
+    }
+    if (lv?.swap) {
+      this.swapLive(lv.swap, vl);
+      return;
+    }
+    if (lv?.request && this.live) void this.requestLive(this.live, lv.request, fix, raw.remainingS);
+    if ((p.arrived || p.finished) && lv?.arrival !== 'suppress') {
       if (!this.arrivalSaid) {
         this.arrivalSaid = true;
         say(tIn(vl, 'nav.arrived'), 'guidance');
@@ -672,8 +757,12 @@ export class Navigator {
         this.rerouteSaid = true;
         say(tIn(vl, 'nav.rerouting'), 'guidance');
       }
+      // Live destination: the call counts for its interval and goes to a confirmed move, if any (no extra call).
+      const live = nav.live?.on ? this.live : null;
+      const liveTo = live && nav.live ? live.offRouteTarget(Date.now(), s.allFriends[nav.live.friendId]) : null;
+      const target = liveTo ? { name: nav.destination.name, lat: liveTo.lat, lng: liveTo.lng } : nav.destination;
       try {
-        const routes = await directions(fix, nav.destination, (fix.speed ?? 0) >= 1.5 ? fix.heading : null, voiceLang(), excludeList(getRouteOptions()));
+        const routes = await directions(fix, target, (fix.speed ?? 0) >= 1.5 ? fix.heading : null, voiceLang(), excludeList(getRouteOptions()));
         const cur = useApp.getState().nav;
         if (!cur?.active) return;
         // Same ranking as the preview and the re-evaluation (no extra calls): not just Directions' first answer.
@@ -682,8 +771,10 @@ export class Navigator {
           routes.map((route) => ({ route, source: 'base' as const, label })),
           { learned: this.learned, samples: this.samples, now: Date.now(), hazardCostS: hazardCost, traces: this.traces, crew: crewBiases() },
         )[0];
-        if (best && this.progress === progress) this.switchTo(best.route);
-        else if (!best) throw new Error('no route');
+        if (best && this.progress === progress) {
+          this.switchTo(best.route, undefined, liveTo && cur.live ? { destination: target, live: { ...cur.live, area: liveTo.prec !== 'p' } } : undefined);
+          if (liveTo && this.live === live) live?.rerouted(liveTo);
+        } else if (!best) throw new Error('no route');
       } catch {
         // Keep guiding on the old route; retry with backoff.
         // Backoff counts from when the request failed, not from the fix that triggered it.

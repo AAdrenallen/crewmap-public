@@ -8,7 +8,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
-    "sim": "tsx src/cli/sim.ts"
+    "sim": "tsx src/cli/sim.ts",
+    "sim:ratchet": "tsx src/cli/ratchet.ts"
   },
   "dependencies": {
     "@crewmap/shared": "workspace:*",

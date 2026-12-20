@@ -12,7 +12,7 @@ import { ConfirmSheet } from '../../ui/ConfirmSheet';
 import { Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Group, ListRow } from '../../ui/screens-common/Layout';
-import { useTheme } from '../../ui/theme';
+import { type, useTheme } from '../../ui/theme';
 
 export default function PrivacySettings() {
   const router = useRouter();
@@ -25,6 +25,14 @@ export default function PrivacySettings() {
   const [busy, setBusy] = useState(false);
   const [keyShown, setKeyShown] = useState<string | null>(null);
   const [delAsk, setDelAsk] = useState(false);
+  /** A shorter retention deletes data at once (D144): confirm first. */
+  const [shorter, setShorter] = useState<number | null>(null);
+  const keyShort = restoreKey.trim().length < 40;
+
+  const pickRetention = (days: number) => {
+    if (days < retentionDays) setShorter(days);
+    else if (days !== retentionDays) set({ retentionDays: days });
+  };
 
   const fail = (title: string, e: unknown) => Alert.alert(title, e instanceof Error ? e.message : String(e));
 
@@ -74,19 +82,21 @@ export default function PrivacySettings() {
             <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.retention')}</Text>
             <Segmented
               value={String(retentionDays)}
-              onChange={(v) => set({ retentionDays: Number(v) })}
+              onChange={(v) => pickRetention(Number(v))}
               options={['7', '30', '90', '365'].map((d) => ({ key: d, label: t('set.days', { n: d }) }))}
             />
+            <Text style={[type.caption, { color: th.textSoft }]}>{t('set.retentionNote')}</Text>
           </View>
           <ListRow icon="cloud" tint={th.accent} label={t('set.backup')} onPress={busy ? undefined : () => void backup()} />
           <View style={styles.inset}>
             <Field label={t('set.recoveryKey')} value={restoreKey} onChangeText={setRestoreKey} autoCapitalize="none" autoCorrect={false} />
+            {keyShort && <Text style={[type.caption, { color: th.textSoft }]}>{t('set.restoreShort')}</Text>}
           </View>
           <ListRow
             icon="download"
             tint={th.accent}
             label={t('set.restore')}
-            onPress={restoreKey.length < 40 || busy ? undefined : () => void restore()}
+            onPress={keyShort || busy ? undefined : () => void restore()}
             last
           />
         </Group>
@@ -107,6 +117,17 @@ export default function PrivacySettings() {
           setKeyShown(null);
         }}
         onCancel={() => setKeyShown(null)}
+      />
+      <ConfirmSheet
+        visible={shorter !== null}
+        title={t('set.retentionAsk', { n: shorter ?? 0 })}
+        message={t('set.retentionAskBody')}
+        confirmLabel={t('set.retentionAskOk')}
+        onConfirm={() => {
+          if (shorter !== null) set({ retentionDays: shorter });
+          setShorter(null);
+        }}
+        onCancel={() => setShorter(null)}
       />
       <ConfirmSheet
         visible={delAsk}

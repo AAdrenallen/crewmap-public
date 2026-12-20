@@ -3,7 +3,6 @@ import { Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import QRCode from 'react-native-qrcode-svg';
-import { formatAge } from '@crewmap/shared/units';
 import { t } from '@crewmap/shared/i18n';
 import { extractInviteLink, toShareLink } from '@crewmap/shared/links';
 import type { AvatarConfig } from '@crewmap/shared/avatar';
@@ -20,8 +19,11 @@ import { SosButton } from '../ui/safety/SosButton';
 import { inviteErrorMessage } from '../core/inviteErrors';
 import { AvatarStill } from '../ui/map/Sprites';
 import { useNow } from '../ui/friend/useNow';
+import { SeenCue } from '../ui/crew/SeenCue';
+import { CrewPingSummary } from '../ui/CrewPingSummary';
 import { Skeleton } from '../ui/screens-common/Skeleton';
 import { type, useTheme } from '../ui/theme';
+import { InviterBadge } from '../ui/InviterBadge';
 
 function Avatar({ avatar, state }: { avatar: AvatarConfig; state: 'live' | 'stale' | 'off' | null }) {
   const th = useTheme();
@@ -140,7 +142,9 @@ export default function Crew() {
     if (pinging) return;
     setPinging(true);
     try {
-      await engine.crews.pingCrew();
+      // D139: alert every crewmate (and refresh data); the summary below shows who it reached.
+      if (circle) await engine.crewPings.ping(circle.id);
+      else await engine.crews.pingCrew();
       if (!mountedRef.current) return;
       setPinged(true);
       if (pingTimerRef.current) clearTimeout(pingTimerRef.current);
@@ -196,6 +200,7 @@ export default function Crew() {
           <Button testID="crew-ping" compact kind="secondary" loading={pinging} label={pinged ? t('crew.pinged') : t('crew.ping')} onPress={() => void pingCrew()} />
         )}
       </View>
+      {circle && <CrewPingSummary crewId={circle.id} now={now} />}
       <Card style={{ paddingVertical: 4 }}>
         {me && (
           <ListItem
@@ -223,17 +228,7 @@ export default function Crew() {
               title={f.profile.name}
               onPress={() => router.push({ pathname: '/friend/[id]', params: { id: f.profile.deviceId } })}
               leading={<Avatar avatar={f.profile.avatar} state={presenceState(f)} />}
-              subtitle={
-                f.paused ? (
-                  t(f.offTrip ? 'map.offTrip' : 'map.paused')
-                ) : p ? (
-                  <Text>
-                    {t(`act.${p.act}`)} · {t('crew.seen', { age: formatAge(p.t, now) })}
-                  </Text>
-                ) : (
-                  t('crew.neverSeen')
-                )
-              }
+              subtitle={<SeenCue name={f.profile.name} paused={f.paused} pausedLabel={t(f.offTrip ? 'map.offTrip' : 'map.paused')} presence={p} now={now} />}
               trailing={
                 <View style={styles.trail}>
                   {p && p.bat !== null && !f.paused && (
@@ -243,6 +238,7 @@ export default function Crew() {
                     </View>
                   )}
                   {f.isOwner && <Badge tone="sun" label={t('circle.owner')} />}
+                  {circle && <InviterBadge crew={circle.id} id={f.profile.deviceId} />}
                   {isAdmin && !f.isOwner && (
                     <Chip
                       testID={`remove-${f.profile.name}`}
@@ -258,7 +254,7 @@ export default function Crew() {
           );
         })}
       </Card>
-      {isAdmin && (
+      {(circle?.canInvite ?? false) && (
         <>
           {invite ? (
             <Card style={{ alignItems: 'center', gap: 16, paddingVertical: 24 }}>
@@ -349,6 +345,7 @@ export default function Crew() {
           {members.length > 0 && <ListRow testID="crew-regroup" icon="pin" label={t('rg.start')} onPress={() => void engine.regroups.begin(null, circle.id)} />}
           {members.length > 0 && <ListRow testID="crew-music" icon="volume" label={t('mq.title')} onPress={() => router.push({ pathname: '/music', params: { crew: circle.id } })} />}
           <ListRow testID="crew-sees" icon="eye" label={t('crew.sees')} onPress={() => router.push({ pathname: '/crew-sharing/[id]', params: { id: circle.id } })} />
+          {circle.isOwner && <ListRow testID="crew-edit" icon="users" label={t('crew.edit')} onPress={() => router.push({ pathname: '/crew-edit/[id]', params: { id: circle.id } })} />}
           {isAdmin && <ListRow testID="crew-rename" icon="feather" label={t('crew.rename')} onPress={() => { setName(circle.name); setEdit('rename'); }} />}
           <ListRow
             testID="crew-leave"

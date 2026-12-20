@@ -433,6 +433,8 @@ export interface MediaBrowseItem {
   art: string | null;
   kind: 'queue' | 'media' | 'folder' | 'search';
   browsable: boolean;
+  /** D148: song count when the source knows it (iOS library playlists). */
+  count?: number;
 }
 
 export interface MediaService {
@@ -459,6 +461,25 @@ export interface MediaService {
    * play-from-search when it supports it, else `MEDIA_PLAY_FROM_SEARCH` with title/artist extras (D92).
    */
   playSearch(song: { query: string; title: string; artist: string }, pkg?: string | null): MediaSearchResult;
+  /**
+   * D148: plays an exact song link / URI (`spotify:track:…`, `https://music.apple.com/…/song/…`) in `pkg`: Android
+   * hands it to the running session (`playFromUri`) or opens it in that app; iOS opens it (foreground only).
+   */
+  playUri?(pkg: string | null, uri: string): Promise<MediaSearchResult>;
+  /** D148: iOS Apple Music through `MPMusicPlayerController.systemMusicPlayer` (Swift module); absent = not in this binary. */
+  appleMusic?: AppleMusicPlayer | null;
+}
+
+/** D148: the iOS Music app as a player CrewMap can drive (no MusicKit entitlement; `NSAppleMusicUsageDescription`). */
+export interface AppleMusicPlayer {
+  /** Media library permission; 'granted' is needed for every call below. */
+  auth(): 'granted' | 'denied' | 'undetermined';
+  requestAuth(): Promise<'granted' | 'denied' | 'undetermined'>;
+  /** Plays one catalog song: `now` replaces what plays; `next` inserts it after the current item (the playlist resumes). */
+  playStoreId(id: string, mode: 'now' | 'next'): Promise<boolean>;
+  /** Library playlists (title, song count, artwork as a local file). */
+  playlists(): Promise<{ id: string; title: string; count: number; art: string | null }[]>;
+  playPlaylist(id: string): Promise<boolean>;
 }
 
 // --- Trip memory photos (D68) --------------------------------------------------------------------------------------

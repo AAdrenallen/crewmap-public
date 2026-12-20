@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,7 +18,7 @@ import { computeTripInsight, type DoorToDoorInsight } from '../core/tripInsights
 import { useBackClose } from '../ui/useBackClose';
 import { CrewMapView } from '../ui/map/CrewMapView';
 import { useLayoutMode } from '../ui/layout';
-import { Badge, Bouncy, Button, EmptyState, Icon, IconButton, Sheet, Toast } from '../ui/kit';
+import { Badge, Bouncy, Button, Chip, EmptyState, Icon, IconButton, Sheet, Toast } from '../ui/kit';
 import { font, palette, radius, type, useTheme } from '../ui/theme';
 import { ExternalNavButtons } from '../ui/nav/ExternalNavButtons';
 import { RouteHazards } from '../ui/nav/RouteHazards';
@@ -60,7 +60,7 @@ function TrafficBar({ r, fallback }: { r: NavRoute; fallback: string }) {
 
 /** Route preview with alternatives (traffic-aware ETAs), editable origin + swap, then Go → turn-by-turn. */
 export default function RoutePreview() {
-  const { name, lat, lng, fromName, fromLat, fromLng, with: withIds, share } = useLocalSearchParams<{
+  const { name, lat, lng, fromName, fromLat, fromLng, with: withIds, share, friend } = useLocalSearchParams<{
     name: string;
     lat: string;
     lng: string;
@@ -69,6 +69,8 @@ export default function RoutePreview() {
     fromLng?: string;
     with?: string;
     share?: string;
+    /** The destination is this crewmate (D140): offers Live, the route follows them. */
+    friend?: string;
   }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -78,6 +80,16 @@ export default function RoutePreview() {
   const navRoute = useApp((s) => s.nav?.route);
   const session = useDriveAlong((s) => s.session);
   const [routes, setRoutes] = useState<RouteCandidate[] | null>(null);
+  // Live crewmate destination (D140): on by default; a re-search keeps the choice.
+  const [liveOn, setLiveOn] = useState(true);
+  const liveRef = useRef(liveOn);
+  const liveArea = useApp((s) => (friend ? (s.allFriends[friend]?.presence?.prec ?? 'p') !== 'p' : false));
+  const toggleLive = () => {
+    const v = !liveRef.current;
+    liveRef.current = v;
+    setLiveOn(v);
+    engine.nav.setLiveOn(v);
+  };
   const dest = useMemo(() => ({ name: name ?? '', lat: Number(lat), lng: Number(lng) }), [name, lat, lng]);
   const customOrigin = useMemo(
     () => (fromLat && fromLng && finite(Number(fromLat)) && finite(Number(fromLng)) ? { name: fromName ?? '', lat: Number(fromLat), lng: Number(fromLng) } : null),
@@ -156,15 +168,20 @@ export default function RoutePreview() {
     // The screen can be restored (process restart, reload) before the engine has booted.
     engine
       .boot()
-      .then(() => engine.nav.preview(dest, customOrigin))
-      .then((r) => live && setRoutes(r))
+      .then(() => engine.nav.preview(dest, customOrigin, friend ? { id: friend, on: liveRef.current } : null))
+      .then((r) => {
+        if (!live) return;
+        // A Live toggle tapped while the routes were loading.
+        engine.nav.setLiveOn(liveRef.current);
+        setRoutes(r);
+      })
       // Offline (D79): Directions has no on-device fallback; say so instead of a raw fetch error.
       .catch((e: Error) => live && setError(useApp.getState().online ? e.message : t('offline.noRoute')));
     return () => {
       live = false;
       if (!useApp.getState().nav?.active) useApp.getState().set({ nav: null });
     };
-  }, [dest, customOrigin, attempt, optsReady]);
+  }, [dest, customOrigin, attempt, optsReady, friend]);
 
   const swapEndpoints = () => {
     const cur = customOrigin ?? (useApp.getState().fix ? { name: t('route.currentLoc'), lat: useApp.getState().fix!.lat, lng: useApp.getState().fix!.lng } : null);
@@ -176,6 +193,8 @@ export default function RoutePreview() {
       fromName: dest.name,
       fromLat: String(dest.lat),
       fromLng: String(dest.lng),
+      // The crewmate becomes the start: a fixed point, no longer a live destination.
+      friend: '',
     });
   };
 
@@ -214,7 +233,7 @@ export default function RoutePreview() {
                 onPress={() =>
                   router.push({
                     pathname: '/search',
-                    params: { pickOrigin: '1', destName: dest.name, destLat: String(dest.lat), destLng: String(dest.lng), ...(withIds ? { with: withIds } : {}) },
+                    params: { pickOrigin: '1', destName: dest.name, destLat: String(dest.lat), destLng: String(dest.lng), ...(friend ? { destFriend: friend } : {}), ...(withIds ? { with: withIds } : {}) },
                   })
                 }
                 style={[styles.originBtn, { backgroundColor: th.cardAlt, borderColor: th.border }]}
@@ -260,6 +279,16 @@ export default function RoutePreview() {
           </View>
           <IconButton testID="route-swap" icon="shuffle" tone="plain" size={42} label={t('route.swap')} onPress={swapEndpoints} />
         </View>
+        {!!friend && (
+          <View style={styles.liveRow}>
+            <Chip testID="route-live" icon="locate" label={t('nav.live')} active={liveOn} onPress={toggleLive} />
+            {liveArea && (
+              <Text testID="route-live-area" style={[type.caption, font('medium'), { color: th.textSoft }]} numberOfLines={1}>
+                {t('nav.live.area')}
+              </Text>
+            )}
+          </View>
+        )}
 
         {optsOpen && <RouteOptionsPanel value={opts} onChange={changeOpts} />}
         {insight && !optsOpen && (
@@ -394,6 +423,7 @@ const styles = StyleSheet.create({
   originRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   originBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.s, borderWidth: StyleSheet.hairlineWidth },
   destRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   destIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   alt: { borderWidth: 1.5, borderRadius: radius.l - 4, padding: 14, gap: 8 },
   altTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },

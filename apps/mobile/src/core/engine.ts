@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { platform } from '@crewmap/platform';
 import { b64, concat, fromUtf8, sodium, splitLegacySharing, unb64, utf8, type DeviceIdentity, type LegacySharingSettings, type RelayPool } from '@crewmap/p2p';
 import { setLang } from '@crewmap/shared/i18n';
-import { ALL_VISIBLE, aggregateFor, computeStats, shareableStats } from '@crewmap/shared/stats';
+import { ALL_VISIBLE, aggregateFor, computeStats, mergeLifetime, parseLifetime, shareableStats } from '@crewmap/shared/stats';
 import { loadRiskingIt } from './riskingIt';
 import { needsMigration, normalizePlace, type Place, type RawPlace } from '@crewmap/shared/places';
 import { deleteIdentity, loadOrCreateIdentity } from './circle';
@@ -14,6 +14,7 @@ import { Chat } from './chat';
 import { registerRideCards } from './rideCard';
 import { useAsks } from './asksStore';
 import { Asks } from './asks';
+import { CrewPings } from './crewPing';
 import { Meetups } from './meetup';
 import { Regroups } from './regroup';
 import { MusicQueues } from './musicQueue';
@@ -72,6 +73,7 @@ class Engine {
   copilot!: Copilot;
   walkie!: Walkie;
   asks!: Asks;
+  crewPings!: CrewPings;
   meetups!: Meetups;
   regroups!: Regroups;
   musicQueues!: MusicQueues;
@@ -128,8 +130,12 @@ class Engine {
     });
     this.emotes = new Emotes(this.net);
     this.chat = new Chat(this.crews, this.me);
+    // D139: an emote sent in a chat is one bubble + one effect, whichever copy arrives first.
+    this.chat.emotes = this.emotes;
+    this.emotes.onPairedEmote = (from, msg, at) => void this.chat.addPairedBubble(from, msg, at).catch(() => undefined);
     registerRideCards((th, tx) => this.chat.send(th, tx), () => this.crews.rideCardTargets());
     this.asks = new Asks(this.crews, this.me);
+    this.crewPings = new CrewPings(this.crews, this.me);
     // Meet-up candidates (D86): cached fuel stations are free named places; Search Box adds cafés/restaurants online.
     this.meetups = new Meetups(this.crews, this.me, (c, r) =>
       this.hazards.pois
@@ -211,6 +217,7 @@ class Engine {
     this.copilot.start();
     this.walkie.start();
     this.asks.start();
+    this.crewPings.start();
     this.meetups.start();
     startArrivalChip();
     this.regroups.start();
@@ -470,6 +477,7 @@ class Engine {
     this.copilot.stop();
     this.walkie.stop();
     this.asks.stop();
+    this.crewPings.stop();
     this.meetups.stop();
     stopArrivalChip();
     this.regroups.stop();
@@ -508,6 +516,7 @@ class Engine {
       walks: await db.walks(),
       visits: await db.visits(),
       riskingItAt: await loadRiskingIt(),
+      lifetime: await db.lifetime(),
     };
     const now = Date.now();
     const tz = tzOffsetMin();
@@ -540,6 +549,7 @@ class Engine {
       this.chat.start();
       this.companions.start();
       this.asks.start();
+      this.crewPings.start();
       this.meetups.start();
     this.regroups.start();
     this.musicQueues.start();
@@ -557,6 +567,7 @@ class Engine {
           this.chat.stop();
           this.companions.stop();
           this.asks.stop();
+          this.crewPings.stop();
           this.meetups.stop();
     this.regroups.stop();
     this.musicQueues.stop();
@@ -709,6 +720,7 @@ class Engine {
       trips: await Promise.all((await db.tripSummaries()).map((t) => db.loadTrip(t.id))),
       walks: await db.walks(),
       visits: await db.visits(),
+      lifetime: await db.lifetime(),
     };
     const key = s.randombytes_buf(32);
     const nonce = s.randombytes_buf(24);
@@ -722,10 +734,13 @@ class Engine {
   async importBackup(file: File, recoveryKey: string): Promise<void> {
     const raw = unb64(await file.text());
     const plain = sodium().crypto_secretbox_open_easy(raw.subarray(24), raw.subarray(0, 24), unb64(recoveryKey.trim()));
-    const data = JSON.parse(fromUtf8(plain)) as { places: Place[]; trips: (Parameters<typeof db.saveTrip>[0] | null)[]; walks: Parameters<typeof db.saveWalk>[0][]; settings: Settings };
+    const data = JSON.parse(fromUtf8(plain)) as { places: Place[]; trips: (Parameters<typeof db.saveTrip>[0] | null)[]; walks: Parameters<typeof db.saveWalk>[0][]; settings: Settings; lifetime?: unknown };
     for (const p of data.places) await this.savePlace(normalizePlace(p as RawPlace, this.crews.ids));
-    for (const t of data.trips) if (t) await db.saveTrip(t);
-    for (const w of data.walks) await db.saveWalk(w);
+    // Lifetime totals (D144): keep the one covering more; rows that ended before it are already counted in it.
+    const life = mergeLifetime(await db.lifetime(), parseLifetime(data.lifetime));
+    await db.putLifetime(life);
+    for (const t of data.trips) if (t && t.endedAt >= life.before) await db.saveTrip(t);
+    for (const w of data.walks) if (w.endedAt >= life.before) await db.saveWalk(w);
     // Backups from before D52 carry the global sharing keys: sharing is per crew now, so they are dropped.
     await this.saveSettings(splitLegacySharing(data.settings).settings);
   }
@@ -758,6 +773,7 @@ class Engine {
     platform.wake.unregister();
     await platform.geofence.clear().catch(() => undefined);
     this.asks.stop();
+    this.crewPings.stop();
     this.meetups.stop();
     stopArrivalChip();
     this.regroups.stop();

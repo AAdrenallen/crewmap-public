@@ -223,7 +223,7 @@ export default function FriendSheet() {
     if (p)
       router.push({
         pathname: '/route',
-        params: { name: f.profile.name, lat: String(p.lat), lng: String(p.lng) },
+        params: { name: f.profile.name, lat: String(p.lat), lng: String(p.lng), friend: id },
       });
   };
 

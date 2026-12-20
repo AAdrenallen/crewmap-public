@@ -43,6 +43,7 @@ import {
   normaliseJoinCode,
   recordCodeAttempt,
   resolveJoinCode,
+  decodeInvite,
   type CodeLockout,
   sealSos,
   sosRecipients,
@@ -59,6 +60,7 @@ import { restrictAgg, type AggSet, type Period } from '@crewmap/shared/stats';
 import { displayEtaS, planEtaRefresh, type EtaBase, type EtaFriendInput, type EtaView } from '@crewmap/shared/etaRefresh';
 import { applyPlaceSharing, editSharedPlace, placeFields, readSharedPlace, unsharePlace, type StampedStore, arrivalCrews, placeFromWire, type ArrivalSubscription, type CrewPlaceTarget, type Place } from '@crewmap/shared/places';
 import { CircleManager, codeRelays, invitesKey } from './circle';
+import { noteJoinPhase } from './joinProgress';
 import { chatDb, kvGet, kvSet } from './db';
 import { hasMapboxToken, matrixFrom } from './mapbox';
 import { loadCrewBias, setCrewBias } from './etaTruth';
@@ -214,6 +216,8 @@ export class Crews {
           .catch(() => undefined);
       },
       (circleId, from, fromSeq) => void this.crews.get(circleId)?.circle.answerLogRequest(from, fromSeq),
+      // D137: another inviter's pending invite, so this phone can answer joins too.
+      (circleId, share) => void this.crews.get(circleId)?.circle.receiveShare(share).catch(() => undefined),
     );
     this.mailbox = mb;
     const nowS = Math.floor(Date.now() / 1000);
@@ -507,7 +511,13 @@ export class Crews {
     this.joiningCount++;
     try {
       const c = this.makeCrew();
-      await c.circle.join(link, myName);
+      c.circle.onJoinPhase = noteJoinPhase;
+      const target = decodeInvite(link).c;
+      // D137: the inviter also mails the log; if the mailbox adopted the crew first, the join is done.
+      await c.circle.join(link, myName, () => {
+        const st = this.crews.get(target)?.circle.state;
+        return st && st.members.has(this.me.deviceId) ? st : null;
+      });
       const id = c.circle.state!.circleId;
       const existing = this.crews.get(id);
       if (existing) {
@@ -550,7 +560,7 @@ export class Crews {
     if (!c) return;
     const st = c.circle.state;
     try {
-      if (st && c.circle.isAdmin && st.ownerId !== this.me.deviceId) await c.circle.remove(this.me.deviceId);
+      if (st && c.circle.canInvite && st.ownerId !== this.me.deviceId) await c.circle.leaveAsAdmin();
     } catch {
       // best effort
     }
@@ -637,7 +647,7 @@ export class Crews {
       const c = this.crews.get(id);
       const st = c?.circle.state;
       if (!c || !st) continue;
-      crews.push({ id, name: st.name, ownerId: st.ownerId, epoch: st.epoch, memberIds: [...st.members.keys()], isAdmin: c.circle.isAdmin });
+      crews.push({ id, name: st.name, ownerId: st.ownerId, epoch: st.epoch, memberIds: [...st.members.keys()], isAdmin: c.circle.isAdmin, canInvite: c.circle.canInvite, isOwner: c.circle.isOwner, inviters: [...st.members.values()].filter((m) => m.role === 'admin').map((m) => m.deviceId) });
     }
     const f = this.focused();
     useApp.getState().set({
@@ -916,7 +926,8 @@ export class Crews {
   }))(this);
 
   /** Transport health over all crews (the relay pool is shared, so its sockets count once). */
-  connectivity(): { started: boolean; queued: number; relaysUp: number; relaysTotal: number } {
+  connectivity(): { started: boolean; queued: number; relaysUp: number; relaysTotal: number; relays: { url: string; up: boolean }[] } {
+    const byUrl = new Map<string, boolean>();
     let started = false;
     let queued = 0;
     let relaysUp = 0;
@@ -927,8 +938,9 @@ export class Crews {
       queued += k.queued;
       relaysUp = Math.max(relaysUp, k.relaysUp);
       relaysTotal = Math.max(relaysTotal, k.relaysTotal);
+      for (const r of k.relays) byUrl.set(r.url, byUrl.get(r.url) || r.up);
     }
-    return { started, queued, relaysUp, relaysTotal };
+    return { started, queued, relaysUp, relaysTotal, relays: [...byUrl].map(([url, up]) => ({ url, up })) };
   }
 
   /** Summed transport counters over all crews (developer screen). */

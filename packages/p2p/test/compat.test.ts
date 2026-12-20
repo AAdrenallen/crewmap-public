@@ -64,7 +64,7 @@ describe('invites across versions', () => {
     const { token, pending } = createInvite(st, issuer, Date.now() - 3 * 86_400_000, []);
     expect(decodeInvite(encodeInvite(token)).e).toBeLessThan(Date.now());
     const req = buildJoinRequest(token, generateIdentity(), 'J');
-    expect(() => acceptJoinRequest(st, issuer, pending, req, Date.now())).toThrow('invite expired');
+    expect(acceptJoinRequest(st, issuer, pending, req, Date.now()).refusal).toBe('expired');
   });
 });
 

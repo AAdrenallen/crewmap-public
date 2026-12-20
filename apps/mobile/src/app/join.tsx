@@ -7,6 +7,7 @@ import { t } from '@crewmap/shared/i18n';
 import { extractInviteLink } from '@crewmap/shared/links';
 import { engine } from '../core/engine';
 import { inviteErrorMessage, inviteStash } from '../core/inviteErrors';
+import { joinPhaseText, resetJoinProgress, useJoinProgress } from '../core/joinProgress';
 import { useApp } from '../core/store';
 import { Button, Card, H, Icon, ScreenHeader, T } from '../ui/kit';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,6 +30,7 @@ export default function Join() {
   const [joinedId, setJoinedId] = useState<string | null>(null);
   const joinedCheckIn = useApp((s) => (joinedId ? s.sharing[joinedId]?.checkIn === true : false));
   const [error, setError] = useState('');
+  const phaseText = useJoinProgress((s) => joinPhaseText(s.phase));
   const me = useApp((s) => s.me);
   const circleName = (() => {
     try {
@@ -50,6 +52,7 @@ export default function Join() {
   const go = async () => {
     if (!link || !me || busy.current) return;
     busy.current = true;
+    resetJoinProgress();
     setState('joining');
     try {
       const id = await engine.crews.join(link, me.name, { checkIn: useCheckInChoice.getState().on });
@@ -106,6 +109,7 @@ export default function Join() {
         <>
           <ActivityIndicator color={th.accent} size="large" />
           <T soft style={{ textAlign: 'center' }}>{t('circle.joining')}</T>
+          {phaseText && <T soft testID="join-phase" style={{ textAlign: 'center' }}>{phaseText}</T>}
         </>
       )}
       {state === 'joined' && joinedId && (

@@ -3,11 +3,12 @@ import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform } from '@crewmap/platform';
 import { t, type Lang } from '@crewmap/shared/i18n';
+import { formatMinuteOfDay } from '@crewmap/shared/notifQueue';
 import { engine } from '../../core/engine';
 import { refreshVoices, speakTest } from '../../core/nav';
 import { useApp } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
-import { KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
+import { Button, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { stopRing } from '../../core/ringPhone';
 import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
@@ -74,6 +75,7 @@ export default function AudioAndLanguageSettings() {
         <SwitchRow icon="volume" tint={palette.pop} label={t('set.drivingSound')} value={s.drivingEmoteSound} onChange={(v) => set({ drivingEmoteSound: v })} />
         <SwitchRow icon="popup" tint={palette.pop} label={t('set.drivingPopups')} value={s.drivingEmotePopups} onChange={(v) => set({ drivingEmotePopups: v })} />
         <SwitchRow icon="bell" tint={palette.pop} label={t('set.allowRing')} value={s.allowRing} onChange={(v) => { set({ allowRing: v }); if (!v) stopRing(); }} />
+        <SwitchRow testID="set-crew-ping" icon="bell" tint={palette.pop} label={t('set.allowCrewPing')} value={s.allowCrewPing !== false} onChange={(v) => set({ allowCrewPing: v })} />
         <SwitchRow testID="set-walkie" icon="wave" tint={palette.pop} label={t('wk.setEnabled')} value={s.walkieEnabled} onChange={(v) => set({ walkieEnabled: v })} />
         {s.walkieEnabled && (
           <SwitchRow testID="set-walkie-autoplay" icon="volume" tint={palette.pop} label={t('wk.setAutoPlay')} value={s.walkieAutoPlay} onChange={(v) => set({ walkieAutoPlay: v })} />
@@ -91,7 +93,7 @@ export default function AudioAndLanguageSettings() {
       </Group>
 
       <Group title={t('set.notifications')}>
-        <SwitchRow icon="users" tint={palette.ok} label={t('set.moments')} value={s.moments} onChange={(v) => set({ moments: v })} last={!s.moments} />
+        <SwitchRow icon="users" tint={palette.ok} label={t('set.moments')} value={s.moments} onChange={(v) => set({ moments: v })} />
         {s.moments && (
           <View style={styles.inset}>
             <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.nearDistance')}</Text>
@@ -105,12 +107,45 @@ export default function AudioAndLanguageSettings() {
             />
           </View>
         )}
+        <SwitchRow testID="set-quiet-hours" icon="moon" tint={palette.ok} label={t('set.quietHours')} value={s.quietHours} onChange={(v) => set({ quietHours: v })} last={!s.quietHours} />
+        {s.quietHours && (
+          <>
+            <TimeStepRow testID="set-quiet-from" label={t('set.quietFrom')} value={s.quietStart} onChange={(v) => set({ quietStart: v })} />
+            <TimeStepRow testID="set-quiet-to" label={t('set.quietTo')} value={s.quietEnd} onChange={(v) => set({ quietEnd: v })} last />
+          </>
+        )}
       </Group>
     </KeyboardScroll>
   );
 }
 
+const STEP_MIN = 30;
+
+/** HH:MM (24 h) with -/+ in 30 min steps, wrapping at midnight (D142 quiet hours). */
+function TimeStepRow({ label, value, onChange, testID, last }: { label: string; value: number; onChange: (v: number) => void; testID: string; last?: boolean }) {
+  const th = useTheme();
+  const step = (d: number) => onChange((((value + d) % 1440) + 1440) % 1440);
+  return (
+    <ListRow
+      testID={testID}
+      icon="clock"
+      tint={palette.ok}
+      label={label}
+      last={last}
+      right={
+        <View style={styles.stepper}>
+          <Button compact kind="secondary" label="−" testID={`${testID}-minus`} onPress={() => step(-STEP_MIN)} />
+          <Text style={[styles.time, { color: th.text }]}>{formatMinuteOfDay(value)}</Text>
+          <Button compact kind="secondary" label="+" testID={`${testID}-plus`} onPress={() => step(STEP_MIN)} />
+        </View>
+      }
+    />
+  );
+}
+
 const styles = StyleSheet.create({
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  time: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 48, textAlign: 'center' },
   inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
   inLabel: { fontSize: 13, fontWeight: '600' },
 });

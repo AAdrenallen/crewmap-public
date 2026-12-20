@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Animated,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -15,12 +17,11 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform } from '@crewmap/platform';
-import { CHAT_MAX_CHARS, crewOfThread, peerSupports, type StoredChat } from '@crewmap/p2p';
+import { CHAT_MAX_CHARS, crewOfThread, peerSupports, shownStatus, type ChatStatus, type StoredChat } from '@crewmap/p2p';
 import {
   DRIVING_SAFE,
   EMOTE_EMOJI,
   EMOTE_PRESETS,
-  encodeEmoteChat,
   stackChatMessages,
   type EmotePreset,
   type StackedChatItem,
@@ -132,6 +133,97 @@ function EmoteChatBubble({
   );
 }
 
+const statusGlyph = (s: ChatStatus) => (s === 'delivered' ? '✓✓' : s === 'sent' ? '✓' : s === 'pending' ? '…' : '!');
+const statusKey = (s: ChatStatus) => (s === 'delivered' ? 'chat.delivered' : s === 'sent' ? 'chat.sent' : s === 'pending' ? 'chat.sending' : 'chat.failed');
+/** Within this distance of the bottom the list follows new messages; further up it stays put and shows a pill. */
+const PIN_PX = 120;
+
+/** One list row (memoised: presence ticks and unrelated rows never re-render it; D139). */
+const ChatRow = memo(function ChatRow({
+  item,
+  index,
+  prevTs,
+  crewId,
+  onEmote,
+  onCopy,
+}: {
+  item: StackedChatItem<StoredChat>;
+  index: number;
+  prevTs: number | null;
+  crewId: string | null;
+  onEmote: (p: EmotePreset) => void;
+  onCopy: (text: string) => void;
+}) {
+  const th = useTheme();
+  const now = Date.now();
+  const ts = item.kind === 'emote' ? item.first.t : item.msg.t;
+  const showDay = prevTs === null || dayKey(ts) !== dayKey(prevTs);
+  const nameOf = (from: string) => useApp.getState().allFriends[from]?.profile.name ?? '';
+  let body: ReactNode;
+  if (item.kind === 'emote') {
+    const failedItems = item.items.filter((m) => m.mine && shownStatus(m, now) === 'failed');
+    const last = shownStatus(item.last, now);
+    body = (
+      <View testID={`chat-msg-${index}`}>
+        <EmoteChatBubble
+          preset={item.preset}
+          count={item.count}
+          mine={item.last.mine}
+          senderName={crewId && !item.last.mine ? nameOf(item.last.from) : undefined}
+          timeText={clock(item.last.t)}
+          statusText={item.last.mine ? ` ${statusGlyph(last)}` : ''}
+          statusA11y={item.last.mine ? t(statusKey(last)) : undefined}
+          failed={failedItems.length > 0}
+          onPress={() => {
+            if (failedItems.length > 0) for (const f of failedItems) void engine.chat.retry(f).catch(() => undefined);
+            else onEmote(item.preset);
+          }}
+        />
+      </View>
+    );
+  } else {
+    const m = item.msg;
+    const st = shownStatus(m, now);
+    const failed = m.mine && st === 'failed';
+    body = (
+      <Pressable
+        testID={`chat-msg-${index}`}
+        onPress={failed ? () => void engine.chat.retry(m).catch(() => undefined) : undefined}
+        onLongPress={!m.att && !decodeRideCard(m.text) ? () => onCopy(m.text) : undefined}
+        style={[
+          styles.bubble,
+          m.mine ? { alignSelf: 'flex-end', backgroundColor: failed ? th.danger : th.accent, opacity: st === 'pending' ? 0.8 : 1 } : { alignSelf: 'flex-start', backgroundColor: th.card },
+        ]}
+      >
+        {crewId && !m.mine && <Text style={[type.caption, font('bold'), { color: th.accent }]}>{nameOf(m.from)}</Text>}
+        {m.att ? (
+          <ChatAttachmentCard att={m.att} from={m.from} mine={m.mine} color={m.mine ? th.onAccent : th.text} soft={m.mine ? th.onAccent : th.textSoft} />
+        ) : decodeRideCard(m.text) ? (
+          <RideCardBubble text={m.text} color={m.mine ? th.onAccent : th.text} soft={m.mine ? th.onAccent : th.textSoft} />
+        ) : (
+          <Text style={[type.body, { color: m.mine ? th.onAccent : th.text }]}>{m.text}</Text>
+        )}
+        <Text
+          accessibilityLabel={m.mine ? t(statusKey(st)) : undefined}
+          style={[type.caption, { color: m.mine ? th.onAccent : th.textSoft, alignSelf: 'flex-end', opacity: 0.85 }]}
+        >
+          {failed ? `${t('chat.retry')} !` : `${clock(m.t)}${m.mine ? ` ${statusGlyph(st)}` : ''}`}
+        </Text>
+      </Pressable>
+    );
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      {showDay && (
+        <View style={styles.dayWrap}>
+          <Text style={[type.caption, font('semibold'), styles.dayPill, { backgroundColor: th.cardAlt, color: th.textSoft }]}>{dayLabel(ts)}</Text>
+        </View>
+      )}
+      {body}
+    </View>
+  );
+});
+
 /** Chat with one friend (`id` = deviceId) or a whole crew (`id` = `crew:<circleId>`). */
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -155,13 +247,21 @@ export default function ChatScreen() {
   const [msgs, setMsgs] = useState<StoredChat[]>([]);
   const [text, setText] = useState('');
   const [copiedBanner, setCopiedBanner] = useState(false);
+  const [newCount, setNewCount] = useState(0);
   const list = useRef<FlatList<StackedChatItem<StoredChat>>>(null);
   const [kb, setKb] = useState(false);
   const first = useRef(true);
+  /** Following the latest message (near the bottom, or I just sent). */
+  const pinned = useRef(true);
+  /** The user is dragging or flinging the list. */
+  const dragging = useRef(false);
+  const lastId = useRef<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rapidTapRef = useRef<{ preset: EmotePreset; count: number; at: number } | null>(null);
 
   const stacked = useMemo(() => stackChatMessages(msgs), [msgs]);
+  const stackedRef = useRef(stacked);
+  stackedRef.current = stacked;
 
   // Put driving-safe emotes first when the friend is actively driving so calm pings are right under the thumb.
   const orderedPresets = useMemo<readonly EmotePreset[]>(() => {
@@ -170,11 +270,17 @@ export default function ChatScreen() {
     return [...DRIVING_SAFE, ...EMOTE_PRESETS.filter((p) => !safeSet.has(p))];
   }, [friendDriving]);
 
-  // Keyboard up: drop the nav-bar inset under the input (the keyboard covers it) and keep the latest message in view.
+  const toBottom = useCallback((animated: boolean) => {
+    pinned.current = true;
+    setNewCount(0);
+    list.current?.scrollToEnd({ animated });
+  }, []);
+
+  // Keyboard up: drop the nav-bar inset under the input (the keyboard covers it); keep the latest in view if following.
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => {
       setKb(true);
-      requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
+      if (pinned.current) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
     });
     const hide = Keyboard.addListener('keyboardDidHide', () => setKb(false));
     return () => {
@@ -200,6 +306,14 @@ export default function ChatScreen() {
     void engine.chat.thread(id).then(
       (m) => {
         if (!live) return;
+        // New messages from others while reading older ones: count them for the pill instead of jumping.
+        const prevLast = lastId.current;
+        const at = prevLast ? m.findIndex((x) => x.id === prevLast) : -1;
+        if (!first.current && !pinned.current && at >= 0) {
+          const fresh = m.slice(at + 1).filter((x) => !x.mine).length;
+          if (fresh) setNewCount((c) => c + fresh);
+        }
+        lastId.current = m[m.length - 1]?.id ?? null;
         setMsgs(m);
         if (m.some((x) => !x.mine && !x.read)) void engine.chat.markRead(id).catch(() => undefined);
       },
@@ -214,61 +328,74 @@ export default function ChatScreen() {
     (s: string) => {
       if (!s.trim() || blocked) return;
       setText('');
-      // Not sent at all (storage / network layer threw): give the text back rather than losing it.
+      // My own send always comes into view (a stacked emote does not change the content size).
+      requestAnimationFrame(() => toBottom(true));
+      platform.haptics.play('select');
+      // The message shows at once (pending); a failed send stays in the thread with one-tap retry. Only a storage
+      // failure (nothing saved) gives the text back.
       void engine.chat.send(id, s).catch(() => setText((cur) => cur || s));
     },
-    [id, blocked],
+    [id, blocked, toBottom],
   );
 
   /**
-   * Unified emote-message send: fires the real live emote (sound/pop/map) AND posts an emote message in chat
-   * so consecutive taps stack in place (`×1`, `×2`, `×3`, ..., `×100`) instead of disappearing or spamming.
+   * An emote tapped in the chat: one message bubble + the live emote (sound/pop/notification) for each recipient,
+   * sharing one id so nobody gets it twice (D139). Consecutive taps stack in place (`×1`, `×2`, ...).
    */
   const sendEmote = useCallback(
     (p: EmotePreset) => {
       if (blocked) return;
       const now = Date.now();
-      const tail = stacked[stacked.length - 1];
+      const cur = stackedRef.current;
+      const tail = cur[cur.length - 1];
       const baseCount = tail && tail.kind === 'emote' && tail.last.mine && tail.preset === p ? tail.count : 0;
       const prevTap = rapidTapRef.current;
-      const nextCount =
-        prevTap && prevTap.preset === p && now - prevTap.at < 15_000
-          ? Math.max(prevTap.count, baseCount) + 1
-          : baseCount + 1;
+      const nextCount = prevTap && prevTap.preset === p && now - prevTap.at < 15_000 ? Math.max(prevTap.count, baseCount) + 1 : baseCount + 1;
       rapidTapRef.current = { preset: p, count: nextCount, at: now };
+      requestAnimationFrame(() => toBottom(true));
       engine.emotes.playSendPreview(p, nextCount);
       platform.haptics.play('bounce');
-      if (crewId) {
-        const members = useApp.getState().crews.find((c) => c.id === crewId)?.memberIds ?? [];
-        for (const mId of members) {
-          if (mId !== engine.me.deviceId) void engine.emotes.send(mId, { preset: p }, { haptic: false }).catch(() => undefined);
-        }
-      } else {
-        void engine.emotes.send(id, { preset: p }, { haptic: false }).catch(() => undefined);
-      }
-      void engine.chat.send(id, encodeEmoteChat(p, t(`emote.${p}`))).catch(() => undefined);
+      void engine.chat.sendEmote(id, p).catch(() => undefined);
     },
-    [blocked, crewId, id, stacked],
+    [blocked, id, toBottom],
   );
 
-  const copyMessage = useCallback(async (body: string) => {
-    const clip = await loadClipboard();
-    if (!clip) return;
-    await clip.setStringAsync(body).catch(() => undefined);
-    platform.haptics.play('select');
-    setCopiedBanner(true);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopiedBanner(false), 1600);
+  const copyMessage = useCallback((body: string) => {
+    void (async () => {
+      const clip = await loadClipboard();
+      if (!clip) return;
+      await clip.setStringAsync(body).catch(() => undefined);
+      platform.haptics.play('select');
+      setCopiedBanner(true);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopiedBanner(false), 1600);
+    })();
   }, []);
 
-  const status = (m: StoredChat) => (m.status === 'delivered' ? '✓✓' : m.status === 'sent' ? '✓' : '!');
-  const statusLabel = (m: StoredChat) => t(m.status === 'delivered' ? 'chat.delivered' : m.status === 'sent' ? 'chat.sent' : 'chat.failed');
+  const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent;
+    const near = contentSize.height - (contentOffset.y + layoutMeasurement.height) < PIN_PX;
+    // Only the user's own scrolling unpins (a programmatic scrollToEnd passes through "far" while animating).
+    if (near) pinned.current = true;
+    else if (dragging.current) pinned.current = false;
+    if (near) setNewCount((c) => (c ? 0 : c));
+  }, []);
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: StackedChatItem<StoredChat>; index: number }) => {
+      const prev = index > 0 ? stackedRef.current[index - 1] : null;
+      const prevTs = prev ? (prev.kind === 'emote' ? prev.first.t : prev.msg.t) : null;
+      return <ChatRow item={item} index={index} prevTs={prevTs} crewId={crewId} onEmote={sendEmote} onCopy={copyMessage} />;
+    },
+    [crewId, sendEmote, copyMessage],
+  );
 
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: th.bg }}>
       <View style={{ paddingTop: insets.top + 8, paddingHorizontal: 16 }}>
         <ScreenHeader title={title} />
       </View>
+      <View style={{ flex: 1 }}>
       <FlatList
         ref={list}
         data={stacked}
@@ -276,6 +403,20 @@ export default function ChatScreen() {
         contentContainerStyle={{ padding: 16, gap: 8, flexGrow: 1 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
+        onScroll={onScroll}
+        onScrollBeginDrag={() => {
+          dragging.current = true;
+        }}
+        onMomentumScrollEnd={() => {
+          dragging.current = false;
+        }}
+        onScrollEndDrag={(e) => {
+          // No fling: the drag is over now; with a fling, onMomentumScrollEnd ends it.
+          if (!e.nativeEvent.velocity || Math.abs(e.nativeEvent.velocity.y) < 0.05) dragging.current = false;
+        }}
+        scrollEventThrottle={100}
+        initialNumToRender={20}
+        windowSize={11}
         ListEmptyComponent={
           <View style={styles.emptyWrap}>
             <Icon name="chat" size={32} color={th.textFaint} />
@@ -283,104 +424,24 @@ export default function ChatScreen() {
           </View>
         }
         onContentSizeChange={() => {
-          // First load jumps straight to the latest message; new messages animate in.
-          list.current?.scrollToEnd({ animated: !first.current });
+          // First load jumps straight to the latest message; later ones follow only while pinned to the bottom.
+          if (first.current) list.current?.scrollToEnd({ animated: false });
+          else if (pinned.current) list.current?.scrollToEnd({ animated: true });
           if (stacked.length) first.current = false;
         }}
-        renderItem={({ item, index }) => {
-          const ts = item.kind === 'emote' ? item.first.t : item.msg.t;
-          const prev = index > 0 ? stacked[index - 1] : null;
-          const prevTs = prev ? (prev.kind === 'emote' ? prev.first.t : prev.msg.t) : null;
-          const showDay = prevTs === null || dayKey(ts) !== dayKey(prevTs);
-
-          return (
-            <View style={{ gap: 8 }}>
-              {showDay && (
-                <View style={styles.dayWrap}>
-                  <Text style={[type.caption, font('semibold'), styles.dayPill, { backgroundColor: th.cardAlt, color: th.textSoft }]}>
-                    {dayLabel(ts)}
-                  </Text>
-                </View>
-              )}
-              {item.kind === 'emote' ? (() => {
-                const failedItems = item.items.filter((m) => m.mine && m.status === 'failed');
-                return (
-                <View testID={`chat-msg-${index}`}>
-                  <EmoteChatBubble
-                    preset={item.preset}
-                    count={item.count}
-                    mine={item.last.mine}
-                    senderName={crewId && !item.last.mine ? (useApp.getState().allFriends[item.last.from]?.profile.name ?? '') : undefined}
-                    timeText={clock(item.last.t)}
-                    statusText={item.last.mine ? ` ${status(item.last)}` : ''}
-                    statusA11y={item.last.mine ? statusLabel(item.last) : undefined}
-                    failed={failedItems.length > 0}
-                    onPress={() => {
-                      if (failedItems.length > 0) {
-                        for (const f of failedItems) void engine.chat.retry(f).catch(() => undefined);
-                      } else {
-                        sendEmote(item.preset);
-                      }
-                    }}
-                  />
-                </View>
-                );
-              })() : (
-                <Pressable
-                  testID={`chat-msg-${index}`}
-                  onPress={
-                    item.msg.mine && item.msg.status === 'failed'
-                      ? () => void engine.chat.retry(item.msg).catch(() => undefined)
-                      : undefined
-                  }
-                  onLongPress={
-                    !item.msg.att && !decodeRideCard(item.msg.text)
-                      ? () => void copyMessage(item.msg.text)
-                      : undefined
-                  }
-                  style={[
-                    styles.bubble,
-                    item.msg.mine
-                      ? { alignSelf: 'flex-end', backgroundColor: item.msg.status === 'failed' ? th.danger : th.accent }
-                      : { alignSelf: 'flex-start', backgroundColor: th.card },
-                  ]}
-                >
-                  {crewId && !item.msg.mine && (
-                    <Text style={[type.caption, font('bold'), { color: th.accent }]}>
-                      {useApp.getState().allFriends[item.msg.from]?.profile.name ?? ''}
-                    </Text>
-                  )}
-                  {item.msg.att ? (
-                    <ChatAttachmentCard
-                      att={item.msg.att}
-                      from={item.msg.from}
-                      mine={item.msg.mine}
-                      color={item.msg.mine ? th.onAccent : th.text}
-                      soft={item.msg.mine ? th.onAccent : th.textSoft}
-                    />
-                  ) : decodeRideCard(item.msg.text) ? (
-                    <RideCardBubble
-                      text={item.msg.text}
-                      color={item.msg.mine ? th.onAccent : th.text}
-                      soft={item.msg.mine ? th.onAccent : th.textSoft}
-                    />
-                  ) : (
-                    <Text style={[type.body, { color: item.msg.mine ? th.onAccent : th.text }]}>{item.msg.text}</Text>
-                  )}
-                  <Text
-                    accessibilityLabel={item.msg.mine ? statusLabel(item.msg) : undefined}
-                    style={[type.caption, { color: item.msg.mine ? th.onAccent : th.textSoft, alignSelf: 'flex-end', opacity: 0.85 }]}
-                  >
-                    {item.msg.mine && item.msg.status === 'failed'
-                      ? `${t('chat.retry')} !`
-                      : `${clock(item.msg.t)}${item.msg.mine ? ` ${status(item.msg)}` : ''}`}
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-          );
-        }}
+        renderItem={renderItem}
       />
+      {newCount > 0 && (
+        <Pressable
+          testID="chat-new-pill"
+          accessibilityRole="button"
+          onPress={() => toBottom(true)}
+          style={[styles.newPill, { backgroundColor: th.accent }]}
+        >
+          <Text style={[type.caption, font('bold'), { color: th.onAccent }]}>{`${t('chat.newMsgs')} · ${newCount}`}</Text>
+        </Pressable>
+      )}
+      </View>
       {copiedBanner && (
         <View style={[styles.copiedPill, { backgroundColor: th.card, borderColor: th.border }]}>
           <Text style={[type.caption, font('bold'), { color: th.text }]}>{t('chat.copied')}</Text>
@@ -447,6 +508,7 @@ const styles = StyleSheet.create({
   emoteMeta: { gap: 4, flexShrink: 1 },
   emoteFooter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stackBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill },
+  newPill: { position: 'absolute', alignSelf: 'center', bottom: 8, paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.pill },
   copiedPill: {
     alignSelf: 'center',
     paddingHorizontal: 12,

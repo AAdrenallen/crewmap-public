@@ -93,6 +93,11 @@ export interface EmoteMessage {
   label?: string;
   /** Sender's client key: stable across re-sends so the recipient counts each emote once. */
   k?: string;
+  /**
+   * D139: sent from a chat, paired with the chat message whose id is `k`: `crew:<circleId>` for a crew thread, `dm`
+   * for the 1:1 thread. Older builds ignore it.
+   */
+  th?: string;
 }
 
 export function validateEmote(m: EmoteMessage): string | null {

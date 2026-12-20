@@ -17,6 +17,8 @@ const I18N = ['en', 'fr', 'ru'].map((l) => `packages/shared/src/i18n/${l}.ts`);
 const isTest = (p) => /(^|\/)(test|__tests__)\/|\.test\.[mc]?[jt]sx?$/.test(p);
 const isLogic = (p) => /^packages\/[^/]+\/src\/.+\.tsx?$/.test(p) && !isTest(p) && !/\/i18n\//.test(p);
 const isApp = (p) => /^apps\/mobile\/src\/.+\.[jt]sx?$/.test(p);
+/** Build/config files: a decision may be config-only (declared in its DECISIONS entry) and then needs no app wiring. */
+const isConfig = (p) => /^(apps\/mobile\/app\.config\.ts|apps\/mobile\/plugins\/.+|\.github\/workflows\/.+)$/.test(p);
 
 /** Exported runtime symbols (types/interfaces excluded: importing only a type wires nothing). */
 export function exportedValues(text) {
@@ -128,14 +130,18 @@ export function doneCheck({ id, cwd = process.cwd(), at = null, paths = [] }) {
   const logic = all.filter(isLogic);
   const tests = all.filter(isTest);
   const app = all.filter(isApp);
+  const config = all.filter(isConfig);
 
   // 1. Decided.
   const decisions = r.read('docs/DECISIONS.md');
   if (new RegExp(`^(?:## |\\*\\*)${id} [—-]`, 'm').test(decisions)) add('PASS', 'decision', `${id} has a DECISIONS entry`);
   else add('FAIL', 'decision', `docs/DECISIONS.md has no "## ${id} — …" entry (reserve with tools/decision-id.mjs, then write it)`);
 
-  // 2. Logic + test.
-  if (!logic.length && !app.length) add('FAIL', 'code', `no source file found for ${id} (cite ${id} in a commit message or pass -- <paths>)`);
+  // 2. Logic + test. A config-only decision (declared as such in its DECISIONS entry, and touching nothing but config files) skips both.
+  const entry = decisions.split(/^(?=## )/m).find((b) => new RegExp(`^## ${id} [—-]`).test(b)) ?? "";
+  const configOnly = !logic.length && !app.length && config.length > 0 && /config-only/i.test(entry);
+  if (configOnly) add("PASS", "code", `config-only change declared in DECISIONS: ${config.slice(0, 3).join(", ")}`);
+  else if (!logic.length && !app.length) add('FAIL', 'code', `no source file found for ${id} (cite ${id} in a commit message or pass -- <paths>)`);
   else if (!logic.length) add('WARN', 'logic', 'no shared logic file (app-only feature?)');
   else {
     const names = logic.map((p) => p.split('/').pop().replace(/\.tsx?$/, ''));
@@ -151,7 +157,8 @@ export function doneCheck({ id, cwd = process.cwd(), at = null, paths = [] }) {
     const before = exportedValues(r.read(p, base) || '');
     for (const s of now) if (!before.has(s) && s.length > 2) fresh.set(s, p);
   }
-  if (!logic.length) add(app.length ? 'PASS' : 'FAIL', 'wired', app.length ? `app files: ${app.slice(0, 3).join(', ')}` : 'nothing in apps/mobile/src');
+  if (configOnly) add('PASS', 'wired', 'config-only: no app wiring needed');
+  else if (!logic.length) add(app.length ? 'PASS' : 'FAIL', 'wired', app.length ? `app files: ${app.slice(0, 3).join(', ')}` : 'nothing in apps/mobile/src');
   else if (!fresh.size) add('WARN', 'wired', 'no new exports in the shared logic; wiring not checked');
   else {
     // Wired = the app imports the new export, or a package source file calls it and that file has an export the app

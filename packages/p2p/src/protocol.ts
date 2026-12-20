@@ -64,6 +64,8 @@ export const CAPS = {
   presenceTopic: 16777216,
   /** Group relay hub (protocol 17, D135): 'hub-beat' / 'hub-ev' over direct links. Unknown = never in a group; keeps its own relays. */
   groupHub: 33554432,
+  /** Ping crew (D139, 'where-ask' op 'ping'): a short alert to every crewmate. Peers without it get the data refresh only. */
+  crewPing: 134217728,
 } as const;
 
 export type Capability = keyof typeof CAPS;
@@ -71,7 +73,7 @@ export type Capability = keyof typeof CAPS;
 /** What a protocol-1 build (no `pv` / `cp` on the wire) is known to do. */
 export const BASELINE_CAPS: Capability[] = ['precisePresence', 'hazards', 'arrivals'];
 
-export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie', 'ring', 'presenceTopic', 'groupHub'];
+export const LOCAL_CAPS: Capability[] = ['precisePresence', 'chat', 'hazards', 'arrivals', 'sharingPolicy', 'driveAlong', 'locate', 'etaShare', 'viewerDemand', 'groupDrive', 'askWhere', 'quips', 'userShare', 'statsAgg', 'memories', 'sos', 'meetup', 'regroup', 'routeCards', 'musicQueue', 'copilot', 'beacon', 'walkie', 'ring', 'presenceTopic', 'groupHub', 'crewPing'];
 
 export function capMask(caps: Capability[]): number {
   return caps.reduce((m, c) => m | CAPS[c], 0);

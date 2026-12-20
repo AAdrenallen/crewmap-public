@@ -12,7 +12,7 @@ import { mulberry32 } from '../synth';
 import { SimClock } from './clock';
 import { PUBLIC_RELAY, SimDirectNet, SimRelayNet } from './network';
 import { SimPhone, SimWakeNet } from './phone';
-import { dataReport, PING_BYTES, type DataReport } from './scenarios';
+import { dataReport, type DataReport } from './scenarios';
 
 export interface GroupOptions {
   /** D135 group relay hub on (the "after" case) or off (before). */
@@ -58,6 +58,8 @@ export interface GroupResult {
   inbound: { sent: number; ok: number };
   /** Presence from outside crewmates seen by together phones (fraction of fixes). */
   outsideFixesSeen: number;
+  /** Fix-receiver pairs behind `outsideFixesSeen`. */
+  outsideFixesN: number;
 }
 
 /**
@@ -78,6 +80,7 @@ export async function runGroupScenario(o: GroupOptions & { label?: string }): Pr
   for (const r of publicRelays) relays.addRelay(r, PUBLIC_RELAY);
   // Outside phones never get a direct link (other networks, CGNAT): only the together pairs connect.
   const direct = new SimDirectNet(clock, relays.online, 0, 77 + seed);
+  direct.meter = relays.meter;
   const wakeNet = new SimWakeNet(clock, true, 11 + seed);
   const ids = Array.from({ length: n }, () => generateIdentity());
   const admin = new CircleAdmin(ids[0]!);
@@ -136,16 +139,10 @@ export async function runGroupScenario(o: GroupOptions & { label?: string }): Pr
 
   let socketSum = 0;
   let socketSamples = 0;
-  let keepaliveBytes = 0;
-  const keepaliveOf = new Map<string, number>();
   clock.every(60_000, () => {
     for (const p of group) {
-      const s = p.sockets(publicRelays.length);
-      socketSum += s;
+      socketSum += p.sockets(publicRelays.length);
       socketSamples++;
-      const b = (s * 60 * PING_BYTES) / 120;
-      keepaliveBytes += b;
-      keepaliveOf.set(p.id.deviceId, (keepaliveOf.get(p.id.deviceId) ?? 0) + b);
     }
   });
 
@@ -181,9 +178,9 @@ export async function runGroupScenario(o: GroupOptions & { label?: string }): Pr
   const mobileOf = (id: string, i: number) =>
     wifiOf(i)
       ? 0
-      : ((relays.bytesIn.get(id) ?? 0) + (relays.bytesOut.get(id) ?? 0) + (keepaliveOf.get(id) ?? 0) + (direct.bytesIn.get(id) ?? 0) + (direct.bytesOut.get(id) ?? 0)) / 1024 / perHour;
+      : ((relays.bytesIn.get(id) ?? 0) + (relays.bytesOut.get(id) ?? 0) + group[i]!.kaBytes + (direct.bytesIn.get(id) ?? 0) + (direct.bytesOut.get(id) ?? 0)) / 1024 / perHour;
   const mobiles = groupIds.map(mobileOf);
-  const relay = dataReport(groupIds, relays, durationMin, keepaliveBytes);
+  const relay = dataReport(groupIds, relays, durationMin, group.reduce((a, p) => a + p.kaBytes, 0));
   const roles = { hub: 0, member: 0, off: 0 };
   for (const p of group) roles[p.router.hubRole]++;
   const ok = reports.filter((r) => sentIds.includes(r.id) && r.ok && r.latencyMs <= 30_000).length;
@@ -205,6 +202,7 @@ export async function runGroupScenario(o: GroupOptions & { label?: string }): Pr
     fallbackS,
     inbound: { sent: sentIds.length, ok },
     outsideFixesSeen: outsideSent ? seen / (outsideSent * together) : 1,
+    outsideFixesN: outsideSent * together,
   };
 }
 

@@ -4,6 +4,6 @@
     "modules": ["app.crewmap.platform.CrewmapPlatformModule"]
   },
   "apple": {
-    "modules": ["CrewmapPlatformModule"]
+    "modules": ["CrewmapPlatformModule", "CrewmapMusicModule"]
   }
 }

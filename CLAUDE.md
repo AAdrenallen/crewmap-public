@@ -56,6 +56,14 @@ tools/blender        headless Blender avatar/car pipeline
   `dev/demo?action=start|emote`, `dev/state?action=dump` (logs `CMSTATE {json}`: screen, nav, trip), `dev/goto?path=/stats`.
   `bash tools/device/dev-link.sh 'state?action=dump'` fires one and prints the CMSTATE/CMERRLOG lines from logcat.
 - `pnpm sim -- docs/P2P-BENCHMARK.sim.md` — multi-peer simulator benchmark
+- **Ratchet (D136): no change may make the app worse in any modelled aspect.** `pnpm sim:ratchet` runs the standard sim
+  rows (18 rows x 3 seeds, pooled; cold run ~2 min at 7 jobs, ~3.5 min at the default 4) and fails if any metric (mobile
+  data, duplicate downloads, delivery ≤5 s / ≤30 s, latency p95, staleness, app-open freshness, broadcasts held,
+  sockets, keep-alives, radio wake-ups) is worse than `tools/replay/baseline.json` beyond its noise (rates: one sample +
+  binomial noise). `pnpm verify` runs it (skipped while its inputs are unchanged). `pnpm sim:ratchet -- --update`
+  replaces the baseline only when nothing is worse, and moves only metrics that got better beyond their noise. Never
+  loosen a tolerance or the sim to pass it: more seeds (`RATCHET_SEEDS`) if noise. `RATCHET_DETAIL=1` prints each
+  row's class split and duplicate causes. MODELLED only.
 - Battery: `bash tools/device/battery-window.sh [min] [pkg]` measures GPS, wake-lock, radio and CPU time WITHOUT unplugging (never use `dumpsys battery unplug`; the script resets any override on exit).
 - Device tests: `maestro test --exclude-tags destructive apps/mobile/.maestro` (Maestro in `.tools/maestro/bin`; 01_onboarding wipes app data). `scrcpy --record=x.mkv` / `--no-video --record=tts.opus` captures screen + phone audio (TTS checks); it uses our adb via `$ADB`.
 - Assets: `.tools/blender/blender.exe -b -P tools/blender/build_assets.py -- apps/mobile/assets/models` then `node tools/blender/optimize.mjs apps/mobile/assets/models` (weld/dedup/quantize; no decoder needed)

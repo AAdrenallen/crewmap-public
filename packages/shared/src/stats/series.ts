@@ -1,4 +1,5 @@
 import { dayOf, weekStart, type BadgeId, type Stats, type TripSummary, type Visit, type WalkSummary } from './core';
+import type { Lifetime } from './lifetime';
 
 const DAY = 86_400_000;
 
@@ -10,6 +11,8 @@ export interface StatsInput {
   trips: TripSummary[];
   walks: WalkSummary[];
   visits: Visit[];
+  /** Totals the retention purge folded away (D144); only 'All' uses them. */
+  lifetime?: Lifetime | null;
 }
 
 /** Half-open time range [from, to). */
@@ -176,12 +179,18 @@ export interface BadgeProgress {
 /** Progress towards each badge, using the same all-time rules as `badgesFor` (pass all-time stats). */
 export function badgeProgress(id: BadgeId, input: StatsInput, all: Pick<Stats, 'drivenKm' | 'walkedKm' | 'activeStreakDays'>, tz: number): BadgeProgress {
   const trips = input.trips.filter((t) => !t.passenger);
-  const mk = (current: number, target: number, unit: BadgeProgress['unit']): BadgeProgress => ({ id, current: Math.min(target, Math.round(current * 10) / 10), target, done: current >= target, unit });
+  const life = input.lifetime;
+  // A badge recorded before a retention purge (D144) stays earned even when the rows behind it are gone.
+  const kept = life?.badges[id] !== undefined;
+  const mk = (current: number, target: number, unit: BadgeProgress['unit']): BadgeProgress => {
+    const c = kept ? Math.max(current, target) : current;
+    return { id, current: Math.min(target, Math.round(c * 10) / 10), target, done: c >= target, unit };
+  };
   switch (id) {
     case 'smoothOperator':
-      return mk(trips.filter((t) => (t.score ?? 0) >= 95).length, 5, 'trips');
+      return mk(trips.filter((t) => (t.score ?? 0) >= 95).length + (life?.smooth ?? 0), 5, 'trips');
     case 'nightOwl':
-      return mk(trips.filter((t) => (t.events.lateNight ?? 0) > 0).length, 3, 'trips');
+      return mk(trips.filter((t) => (t.events.lateNight ?? 0) > 0).length + (life?.lateNight ?? 0), 3, 'trips');
     case 'roadWarrior':
       return mk(all.drivenKm, 500, 'km');
     case 'explorer':

@@ -1,10 +1,13 @@
 import * as Notifications from 'expo-notifications';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import Constants from 'expo-constants';
 import { platform } from '@crewmap/platform';
 import { lang, t } from '@crewmap/shared/i18n';
-import { ACTION, CATEGORY, categoryFor, type NotifData } from './notifRoutes';
+import { deliverHeld, dropHeld, heldKey, holdNotif, inQuietHours, minuteOfDay, QUIET_HOURS_TYPES, type HeldNotif } from '@crewmap/shared/notifQueue';
+import { ACTION, CATEGORY, categoryFor, readData, type NotifData } from './notifRoutes';
 import { isBackgroundQuietDriving } from './freeDrive';
+import { useApp } from './store';
+import { useCopilot } from './copilotGate';
 
 const SAFETY_NOTIF_TYPES = new Set(['sos', 'crash', 'checkIn', 'checkInAlert']);
 
@@ -14,6 +17,9 @@ Notifications.setNotificationHandler({
     const rawType = (notification.request.content.data as { type?: unknown } | undefined)?.type;
     const isSafety = typeof rawType === 'string' && SAFETY_NOTIF_TYPES.has(rawType);
     if (!isSafety && isBackgroundQuietDriving()) {
+      // Held for the end of the drive (D142), not lost.
+      const c = notification.request.content;
+      hold({ title: c.title ?? '', body: c.body ?? '', data: readData(c.data), identifier: notification.request.identifier });
       return {
         shouldShowBanner: false,
         shouldShowList: false,
@@ -96,6 +102,11 @@ async function applyLocale(): Promise<void> {
     { identifier: ACTION.pingThink, buttonTitle: t('notif.pingThink'), options: bg },
     { identifier: ACTION.pingOmw, buttonTitle: t('notif.pingOmw'), options: bg },
   ]);
+  // Ping crew (D139): answer the pinger in one tap, from the lock screen too.
+  await Notifications.setNotificationCategoryAsync(CATEGORY.crewPing, [
+    { identifier: ACTION.pingOmw, buttonTitle: t('notif.pingOmw'), options: bg },
+    { identifier: ACTION.pingHere, buttonTitle: t('ping.here'), options: bg },
+  ]);
   await Notifications.setNotificationCategoryAsync(CATEGORY.overlayAsk, [{ identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } }]);
   // Safety check-in (D66): one big answer, from the lock screen too.
   await Notifications.setNotificationCategoryAsync(CATEGORY.checkIn, [{ identifier: ACTION.imOk, buttonTitle: t('checkIn.ok'), options: bg }]);
@@ -129,12 +140,19 @@ export async function requestNotifications(): Promise<'granted' | 'denied' | 'un
 }
 
 export async function notify(title: string, body: string, opts: { channel?: 'circle' | 'alerts' | 'sos'; data?: NotifData; silent?: boolean; identifier?: string } = {}): Promise<void> {
-  // Never pop non-safety notifications when the user is driving with CrewMap closed in the background.
-  const isSafety = opts.channel === 'sos' || (opts.data?.type !== undefined && SAFETY_NOTIF_TYPES.has(opts.data.type));
-  if (!isSafety && isBackgroundQuietDriving()) return;
-  await syncNotificationLocale();
-  const channel = opts.silent && (opts.channel ?? 'circle') === 'circle' ? 'circleQuiet' : (opts.channel ?? 'circle') === 'circle' ? 'crew' : opts.channel === 'sos' ? 'sosAlarm' : 'alerts';
+  // Never pop non-safety notifications while the user drives with CrewMap in the background: hold them for the end
+  // of the drive (D142).
+  const sos = opts.channel === 'sos';
+  const isSafety = sos || (opts.data?.type !== undefined && SAFETY_NOTIF_TYPES.has(opts.data.type));
   const data = opts.data ?? {};
+  if (!isSafety && isBackgroundQuietDriving()) {
+    hold({ title, body, data, identifier: opts.identifier, silent: opts.silent, channel: opts.channel === 'alerts' ? 'alerts' : 'circle' });
+    return;
+  }
+  await syncNotificationLocale();
+  // One silent rule for every channel and both platforms (D142); SOS is never silent.
+  const silent = !sos && (opts.silent === true || ((opts.channel ?? 'circle') === 'circle' && inFriendQuietHours(data)));
+  const channel = sos ? 'sosAlarm' : silent ? 'circleQuiet' : (opts.channel ?? 'circle') === 'circle' ? 'crew' : 'alerts';
   const categoryIdentifier = categoryFor(data);
   // Same identifier = the earlier notification is replaced (one per conversation / repeated emote).
   await Notifications.scheduleNotificationAsync({
@@ -143,14 +161,14 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
       title,
       body,
       data: { ...data },
-      ...(opts.channel === 'sos' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}),
+      ...(sos ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}),
       ...(categoryIdentifier ? { categoryIdentifier } : {}),
       ...(Platform.OS === 'ios'
         ? {
-            sound: opts.silent ? false : 'default',
-            interruptionLevel: opts.channel === 'sos' ? 'timeSensitive' : opts.silent ? 'passive' : 'active',
+            sound: silent ? false : 'default',
+            interruptionLevel: sos ? 'timeSensitive' : silent ? 'passive' : 'active',
           }
-        : opts.silent
+        : silent
           ? { sound: false }
           : {}),
     },
@@ -163,9 +181,14 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
  * may deliver it a little late without the exact-alarm permission; callers schedule an earlier heads-up for that.
  */
 export async function notifyAt(identifier: string, at: number, title: string, body: string, opts: { data?: NotifData; silent?: boolean } = {}): Promise<void> {
-  if (at <= Date.now() || isBackgroundQuietDriving()) return;
-  await syncNotificationLocale();
+  if (at <= Date.now()) return;
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+  if (isBackgroundQuietDriving()) {
+    // Rescheduled (or shown, if its time passed) when the drive ends (D142).
+    hold({ title, body, data: opts.data ?? {}, identifier, silent: opts.silent, at });
+    return;
+  }
+  await syncNotificationLocale();
   await Notifications.scheduleNotificationAsync({
     identifier,
     content: {
@@ -182,7 +205,8 @@ export async function notifyAt(identifier: string, at: number, title: string, bo
   });
 }
 
-/** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). */
+/** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). Its
+ * owner re-posts it on `onQuietDrivingChange` (a live chip is not held). */
 export async function postOngoing(identifier: string, title: string, body: string, data?: NotifData): Promise<void> {
   if (isBackgroundQuietDriving()) return;
   await syncNotificationLocale();
@@ -210,6 +234,7 @@ export async function clearOngoing(identifier: string): Promise<void> {
 
 /** Cancel a scheduled notification and remove it if it was already shown. */
 export async function cancelNotif(identifier: string, dismiss = true): Promise<void> {
+  held = dropHeld(held, identifier);
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
   if (dismiss) await Notifications.dismissNotificationAsync(identifier).catch(() => undefined);
 }
@@ -231,4 +256,71 @@ export async function postOverlayAsk(): Promise<void> {
     trigger: Platform.OS === 'android' ? ({ channelId: 'arrivals', seconds: 1 } as Notifications.NotificationTriggerInput) : null,
   });
   setTimeout(() => void Notifications.dismissNotificationAsync('nav:overlay-ask').catch(() => undefined), 12_000);
+}
+
+// --- Held while driving (D142) -------------------------------------------------------------------------------------
+
+type Held = HeldNotif<NotifData>;
+let held: Held[] = [];
+let wasQuiet = false;
+let watching = false;
+const quietListeners = new Set<() => void>();
+
+/** Friend-alert quiet hours (D142): on, and now inside the window, for a friend-alert type. Never safety, ring or chat. */
+function inFriendQuietHours(data: NotifData): boolean {
+  const st = useApp.getState().settings;
+  if (!st.quietHours || !data.type || !QUIET_HOURS_TYPES.includes(data.type)) return false;
+  return inQuietHours(minuteOfDay(new Date()), st.quietStart, st.quietEnd);
+}
+
+function hold(n: Omit<Held, 'key' | 'heldAt'>): void {
+  watchQuiet();
+  const now = Date.now();
+  held = holdNotif(held, { ...n, key: heldKey(n.identifier, n.title, n.body), heldAt: now }, now);
+}
+
+/** Posts what was held: the one notification as it was, or one summary; reschedules held reminders still ahead. */
+async function flushHeld(): Promise<void> {
+  if (!held.length || isBackgroundQuietDriving()) return;
+  const q = held;
+  held = [];
+  const d = deliverHeld(q, Date.now());
+  for (const r of d.reschedule) if (r.identifier && r.at) await notifyAt(r.identifier, r.at, r.title, r.body, { data: r.data, ...(r.silent ? { silent: true } : {}) });
+  if (d.kind === 'one') {
+    const it = d.item;
+    await notify(it.title, it.body, { channel: it.channel ?? 'circle', data: it.data, ...(it.silent ? { silent: true } : {}), ...(it.identifier ? { identifier: it.identifier } : {}) });
+  } else if (d.kind === 'summary') {
+    const lines = d.more > 0 ? [...d.lines, t('notif.heldMore', { n: String(d.more) })] : d.lines;
+    const silent = q.every((x) => x.silent || inFriendQuietHours(x.data));
+    await notify(t('notif.heldTitle', { n: String(d.count) }), lines.join('\n'), { channel: 'circle', identifier: 'drive-held', ...(silent ? { silent: true } : {}) });
+  }
+}
+
+function onQuietMaybeChanged(): void {
+  const quiet = isBackgroundQuietDriving();
+  if (quiet === wasQuiet) return;
+  wasQuiet = quiet;
+  if (!quiet) void flushHeld().catch(() => undefined);
+  for (const l of quietListeners) l();
+}
+
+/** Installed once, on first use: app foreground/background and drive/nav/free-drive changes. */
+function watchQuiet(): void {
+  if (watching) return;
+  watching = true;
+  wasQuiet = isBackgroundQuietDriving();
+  AppState.addEventListener('change', onQuietMaybeChanged);
+  useApp.subscribe((s, p) => {
+    if (s.driving !== p.driving || s.freeDrive !== p.freeDrive || s.nav?.active !== p.nav?.active) onQuietMaybeChanged();
+  });
+  useCopilot.subscribe((s, p) => {
+    if (s.role !== p.role) onQuietMaybeChanged();
+  });
+}
+
+/** Called when background quiet driving starts or ends (D142), e.g. to re-post a live chip after the drive. */
+export function onQuietDrivingChange(cb: () => void): () => void {
+  watchQuiet();
+  quietListeners.add(cb);
+  return () => void quietListeners.delete(cb);
 }

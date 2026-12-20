@@ -11,3 +11,4 @@ export * from './near';
 export * from './copilot';
 export * from './arrivalChip';
 export * from './pickup';
+export * from './crewPing';

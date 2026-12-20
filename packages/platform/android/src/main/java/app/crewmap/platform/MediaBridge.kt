@@ -409,6 +409,7 @@ internal class MediaBridge(private val ctx: Context) {
       val launch = ctx.packageManager.getLaunchIntentForPackage(p)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return false
       return runCatching { (activity ?: ctx).startActivity(launch) }.isSuccess
     }
+    if (kind == "uri") return playUri(activity, p, id)
     val ctrl = controllerFor(p)
     if (ctrl != null) {
       val tc = ctrl.transportControls
@@ -439,6 +440,24 @@ internal class MediaBridge(private val ctx: Context) {
       }
     }
     return false
+  }
+
+  /**
+   * D148: an exact song (`spotify:track:<id>`, an https song link) in the player's app. A running session that takes
+   * ACTION_PLAY_FROM_URI plays it without leaving CrewMap; else the link opens in that app (ACTION_VIEW, package set,
+   * so it never lands in a browser). False = the app cannot take it (the caller falls back to search).
+   */
+  private fun playUri(activity: Activity?, p: String, uri: String): Boolean {
+    val u = runCatching { android.net.Uri.parse(uri) }.getOrNull() ?: return false
+    val scheme = u.scheme?.lowercase()
+    if (scheme != "spotify" && scheme != "https") return false
+    val ctrl = sessions().firstOrNull { it.packageName == p }
+    if (ctrl != null && ((ctrl.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_URI) != 0L) {
+      if (runCatching { ctrl.transportControls.playFromUri(u, Bundle()) }.isSuccess) return true
+    }
+    val view = Intent(Intent.ACTION_VIEW, u).setPackage(p).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (view.resolveActivity(ctx.packageManager) == null) return false
+    return runCatching { (activity ?: ctx).startActivity(view) }.isSuccess
   }
 
   /**

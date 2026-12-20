@@ -26,7 +26,9 @@ export function reportExpiresAt(r: FriendReport): number {
   const ups = Object.values(r.votes).filter((v) => v === 1).length;
   const base = DEFAULT_TTL_MS[r.type as HazardType];
   const lastUp = Math.max(r.at, r.confirmedAt ?? 0);
-  return lastUp + base + ups * (base / 2);
+  const downs = Object.values(r.votes).filter((v) => v === -1).length;
+  // Each "not there" vote cuts a quarter of the base TTL, never below 20 % of it from the last sighting.
+  return lastUp + Math.max(base * 0.2, base + ups * (base / 2) - downs * (base / 4));
 }
 
 export function reportScore(r: FriendReport): { up: number; down: number } {

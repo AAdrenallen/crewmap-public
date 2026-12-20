@@ -17,3 +17,4 @@ not-onboarded	2026-12-15	Fresh dev install or wiped data sits on the onboarding 
 no-device-adb	2026-12-16	adb lost the phone: bash tools/device/adb-heal.sh (kill-server, start-server). run-maestro and pnpm android run it automatically (LEARNINGS L13)
 chooser-dialog	2026-12-16	Android asks CrewMap vs CrewMap preview: something launched without a package. Use bash tools/dev-relaunch.sh or pnpm android (tools/android-dev.sh); adb: am start -a android.intent.action.VIEW -d <url> app.crewmap (L16)
 raw-i18n-keys		A screen shows keys like set.wake: stale Metro bundle after a packages/shared edit. bash tools/dev-relaunch.sh (L15)
+iloader-loading-devices	2026-12-19	Apple service lists the phone but Connect to port 62078 hangs: close iloader, admin restart "Apple Mobile Device Service", admin msiexec /fa {35B5DA0A-868F-41A1-8BDF-26ABB8525F3D}, replug into a rear port. Never pnputil restart-device (LEARNINGS L32/L33).

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ScrollView, Share, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NATIVE_CAPS, platform, type NativeCap } from '@crewmap/platform';
@@ -5,6 +6,7 @@ import { t, type I18nKey } from '@crewmap/shared/i18n';
 import { dayKey } from '@crewmap/shared/apiBudget';
 import { formatAge } from '@crewmap/shared/units';
 import { useApiBudget } from '../../core/apiBudget';
+import type { Crews } from '../../core/crews';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
 import { clearErrors, errorsText, useErrorLog } from '../../core/errorLog';
@@ -12,6 +14,7 @@ import { Button, Card } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { ScreenHeader } from '../../ui/screens-common/Layout';
 import { type, useTheme } from '../../ui/theme';
+import { useActiveInterval } from '../../ui/useActiveInterval';
 
 const CAP_LABEL: Record<NativeCap, I18nKey> = {
   linearAccel: 'diag.cap.linearAccel',
@@ -19,11 +22,15 @@ const CAP_LABEL: Record<NativeCap, I18nKey> = {
   wifiName: 'diag.cap.wifiName',
 };
 
+const readNet = () => (engine.crews as Crews | undefined)?.connectivity();
+
 /** Scrubbed on-device error log: view, share, clear. Plus which D108 native capabilities this binary has. */
 export default function Diagnostics() {
   const insets = useSafeAreaInsets();
   const lay = useLayoutMode();
   const th = useTheme();
+  const [net, setNet] = useState(readNet);
+  useActiveInterval(() => setNet(readNet()), 3_000);
   const entries = useErrorLog((s) => s.entries);
   const today = useApiBudget((s) => s.days.find((d) => d.day === dayKey(Date.now())));
   const caps = platform.os === 'android' ? (platform.caps?.() ?? null) : null;
@@ -54,6 +61,14 @@ export default function Diagnostics() {
         />
         <Button testID="diag-clear" kind="ghost" label={t('diag.clear')} onPress={clearErrors} />
       </View>
+      {net?.started ? (
+        <Card style={{ gap: 4 }}>
+          <Text testID="diag-relays" style={[type.caption, { color: th.textFaint }]}>{`${t('diag.relays')} ${net.relaysUp}/${net.relaysTotal} · ${t('diag.queued')} ${net.queued}`}</Text>
+          {net.relays.map((r) => (
+            <Text key={r.url} style={[type.small, { color: r.up ? th.text : th.textSoft }]}>{`${r.up ? '●' : '○'} ${r.url.replace(/^wss?:\/\//, '')}`}</Text>
+          ))}
+        </Card>
+      ) : null}
       {caps ? (
         <Card style={{ gap: 4 }}>
           <Text testID="diag-native" style={[type.caption, { color: th.textFaint }]}>

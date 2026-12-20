@@ -150,10 +150,10 @@ describe('X1 invites (QR / one-time link)', () => {
 
     // Reuse fails.
     const other = generateIdentity();
-    expect(() => acceptJoinRequest(ownerSt, owner, pending, buildJoinRequest(parsed, other, 'Eve'), NOW + 2000)).toThrow(/already used/);
+    expect(acceptJoinRequest(ownerSt, owner, pending, buildJoinRequest(parsed, other, 'Eve'), NOW + 2000).refusal).toBe('used');
     // Expired fails.
     const { token: t2, pending: p2 } = createInvite(ownerSt, owner, NOW, []);
-    expect(() => acceptJoinRequest(ownerSt, owner, p2, buildJoinRequest(t2, other, 'Eve'), NOW + 25 * 3600_000)).toThrow(/expired/);
+    expect(acceptJoinRequest(ownerSt, owner, p2, buildJoinRequest(t2, other, 'Eve'), NOW + 25 * 3600_000).refusal).toBe('expired');
     // Wrong secret (attacker who saw only the invite id) fails.
     const { token: t3, pending: p3 } = createInvite(ownerSt, owner, NOW, []);
     const forgedToken = { ...t3, k: token.k };

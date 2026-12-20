@@ -28,4 +28,30 @@ export const MUSIC = {
   unconfirmedMs: 30_000,
   /** Playback stopped within this much of the track duration counts as finished. */
   endTolMs: 2_500,
+  /** Catalog hits shown per guest search (D141). */
+  searchLimit: 15,
+  /** Wait after the last keystroke before a catalog search (D141; iTunes Search allows about 20 calls/min). */
+  searchDebounceMs: 600,
+  /** Playlists listed from the player's app (D141). */
+  playlistsMax: 40,
+  /** Back in the foreground after this long without a snapshot: re-join / re-send (D141). */
+  resyncMs: 60_000,
+  /** "More" raises the iTunes `limit` by `searchLimit` up to this (documented max 200; no documented offset) (D148). */
+  searchMax: 60,
+  /** After HTTP 403/429 from a catalog, wait this long before the next search (D148). */
+  searchBackoffMs: 60_000,
+  /** A match at or above this score plays without asking (0..1) (D148). */
+  matchSure: 0.8,
+  /** ...and only if it beats the runner-up (a different song) by this much. */
+  matchMargin: 0.1,
+  /** Below this, a candidate is not offered at all. */
+  matchMin: 0.45,
+  /** Track lengths within this count as the same recording. */
+  durTolMs: 7_000,
+  /** Candidates shown to the player when unsure. */
+  pickMax: 3,
+  /** Apple-id resolutions (iTunes data) kept on the player's phone; Spotify-derived ones are memory only (D148). */
+  resolveKeepMs: 30 * 86_400_000,
+  /** Resolutions kept per player phone. */
+  resolveMax: 400,
 } as const;

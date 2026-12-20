@@ -38,13 +38,14 @@ export function useMyStats(): MyStats {
       if (cancelled) return;
       void (async () => {
         try {
-          const [trips, walks, visits, riskingItAt] = await Promise.all([
+          const [trips, walks, visits, riskingItAt, lifetime] = await Promise.all([
             db.tripSummaries(),
             db.walks(),
             db.visits(),
             loadRiskingIt(),
+            db.lifetime(),
           ]);
-          const next: MyStatsInput = { trips, walks, visits, riskingItAt };
+          const next: MyStatsInput = { trips, walks, visits, riskingItAt, lifetime };
           cache = next;
           if (cancelled) return;
           setInput(next);

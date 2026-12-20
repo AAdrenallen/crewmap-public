@@ -2,7 +2,7 @@ import { arrivalRows, chipDue, type ChipRow } from '@crewmap/shared/companions';
 import { t } from '@crewmap/shared/i18n';
 import { formatClock } from '@crewmap/shared/units';
 import { useDriveAlong } from './companions';
-import { clearOngoing, postOngoing } from './notify';
+import { clearOngoing, onQuietDrivingChange, postOngoing } from './notify';
 import { isBackgroundQuietDriving } from './freeDrive';
 import { useApp } from './store';
 import { recordError } from './errorLog';
@@ -83,6 +83,8 @@ export function startArrivalChip(): void {
     useApp.subscribe((s, p) => {
       if (s.settings.arrivalChip !== p.settings.arrivalChip || s.allFriends !== p.allFriends) sync();
     }),
+    // D142: hide the chip when a background drive starts and bring it back when it ends or the app opens.
+    onQuietDrivingChange(sync),
   ];
   // A chip left from before the app was killed: cleared unless someone is still on the way.
   apply(null, '', '');

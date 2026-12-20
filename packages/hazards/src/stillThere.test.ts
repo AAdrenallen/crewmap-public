@@ -16,4 +16,12 @@ describe('still there? confirmation', () => {
     const b = fuse([confirmed], 'police', confirmed.reportedAt, now).confidence;
     expect(b).toBeGreaterThan(a);
   });
+
+  it('each "not there" vote shortens the lifetime, with a floor', () => {
+    const one = reportExpiresAt({ ...base, votes: { a: 1, b: -1 } });
+    const none = reportExpiresAt({ ...base, votes: { a: 1 } });
+    expect(one).toBeLessThan(none);
+    const many = reportExpiresAt({ ...base, votes: { a: -1, b: -1, c: -1, d: -1, e: -1, f: -1 } });
+    expect(many).toBeGreaterThan(0);
+  });
 });

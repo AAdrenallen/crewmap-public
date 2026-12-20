@@ -50,7 +50,7 @@ export function LocatePill({ id, driving, style }: { id: string; driving: boolea
   const run = (a: LocateAction) => {
     clearLocate();
     if (a === 'directions' && target.kind !== 'hidden')
-      router.push({ pathname: '/route', params: { name: f.profile.name, lat: String(target.lat), lng: String(target.lng) } });
+      router.push({ pathname: '/route', params: { name: f.profile.name, lat: String(target.lat), lng: String(target.lng), friend: id } });
     else if (a === 'along') router.push(inDriveAlong ? '/drive-along' : { pathname: '/search', params: { with: id } });
     else if (a === 'ask') void engine.asks.ask(id, 'where');
     else if (a === 'askOnce') void engine.asks.ask(id, 'once');

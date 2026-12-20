@@ -16,9 +16,9 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform, type MediaAction, type MediaBrowseItem } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
-import { parseSongInput } from '@crewmap/shared/music';
+import { MUSIC, PROVIDERS, parseSongInput, parseSongLink, pickMatch, type TrackRef } from '@crewmap/shared/music';
 import { engine } from '../../core/engine';
-import { useMusic } from '../../core/musicQueue';
+import { resolveSongLink, searchCatalog, useMusic } from '../../core/musicQueue';
 import { useApp } from '../../core/store';
 import { Icon } from '../kitIcons';
 import { useLayoutMode } from '../layout';
@@ -51,6 +51,12 @@ function MusicDrawerBody() {
   const host = useMusic((s) => s.host);
   const guests = useMusic((s) => s.guests);
   const syncHost = useMusic((s) => s.syncHost);
+  // D148: the player must act (unsure match, one-tap open, different song): shown here so the queue never stalls unseen.
+  const curId = useMusic((s) => s.host?.queue.current?.id ?? null);
+  const choice = useMusic((s) => (s.choice?.id === curId ? s.choice : null));
+  const prompt = useMusic((s) => (s.prompt?.id === curId ? s.prompt : null));
+  const wrong = useMusic((s) => !!curId && s.wrong === curId);
+  const [queueing, setQueueing] = useState(false);
   const crews = useApp((s) => s.crews);
   const allFriends = useApp((s) => s.allFriends);
 
@@ -144,17 +150,32 @@ function MusicDrawerBody() {
     setQuery('');
   };
 
-  const queueQueryForCrew = () => {
+  /**
+   * D148: a pasted song link from any service is read keylessly (ids, title, art); typed text gets the catalog's ids
+   * only when the top hit clearly matches what was typed. A link without a readable title opens the queue screen.
+   */
+  const queueQueryForCrew = async () => {
     const q = query.trim();
-    if (!q) return;
-    const parsed = parseSongInput(q) ?? { title: q, artist: '', url: null };
-    if (host) {
-      engine.musicQueues.hostQueue(parsed);
-      setQuery('');
-    } else if (activeGuest?.joined) {
-      void engine.musicQueues.queueTo(activeGuest.host, parsed);
-      setQuery('');
+    if (!q || queueing) return;
+    if (!host && !activeGuest?.joined) return;
+    setQueueing(true);
+    let song: { title: string; artist: string; url: string | null; ref?: TrackRef } = parseSongInput(q);
+    if (parseSongLink(q)) {
+      const r = await resolveSongLink(q);
+      if (typeof r === 'object' && r.title) song = { title: r.title, artist: r.artist, url: r.url, ref: r.ref };
+    } else if (song.title) {
+      const found = await searchCatalog(q, MUSIC.searchLimit);
+      const m = pickMatch({ title: song.title, artist: song.artist }, found.hits);
+      if (m.sure) song = { title: m.sure.title, artist: m.sure.artist, url: null, ref: m.sure.ref };
     }
+    setQueueing(false);
+    if (!song.title) {
+      openCrewQueueScreen();
+      return;
+    }
+    if (host) engine.musicQueues.hostQueue(song);
+    else if (activeGuest?.joined) void engine.musicQueues.queueTo(activeGuest.host, song);
+    setQuery('');
   };
 
   const onTapItem = (it: MediaBrowseItem) => {
@@ -343,8 +364,8 @@ function MusicDrawerBody() {
                 {(host || activeGuest?.joined) && (
                   <Pressable
                     testID="music-search-queue"
-                    onPress={queueQueryForCrew}
-                    disabled={!query.trim()}
+                    onPress={() => void queueQueryForCrew()}
+                    disabled={!query.trim() || queueing}
                     style={[styles.actionPill, { backgroundColor: th.accentSoft, borderWidth: 1, borderColor: th.accent, opacity: query.trim() ? 1 : 0.45 }]}
                   >
                     <Text style={[type.caption, font('bold'), { color: th.accent }]}>{t('music.queueForCrew')}</Text>
@@ -369,6 +390,18 @@ function MusicDrawerBody() {
                     <Text style={[type.caption, font('bold'), { color: th.accent }]}>{t('mq.openQueue')}</Text>
                   </Pressable>
                 </View>
+                {host && (choice || prompt || wrong) && (
+                  <Pressable
+                    testID="music-drawer-attention"
+                    accessibilityRole="button"
+                    onPress={() => (prompt ? engine.musicQueues.openPrompt(prompt) : openCrewQueueScreen())}
+                    style={[styles.actionPill, { backgroundColor: th.accent, alignSelf: 'flex-start' }]}
+                  >
+                    <Text style={[type.caption, font('bold'), { color: th.onAccent }]}>
+                      {prompt ? t('mq.openIn', { app: PROVIDERS.find((p) => p.id === prompt.app)?.label ?? t('mq.playerApp') }) : wrong ? t('mq.wrongSong') : t('mq.pickOne')}
+                    </Text>
+                  </Pressable>
+                )}
                 {activeGuest?.joined && (
                   <View style={styles.convoyActions}>
                     <Pressable

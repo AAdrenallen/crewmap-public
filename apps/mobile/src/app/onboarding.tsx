@@ -12,13 +12,14 @@ import { decodeInvite } from '@crewmap/p2p';
 import { loadClipboard, pickupClipboardInvite } from '../core/clipboardInvite';
 import { engine } from '../core/engine';
 import { inviteErrorMessage, inviteStash } from '../core/inviteErrors';
+import { joinPhaseText, resetJoinProgress, useJoinProgress } from '../core/joinProgress';
 import { JoinCodeField } from '../ui/JoinCode';
 import { CheckInOptIn, useCheckInChoice } from '../ui/safety/CheckInOptIn';
 import { notificationsPermission, requestNotifications } from '../core/notify';
 import { PART_TABS, PartOptions, PartTabs, RidePicker } from '../ui/avatar/AvatarPickers';
 import { AvatarStage } from '../ui/avatar/AvatarStage';
 import { pushUndo } from '../ui/avatar/avatarParts';
-import { Badge, Button, Card, Chip, Field, Icon, IconButton, IconTile, KeyboardScroll, type IconName } from '../ui/kit';
+import { Badge, Button, Card, Chip, Field, Icon, IconButton, IconTile, KeyboardScroll, T, type IconName } from '../ui/kit';
 import { pageX, useLayoutMode } from '../ui/layout';
 import { advance, back, celebrateMs, isInviteLink, progress, STAGE_STEPS, STEPS, type Step } from '../ui/onboarding/steps';
 import { elevation, font, palette, radius, space, type, useTheme } from '../ui/theme';
@@ -269,6 +270,7 @@ export default function Onboarding() {
 
   // Once: the celebration timer and a tap on it may both fire.
   const entered = useRef(false);
+  const joinPhase = useJoinProgress((s) => joinPhaseText(s.phase));
   const enterMap = useCallback(() => {
     if (entered.current) return;
     entered.current = true;
@@ -276,6 +278,7 @@ export default function Onboarding() {
   }, [router]);
 
   const finish = async (mode: 'create' | 'join', codeLink?: string) => {
+    if (mode === 'join') resetJoinProgress();
     setBusy(mode);
     setError(null);
     try {
@@ -516,6 +519,7 @@ export default function Onboarding() {
                     />
                   </View>
                   <JoinCodeField disabled={busy !== null} onLink={(l) => void finish('join', l)} />
+                  {busy === 'join' && joinPhase && <T soft testID="onb-join-phase">{joinPhase}</T>}
                 </Card>
               );
               return isInviteLink(link) ? <>{joinCard}{or}{createCard}</> : <>{createCard}{or}{joinCard}</>;

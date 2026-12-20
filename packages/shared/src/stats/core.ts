@@ -1,5 +1,6 @@
 import { haversineM } from '../geo';
 import type { RiskyEventKind } from '../driving/types';
+import type { Lifetime } from './lifetime';
 
 export interface TripSummary {
   id: string;
@@ -86,7 +87,7 @@ export function periodStart(period: Period, now: number, tzOffsetMin: number): n
 }
 
 export function computeStats(
-  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; lateNightTrips?: number },
+  input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; lateNightTrips?: number; lifetime?: Lifetime | null },
   period: Period,
   now: number,
   tzOffsetMin: number,
@@ -153,7 +154,20 @@ export function computeStats(
     cleanTripStreak: clean,
     badges: [],
   };
-  stats.badges = badgesFor(input, stats, tzOffsetMin);
+  // 'All' adds what the retention purge folded away (D144); the folded rows are gone, so nothing counts twice.
+  const life = period === 'all' ? input.lifetime : null;
+  if (life) {
+    const scoredM = wsum + life.scoredM;
+    stats.drivenKm = round1(trips.reduce((s, t) => s + t.distanceM, 0) / 1000 + life.drivenM / 1000);
+    stats.walkedKm = round1(walks.reduce((s, w) => s + w.distanceM, 0) / 1000 + life.walkedM / 1000);
+    stats.movingMin = Math.round((trips.reduce((s, t) => s + t.durationS, 0) + walks.reduce((s, w) => s + (w.endedAt - w.startedAt) / 1000, 0) + life.driveS + life.walkS) / 60);
+    stats.trips += life.drives;
+    stats.avgScore = scoredM > 0 ? Math.round((scored.reduce((s, t) => s + t.score! * t.distanceM, 0) + life.scoreDist) / scoredM) : null;
+    for (const [k, n] of Object.entries(life.events)) events[k as RiskyEventKind] = (events[k as RiskyEventKind] ?? 0) + (n ?? 0);
+    if (life.longestM > (longest?.distanceM ?? 0)) stats.longestTrip = { id: '', km: round1(life.longestM / 1000) };
+    stats.topSpeedKph = Math.max(stats.topSpeedKph, life.topKph);
+  }
+  stats.badges = badgesFor({ ...input, lifetime: life }, stats, tzOffsetMin);
   return stats;
 }
 
@@ -161,11 +175,13 @@ function round1(x: number): number {
   return Math.round(x * 10) / 10;
 }
 
-export function badgesFor(input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[] }, s: Stats, tzOffsetMin: number): BadgeId[] {
+/** `lifetime` (D144, 'All' only): purged drives still count, and badges recorded before a purge stay earned. */
+export function badgesFor(input: { trips: TripSummary[]; walks: WalkSummary[]; visits: Visit[]; lifetime?: Lifetime | null }, s: Stats, tzOffsetMin: number): BadgeId[] {
   const out: BadgeId[] = [];
+  const life = input.lifetime;
   const all = input.trips.filter((t) => !t.passenger);
-  if (all.filter((t) => (t.score ?? 0) >= 95).length >= 5) out.push('smoothOperator');
-  if (all.filter((t) => (t.events.lateNight ?? 0) > 0).length >= 3) out.push('nightOwl');
+  if (all.filter((t) => (t.score ?? 0) >= 95).length + (life?.smooth ?? 0) >= 5) out.push('smoothOperator');
+  if (all.filter((t) => (t.events.lateNight ?? 0) > 0).length + (life?.lateNight ?? 0) >= 3) out.push('nightOwl');
   if (s.drivenKm >= 500) out.push('roadWarrior');
   if (new Set(input.visits.map((v) => v.city).filter(Boolean)).size >= 10) out.push('explorer');
   if (all.some((t) => {
@@ -176,7 +192,9 @@ export function badgesFor(input: { trips: TripSummary[]; walks: WalkSummary[]; v
   const recent = [...all].sort((a, b) => b.startedAt - a.startedAt).slice(0, 20);
   if (recent.length >= 20 && recent.every((t) => (t.events.hardBrake ?? 0) === 0)) out.push('featherFoot');
   if (s.walkedKm >= 50) out.push('walker');
-  return out;
+  if (!life) return out;
+  const earned = new Set(out);
+  return BADGES.filter((b) => earned.has(b) || life.badges[b] !== undefined);
 }
 
 // --- Visibility (F1e) -------------------------------------------------------------------------------------------------

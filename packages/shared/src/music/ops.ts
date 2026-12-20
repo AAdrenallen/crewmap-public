@@ -1,4 +1,5 @@
 import { MUSIC } from './thresholds';
+import { parsePinned, parseTrackRef, type PinnedPlaylist, type ProviderId, PROVIDERS, type TrackRef } from './catalog';
 
 /**
  * Crew music queue wire ops (D92), carried sealed to one recipient (kind 'music'). Host → crewmate: `open` (a queue
@@ -12,15 +13,17 @@ export interface WireSong {
   title: string;
   artist: string;
   url: string | null;
+  /** D141: catalog identity (optional; older builds drop it). */
+  ref?: TrackRef;
 }
 
 export type MusicOp =
   | { v: 1; op: 'open'; s: string; t: number }
-  | { v: 1; op: 'state'; s: string; t: number; seq: number; cur: WireSong | null; up: WireSong[] }
+  | { v: 1; op: 'state'; s: string; t: number; seq: number; cur: WireSong | null; up: WireSong[]; app?: ProviderId; pl?: PinnedPlaylist }
   | { v: 1; op: 'end'; s: string; t: number }
   | { v: 1; op: 'join'; s: string; t: number }
   | { v: 1; op: 'leave'; s: string; t: number }
-  | { v: 1; op: 'add'; s: string; t: number; song: { id: string; title: string; artist: string; url: string | null } }
+  | { v: 1; op: 'add'; s: string; t: number; song: { id: string; title: string; artist: string; url: string | null; ref?: TrackRef } }
   | { v: 1; op: 'remove'; s: string; t: number; id: string };
 
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -34,7 +37,10 @@ function song(raw: unknown, needBy: boolean): WireSong | null {
   const title = str(o.title, MUSIC.textMax).trim();
   if (!title) return null;
   const url = typeof o.url === 'string' && o.url ? o.url.slice(0, MUSIC.urlMax) : null;
-  return { id: o.id, by: needBy ? (o.by as string) : '', title, artist: str(o.artist, MUSIC.textMax).trim(), url };
+  const w: WireSong = { id: o.id, by: needBy ? (o.by as string) : '', title, artist: str(o.artist, MUSIC.textMax).trim(), url };
+  const ref = parseTrackRef(o.ref);
+  if (ref) w.ref = ref;
+  return w;
 }
 
 /** Validates a decrypted op; null when malformed or unknown (newer builds may add ops). */
@@ -58,11 +64,15 @@ export function parseMusicOp(raw: unknown): MusicOp | null {
         const w = song(x, true);
         if (w) up.push(w);
       }
-      return { v: 1, op: 'state', s, t, seq: o.seq, cur, up };
+      const st: Extract<MusicOp, { op: 'state' }> = { v: 1, op: 'state', s, t, seq: o.seq, cur, up };
+      if (PROVIDERS.some((p) => p.id === o.app)) st.app = o.app as ProviderId;
+      const pl = parsePinned(o.pl);
+      if (pl) st.pl = pl;
+      return st;
     }
     case 'add': {
       const w = song(o.song, false);
-      return w ? { v: 1, op: 'add', s, t, song: { id: w.id, title: w.title, artist: w.artist, url: w.url } } : null;
+      return w ? { v: 1, op: 'add', s, t, song: { id: w.id, title: w.title, artist: w.artist, url: w.url, ...(w.ref ? { ref: w.ref } : {}) } } : null;
     }
     case 'remove':
       return idOk(o.id) ? { v: 1, op: 'remove', s, t, id: o.id } : null;

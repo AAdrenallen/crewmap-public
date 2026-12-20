@@ -16,6 +16,7 @@
     "test:tools": "node --test \"tools/test/*.test.mjs\"",
     "android": "bash tools/android-dev.sh",
     "sim": "pnpm --filter @crewmap/replay sim",
+    "sim:ratchet": "pnpm --filter @crewmap/replay sim:ratchet",
     "relay": "pnpm --filter @crewmap/relay start"
   },
   "devDependencies": {

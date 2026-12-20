@@ -5,7 +5,7 @@ import { fromUtf8, utf8 } from './crypto/sodium';
 import { GroupHub, HUB, HUB_FRAME, type HubChange, type HubRole, type HubStatus } from './hub';
 import { raceRelays } from './outbox';
 import { CAPS } from './protocol';
-import { NostrCarrier } from './transport/nostr';
+import { NostrCarrier, type ReplayCursors } from './transport/nostr';
 import {
   DEFAULT_PUBLIC_RELAYS,
   DEFAULT_TRANSPORT_CONFIG,
@@ -144,6 +144,8 @@ export interface RouterOptions {
   /** Optional persistent deduplication sets preserved across radio stop/start sleep cycles. */
   seenNostrIds?: Set<string>;
   seenEnvelopeIds?: Set<string>;
+  /** D136 replay cursors + learned sender clock lag, kept across router restarts (one per crew). */
+  replayCursors?: ReplayCursors;
   /** A member's advertised capability mask (from its last presence), undefined when unknown. Enables the presence topic. */
   peerCaps?: (deviceId: string) => number | null | undefined;
   /** Sender time (ms) of the newest fix already held from a member (persisted presence cache): the catch-up fetch starts there. */
@@ -219,7 +221,8 @@ export class Router {
   private readonly direct: DirectLinks | undefined;
 
   constructor(private readonly o: RouterOptions) {
-    this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds);
+    const clockOf = o.clock ?? systemClock;
+    this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds, o.replayCursors, () => clockOf.now());
     this.seenIds = o.seenEnvelopeIds ?? new Set<string>();
     this.config = o.config ?? { ...DEFAULT_TRANSPORT_CONFIG };
     this.pcRelays = [...(o.pcRelays ?? [])];
@@ -907,7 +910,11 @@ export class Router {
     }
     senderOut?.(m.sender);
     const now = this.clock.now();
-    if (!historic) this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));
+    if (!historic) {
+      this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));
+      // D136: how far this sender's clock runs behind ours sets the replay margin under the relay cursors.
+      this.carrier.cursors.noteLag(m.sender, m.sentAt, now);
+    }
     const kind = m.kind as Kind;
     // Ack even duplicates (the first ack may have been lost).
     if (KINDS[kind]?.ack) void this.sendTo(m.sender, 'ack', utf8(m.id));

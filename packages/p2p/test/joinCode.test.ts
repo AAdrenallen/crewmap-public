@@ -138,7 +138,7 @@ describe('join codes', () => {
 
     // Single use: a second joiner with the same code gets the link but the one-time invite refuses.
     const eve = generateIdentity();
-    expect(() => acceptJoinRequest(st, owner, pending, buildJoinRequest(parsed, eve, 'Eve'), NOW + 62_000)).toThrow(/already used/);
+    expect(acceptJoinRequest(st, owner, pending, buildJoinRequest(parsed, eve, 'Eve'), NOW + 62_000).refusal).toBe('used');
     // After expiry the link no longer opens.
     expect(await resolveJoinCode(joinPool, [], typed, NOW + JOIN_CODE_TTL_MS + 1, 20, CHEAP)).toBeNull();
     expect(joinCodeBucket(NOW)).toBeGreaterThan(0);

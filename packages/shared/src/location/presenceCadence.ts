@@ -94,6 +94,37 @@ export function staySince(p: { t: number; spd: number | null; stayFrom?: number 
   return p.stayFrom;
 }
 
+/** A friend's position reads "last known" once nothing newer arrived for this long (D146, friend sheet and map). */
+export const PRESENCE_STALE_MS = 5 * 60_000;
+/** Map markers show a battery glyph below this charge, not while charging (D146). */
+export const MARKER_LOW_BAT_PCT = 20;
+
+export interface MarkerState {
+  /** Faded last-known pin: stale and not in a stay. */
+  stale: boolean;
+  /** "since HH:MM" time: the stay start, or the last update when stale; null when live. */
+  since: number | null;
+  /** The last update is older than `STAY_SHOWN.maxAgeMs`: show an age, a bare clock time would mislead. */
+  old: boolean;
+  lowBat: boolean;
+}
+
+/**
+ * How a friend's map marker reads (D146). Idle phones check in rarely by design, so a friend in a stay is not dimmed
+ * (the chip says since when they are there); a quiet friend who is not in a stay fades and says since when.
+ */
+export function markerState(
+  p: { t: number; spd: number | null; stayFrom?: number; seen?: number; receivedAt?: number; bat: number | null; chg: boolean },
+  now: number,
+): MarkerState {
+  const fresh = presenceFreshAt(p);
+  const lowBat = p.bat !== null && !p.chg && p.bat < MARKER_LOW_BAT_PCT;
+  const stay = staySince(p, now);
+  if (stay !== null) return { stale: false, since: stay, old: false, lowBat };
+  if (now - fresh <= PRESENCE_STALE_MS) return { stale: false, since: null, old: false, lowBat };
+  return { stale: true, since: fresh, old: now - fresh > STAY_SHOWN.maxAgeMs, lowBat };
+}
+
 /**
  * Idle (still) presence cadence by battery and place (D128). Direction: a still phone at its own or a crewmate's home
  * is vouched for by its exit fence, so it checks in rarely; elsewhere it checks in more often, as battery allows;

@@ -6,9 +6,13 @@ import {
   CHAT_MAX_CHARS,
   ChatStore,
   crewOfThread,
+  bubbleFromEmote,
   decodeChat,
+  effectFromChat,
   encodeChat,
   hex,
+  pairedEmote,
+  shownStatus,
   sodium,
   threadOf,
   unb64,
@@ -18,8 +22,9 @@ import {
 } from '@crewmap/p2p';
 import { t } from '@crewmap/shared/i18n';
 import { decodeRideCard } from '@crewmap/shared/driving';
-import { decodeEmoteChat } from '@crewmap/shared/emotes';
+import { decodeEmoteChat, type EmoteMessage, type EmotePreset } from '@crewmap/shared/emotes';
 import type { Crews } from './crews';
+import type { Emotes } from './emotes';
 import { chatDb } from './db';
 import { say } from './nav';
 import { isMuted } from './friendPrefs';
@@ -44,6 +49,10 @@ export class Chat {
   private readonly delivered = new Set<string>();
   /** In-flight retry guard per chat id (prevents duplicate sends on rapid double-tap). */
   private readonly retrying = new Set<string>();
+  /** Acks seen before their send resolved (envelope id → ok). */
+  private readonly earlyAcks = new Map<string, boolean>();
+  /** Set by the engine: carries the live half of an emote sent from a chat (D139). */
+  emotes: Emotes | null = null;
   private readonly speechQueue = new ChatSpeechQueue();
   private offs: (() => void)[] = [];
   private deliveryHooked = false;
@@ -73,11 +82,14 @@ export class Chat {
       r.onDelivery((d) => {
         if (d.kind !== 'chat') return;
         const id = this.pending.get(d.id);
-        if (!id) return;
+        if (!id) {
+          // An ack that beat sendTo's promise: `track` applies it once the envelope id is known (bounded).
+          this.earlyAcks.set(d.id, d.ok);
+          if (this.earlyAcks.size > 64) this.earlyAcks.delete(this.earlyAcks.keys().next().value as string);
+          return;
+        }
         this.pending.delete(d.id);
-        if (d.ok) this.delivered.add(id);
-        else if (this.delivered.has(id)) return;
-        void chatDb.setStatus(id, d.ok ? 'delivered' : 'failed').then(() => this.bump());
+        this.applyDelivery(id, d.ok);
       });
     }
     void this.refreshUnread();
@@ -95,32 +107,68 @@ export class Chat {
     const text = raw.trim().slice(0, CHAT_MAX_CHARS);
     if (!text) return false;
     const crewId = crewOfThread(thread);
-    const msg: ChatMessage = {
+    return this.sendMsg(thread, {
       id: hex(sodium().randombytes_buf(12)),
       from: this.me.deviceId,
       to: crewId ? null : thread,
       text,
       t: Date.now(),
       ...(att ? { att } : {}),
-    };
-    let envId = '';
-    if (crewId) {
-      envId = await this.crews.broadcastIn(crewId, 'chat', encodeChat(msg));
-    } else {
-      const pk = this.crews.boxPkOf(thread);
-      if (pk) envId = (await this.crews.router?.sendTo(thread, 'chat', encodeChat(msg, unb64(pk)))) ?? '';
-    }
-    const row: StoredChat = { ...msg, thread, mine: true, status: envId ? 'sent' : 'failed', read: true };
-    // Register pending ack before persisting so fast direct-link acks are never missed.
-    if (envId && !crewId) this.pending.set(envId, msg.id);
-    await this.store.add(row);
+    });
+  }
+
+  /**
+   * An emote tapped in a chat (D139): one chat line and one live emote per recipient, sharing one id, so every
+   * recipient gets exactly one bubble and one effect whichever copy arrives first (packages/p2p/src/emoteChat.ts).
+   */
+  async sendEmote(thread: string, preset: EmotePreset): Promise<boolean> {
+    const crewId = crewOfThread(thread);
+    const { chat, emote } = pairedEmote({ id: hex(sodium().randombytes_buf(12)), from: this.me.deviceId, thread, preset, label: t(`emote.${preset}`), now: Date.now() });
+    const to = crewId ? (useApp.getState().crews.find((c) => c.id === crewId)?.memberIds ?? []).filter((m) => m !== this.me.deviceId) : [thread];
+    for (const m of to) void this.emotes?.send(m, emote, { haptic: false }).catch(() => undefined);
+    return this.sendMsg(thread, chat);
+  }
+
+  /** Local echo first (`pending`), then the network; delivery never moves backwards. */
+  private async sendMsg(thread: string, msg: ChatMessage): Promise<boolean> {
+    const crewId = crewOfThread(thread);
+    await this.store.add({ ...msg, thread, mine: true, status: 'pending', read: true });
     this.bump();
+    // A throw: the row is already shown, it turns failed and one tap retries it (no lost text, no duplicate).
+    const envId = await this.transmit(thread, msg).catch(() => '');
+    if (!this.delivered.has(msg.id)) await chatDb.setStatus(msg.id, envId ? 'sent' : 'failed');
+    this.bump();
+    if (envId && !crewId) this.track(envId, msg.id);
     return !!envId;
   }
 
-  /** Re-transmit a failed message in place (updates its delivery status without duplicating the row). */
+  private async transmit(thread: string, msg: ChatMessage): Promise<string> {
+    const crewId = crewOfThread(thread);
+    if (crewId) return this.crews.broadcastIn(crewId, 'chat', encodeChat(msg));
+    const pk = this.crews.boxPkOf(thread);
+    return pk ? ((await this.crews.router?.sendTo(thread, 'chat', encodeChat(msg, unb64(pk)))) ?? '') : '';
+  }
+
+  /** Delivery tracking for a 1:1 send; an ack that beat `sendTo`'s promise (fast direct link) is applied now. */
+  private track(envId: string, chatId: string): void {
+    const early = this.earlyAcks.get(envId);
+    if (early === undefined) {
+      this.pending.set(envId, chatId);
+      return;
+    }
+    this.earlyAcks.delete(envId);
+    this.applyDelivery(chatId, early);
+  }
+
+  private applyDelivery(chatId: string, ok: boolean): void {
+    if (ok) this.delivered.add(chatId);
+    else if (this.delivered.has(chatId)) return;
+    void chatDb.setStatus(chatId, ok ? 'delivered' : 'failed').then(() => this.bump());
+  }
+
+  /** Re-transmit a failed (or cut-off pending) message in place (updates its status without duplicating the row). */
   async retry(row: StoredChat): Promise<boolean> {
-    if (!row.mine || row.status !== 'failed' || this.retrying.has(row.id) || this.delivered.has(row.id)) return false;
+    if (!row.mine || shownStatus(row, Date.now()) !== 'failed' || this.retrying.has(row.id) || this.delivered.has(row.id)) return false;
     this.retrying.add(row.id);
     try {
       const crewId = crewOfThread(row.thread);
@@ -131,16 +179,15 @@ export class Chat {
         text: row.text,
         t: Date.now(),
         ...(row.att ? { att: row.att } : {}),
+        // `em` is not persisted: a retried emote line goes out unpaired; its live copy (72 h emote outbox) still carries the effect.
       };
-      let envId = '';
-      if (crewId) {
-        envId = await this.crews.broadcastIn(crewId, 'chat', encodeChat(msg));
-      } else {
-        const pk = this.crews.boxPkOf(row.thread);
-        if (pk) envId = (await this.crews.router?.sendTo(row.thread, 'chat', encodeChat(msg, unb64(pk)))) ?? '';
+      const envId = await this.transmit(row.thread, msg);
+      if (!envId) {
+        if (row.status === 'pending') await chatDb.setStatus(row.id, 'failed');
+        this.bump();
+        return false;
       }
-      if (!envId) return false;
-      if (!crewId) this.pending.set(envId, row.id);
+      if (!crewId) this.track(envId, row.id);
       if (!this.delivered.has(row.id)) await chatDb.setStatus(row.id, 'sent');
       this.bump();
       return true;
@@ -179,6 +226,25 @@ export class Chat {
     useApp.getState().set({ chatRev: useApp.getState().chatRev + 1 });
   }
 
+  /**
+   * D139: the live emote copy of a chat emote arrived (possibly before or without its chat line): store its bubble.
+   * The chat line, if it comes, is the same id and is dropped as a duplicate. No notice here: the emote makes it.
+   */
+  async addPairedBubble(from: string, msg: EmoteMessage, sentAt: number): Promise<void> {
+    if (msg.preset === 'custom') return;
+    const s = useApp.getState();
+    const row = bubbleFromEmote(from, msg, sentAt, {
+      me: this.me.deviceId,
+      label: t(`emote.${msg.preset}`),
+      sharesCrew: (crewId) => !!s.crews.find((c) => c.id === crewId)?.memberIds.includes(from),
+    });
+    if (!row) return;
+    const viewing = s.chatOpen === row.thread && AppState.currentState === 'active';
+    if (!(await this.store.add({ ...row, read: viewing }))) return;
+    await this.refreshUnread();
+    this.bump();
+  }
+
   private async receive(payload: Uint8Array, sender: string, crewId: string): Promise<void> {
     const m = decodeChat(payload, sender, this.me);
     if (!m || m.from === this.me.deviceId) return;
@@ -188,6 +254,9 @@ export class Chat {
     if (!(await this.store.add({ ...m, thread, mine: false, status: 'delivered', read: viewing }))) return;
     await this.refreshUnread();
     this.bump();
+    // D139: a paired emote line also stands for its live emote (deduped with the emote copy by sender:id).
+    const fx = effectFromChat(m);
+    if (fx) this.emotes?.receivePaired(m.from, fx.k, fx.preset, m.t);
     if (viewing) return;
     // Emote messages (1:1 and crew) are paired with live emote packets (which play sound/pop/notification); avoid double-notifying.
     if (!m.att && decodeEmoteChat(m.text) !== null) return;

@@ -1,4 +1,5 @@
 import { MUSIC } from './thresholds';
+import { sameSong, type TrackRef } from './catalog';
 
 /**
  * Crew music queue, host side (D92). Pure and immutable: every function returns a new queue.
@@ -18,6 +19,8 @@ export interface QueueItem {
   artist: string;
   /** Pasted share link, kept for display only. */
   url: string | null;
+  /** D141: catalog identity when the song was picked from search. */
+  ref?: TrackRef;
   /** Host clock when it was queued. */
   at: number;
 }
@@ -41,6 +44,7 @@ export interface SongInput {
   title: string;
   artist: string;
   url?: string | null;
+  ref?: TrackRef;
 }
 
 export type AddError = 'empty' | 'full' | 'userFull' | 'rate' | 'dup';
@@ -48,18 +52,20 @@ export type AddError = 'empty' | 'full' | 'userFull' | 'rate' | 'dup';
 const clip = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
 
 /** Title/artist/link trimmed and capped; null when there is nothing to search for. */
-export function cleanSong(input: SongInput): { title: string; artist: string; url: string | null } | null {
+export function cleanSong(input: SongInput): { title: string; artist: string; url: string | null; ref?: TrackRef } | null {
   const title = clip(input.title ?? '', MUSIC.textMax);
   const artist = clip(input.artist ?? '', MUSIC.textMax);
   const url = input.url ? clip(input.url, MUSIC.urlMax) || null : null;
   if (!title) return null;
-  return { title, artist, url };
+  return input.ref ? { title, artist, url, ref: input.ref } : { title, artist, url };
 }
 
 export function addItem(q: MusicQueue, by: string, input: SongInput, id: string, now: number): { q: MusicQueue; error: AddError | null } {
   const song = cleanSong(input);
   if (!song) return { q, error: 'empty' };
   if (q.items.some((i) => i.id === id) || q.current?.id === id) return { q, error: 'dup' };
+  // D141: the same song (normalized title + artist) pending or playing is refused, whoever suggested it.
+  if (q.items.some((i) => sameSong(i, song)) || (q.current && sameSong(q.current, song))) return { q, error: 'dup' };
   if (q.items.length >= MUSIC.maxItems) return { q, error: 'full' };
   if (q.items.filter((i) => i.by === by).length >= MUSIC.maxPerUser) return { q, error: 'userFull' };
   const recent = (q.adds[by] ?? []).filter((t) => now - t < 60_000);

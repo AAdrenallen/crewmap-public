@@ -8,13 +8,18 @@ export interface Member extends PublicIdentity {
   name: string;
   role: Role;
   joinedAt: number;
+  /**
+   * D137: an admin promoted only to invite. On the wire it is a plain 'admin' (every build since 2026-11-24 validates
+   * admin-signed adds), so this narrows what this build's UI offers, never what replay accepts.
+   */
+  scope?: 'invite';
 }
 
 export type OpBody =
   | { type: 'create'; name: string; owner: PublicIdentity; ownerName: string }
   | { type: 'add'; member: PublicIdentity; name: string; role: 'admin' | 'member'; inviteId?: string }
   | { type: 'remove'; deviceId: string }
-  | { type: 'role'; deviceId: string; role: 'admin' | 'member' }
+  | { type: 'role'; deviceId: string; role: 'admin' | 'member'; scope?: 'invite' }
   | { type: 'rename'; name: string }
   | { type: 'epoch'; epoch: number; sealed: Record<string, string> };
 
@@ -143,7 +148,13 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
       case 'role':
         if (op.by !== st.ownerId) throw new CircleError('only the owner changes roles');
         if (!st.members.has(b.deviceId) || b.deviceId === st.ownerId) throw new CircleError('role: bad target');
-        st.members.get(b.deviceId)!.role = b.role;
+        {
+          const m = st.members.get(b.deviceId)!;
+          m.role = b.role;
+          // D137: additive field; older builds ignore it and see a plain admin.
+          if (b.role === 'admin' && b.scope === 'invite') m.scope = 'invite';
+          else delete m.scope;
+        }
         break;
       case 'rename':
         st.name = b.name;
@@ -215,8 +226,10 @@ export class CircleAdmin {
     return this.withRotation(st, { type: 'remove', deviceId }, now);
   }
 
-  setRole(st: CircleState, deviceId: string, role: 'admin' | 'member', now: number): CircleOp[] {
-    return [this.append(st, { type: 'role', deviceId, role }, now)];
+  setRole(st: CircleState, deviceId: string, role: 'admin' | 'member', now: number, scope?: 'invite'): CircleOp[] {
+    const body: OpBody = { type: 'role', deviceId, role };
+    if (role === 'admin' && scope) body.scope = scope;
+    return [this.append(st, body, now)];
   }
 
   rename(st: CircleState, name: string, now: number): CircleOp[] {

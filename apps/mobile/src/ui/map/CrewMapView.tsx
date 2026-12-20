@@ -40,8 +40,12 @@ import Mapbox, {
 import { RURAL_BUILDING_FILTER, RURAL_MIN_ZOOM, ruralBuildingStyle } from './ruralBuildings';
 import { resolveMapAppearance,WORLD_TINT_GEOJSON, type ResolvedMapAppearance } from './mapAppearance';
 import { policeDensity, type MergedHazard } from '@crewmap/hazards';
-import { formatMinutes } from '@crewmap/shared/units';
+import { formatClock, formatMinutes } from '@crewmap/shared/units';
 import { minutesLeft } from '@crewmap/shared/companions';
+import { t } from '@crewmap/shared/i18n';
+import { agoParts } from '@crewmap/shared/friend';
+import { markerState } from '@crewmap/shared/location';
+import { BatteryIcon } from '../kit';
 import { useNow } from '../friend/useNow';
 import { lightPreset } from '@crewmap/shared/sun';
 import { bearingDeg, slicePolyline } from '@crewmap/shared/geo';
@@ -482,19 +486,26 @@ const FriendMarker = memo(function FriendMarker({
   f,
   onPress,
   visible,
+  stale,
+  since,
+  lowBat,
 }: {
   f: StoreState['friends'][string];
   onPress: (id: string) => void;
   visible: boolean;
+  stale: boolean;
+  since: string | null;
+  lowBat: boolean;
 }) {
   const p = f.presence!;
-  // Tweened between presence updates (dead reckoning on their speed/heading, corrections blended).
-  const pose = useFriendPose({ key: p.t, lat: p.lat, lng: p.lng, spd: p.spd, hdg: p.hdg });
+  // Tweened between presence updates (dead reckoning on their speed/heading, corrections blended). A last-known
+  // (stale) pin stays exactly where it was received: extrapolating would show a fresher position than they share (D146).
+  const pose = useFriendPose({ key: p.t, lat: p.lat, lng: p.lng, spd: stale ? null : p.spd, hdg: stale ? null : p.hdg });
   const coord = useMemo(() => [pose.lng, pose.lat], [pose.lng, pose.lat]);
   const heading = useFrameHeading(pose.heading);
   return (
     <MarkerView coordinate={coord} allowOverlap allowOverlapWithPuck anchor={MARKER_ANCHOR}>
-      <FriendMarkerBody f={f} heading={heading} onPress={onPress} visible={visible} />
+      <FriendMarkerBody f={f} heading={heading} onPress={onPress} visible={visible} stale={stale} since={since} lowBat={lowBat} />
     </MarkerView>
   );
 });
@@ -504,11 +515,17 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
   heading,
   onPress,
   visible,
+  stale,
+  since,
+  lowBat,
 }: {
   f: StoreState['friends'][string];
   heading: number | null;
   onPress: (id: string) => void;
   visible: boolean;
+  stale: boolean;
+  since: string | null;
+  lowBat: boolean;
 }) {
   const p = f.presence!;
   // Driving: a bigger touch target; the label carries the routed drive time (primary friend metric).
@@ -519,10 +536,23 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
   const once = f.once && f.once.until > now ? `◷ ${minutesLeft(f.once.until, now)}m` : null;
   // Convoy (D65): place in the line; the store changes only when the order does.
   const order = useDriveAlong((s) => s.convoyOrder[f.profile.deviceId] ?? null);
-  const label = `${order !== null ? `${order}. ` : ''}${[f.profile.name, eta, once].filter(Boolean).join(' · ')}`;
+  const name = `${order !== null ? `${order}. ` : ''}${f.profile.name}`;
+  // D146: the name truncates first; ETA (or "since" for a last-known pin, or a stay without ETA) keeps its own chip.
+  const tail = [stale ? since : (eta ?? since), once].filter(Boolean).join(' · ');
+  const bat = lowBat && p.bat !== null ? p.bat : null;
+  const a11y = [name, stale ? t('map.lastKnown') : null, tail || null, bat !== null ? t('map.batteryA11y', { pct: bat }) : null]
+    .filter(Boolean)
+    .join(', ');
   const handlePress = useCallback(() => onPress(f.profile.deviceId), [onPress, f.profile.deviceId]);
   return (
-    <View accessible accessibilityRole="button" accessibilityLabel={f.profile.name} onTouchEnd={handlePress} style={[styles.marker, driving && styles.markerDrive]}>
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      onTouchEnd={handlePress}
+      style={[styles.marker, driving && styles.markerDrive, stale && styles.markerStale]}
+      testID={stale ? `friend-marker-stale-${f.profile.name}` : undefined}
+    >
       <MapSprite
         avatar={f.profile.avatar}
         car={f.profile.car}
@@ -534,9 +564,20 @@ const FriendMarkerBody = memo(function FriendMarkerBody({
         visible={visible}
       />
       <View style={styles.nameChip}>
-        <Text style={styles.name} numberOfLines={1}>
-          {label}
+        <Text style={[styles.name, styles.nameShrink]} numberOfLines={1}>
+          {name}
         </Text>
+        {!!tail && (
+          <Text style={[styles.name, styles.tail]} numberOfLines={1}>
+            {tail}
+          </Text>
+        )}
+        {bat !== null && (
+          <View style={styles.bat}>
+            <BatteryIcon pct={bat} size={9} color="#fff" />
+            <Text style={styles.name}>{t('map.battery', { pct: bat })}</Text>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -552,11 +593,22 @@ const FriendMarkers = memo(function FriendMarkers({
   visible: boolean;
 }) {
   const friends = useApp((s) => s.friends);
+  // One minute tick for every marker's stale/since state (D146); markers get primitives, so they re-render on a flip.
+  const now = useNow(60_000);
   return (
     <>
-      {Object.values(friends).map((f) =>
-        f.presence && !f.paused && !hidden.has(f.profile.deviceId) ? <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} visible={visible} /> : null,
-      )}
+      {Object.values(friends).map((f) => {
+        // Paused = ghost mode, hidden from me or trip-only off a trip: their position is withdrawn, never a pin (D146).
+        if (!f.presence || f.paused || hidden.has(f.profile.deviceId)) return null;
+        const m = markerState(f.presence, now);
+        const since =
+          m.since === null
+            ? null
+            : m.old
+              ? (({ unit, n }) => t(`friend.ago.${unit}`, { n }))(agoParts(m.since, now))
+              : t('map.since', { time: formatClock(m.since) });
+        return <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} visible={visible} stale={m.stale} since={since} lowBat={m.lowBat} />;
+      })}
     </>
   );
 });
@@ -1139,13 +1191,20 @@ export const CrewMapView = memo(
 const styles = StyleSheet.create({
   marker: { alignItems: 'center' },
   markerDrive: { padding: 12 },
+  markerStale: { opacity: 0.45 },
   nameChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     marginTop: -6,
     backgroundColor: 'rgba(14,18,32,0.82)',
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 2,
-    maxWidth: 140,
+    maxWidth: 180,
   },
   name: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  nameShrink: { flexShrink: 1 },
+  tail: { flexShrink: 0, opacity: 0.85 },
+  bat: { flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 },
 });

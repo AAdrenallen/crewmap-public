@@ -273,15 +273,6 @@ export default function StatsScreen() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
                     <ScoreRing score={s.avgScore ?? null} size={104} label={t('stats.trend')} />
                     <View style={{ flex: 1, gap: 10, minWidth: 0 }}>
-                      {s.cleanTripStreak !== undefined && (
-                        <View style={styles.inline}>
-                          <Icon name="shield" color={palette.ok} size={20} />
-                          <Text style={[styles.inlineNum, { color: th.text }]}>{s.cleanTripStreak}</Text>
-                          <Text style={[styles.tileLabel, styles.shrink, { color: th.textSoft }]} numberOfLines={1}>
-                            {t('stats.cleanStreak')}
-                          </Text>
-                        </View>
-                      )}
                       {s.activeStreakDays !== undefined && (
                         <View style={styles.inline}>
                           <Icon name="flame" color="#FB8C00" size={18} />
@@ -306,7 +297,7 @@ export default function StatsScreen() {
               {tile('speed', palette.pop, t('stats.top'), s.topSpeedKph !== undefined ? formatSpeed(s.topSpeedKph, lang()) : undefined, undefined, open('topSpeed'))}
               {tile('pin', '#FB8C00', t('stats.places'), s.places)}
               {tile('city', palette.grey, t('stats.cities'), s.cities)}
-              {s.avgScore === undefined && tile('shield', palette.ok, t('stats.cleanStreak'), s.cleanTripStreak)}
+              {tile('shield', palette.ok, t('stats.cleanStreak'), s.cleanTripStreak)}
             </View>
             {s.events && (
               <View>

@@ -21,3 +21,4 @@ export * from './gpsLoss';
 export * from './followDrive';
 export * from './sameSide';
 export * from './ghost';
+export * from './liveDest';

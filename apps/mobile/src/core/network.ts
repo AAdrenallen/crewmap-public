@@ -15,6 +15,7 @@ import {
   type HubStatus,
   type Presence,
   type RelayPool,
+  ReplayCursors,
   type SharingPolicy,
   type UserOverride,
   type WakeService,
@@ -86,6 +87,8 @@ export class Network {
   private sentinelOff: (() => void) | null = null;
   private readonly seenNostrIds = new Set<string>();
   private readonly seenEnvelopeIds = new Set<string>();
+  /** D136: per-relay replay cursors, kept across router restarts like the seen sets (in memory only). */
+  private readonly replayCursors = new ReplayCursors();
   private docHydrated = false;
   private hasLoadedPresence = false;
 
@@ -120,6 +123,7 @@ export class Network {
       wakeEndpointOf: (id) => this.doc.profile(id)?.wake ?? null,
       seenNostrIds: this.seenNostrIds,
       seenEnvelopeIds: this.seenEnvelopeIds,
+      replayCursors: this.replayCursors,
       // Capability masks from friends' last presence (persisted in the presence cache): unknown keeps the circle topic.
       peerCaps: (id) => this.presenceBook?.get(id)?.cp,
       // Newest fix held per friend (same cache): an app-open fetch asks only for fixes after it.
@@ -210,13 +214,15 @@ export class Network {
   }
 
   /** Transport health for the map chip: unacknowledged messages and open relay sockets. */
-  connectivity(): { started: boolean; queued: number; relaysUp: number; relaysTotal: number } {
+  connectivity(): { started: boolean; queued: number; relaysUp: number; relaysTotal: number; relays: { url: string; up: boolean }[] } {
     const status = this.pool.listConnectionStatus?.();
     let up = 0;
-    status?.forEach((ok) => {
+    const relays: { url: string; up: boolean }[] = [];
+    status?.forEach((ok, url) => {
       if (ok) up++;
+      relays.push({ url, up: !!ok });
     });
-    return { started: !!this.router, queued: this.router?.queued ?? 0, relaysUp: up, relaysTotal: status?.size ?? 0 };
+    return { started: !!this.router, queued: this.router?.queued ?? 0, relaysUp: up, relaysTotal: status?.size ?? 0, relays };
   }
 
   stop(): void {
