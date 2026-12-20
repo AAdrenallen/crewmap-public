@@ -8,6 +8,53 @@ const { withDangerousMod, withMainApplication } = require('@expo/config-plugins'
  * 2) Ensures `ai.onnxruntime.reactnative.OnnxruntimePackage()` is registered in `MainApplication.kt`
  *    so `NativeModules.Onnxruntime` is never null under React Native New Architecture.
  */
+const ORT_IOS_PATCHED_MM = `// Patched for React Native 0.88 Bridgeless / New Architecture (RCTTurboModuleWithJSIBindings).
+#import "OnnxruntimeModule.h"
+#include "JsiMain.h"
+
+#import <Foundation/Foundation.h>
+#import <React/RCTLog.h>
+#import <ReactCommon/RCTInteropTurboModule.h>
+#import <ReactCommon/RCTTurboModule.h>
+#import <ReactCommon/RCTTurboModuleWithJSIBindings.h>
+#import <jsi/jsi.h>
+
+@interface OnnxruntimeModule () <RCTTurboModule, RCTTurboModuleWithJSIBindings>
+@end
+
+@implementation OnnxruntimeModule
+
+@synthesize bridge = _bridge;
+
+static std::shared_ptr<onnxruntimejsi::Env> env;
+
+RCT_EXPORT_MODULE(Onnxruntime)
+
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+    (const facebook::react::ObjCTurboModule::InitParams &)params {
+  return std::make_shared<facebook::react::ObjCInteropTurboModule>(params);
+}
+
+- (void)installJSIBindingsWithRuntime:(facebook::jsi::Runtime &)runtime
+                          callInvoker:(const std::shared_ptr<facebook::react::CallInvoker> &)callinvoker {
+  @try {
+    env = onnxruntimejsi::install(runtime, callinvoker);
+  } @catch (...) {
+    RCTLogError(@"onnxruntime JSI install failed");
+  }
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(install) {
+  return @YES;
+}
+
+- (void)dealloc {
+  env.reset();
+}
+
+@end
+`;
+
 module.exports = function withOrtGradle9Fix(config) {
   config = withDangerousMod(config, [
     'android',
@@ -42,6 +89,15 @@ module.exports = function withOrtGradle9Fix(config) {
           "'../../../node_modules/onnxruntime-react-native'",
         );
         if (next !== src) fs.writeFileSync(podfile, next, 'utf8');
+      }
+      const mmCandidates = [
+        path.resolve(c.modRequest.projectRoot, 'node_modules/onnxruntime-react-native/ios/OnnxruntimeModule.mm'),
+        path.resolve(c.modRequest.projectRoot, '../../node_modules/onnxruntime-react-native/ios/OnnxruntimeModule.mm'),
+      ];
+      for (const mmPath of mmCandidates) {
+        if (!fs.existsSync(mmPath)) continue;
+        const cur = fs.readFileSync(mmPath, 'utf8');
+        if (!cur.includes('getTurboModule:')) fs.writeFileSync(mmPath, ORT_IOS_PATCHED_MM, 'utf8');
       }
       return c;
     },
