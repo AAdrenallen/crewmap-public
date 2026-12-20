@@ -1151,5 +1151,6 @@ Read-only review of the 54 commits since 2026-12-12 (three reviewers + direct ch
 - Unverified on a phone: Add friend flow creating/sharing an invite link/QR or timed join code from `crew.tsx` and `CrewFilterMenu`, and auto-creating a `Friends` crew when none is inviteable.
 - Unverified on a phone: Automatic `All Friends` crew chip in `crew.tsx` and row in `Settings -> Sharing` appearing once a friend exists, removing a friend from All Friends, and editing the All Friends sharing override with individual overrides winning on both Android and iPhone.
 - Unverified on a phone: iOS SideStore IPA and Verify native builds CI workflows completing `pod install` cleanly after the `app.config.ts` plugin-order fix.
+- Follow-up CI fix: `35ca416` fixed the hoisted `onnxruntime-react-native` podspec path in `pod install`, revealing a separate third-party TLS cert mismatch on `download.onnxruntime.ai` (`onnxruntime-c` 1.30.0 serving `*.azureedge.net`). Added `tools/ci/fetch-ort-ios-pod.sh` (used by both `ios-sidestore.yml` and `verify-native.yml`) to fetch the matching official `Microsoft.ML.OnnxRuntime` 1.24.3 NuGet package from `api.nuget.org` over strict TLS and register it as a local `:path` pod.
 - Unverified on a phone: Quantized presence fixes and `offline -> online` `catchUp()` recovery across a dead zone on Android and iPhone.
 

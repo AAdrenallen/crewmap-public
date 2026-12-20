@@ -45,6 +45,9 @@ jobs:
         working-directory: apps/mobile
         run: npx expo prebuild --platform ios --no-install
 
+      - name: Fetch official onnxruntime-c iOS pod (NuGet)
+        run: bash tools/ci/fetch-ort-ios-pod.sh
+
       - name: CocoaPods install
         working-directory: apps/mobile/ios
         run: pod install
