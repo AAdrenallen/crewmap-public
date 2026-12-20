@@ -29,6 +29,24 @@ module.exports = function withOrtGradle9Fix(config) {
     },
   ]);
 
+  config = withDangerousMod(config, [
+    'ios',
+    async (c) => {
+      const podfile = path.resolve(c.modRequest.platformProjectRoot, 'Podfile');
+      const localPkg = path.resolve(c.modRequest.projectRoot, 'node_modules/onnxruntime-react-native');
+      const rootPkg = path.resolve(c.modRequest.projectRoot, '../../node_modules/onnxruntime-react-native');
+      if (fs.existsSync(podfile) && !fs.existsSync(localPkg) && fs.existsSync(rootPkg)) {
+        const src = fs.readFileSync(podfile, 'utf8');
+        const next = src.replace(
+          /['"]\.\.\/node_modules\/onnxruntime-react-native['"]/g,
+          "'../../../node_modules/onnxruntime-react-native'",
+        );
+        if (next !== src) fs.writeFileSync(podfile, next, 'utf8');
+      }
+      return c;
+    },
+  ]);
+
   return withMainApplication(config, (c) => {
     const src = c.modResults.contents;
     if (!src.includes('OnnxruntimePackage')) {
