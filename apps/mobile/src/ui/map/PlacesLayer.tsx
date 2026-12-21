@@ -49,12 +49,9 @@ const S = {
 export const PlacesLayer = memo(function PlacesLayer({ onPress, darkMap }: { onPress: (p: Place) => void; darkMap: boolean }) {
   const places = useApp((s) => s.places);
   const me = useApp((s) => s.me?.deviceId);
-  // Select only owner initials as a primitive string so friend GPS fixes never rebuild the Places GeoJSON.
-  const ownerInitials = useApp((s) =>
-    s.places.map((p) => (s.allFriends[p.owner]?.profile.name ?? '').slice(0, 1).toUpperCase()).join('|'),
-  );
+  const allFriends = useApp((s) => s.allFriends);
   const shape = useMemo(() => {
-    const initials = ownerInitials.split('|');
+    const initials = places.map((p) => (allFriends[p.owner]?.profile.name ?? '').slice(0, 1).toUpperCase());
     return {
       type: 'FeatureCollection' as const,
       features: places.map((p, i) => {
@@ -67,7 +64,7 @@ export const PlacesLayer = memo(function PlacesLayer({ onPress, darkMap }: { onP
         };
       }),
     };
-  }, [places, me, ownerInitials, darkMap]);
+  }, [places, me, allFriends, darkMap]);
   const press = useCallback(
     (e: { features: GeoJSON.Feature[] }) => {
       const id = e.features[0]?.properties?.id as string | undefined;

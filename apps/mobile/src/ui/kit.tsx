@@ -339,7 +339,7 @@ export function IconTile({ icon, color, size = 40 }: { icon: IconName; color?: s
 
 export function Toggle({ label, value, onChange, testID }: { label: string; value: boolean; onChange: (v: boolean) => void; testID?: string }) {
   const th = useTheme();
-  return <Row label={label} right={<Switch testID={testID} accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: th.accent, false: th.border }} thumbColor="#FFFFFF" />} />;
+  return <Row label={label} onPress={() => onChange(!value)} right={<Switch testID={testID} accessibilityLabel={label} value={value} onValueChange={onChange} trackColor={{ true: th.accent, false: th.border }} thumbColor="#FFFFFF" />} />;
 }
 
 export function Chip({ label, active, onPress, testID, icon }: { label: string; active?: boolean; onPress?: () => void; testID?: string; icon?: IconName }) {

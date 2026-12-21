@@ -94,43 +94,56 @@ export async function setParkingPrefs(p: Partial<ParkingPrefs>): Promise<void> {
   await db.kvSet(PREFS_KEY, prefs).catch(() => undefined);
 }
 
-async function apply(input: ParkingInput): Promise<ParkingEffect[]> {
-  await loadParking();
-  const before = useParking.getState().state;
-  const { state, effects } = parkingStep(before, input);
-  if (state !== before) {
-    useParking.setState({ state, ...(state.spot ? {} : { walk: null }) });
-    await db.kvSet(STATE_KEY, state).catch(() => undefined);
-  }
-  for (const e of effects) {
-    if (e.type === 'walkedAway' && AppState.currentState !== 'active')
-      void notify(parkedNoticeTitle(e.spot), e.spot.note, { channel: 'circle', silent: true, identifier: 'parked', data: { type: 'parked' } }).catch(() => undefined);
-  }
-  return effects;
+let applyChain: Promise<unknown> = Promise.resolve();
+
+function apply(input: ParkingInput): Promise<ParkingEffect[]> {
+  const run = applyChain.then(async () => {
+    await loadParking();
+    const before = useParking.getState().state;
+    const { state, effects } = parkingStep(before, input);
+    if (state !== before) {
+      useParking.setState({ state, ...(state.spot ? {} : { walk: null }) });
+      await db.kvSet(STATE_KEY, state).catch(() => undefined);
+    }
+    for (const e of effects) {
+      if (e.type === 'walkedAway' && AppState.currentState !== 'active')
+        void notify(parkedNoticeTitle(e.spot), e.spot.note, { channel: 'circle', silent: true, identifier: 'parked', data: { type: 'parked' } }).catch(() => undefined);
+    }
+    return effects;
+  });
+  applyChain = run.catch(() => undefined);
+  return run;
 }
 
 const cellKey = (p: { lat: number; lng: number }) => `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`;
+
+type OsmCacheEntry = { at: number; ctx?: ParkingContext | null; json?: unknown };
 
 /** OSM around the spot: the cached answer for this cell, else one small Overpass query; null when offline. */
 async function osmContext(p: { lat: number; lng: number }): Promise<ParkingContext | null> {
   const key = cellKey(p);
   const now = Date.now();
-  const cache = await db.kvGet<Record<string, { at: number; json: unknown }>>(OSM_CACHE_KEY, {}).catch(() => ({}) as Record<string, { at: number; json: unknown }>);
+  const cache = await db.kvGet<Record<string, OsmCacheEntry>>(OSM_CACHE_KEY, {}).catch(() => ({}) as Record<string, OsmCacheEntry>);
   const hit = cache[key];
-  if (hit && now - hit.at < OSM_CACHE_AGE_MS) return parseParkingContext(hit.json, p);
+  if (hit && now - hit.at < OSM_CACHE_AGE_MS) {
+    if (hit.ctx !== undefined) return hit.ctx;
+    if (hit.json !== undefined) return parseParkingContext(hit.json, p);
+  }
   const body = `data=${encodeURIComponent(parkingQuery(p))}`;
   for (const endpoint of OSM_OVERPASS_ENDPOINTS) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), OSM_TIMEOUT_MS);
     try {
+      countRequest('overpass');
       const res = await fetch(endpoint, { method: 'POST', headers: { ...OSM_HEADERS, 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: ctl.signal });
       if (!res.ok) continue;
       const json = (await res.json()) as unknown;
-      const next = { ...cache, [key]: { at: now, json } };
+      const ctx = parseParkingContext(json, p);
+      const next: Record<string, OsmCacheEntry> = { ...cache, [key]: { at: now, ctx } };
       const keys = Object.keys(next).sort((a, b) => next[a]!.at - next[b]!.at);
       for (const k of keys.slice(0, Math.max(0, keys.length - OSM_CACHE_MAX))) delete next[k];
       await db.kvSet(OSM_CACHE_KEY, next).catch(() => undefined);
-      return parseParkingContext(json, p);
+      return ctx;
     } catch {
       // next endpoint
     } finally {
@@ -237,6 +250,7 @@ export async function walkToParked(from: { lat: number; lng: number }): Promise<
   if (!spot) return null;
   let route: WalkRoute | null = null;
   if (hasMapboxToken()) route = await walkingRoute(from, spot, lang()).catch(() => null);
+  if (useParking.getState().state.spot?.tripId !== spot.tripId) return null;
   route ??= straightWalk(from, spot);
   useParking.setState({ walk: route });
   return route;

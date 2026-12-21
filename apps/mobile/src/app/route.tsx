@@ -214,7 +214,7 @@ export default function RoutePreview() {
       <View style={[styles.topBar, { top: insets.top + 8, left: wide ? lay.panelW + insets.left + 12 + 8 : Math.max(14, insets.left + 8) }]}>
         <IconButton testID="route-back" icon="back" label={t('common.back')} onPress={close} />
       </View>
-      <View style={[styles.topBarRight, { top: insets.top + 8 }]}>
+      <View style={[styles.topBarRight, { top: insets.top + 8, right: Math.max(14, insets.right + 8) }]}>
         <IconButton testID="route-options" icon="sliders" label={t('route.options')} active={optsOpen} onPress={() => setOptsOpen((o) => !o)} />
       </View>
       {toastMsg && (

@@ -6,6 +6,7 @@ import { formatKm, formatMinutes, kph } from '@crewmap/shared/units';
 import { lang, t } from '@crewmap/shared/i18n';
 import { useApp } from '../../core/store';
 import { Bouncy, Icon } from '../kit';
+import { useNow } from '../friend/useNow';
 import { useTheme } from '../theme';
 import { engine } from '../../core/engine';
 import { sayFaster } from '../../core/nav';
@@ -208,7 +209,8 @@ export function EtaPill({
         }),
     [],
   );
-  const arrival = new Date(Date.now() + remainingS * 1000).toLocaleTimeString(lang(), {
+  const now = useNow(30_000);
+  const arrival = new Date(now + remainingS * 1000).toLocaleTimeString(lang(), {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,

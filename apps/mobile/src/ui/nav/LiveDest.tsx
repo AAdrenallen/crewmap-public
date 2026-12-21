@@ -36,6 +36,7 @@ export const LiveDestChip = memo(function LiveDestChip() {
       accessibilityRole="switch"
       accessibilityState={{ checked: live.on }}
       accessibilityLabel={label}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
       onPress={() => engine.nav.setLiveOn(!live.on)}
       style={[styles.pill, { backgroundColor: th.card, borderColor: color }]}
     >

@@ -388,13 +388,19 @@ interface WatchSaved {
 
 function watchSync(): void {
   const s = watch.snapshot();
-  useCheckIn.setState({ watchUntil: s.phase === 'armed' || s.phase === 'asked' ? s.deadline : null });
+  const nextUntil = s.phase === 'armed' || s.phase === 'asked' ? s.deadline : null;
+  if (useCheckIn.getState().watchUntil !== nextUntil) useCheckIn.setState({ watchUntil: nextUntil });
   const saved: WatchSaved | null = s.phase === 'none' ? null : { ...s, to: watchTo, pending: watchAlertPending };
   void db.kvSet(WATCH_KEY, saved).catch(() => undefined);
   if (watchTimer) clearTimeout(watchTimer);
   watchTimer = null;
   const due = watch.dueAt();
-  if (due !== null) watchTimer = setTimeout(watchPump, Math.max(1000, Math.min(due - Date.now(), 2 ** 30)));
+  if (due !== null) {
+    watchTimer = setTimeout(() => {
+      watchTimer = null;
+      watchPump();
+    }, Math.max(1000, Math.min(due - Date.now(), 2 ** 30)));
+  }
 }
 
 function clearWatchAsk(): void {
@@ -441,7 +447,9 @@ function watchApply(actions: WatchAction[]): void {
 }
 
 function watchPump(): void {
-  watchApply(watch.tick(Date.now()));
+  const actions = watch.tick(Date.now());
+  if (actions.length === 0 && watchTimer !== null) return;
+  watchApply(actions);
 }
 
 /** Start watching me home: ask at the deadline, tell the crew if unanswered. Replaces any watch in progress. */

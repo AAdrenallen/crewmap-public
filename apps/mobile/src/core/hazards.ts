@@ -490,7 +490,27 @@ export class Hazards {
     return this.service.getConfig() ?? DEFAULT_HAZARD_CONFIG;
   }
 
+  private cycling = false;
+  private cycleQueued = false;
+
   private async cycle(): Promise<void> {
+    if (this.cycling) {
+      this.cycleQueued = true;
+      return;
+    }
+    this.cycling = true;
+    try {
+      await this.runCycle();
+    } finally {
+      this.cycling = false;
+      if (this.cycleQueued) {
+        this.cycleQueued = false;
+        void this.cycle();
+      }
+    }
+  }
+
+  private async runCycle(): Promise<void> {
     const s = useApp.getState();
     const now = Date.now();
     const allFriends = Object.values(s.allFriends);
@@ -541,6 +561,7 @@ export class Hazards {
     if (s.nav?.active && s.online) await roadWeather.refresh(s.nav.route, now);
     if (s.nav?.active && s.online && s.settings.weatherRoute) await routeWeather.refresh(s.nav.route, s.nav.progress?.alongM ?? 0, now);
     this.syncAnonSubscription(selfActive);
+    let choreRan = false;
     // Official feeds: preferred on charging+Wi-Fi chore peer; cellular fallback only when selfActive (never drain stationary phones on battery).
     if (!passenger && active && (await this.isChorePeer(now, selfActive))) {
       const pts = [s.fix, ...allFriends.map((f) => f.presence)].filter((p): p is NonNullable<typeof p> => !!p);
@@ -562,13 +583,15 @@ export class Hazards {
         const fetchedAt = this.service.officialFetchedAt;
         if (qc.length && fetchedAt > prevOfficialAt && fetchedAt !== this.lastOfficialBroadcastAt) {
           this.lastOfficialBroadcastAt = fetchedAt;
-          void this.net.router?.broadcast('hazards', packHazards(qc.slice(0, 200)));
+          const sortedQc = [...qc].sort((a, b) => haversineM(anchor, a) - haversineM(anchor, b));
+          void this.net.router?.broadcast('hazards', packHazards(sortedQc.slice(0, 200)));
         }
         await this.pois.choreRefresh(bbox, anchor, now);
+        choreRan = true;
       }
     }
     // Ensure local fuel prices & OSM stations are populated on THIS phone whenever mapPois is on (never starved by chore-peer election).
-    if (s.settings.mapPois && s.online && selfActive) {
+    if (!choreRan && s.settings.mapPois && s.online && selfActive) {
       const localBox = poiArea(this.viewport) ? this.viewport : s.fix ? bboxOf([s.fix], 15_000) : null;
       if (localBox) await this.pois.ensureViewport(localBox, now);
     }

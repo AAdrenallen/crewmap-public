@@ -81,10 +81,9 @@ const NavFooterSlot = memo(function NavFooterSlot({
   dangerBg: string;
   onShare: () => void;
 }) {
-  const active = useAppActive();
   const hasProgress = useApp((s) => s.nav?.active === true && s.nav.progress !== null);
-  const remS = useApp((s) => (active && s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingS / 15) * 15 : 0));
-  const remM = useApp((s) => (active && s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingM / 50) * 50 : 0));
+  const remS = useApp((s) => (s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingS / 15) * 15 : 0));
+  const remM = useApp((s) => (s.nav?.active && s.nav.progress ? Math.round(s.nav.progress.remainingM / 50) * 50 : 0));
   if (hasProgress) {
     return (
       <EtaPill

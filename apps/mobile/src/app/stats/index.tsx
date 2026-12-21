@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
   badges: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 14, paddingHorizontal: 12 },
   badge: { height: 100, alignItems: 'center', justifyContent: 'flex-start', gap: 6, paddingHorizontal: 2 },
   badgeText: { fontSize: 12, lineHeight: 15, minHeight: 30, fontWeight: '700', textAlign: 'center' },
-  boardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 8, borderRadius: 12 },
+  boardRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 8, borderRadius: 12 },
   rank: { fontSize: 13, fontWeight: '800', textAlign: 'center' },
   boardName: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700' },
   boardVal: { fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },

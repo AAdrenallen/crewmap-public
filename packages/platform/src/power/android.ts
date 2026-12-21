@@ -52,8 +52,22 @@ export const androidPower: PowerService = {
     };
   },
   onBattery: (cb) => {
-    const a = Battery.addBatteryLevelListener(() => void androidPower.battery().then(cb));
-    const b = Battery.addBatteryStateListener(() => void androidPower.battery().then(cb));
+    let cur = { level: 100, charging: false };
+    let seeded = false;
+    void androidPower.battery().then((b) => {
+      cur = b;
+      seeded = true;
+    });
+    const a = Battery.addBatteryLevelListener(({ batteryLevel }) => {
+      cur = { ...cur, level: Math.max(0, Math.round(batteryLevel * 100)) };
+      if (seeded) cb(cur);
+      else void androidPower.battery().then((b) => { cur = b; seeded = true; cb(b); });
+    });
+    const b = Battery.addBatteryStateListener(({ batteryState }) => {
+      cur = { ...cur, charging: batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL };
+      if (seeded) cb(cur);
+      else void androidPower.battery().then((b) => { cur = b; seeded = true; cb(b); });
+    });
     return () => {
       a.remove();
       b.remove();

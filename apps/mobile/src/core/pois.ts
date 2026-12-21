@@ -126,7 +126,13 @@ export class Pois {
   /** Chore peer, while someone drives or has the map open. */
   async choreRefresh(area: BBox, centre: LatLng, now: number): Promise<void> {
     const camLang = lang() === 'en' ? 'en' : 'fr';
-    const [r, o, c, k] = await Promise.all([this.regie.refresh(now), this.osm.refresh(area, now), this.cams.refresh(now, camLang), this.ocm.refresh(area, now)]);
+    const inQc = area.north >= 44.9 && area.south <= 62.6 && area.east >= -79.8 && area.west <= -57.0;
+    const [r, o, c, k] = await Promise.all([
+      inQc ? this.regie.refresh(now) : Promise.resolve(false),
+      this.osm.refresh(area, now),
+      inQc ? this.cams.refresh(now, camLang) : Promise.resolve(false),
+      this.ocm.refresh(area, now),
+    ]);
     if (r) void kvSet('poi.regie', this.regie.snapshot());
     if (r) this.recordHistory(now);
     if (o) void kvSet('poi.osm', this.osm.snapshot());
@@ -147,11 +153,12 @@ export class Pois {
     if (this.ensuring) return this.ensuring;
     const run = async (): Promise<boolean> => {
       const camLang = lang() === 'en' ? 'en' : 'fr';
+      const inQc = area.north >= 44.9 && area.south <= 62.6 && area.east >= -79.8 && area.west <= -57.0;
       const osmSpanOk = area.north - area.south <= 0.65 && area.east - area.west <= 0.85;
       const [r, o, c] = await Promise.all([
-        this.regie.refresh(now),
+        inQc && needsFuelFetch(this.within(area, now), now) ? this.regie.refresh(now) : Promise.resolve(false),
         osmSpanOk ? this.osm.refresh(area, now) : Promise.resolve(false),
-        this.cams.refresh(now, camLang),
+        inQc ? this.cams.refresh(now, camLang) : Promise.resolve(false),
       ]);
       if (r) void kvSet('poi.regie', this.regie.snapshot());
       if (r) this.recordHistory(now);

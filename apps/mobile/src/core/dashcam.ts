@@ -167,6 +167,10 @@ export class DashcamController {
       this.stopPowerWatch();
       this.batteryOff = platform.power.onBattery((b) => {
         this.battery = b;
+        if ((useApp.getState().settings.dashcamChargingOnly && !b.charging) || b.level < 20) {
+          if (this.running) this.applyGate();
+          return;
+        }
         void (platform.power.powerSave?.().catch(() => this.powerSave) ?? Promise.resolve(this.powerSave)).then((s) => {
           this.powerSave = s;
           if (this.running) this.applyGate();
@@ -192,21 +196,25 @@ export class DashcamController {
       thermal: this.thermal,
       speedKmh,
     });
+    const runtimeAvailable = Boolean(this.session) || hasOptionalOrtNative();
+    const cur = useDashcam.getState();
     if (!gate.ok) {
       this.debouncer.resetStreak();
+      if (cur.active === false && cur.fps === 0 && cur.pausedReason === gate.reason && cur.runtimeAvailable === runtimeAvailable) return;
       useDashcam.setState({
         active: false,
         fps: 0,
         pausedReason: gate.reason,
-        runtimeAvailable: Boolean(this.session) || hasOptionalOrtNative(),
+        runtimeAvailable,
       });
       return;
     }
+    if (cur.active === true && cur.fps === gate.fps && cur.pausedReason === null && cur.runtimeAvailable === runtimeAvailable) return;
     useDashcam.setState({
       active: true,
       fps: gate.fps,
       pausedReason: null,
-      runtimeAvailable: Boolean(this.session) || hasOptionalOrtNative(),
+      runtimeAvailable,
     });
   }
 

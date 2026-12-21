@@ -13,6 +13,7 @@ const CARD_MS = 12_000;
 export function BestStopButton() {
   const th = useTheme();
   const mapPois = useApp((s) => s.settings.mapPois);
+  const mapEv = useApp((s) => s.settings.mapEv);
   const [stop, setStop] = useState<BestStopResult | null>(null);
   useEffect(() => {
     if (!mapPois) {
@@ -48,7 +49,7 @@ export function BestStopButton() {
           <Bouncy
             testID="best-stop-go"
             accessibilityLabel={t('bestStop.go')}
-            onPress={() => void goToStop(stop).then((ok) => ok && setStop(null))}
+            onPress={() => void goToStop(stop).then(() => setStop(null))}
             style={[styles.go, { backgroundColor: th.accent }]}
           >
             <Text style={[typo.body, { color: th.onAccent }]}>{t('bestStop.go')}</Text>
@@ -58,8 +59,8 @@ export function BestStopButton() {
       <Bouncy
         testID="best-stop-btn"
         accessibilityLabel={t('bestStop.btn')}
-        onPress={() => ask('fuel')}
-        onLongPress={() => ask('charging')}
+        onPress={() => ask(mapEv ? 'charging' : 'fuel')}
+        onLongPress={() => ask(mapEv ? 'fuel' : 'charging')}
         style={[styles.btn, { backgroundColor: th.card, borderColor: th.border }, elevation.high]}
       >
         <Icon name="store" size={20} color={th.text} />

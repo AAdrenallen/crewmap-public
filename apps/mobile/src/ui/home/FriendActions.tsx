@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import type { MoveKind } from './orderLogic';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { t } from '@crewmap/shared/i18n';
@@ -12,6 +12,7 @@ import { elevation, radius, type, useTheme } from '../theme';
 /** Long-press quick actions for a crewmate: only what the existing screens already offer. */
 export function FriendActions({ friend, onClose, onLocate, order }: { friend: FriendView | null; onClose: () => void; onLocate: (id: string) => void; /** Where the friend sits in the shown order, and how to move them. */ order?: { index: number; count: number; onMove: (id: string, kind: MoveKind) => void } }) {
   const th = useTheme();
+  const win = useWindowDimensions();
   const router = useRouter();
   const p = useSharedValue(0);
   useEffect(() => {
@@ -60,14 +61,16 @@ export function FriendActions({ friend, onClose, onLocate, order }: { friend: Fr
           <Text style={[type.headline, { color: th.text, paddingHorizontal: 16, paddingVertical: 10 }]} numberOfLines={1}>
             {friend.profile.name}
           </Text>
-          {items.map((i) => (
-            <Bouncy key={i.key} testID={`friend-action-${i.key}`} onPress={i.onPress} accessibilityLabel={i.label} scaleTo={0.98} style={styles.item}>
-              <View style={i.key === 'up' ? styles.flip : undefined}>
-                <Icon name={i.icon} size={20} color={th.accent} />
-              </View>
-              <Text style={[type.body, { color: th.text }]}>{i.label}</Text>
-            </Bouncy>
-          ))}
+          <ScrollView style={{ maxHeight: win.height * 0.75 }} bounces={false}>
+            {items.map((i) => (
+              <Bouncy key={i.key} testID={`friend-action-${i.key}`} onPress={i.onPress} accessibilityLabel={i.label} scaleTo={0.98} style={styles.item}>
+                <View style={i.key === 'up' ? styles.flip : undefined}>
+                  <Icon name={i.icon} size={20} color={th.accent} />
+                </View>
+                <Text style={[type.body, { color: th.text }]}>{i.label}</Text>
+              </Bouncy>
+            ))}
+          </ScrollView>
         </Animated.View>
       </View>
     </Modal>

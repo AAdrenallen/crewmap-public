@@ -164,19 +164,21 @@ export class NwsAlertSource {
       const byKey = new Map<string, WeatherAlert>();
       let anyOk = false;
       let lastStatus = 200;
-      for (const pt of samplePts) {
-        this.onRequest?.();
-        const res = await this.http(nwsPointUrl(pt.lat, pt.lng), {
-          Accept: 'application/geo+json',
-          'User-Agent': 'CrewMap/1.0 (private P2P navigation)',
-        });
-        if (res.status !== 200) {
-          lastStatus = res.status;
-          continue;
-        }
-        anyOk = true;
-        for (const a of parseNwsAlerts(await res.json(), now)) byKey.set(a.key, a);
-      }
+      await Promise.all(
+        samplePts.map(async (pt) => {
+          this.onRequest?.();
+          const res = await this.http(nwsPointUrl(pt.lat, pt.lng), {
+            Accept: 'application/geo+json',
+            'User-Agent': 'CrewMap/1.0 (private P2P navigation)',
+          });
+          if (res.status !== 200) {
+            lastStatus = res.status;
+            return;
+          }
+          anyOk = true;
+          for (const a of parseNwsAlerts(await res.json(), now)) byKey.set(a.key, a);
+        }),
+      );
       if (!anyOk) {
         this.tracker.fail(now, 'degraded', `HTTP ${lastStatus}`, lastStatus);
         return false;

@@ -43,7 +43,13 @@ const http: HttpGet = async (url, headers) => {
     throw e;
   });
   if (res.status !== 200) clearTimeout(to);
-  const done = <T,>(p: Promise<T>) => p.finally(() => clearTimeout(to));
+  const done = <T,>(p: Promise<T>): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        ctl.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+      }),
+    ]).finally(() => clearTimeout(to));
   return { status: res.status, headers: res.headers, json: () => done(res.json()), text: () => done(res.text()) };
 };
 

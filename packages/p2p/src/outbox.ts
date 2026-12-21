@@ -328,7 +328,10 @@ export async function raceRelays(pool: RelayPool, relays: string[], ev: NostrEve
   // Give the other relays the rest of their window to store a second copy, then close the dead ones.
   void Promise.allSettled(tries).then(() => {
     for (const t of timers) clearTimeout(t);
-    const stale = relays.filter((r) => !answered.has(r) && before?.get(r) !== true);
+    const norm = (u: string) => u.replace(/\/+$/, '').toLowerCase();
+    const beforeUp = new Set<string>();
+    if (before) for (const [k, v] of before) if (v === true) beforeUp.add(norm(k));
+    const stale = relays.filter((r) => !answered.has(r) && !beforeUp.has(norm(r)));
     if (stale.length) pool.close?.(stale);
   });
   return ok;

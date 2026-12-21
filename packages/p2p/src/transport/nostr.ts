@@ -347,9 +347,9 @@ export class NostrCarrier {
     const have = (id: string) => this.seen.has(id);
     const liveFilter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topicsFor(liveDays), authors: friends.flatMap((f) => authorsFor(f.id, liveDays)), since: nowS };
     if (live) this.presenceSubs.push(this.pool.subscribe(relays, liveFilter, { alreadyHaveEvent: have, onevent: handler(false) }));
-    const limit = friends.length + 2;
+    const limit = 2;
     for (const f of fetchRelays.length ? friends : []) {
-      const sinceS = Math.max(nowS - LATEST_PRESENCE_LOOKBACK_S, f.heldS ?? 0);
+      const sinceS = Math.max(nowS - LATEST_PRESENCE_LOOKBACK_S, f.heldS ? f.heldS + 1 : 0);
       if (sinceS >= nowS) continue;
       // Only the days from the held fix (or the lookback) on.
       const days = fetchDays.filter((d) => d >= dayIndex(sinceS * 1000) - 1);

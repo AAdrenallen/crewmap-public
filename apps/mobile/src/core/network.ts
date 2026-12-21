@@ -34,11 +34,15 @@ const ntfyWake: WakeService = {
   endpoint: async () => platform.wake.endpoint(),
   ping: async (endpoint, urgent) => {
     if (!/^https:\/\//.test(endpoint)) return false;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8_000);
     try {
-      const res = await fetch(endpoint, { method: 'POST', body: '', headers: { 'X-Priority': urgent ? '5' : '4' } });
+      const res = await fetch(endpoint, { method: 'POST', body: '', headers: { 'X-Priority': urgent ? '5' : '4' }, signal: ctl.signal });
       return res.ok;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   },
 };
@@ -134,11 +138,17 @@ export class Network {
       groupHub: s.groupHub,
     });
     this.router = router;
-    this.sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));
-    this.presenceBook = new PresenceBook(router, this.me);
+    const sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));
+    this.sync = sync;
+    const book = new PresenceBook(router, this.me);
+    this.presenceBook = book;
     const cacheKey = `presenceCache:${st.circleId}`;
     const cachedPresence = await kvGet<FriendPresence[]>(cacheKey, []);
-    if (cachedPresence.length) this.presenceBook.hydrate(cachedPresence);
+    if (this.router !== router) {
+      router.stop();
+      return;
+    }
+    if (cachedPresence.length) book.hydrate(cachedPresence);
     let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
     let presenceCacheDirty = false;
     const flushPresenceCache = () => {
@@ -146,9 +156,9 @@ export class Network {
         clearTimeout(cacheSaveTimer);
         cacheSaveTimer = null;
       }
-      if (!presenceCacheDirty || !this.presenceBook) return;
+      if (!presenceCacheDirty || this.presenceBook !== book) return;
       presenceCacheDirty = false;
-      void kvSet(cacheKey, this.presenceBook.snapshot()).catch(() => undefined);
+      void kvSet(cacheKey, book.snapshot()).catch(() => undefined);
     };
     const schedulePresenceCache = () => {
       presenceCacheDirty = true;
@@ -156,7 +166,6 @@ export class Network {
       cacheSaveTimer = setTimeout(flushPresenceCache, 5_000);
     };
     this.presencePub = new PresencePublisher(router, () => this.friendIds());
-    const book = this.presenceBook;
     this.demand = new ViewerDemand(router, () => this.friendIds(), (id) => book.get(id));
     this.aggs = new StatsAggChannel(router, this.me, () => this.friendIds(), (id) => {
       const pk = this.circle.state?.members.get(id)?.boxPk;
@@ -186,10 +195,10 @@ export class Network {
       markOnline();
       flushPresenceCache();
     });
-    await this.sync.start({ skipInitialLoad: this.docHydrated });
+    await sync.start({ skipInitialLoad: this.docHydrated });
     this.docHydrated = true;
     if (this.router !== router) {
-      this.sync?.stop();
+      sync.stop();
       router.stop();
       return;
     }
@@ -214,13 +223,13 @@ export class Network {
           }
           // From the last stamp taken fully online (frozen while narrowed): new-epoch events from the quiet gap are kept.
           void kvGet<number>(onlineKey, 0).then((l) => {
+            if (this.router !== router) return;
             const nowS = Math.floor(Date.now() / 1000);
             router.resubscribe(Math.max(nowS - 3 * 86_400, Math.min(nowS - 600, l - 600)));
           });
         }
         this.onFriends();
       }),
-      platform.wake.onPing(() => void this.catchUp()),
     );
     this.onFriends();
   }
@@ -256,7 +265,7 @@ export class Network {
   /** After a wake ping / reconnect: re-subscribe from at least 30 min back (2 h if cold/unhydrated) so 15–60 min background peers are never missed. */
   async catchUp(): Promise<void> {
     if (!this.router) return;
-    const lookbackS = !this.hasLoadedPresence && (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 3600;
+    const lookbackS = (this.presenceBook?.all().length ?? 0) === 0 ? 7200 : 3600;
     this.router.resubscribe(Math.floor(Date.now() / 1000) - lookbackS);
     await this.sync?.announce();
   }

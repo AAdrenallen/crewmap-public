@@ -110,7 +110,7 @@ function Option({ label, count, color, initial, icon, selected, onPress, testID 
 
 const styles = StyleSheet.create({
   wrap: { flexDirection: 'row', marginHorizontal: 14, marginTop: 8 },
-  btn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, maxWidth: 240, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+  btn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, maxWidth: 240, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   menu: { position: 'absolute', borderRadius: radius.m, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', paddingVertical: 4 },
   opt: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 14 },
   badge: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },

@@ -387,6 +387,7 @@ export function startOfflineMaps(): () => void {
   const offOnline = useApp.subscribe((s, prev) => {
     if (s.online !== prev.online) void tick();
   });
+  const offNet = platform.power.onNetwork(() => void tick());
   return () => {
     offBattery?.();
     offBattery = null;
@@ -394,5 +395,6 @@ export function startOfflineMaps(): () => void {
     offRegions();
     app.remove();
     offOnline();
+    offNet();
   };
 }

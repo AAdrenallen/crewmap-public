@@ -14,6 +14,7 @@ export const WATCH_RENEW_MS = 120_000;
  */
 export class ViewerDemand {
   private readonly until = new Map<string, number>();
+  private readonly lastSentAt = new Map<string, number>();
   private readonly listeners = new Set<(viewer: string) => void>();
   private renew: ReturnType<typeof setInterval> | null = null;
   private open = false;
@@ -31,6 +32,8 @@ export class ViewerDemand {
       } catch {
         return;
       }
+      if (m.sentAt < (this.lastSentAt.get(m.sender) ?? -Infinity)) return;
+      this.lastSentAt.set(m.sender, m.sentAt);
       const was = (this.until.get(m.sender) ?? 0) > this.now();
       // Clamp: a peer's clock (or a bad payload) can't keep us in the fast cadence for longer than one TTL.
       this.until.set(m.sender, Math.min(u, this.now() + WATCH_TTL_MS));

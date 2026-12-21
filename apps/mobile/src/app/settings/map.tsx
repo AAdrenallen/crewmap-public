@@ -117,7 +117,7 @@ export default function MapSettings() {
           <Segmented
             testIDPrefix="custom-text-lang-"
             value={s.lang}
-            onChange={(v) => set({ lang: v as Lang, voiceLang: s.voiceLang ?? s.lang })}
+            onChange={(v) => set({ lang: v as Lang })}
             options={LANGS}
           />
           <Text style={[styles.inLabel, { color: th.textSoft, marginTop: 4 }]}>{t('set.voiceLang')}</Text>

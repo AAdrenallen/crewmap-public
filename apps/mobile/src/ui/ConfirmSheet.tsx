@@ -1,4 +1,5 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
 import { Button } from './kit';
 import { radius, type, useTheme } from './theme';
@@ -22,11 +23,12 @@ export function ConfirmSheet({
   onCancel: () => void;
 }) {
   const th = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onCancel}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('common.cancel')} style={styles.scrim} onPress={onCancel} />
       <View style={styles.wrap} pointerEvents="box-none">
-        <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: th.card }]}>
+        <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: th.card, paddingBottom: Math.max(20, insets.bottom + 12) }]}>
           <Text accessibilityRole="header" style={[type.headline, { color: th.text }]}>
             {title}
           </Text>

@@ -71,7 +71,9 @@ export class WebRtcLinks implements DirectLinks {
     this.wireChannel(peer, p, dc);
     void (async () => {
       const offer = await p.pc.createOffer({});
+      if (this.peers.get(peer) !== p) return;
       await p.pc.setLocalDescription(offer);
+      if (this.peers.get(peer) !== p) return;
       this.sig(peer, { type: 'offer', sdp: offer.sdp } satisfies Signal);
     })().catch(() => this.drop(peer, p));
   }
@@ -93,8 +95,10 @@ export class WebRtcLinks implements DirectLinks {
 
   private async applySignal(peer: string, s: Signal): Promise<void> {
     if (s.type === 'offer') {
+      const existing = this.peers.get(peer);
+      if (existing?.open) return;
       // Glare: both sides offered; the lower device id keeps its offer.
-      if (this.peers.has(peer) && this.selfId < peer) return;
+      if (existing && this.selfId < peer) return;
       const carried = this.peers.get(peer)?.pendingIce ?? [];
       this.disconnect(peer);
       const p = this.create(peer);
@@ -105,13 +109,16 @@ export class WebRtcLinks implements DirectLinks {
         this.earlyIce.delete(peer);
       }
       await p.pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: s.sdp }));
+      if (this.peers.get(peer) !== p) return;
       const answer = await p.pc.createAnswer();
+      if (this.peers.get(peer) !== p) return;
       await p.pc.setLocalDescription(answer);
+      if (this.peers.get(peer) !== p) return;
       this.sig(peer, { type: 'answer', sdp: answer.sdp } satisfies Signal);
       await this.flushIce(peer);
     } else if (s.type === 'answer') {
       const p = this.peers.get(peer);
-      if (!p) return;
+      if (!p || p.pc.signalingState !== 'have-local-offer') return;
       await p.pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: s.sdp }));
       await this.flushIce(peer);
     } else if (s.type === 'ice') {

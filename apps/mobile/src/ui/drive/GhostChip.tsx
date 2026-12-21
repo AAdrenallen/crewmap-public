@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useRef } from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { formatGhostDelta } from '@crewmap/shared/navigation';
 import { t } from '@crewmap/shared/i18n';
@@ -13,13 +13,21 @@ export const GhostChip = memo(function GhostChip() {
   const enabled = useApp((s) => s.settings.ghostRider);
   const stage = useGhost((s) => s.stage);
   const deltaS = useGhost((s) => s.deltaS);
+  const busy = useRef(false);
   if (!enabled) return null;
   if (stage === 'offer') {
     return (
       <Bouncy
         testID="ghost-enable-pill"
         accessibilityLabel={t('ghost.available')}
-        onPress={() => void ghostEnable()}
+        hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+        onPress={() => {
+          if (busy.current) return;
+          busy.current = true;
+          void ghostEnable().finally(() => {
+            busy.current = false;
+          });
+        }}
         style={[styles.pill, { backgroundColor: th.accentSoft, borderColor: th.border }]}
       >
         <Icon name="ghost" size={18} color={th.accent} />
@@ -36,6 +44,7 @@ export const GhostChip = memo(function GhostChip() {
     <Bouncy
       testID="ghost-delta-pill"
       accessibilityLabel={t('ghost.delta', { delta: text })}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
       disabled
       style={[styles.pill, { backgroundColor: th.card, borderColor: color }]}
     >

@@ -65,6 +65,12 @@ export function createRelayPool(): RelayPool {
   const set = relays.set.bind(relays);
   relays.set = (url, relay) => {
     relay.pingFrequency = pingChoice.get(pingKey(url)) ?? PING_EVERY_MS;
+    const r = relay as unknown as { onclose?: (() => void) | null };
+    const prevOnClose = r.onclose;
+    r.onclose = () => {
+      prevOnClose?.();
+      for (const cb of dropListeners) cb(url);
+    };
     return set(url, relay);
   };
   const del = relays.delete.bind(relays);

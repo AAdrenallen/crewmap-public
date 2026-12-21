@@ -594,7 +594,7 @@ const FriendMarkers = memo(function FriendMarkers({
 }) {
   const friends = useApp((s) => s.friends);
   // One minute tick for every marker's stale/since state (D146); markers get primitives, so they re-render on a flip.
-  const now = useNow(60_000);
+  const now = useNow(60_000, visible && Object.keys(friends).length > 0);
   return (
     <>
       {Object.values(friends).map((f) => {
@@ -827,7 +827,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       showPointOfInterestLabels: false,
       showTransitLabels: false,
     }),
-    [appearance.lightPreset, appearance.basemapTheme, navigating, driving],
+    [appearance.lightPreset, appearance.basemapTheme, navigating],
   );
   const night = appearance.lightPreset === 'night';
   const poiDotStyle = useMemo(() => ({ ...(night ? S.poiDotNight : S.poiDot), visibility: driving ? ('none' as const) : ('visible' as const) }), [night, driving]);
@@ -891,9 +891,9 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   const reclusterAt = useRef(0);
   const reclusterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recluster = useCallback(() => {
-    if (AppState.currentState !== 'active') return;
+    if (AppState.currentState !== 'active' || !visibleRef.current) return;
     const run = async () => {
-      if (AppState.currentState !== 'active') return;
+      if (AppState.currentState !== 'active' || !visibleRef.current) return;
       reclusterAt.current = Date.now();
       const m = mapRef.current;
       if (!m) return;
@@ -1019,8 +1019,10 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
       .then(([b, lo, hi, zoom]) => {
         setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
         setMapZoom(zoom);
-        setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
-        setExploreZoom(zoom);
+        if (exploreRef.current) {
+          setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });
+          setExploreZoom(zoom);
+        }
         const [ne, sw] = b;
         setMapBounds({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });
         cb.current.onViewport?.({ north: ne![1]!, east: ne![0]!, south: sw![1]!, west: sw![0]! });

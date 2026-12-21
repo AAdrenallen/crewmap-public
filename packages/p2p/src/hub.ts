@@ -385,10 +385,18 @@ export class GroupHub {
     // Links only when they changed (or on a forced beat): receivers keep the last list.
     if (force || linksKey !== this.lastLinks) body.l = links;
     if (this.roleNow === 'hub') body.f = this.followerSet;
-    this.lastLinks = linksKey;
     const bytes = utf8(JSON.stringify(body));
     const frame = encodeBeat(bytes);
-    for (const p of due) if (this.h.sendFrame(p, frame)) this.stats.beatsOut++;
+    let allOk = true;
+    for (const p of due) {
+      if (this.h.sendFrame(p, frame)) {
+        this.stats.beatsOut++;
+        this.lastSentTo.set(p, now);
+      } else {
+        allOk = false;
+      }
+    }
+    if (allOk) this.lastLinks = linksKey;
   }
 
   private prune(): void {

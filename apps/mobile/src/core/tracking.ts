@@ -171,7 +171,7 @@ export class Tracking {
       if (s !== 'active' || !this.locationPending) return;
       this.retrySub?.remove();
       this.retrySub = null;
-      void this.applyProfile(this.profile, true);
+      void this.startLocation(this.profile);
     });
   }
   private lastStartAt = 0;
@@ -285,6 +285,7 @@ export class Tracking {
           : platform.location.current(this.profile === 'still' || this.profile === 'walking' ? { coarse: true, timeoutMs: 8000 } : undefined)
         ).finally(() => (this.fenceFix = null));
         void this.fenceFix.then(async (f) => {
+          if (!this.running) return;
           if (f && first) await this.onFixes([f]);
           // Left the "here" fence but the classifier still says still: re-arm it where we are now.
           if (e.id === HERE_FENCE.id && this.profile === 'still') await this.armHere(true);
@@ -375,7 +376,10 @@ export class Tracking {
     this.offs = [];
     this.retrySub?.remove();
     this.retrySub = null;
-    if (this.tickTimer) clearInterval(this.tickTimer);
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
     if (this.govTimer) clearTimeout(this.govTimer);
     this.govTimer = null;
     if (this.burstTimer) clearTimeout(this.burstTimer);
@@ -495,7 +499,10 @@ export class Tracking {
     this.profile = p;
     await this.startLocation(p);
     if (force || TICK_MS[p] !== TICK_MS[prev] || !this.tickTimer) {
-      if (this.tickTimer) clearInterval(this.tickTimer);
+      if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = null;
+    }
       this.tickTimer = setInterval(() => this.tick(), TICK_MS[p]);
     }
     // Same PendingIntent: re-requesting replaces the sampling interval; transitions stay registered.
@@ -704,9 +711,9 @@ export class Tracking {
 
   /** Friend drive times (D45): only for a surface that shows them, nothing with the screen off. */
   refreshEtas(): Promise<void> {
-    const screenOn = platform.screen.current().interactive;
-    const view: EtaView = !screenOn ? 'off' : AppState.currentState === 'active' ? 'map' : overlayShowing() ? 'overlay' : 'off';
-    if (view === 'off') return Promise.resolve();
+    const surface = AppState.currentState === 'active' ? 'map' : overlayShowing() ? 'overlay' : 'off';
+    if (surface === 'off' || !platform.screen.current().interactive) return Promise.resolve();
+    const view: EtaView = surface;
     const fix = useApp.getState().fix;
     const navEtaToMe = new Map<string, number>();
     if (fix)
@@ -901,6 +908,8 @@ export class Tracking {
       !this.lastPresencePos || haversineM(this.lastPresencePos, f) > Math.max(SIGNIFICANT_MOVE_M, f.accuracy);
     // A brake / cornering burst only matters to someone looking; a crash burst always runs.
     const watched = this.net.watched();
+    const since = now - this.lastPresenceAt;
+    if (this.profile === 'still' && !moved && !watched && !isLowBatFinal && opts?.batteryPush !== true && since < 60_000) return;
     const burstUntil = watched ? this.burstUntil : this.crashBurstUntil;
     const bursting = now < burstUntil;
     const normal =
@@ -910,7 +919,6 @@ export class Tracking {
           : this.idleEvery(f)
         : (watched ? PRESENCE_EVERY_MS : PRESENCE_UNWATCHED_MS)[this.profile];
     const every = presenceEveryMs(normal, now, burstUntil);
-    const since = now - this.lastPresenceAt;
     // Stopped while driving (a light, a queue): the position has not changed, so the 5 / 15 s cadence would only repeat it.
     // Never during an alert burst: a car stopped after a crash is exactly what friends must see.
     const held =

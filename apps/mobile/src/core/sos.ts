@@ -233,10 +233,14 @@ export function startSosReceiver(c: Crews, me: DeviceIdentity): void {
 function syncAlerts(): void {
   inbox.expire(Date.now());
   const alerts = inbox.snapshot();
+  const prev = useSos.getState().alerts;
   // A sender gone silent past the end: take their alarm down too.
-  for (const k of Object.keys(useSos.getState().alerts)) if (!alerts[k] && Platform.OS === 'android') platform.sosAlert.cancel(k);
-  useSos.setState({ alerts });
-  const any = Object.keys(alerts).length > 0;
+  for (const k of Object.keys(prev)) if (!alerts[k] && Platform.OS === 'android') platform.sosAlert.cancel(k);
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(alerts);
+  const changed = prevKeys.length !== nextKeys.length || nextKeys.some((k) => prev[k] !== alerts[k]);
+  if (changed) useSos.setState({ alerts });
+  const any = nextKeys.length > 0;
   if (any && !expireTimer) expireTimer = setInterval(syncAlerts, 30_000);
   if (!any && expireTimer) {
     clearInterval(expireTimer);

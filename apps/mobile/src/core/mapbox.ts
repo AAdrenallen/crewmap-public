@@ -94,6 +94,7 @@ const HTTP_TIMEOUT_MS = 12_000;
 
 /** Every Mapbox request goes through here: one daily counter per API (D60, Settings → Help → Diagnostics). */
 async function getJson<T>(url: string): Promise<T> {
+  if (!useApp.getState().online) throw new Error('offline');
   const kind = apiKindOf(url);
   if (kind) countRequest(kind, apiUnitsOf(url));
   const ctl = new AbortController();
@@ -106,7 +107,12 @@ async function getJson<T>(url: string): Promise<T> {
       throw new Error(`Mapbox ${res.status}`);
     }
     if (useApp.getState().mapboxKeyTrouble !== null) useApp.getState().set({ mapboxKeyTrouble: null });
-    return (await res.json()) as T;
+    return await Promise.race([
+      res.json() as Promise<T>,
+      new Promise<never>((_, reject) => {
+        ctl.signal.addEventListener('abort', () => reject(new Error('timeout')), { once: true });
+      }),
+    ]);
   } finally {
     clearTimeout(to);
   }

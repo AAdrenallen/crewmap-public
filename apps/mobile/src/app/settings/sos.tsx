@@ -147,7 +147,10 @@ function SmsFallbackGroup({ enabled, phone, save }: { enabled: boolean; phone: s
             keyboardType="phone-pad"
             autoComplete="tel"
             value={num}
-            onChangeText={setNum}
+            onChangeText={(v) => {
+              setNum(v);
+              save({ emergencyPhone: v.replace(/[^\d+]/g, '') });
+            }}
             onEndEditing={() => save({ emergencyPhone: clean })}
             onClear={() => {
               setNum('');

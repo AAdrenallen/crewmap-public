@@ -37,10 +37,11 @@ export class GhostHeartbeat {
 
   async refresh(now = Date.now()): Promise<void> {
     const b = this.battery();
-    const powerSave = (await platform.power.powerSave?.().catch(() => false)) ?? false;
+    const enabled = useApp.getState().settings.batteryHeartbeat;
+    const powerSave = !enabled || b.charging ? false : ((await platform.power.powerSave?.().catch(() => false)) ?? false);
     const before = this.plan.mode;
     const mode = this.plan.update(
-      { enabled: useApp.getState().settings.batteryHeartbeat, batteryPct: b.level, charging: b.charging, powerSave },
+      { enabled, batteryPct: b.level, charging: b.charging, powerSave },
       now,
     );
     if (mode !== before) this.onMode(mode);

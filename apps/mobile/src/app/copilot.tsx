@@ -71,7 +71,8 @@ export default function CopilotScreen() {
             testID="cp-leave"
             onPress={() => {
               engine.copilot.leave();
-              router.back();
+              if (router.canGoBack()) router.back();
+              else router.replace('/');
             }}
             style={[styles.wide, { backgroundColor: th.cardAlt, borderColor: th.separator }]}
           >

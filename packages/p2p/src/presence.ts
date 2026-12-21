@@ -115,16 +115,17 @@ export class PresencePublisher {
         told.set(f, !always.has(f) && plan.offTrip ? 'trip' : 'ghost');
       }
       const fresh = [...told].filter(([f, why]) => this.ghostTold.get(f) !== why);
-      this.ghostTold = told;
       await Promise.all(
-        fresh.map(([f, why]) => {
+        fresh.map(async ([f, why]) => {
           const pk = boxPkOf(f);
           const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...stamp };
           // Sealed to them when they can open it; an older build or keyless member gets it plain (it says only "paused").
           const sealed = pk && (s.canTier?.(f) ?? true);
-          return this.router.sendTo(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg)));
+          const ok = await this.router.sendTo(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg)));
+          if (ok) this.ghostTold.set(f, why);
         }),
       );
+      for (const f of [...this.ghostTold.keys()]) if (!told.has(f)) this.ghostTold.delete(f);
     }
     if (!s.onlyHidden) {
       for (const tier of plan.tiers) {
@@ -142,8 +143,8 @@ export class PresencePublisher {
 
   private async announceGhost(t: number, why: 'ghost' | 'trip'): Promise<void> {
     if (this.ghostAnnounced === why) return;
-    this.ghostAnnounced = why;
-    await this.router.broadcast('presence', utf8(JSON.stringify({ ghost: true, t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() })));
+    const ok = await this.router.broadcast('presence', utf8(JSON.stringify({ ghost: true, t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() })));
+    if (ok) this.ghostAnnounced = why;
   }
 
   private async ensureTierKey(tier: PresenceTier, boxPkOf: (id: string) => Uint8Array | null): Promise<Uint8Array> {
@@ -286,7 +287,7 @@ export class PresenceBook {
 
   private keepPending(m: Incoming): void {
     const cur = this.pendingTier.get(m.sender);
-    if (!cur || cur.receivedAt <= m.receivedAt) this.pendingTier.set(m.sender, m);
+    if (!cur || cur.sentAt <= m.sentAt) this.pendingTier.set(m.sender, m);
   }
 
   private accept(m: Incoming, p: Presence): void {

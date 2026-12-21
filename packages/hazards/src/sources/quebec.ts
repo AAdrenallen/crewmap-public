@@ -237,20 +237,22 @@ export class QuebecSource implements HazardSource {
   }
 
   async fetch(ctx: FetchContext): Promise<Hazard[]> {
+    // Québec MTMD WFS only covers Québec; skip outside its bounding box.
+    if (ctx.bbox.north < 44.9 || ctx.bbox.south > 62.6 || ctx.bbox.east < -79.8 || ctx.bbox.west > -57.0) return [];
     this.tracker.attempt(ctx.now);
     const driving = ctx.reason === 'driving';
-    // Snap bbox to a 0.05° (~5 km) grid using integer arithmetic (20 = 1/0.05) so multiples stay exact and ETag/interval hits stick.
-    const snapped: BBox = {
-      south: Math.floor(ctx.bbox.south * 20 + 1e-9) / 20,
-      west: Math.floor(ctx.bbox.west * 20 + 1e-9) / 20,
-      north: Math.ceil(ctx.bbox.north * 20 - 1e-9) / 20,
-      east: Math.ceil(ctx.bbox.east * 20 - 1e-9) / 20,
-    };
-    const bboxKey = `${snapped.south.toFixed(2)},${snapped.west.toFixed(2)},${snapped.north.toFixed(2)},${snapped.east.toFixed(2)}`;
+    const snap = (b: BBox, grid: number): BBox => ({
+      south: Math.floor(b.south * grid + 1e-9) / grid,
+      west: Math.floor(b.west * grid + 1e-9) / grid,
+      north: Math.ceil(b.north * grid - 1e-9) / grid,
+      east: Math.ceil(b.east * grid - 1e-9) / grid,
+    });
     const out: Hazard[] = [];
     let failures = 0;
     const results = await Promise.all(
       QC_LAYERS.map(async (layer) => {
+        const snapped = snap(ctx.bbox, 20);
+        const bboxKey = `${snapped.south.toFixed(2)},${snapped.west.toFixed(2)},${snapped.north.toFixed(2)},${snapped.east.toFixed(2)}`;
         const cached = this.layerCache.get(layer);
         if (cached && cached.bbox === bboxKey && ctx.now - cached.at < qcLayerIntervalMs(layer, driving)) {
           return { ok: true, hazards: cached.hazards.filter((h) => h.expiresAt > ctx.now) };

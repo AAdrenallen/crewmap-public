@@ -401,8 +401,12 @@ export class Copilot {
     this.detect(now);
   }
 
+  private lastDetectAt = 0;
+
   /** Offer "Riding with <name>?" once a crewmate has moved with me for a minute (never while I navigate or stand still). */
   private detect(now: number): void {
+    if (this.trail.length < 2 || now - this.lastDetectAt < 5_000) return;
+    this.lastDetectAt = now;
     const st = useApp.getState();
     const me = this.trail[this.trail.length - 1];
     if (!st.driving || st.nav?.active || st.freeDrive || st.settings.ghost || !me || (me.spd ?? 0) < COPILOT.minKph / 3.6) {

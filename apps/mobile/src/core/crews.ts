@@ -229,7 +229,7 @@ export class Crews {
     const lastMailbox = await kvGet<number>('lastOnline:mailbox', 0);
     if (this.mailbox !== mb) return;
     mb.start(Date.now(), Math.max(nowS - 30 * 86_400, lastMailbox - 600));
-    void kvSet('lastOnline:mailbox', nowS);
+    if (!this.mailboxRelays && this.connectivity().relaysUp > 0) void kvSet('lastOnline:mailbox', nowS);
   }
 
   /** Stop only the pre-onboarding mailbox when backgrounded with 0 crews so no idle relay sockets stay open. */
@@ -310,6 +310,7 @@ export class Crews {
   async failoverSentinel(): Promise<void> {
     if (!this.running) return;
     await Promise.all([...this.crews.values()].map((c) => c.net.failoverSentinel()));
+    if (!this.running || !this.mailboxRelays) return;
     this.mailboxRelays = this.sentinelRelays();
     this.mailbox?.stop();
     this.mailbox = null;
@@ -319,6 +320,7 @@ export class Crews {
   async exitSentinel(): Promise<void> {
     if (!this.running) return;
     await Promise.all([...this.crews.values()].map((c) => c.net.exitSentinel()));
+    for (const c of this.crews.values()) void c.circle.startNetwork();
     this.mailbox?.stop();
     this.mailbox = null;
     this.mailboxRelays = null;
@@ -920,6 +922,7 @@ export class Crews {
   async sosSend(msg: SosMsg): Promise<string[]> {
     const sent = new Set<string>();
     const b = beaconCodec.fromSos(msg);
+    const jobs: Promise<void>[] = [];
     for (const id of this.order) {
       const c = this.crews.get(id);
       const st = c?.circle.state;
@@ -927,10 +930,15 @@ export class Crews {
       for (const r of sosRecipients([st], this.me.deviceId, useApp.getState().settings.sosRecipients)) {
         if (sent.has(r.deviceId)) continue;
         sent.add(r.deviceId);
-        const envId = await c.net.router.sendTo(r.deviceId, 'sos', sealSos(r.boxPk, msg)).catch(() => '');
-        if (b) await this.beaconIfStranded(c, envId, r.deviceId, r.boxPk, b);
+        jobs.push(
+          c.net.router
+            .sendTo(r.deviceId, 'sos', sealSos(r.boxPk, msg))
+            .catch(() => '')
+            .then((envId) => (b ? this.beaconIfStranded(c, envId, r.deviceId, r.boxPk, b) : undefined)),
+        );
       }
     }
+    await Promise.all(jobs);
     return [...sent];
   }
 

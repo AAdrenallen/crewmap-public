@@ -81,7 +81,7 @@ export function startArrivalChip(): void {
       if (s.etaIn !== p.etaIn) sync();
     }),
     useApp.subscribe((s, p) => {
-      if (s.settings.arrivalChip !== p.settings.arrivalChip || s.allFriends !== p.allFriends) sync();
+      if (s.settings.arrivalChip !== p.settings.arrivalChip || (s.settings.arrivalChip && s.allFriends !== p.allFriends && Object.keys(useDriveAlong.getState().etaIn).length > 0)) sync();
     }),
     // D142: hide the chip when a background drive starts and bring it back when it ends or the app opens.
     onQuietDrivingChange(sync),

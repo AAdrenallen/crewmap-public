@@ -54,8 +54,8 @@ export class CircleSync {
       this.router.on('sync-diff', (m) => this.apply(m.payload)),
       this.router.on('sync-sv', (m) => {
         const diff = Y.encodeStateAsUpdate(this.doc, m.payload);
-        // An empty diff encodes to 2 bytes.
-        if (diff.length > 2) {
+        // An empty diff encodes to 2 bytes; skip oversized diffs that relays would reject (>64 KB).
+        if (diff.length > 2 && diff.length <= MAX_UPDATE_BYTES) {
           this.stats.diffsSent++;
           void this.router.sendTo(m.sender, 'sync-diff', diff);
         }

@@ -253,7 +253,7 @@ export const CompanionOverlay = memo(function CompanionOverlay({ top }: { top: n
         )}
       </View>
       {blips.map((b) => (
-        <Bouncy key={b.id} testID={`blip-${b.id}`} accessibilityLabel={t('da.show', { name: b.initial })} onPress={() => show(b.id)} style={[styles.blip, { left: b.x - 22, top: b.y - 22 }]}>
+        <Bouncy key={b.id} testID={`blip-${b.id}`} accessibilityLabel={t('da.show', { name: b.initial })} hitSlop={4} onPress={() => show(b.id)} style={[styles.blip, { left: b.x - 22, top: b.y - 22 }]}>
           <View style={[styles.arrow, { transform: [{ rotate: `${b.angleDeg}deg` }] }]}>
             <View style={[styles.tip, { borderBottomColor: ownerColor(b.id) }]} />
           </View>

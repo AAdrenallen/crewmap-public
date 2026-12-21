@@ -46,7 +46,7 @@ export function FollowBanner() {
           <View style={[styles.fill, { width: `${pct}%`, backgroundColor: th.accent }]} />
         </View>
       </View>
-      <Bouncy testID="follow-stop" accessibilityRole="button" accessibilityLabel={t('follow.stop')} onPress={() => engine.companions.follow(null)}>
+      <Bouncy testID="follow-stop" accessibilityRole="button" accessibilityLabel={t('follow.stop')} hitSlop={13} onPress={() => engine.companions.follow(null)}>
         <Icon name="close" size={22} color={th.textSoft} />
       </Bouncy>
     </View>

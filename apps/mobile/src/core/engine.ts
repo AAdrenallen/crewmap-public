@@ -364,8 +364,9 @@ class Engine {
    * (the old behaviour; ntfy pings and the 15-min sync still reopen it).
    */
   private async narrowRadio(): Promise<void> {
+    if (this.reopening !== null) return;
     const live = await platform.location.isBackgroundRunning().catch(() => false);
-    if (this.radioMode !== 'full' || !this.crews.started) return;
+    if (this.reopening !== null || this.radioMode !== 'full' || !this.crews.started) return;
     // The app may have come to the foreground, started moving or raised a safety alert during the await.
     if (!this.radioIdleNow()) return this.governRadio();
     const keep = live ? this.crews.sentinelRelays() : [];
@@ -398,6 +399,7 @@ class Engine {
     if (Date.now() - this.lastFailoverAt < 30_000) return;
     this.lastFailoverAt = Date.now();
     void this.crews.failoverSentinel().then(() => {
+      if (this.radioMode !== 'sentinel') return;
       this.sentinelKeep = this.crews.sentinelRelays();
       setRelayPing(this.pool, this.sentinelKeep, SENTINEL_PING_MS);
     });
@@ -435,7 +437,10 @@ class Engine {
       } else {
         await this.tracking.publishNow().catch(() => undefined);
       }
-    })().finally(() => (this.reopening = null));
+    })().finally(() => {
+      this.reopening = null;
+      void this.governRadio();
+    });
     return this.reopening;
   }
 
@@ -557,9 +562,7 @@ class Engine {
       this.memories.start();
       startCheckInReceiver(this.crews, this.me);
       startSosReceiver(this.crews, this.me);
-      void startDelayOutbox(this.crews);
       try {
-        await Promise.race([this.crews.catchUp(), new Promise<void>((r) => setTimeout(r, 6_000))]);
         // Give relays a brief window to deliver stored events and flush acks without holding a long wakelock.
         await new Promise((r) => setTimeout(r, 5_000));
       } finally {

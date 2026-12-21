@@ -95,15 +95,27 @@ export class LocationRequestGate {
 
   private appliedKey: string | null = null;
   private events: { t: number; kind: 'start' | 'stop' }[] = [];
+  private readonly keyCache = new WeakMap<object, string>();
+
+  private keyOf(options: unknown): string {
+    if (options && typeof options === 'object') {
+      const hit = this.keyCache.get(options);
+      if (hit !== undefined) return hit;
+      const k = stableKey(options);
+      this.keyCache.set(options, k);
+      return k;
+    }
+    return stableKey(options);
+  }
 
   /** True when `options` differ from what is applied (or nothing is running): the caller should (re)start. */
   needsStart(options: unknown, running: boolean): boolean {
     if (!running) this.appliedKey = null;
-    return this.appliedKey !== stableKey(options);
+    return this.appliedKey !== this.keyOf(options);
   }
 
   started(options: unknown, now: number): void {
-    this.appliedKey = stableKey(options);
+    this.appliedKey = this.keyOf(options);
     this.push('start', now);
   }
 

@@ -427,7 +427,7 @@ export default function Onboarding() {
               icon="locate"
               label={t('onb.locationAlways')}
              
-              state={perms.fg !== 'granted' ? 'undetermined' : perms.bg}
+              state={perms.fg === 'denied' ? 'denied' : perms.fg !== 'granted' ? 'undetermined' : perms.bg}
               onAllow={async () => {
                 if (perms.fg !== 'granted') await platform.location.requestForeground();
                 await ask(perms.bg, () => platform.location.requestBackground());

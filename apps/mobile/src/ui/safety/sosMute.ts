@@ -28,6 +28,7 @@ export function promptSosMute(sender: string, name: string): void {
       { text: t('sos.mute1h'), onPress: () => muteSos(sender, '1h') },
       { text: t('sos.mute24h'), onPress: () => muteSos(sender, '24h') },
       { text: t('sos.muteManual'), onPress: () => muteSos(sender, 'manual') },
+      { text: t('common.cancel'), style: 'cancel' },
     ],
     { cancelable: true },
   );

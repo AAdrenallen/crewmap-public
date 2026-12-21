@@ -166,7 +166,7 @@ export const LiveRow = memo(function LiveRow({
         </Text>
         <Text style={[type.small, { color: th.textSoft }]} numberOfLines={1}>
           {f.paused
-            ? t('map.paused')
+            ? t(f.offTrip ? 'map.offTrip' : 'map.paused')
             : p
               ? [t(`act.${p.act}`), formatAge(p.t, Date.now()), withFriend, f.once ? t('ask.sharedOnce', { min: minutesLeft(f.once.until, Date.now()) }) : ''].filter(Boolean).join(' · ')
               : t('ask.notShared')}

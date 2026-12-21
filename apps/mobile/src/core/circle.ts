@@ -296,24 +296,33 @@ export class CircleManager {
    * expired invite) so the joiner stops waiting. The listener stays open until the invite expires (or the app stops)
    * so late retries of the admitted joiner are answered too; anyone else gets 'used'.
    */
-  private async handleJoin(pending: PendingInvite, sealed: Uint8Array): Promise<void> {
-    const st = this.state;
-    if (!st || !this.canInvite || this.revokedInvites.has(pending.inviteId)) return;
-    let res: ReturnType<typeof acceptJoinRequest>;
-    try {
-      res = acceptJoinRequest(st, this.me, pending, sealed, Date.now());
-    } catch {
-      return;
-    }
-    if (res.status === 'admit') {
-      this.ops = [...this.ops, ...res.ops];
-      await this.commit();
-      await this.markUsed(st.circleId, [pending.inviteId]);
-      void this.retractCode(st.circleId, pending.inviteId).catch(() => undefined);
-    }
-    await publishSealedCounted(this.pool, this.relays(), inviteTopics(pending.secret).reply, res.reply, JOIN_FLOW.ttlS);
-    // Send the full signed log to the new member's device mailbox too so they auto-adopt the crew even if they missed topics.reply.
-    if (res.status === 'admit') await this.propagate(true);
+  private opChain: Promise<unknown> = Promise.resolve();
+  private serialize<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.opChain.then(fn, fn);
+    this.opChain = next.catch(() => undefined);
+    return next;
+  }
+
+  private handleJoin(pending: PendingInvite, sealed: Uint8Array): Promise<void> {
+    return this.serialize(async () => {
+      const st = this.state;
+      if (!st || !this.canInvite || this.revokedInvites.has(pending.inviteId)) return;
+      let res: ReturnType<typeof acceptJoinRequest>;
+      try {
+        res = acceptJoinRequest(st, this.me, pending, sealed, Date.now());
+      } catch {
+        return;
+      }
+      if (res.status === 'admit') {
+        this.ops = [...this.ops, ...res.ops];
+        await this.commit();
+        await this.markUsed(st.circleId, [pending.inviteId]);
+        void this.retractCode(st.circleId, pending.inviteId).catch(() => undefined);
+      }
+      await publishSealedCounted(this.pool, this.relays(), inviteTopics(pending.secret).reply, res.reply, JOIN_FLOW.ttlS);
+      // Send the full signed log to the new member's device mailbox too so they auto-adopt the crew even if they missed topics.reply.
+      if (res.status === 'admit') await this.propagate(true);
+    });
   }
 
   /** Joiner side: send the request (retried every 15 s) and wait up to 10 min for any inviter's reply (D137 progress). */
@@ -430,17 +439,25 @@ export class CircleManager {
     await this.mail()?.sendLog(m, this.state.circleId, this.ops.slice(Math.max(0, fromSeq)), Date.now());
   }
 
-  async absorb(received: CircleOp[]): Promise<void> {
-    const r = absorbLog(this.ops, received, this.me);
-    if (r === 'gap') {
-      const st = this.state;
-      const owner = st?.members.get(st.ownerId);
-      if (st && owner) await this.mail()?.requestLog(owner, st.circleId, this.ops.length, Date.now());
-      return;
-    }
-    if (!r) return;
-    this.ops = r;
-    await this.commit();
+  absorb(received: CircleOp[]): Promise<void> {
+    return this.serialize(async () => {
+      const r = absorbLog(this.ops, received, this.me);
+      if (r === 'gap') {
+        const st = this.state;
+        const owner = st?.members.get(st.ownerId);
+        const admins = st
+          ? [...st.members.values()].filter((m) => m.deviceId !== this.me.deviceId && (m.role === 'owner' || m.role === 'admin'))
+          : [];
+        const targets = owner && owner.deviceId !== this.me.deviceId ? [owner, ...admins.filter((a) => a.deviceId !== owner.deviceId)] : admins;
+        if (st && targets.length) {
+          await Promise.all(targets.map((m) => this.mail()?.requestLog(m, st.circleId, this.ops.length, Date.now())));
+        }
+        return;
+      }
+      if (!r) return;
+      this.ops = r;
+      await this.commit();
+    });
   }
 
   private async commit(): Promise<void> {

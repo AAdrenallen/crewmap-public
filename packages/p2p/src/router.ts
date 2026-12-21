@@ -456,6 +456,7 @@ export class Router {
 
   /** Re-subscribe after an epoch rotation or day change. */
   resubscribe(sinceS: number): void {
+    if (!this.running) return;
     // Alone in the crew: nobody can address us on these topics (joins and removals travel through the invite
     // topics and the mailbox), so no relay subscription is held until a member appears (the caller resubscribes then).
     // D135: a member of a group hub holds none either (the hub's subscription carries its inbox).
@@ -518,6 +519,7 @@ export class Router {
 
   /** Re-issue the presence-topic live subscription, plus the newest-fix fetch when there is a gap someone may look at. */
   refreshPresence(): void {
+    if (!this.running) return;
     const hubWants = this.hub?.followersWantPresence() ?? false;
     const on = this.running && (this.presenceInterest || hubWants) && !this.sentinel && this.hasPeers();
     if (!on) this.presenceGap = true;
@@ -592,7 +594,11 @@ export class Router {
    */
   failoverSentinel(sinceS: number): void {
     if (!this.sentinel) return;
+    const prev = this.sentinelRelays();
     this.failover++;
+    const next = this.sentinelRelays();
+    const stale = prev.filter((u) => !next.includes(u));
+    if (stale.length) this.o.pool.close?.(stale);
     this.resubscribe(sinceS);
   }
 
@@ -828,7 +834,9 @@ export class Router {
     const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS, presenceTopic };
     const ev = this.carrier.buildEvent(this.o.circle(), env, now, opts);
     // D135: following a group hub: it publishes this exact event (my author key, my sealed and signed envelope).
-    if (!skipHub && this.hub?.following) {
+    // Never delegate safety-critical outbox kinds to an unacked WebRTC uplink.
+    const safetyKind = kind === 'sos' || kind === 'check-in' || kind === 'beacon';
+    if (!skipHub && !safetyKind && this.hub?.following) {
       if (this.hub.uplink(ev, env, { presenceTopic: !!presenceTopic, copies: copies ?? 0, to: to ?? null })) {
         this.stats.sentHub++;
         return true;
@@ -930,8 +938,10 @@ export class Router {
       }
     }
     if (this.sentinel && wakesFromSentinel(kind)) for (const l of this.sentinelWakeListeners) l(kind);
-    if (via === 'direct') {
+    if (via === 'direct' || this.direct?.connected().includes(m.sender)) {
       this.directRetry.delete(m.sender);
+    }
+    if (via === 'direct') {
       this.hub?.heard(m.sender);
       this.hub?.poke();
     }
@@ -942,7 +952,7 @@ export class Router {
     const near = !!this.hub && this.near.has(m.sender);
     // Either side may dial: live traffic is often one-way (the watched phone sends, the viewer only receives), and the
     // links layer resolves glare (both offering) by device id, so restricting this to the lower id lost one direction.
-    if ((((wantDirect || near) && !this.sentinel) || warm) && via !== 'direct' && this.direct && !this.direct.connected().includes(m.sender)) {
+    if (!historic && (((wantDirect || near) && !this.sentinel) || warm) && via !== 'direct' && this.direct && !this.direct.connected().includes(m.sender)) {
       this.dial(m.sender, now);
     }
     return 'new';

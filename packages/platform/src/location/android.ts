@@ -23,6 +23,8 @@ function toFix(l: Location.LocationObject): Fix {
   };
 }
 
+let legacyChecked = false;
+
 function deliver(fixes: Fix[]): void {
   if (fixes.length === 0) return;
   if (listeners.size === 0) {
@@ -114,8 +116,11 @@ export const androidLocation: LocationService = {
           killServiceOnDestroy: false,
         },
       };
-      if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
-        await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+      if (!legacyChecked) {
+        legacyChecked = true;
+        if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
+          await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+        }
       }
       const running = await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false);
       // Identical options: nothing to do (expo re-creates the request and foreground service on every call).
@@ -133,8 +138,11 @@ export const androidLocation: LocationService = {
     }),
   stopBackground: () =>
     serial(async () => {
-      if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
-        await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+      if (!legacyChecked) {
+        legacyChecked = true;
+        if (await Location.hasStartedLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => false)) {
+          await Location.stopLocationUpdatesAsync(LEGACY_LOCATION_TASK).catch(() => undefined);
+        }
       }
       if (await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK).catch(() => false)) {
         await Location.stopLocationUpdatesAsync(LOCATION_TASK);

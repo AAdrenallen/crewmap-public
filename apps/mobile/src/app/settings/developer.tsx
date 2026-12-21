@@ -9,7 +9,7 @@ import { formatAge } from '@crewmap/shared/units';
 import { benchmark } from '../../core/benchmark';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
-import { Button, Card, Chip, Field, KeyboardScroll, H, ScreenHeader, Segmented, T, Toggle } from '../../ui/kit';
+import { Button, Card, Chip, Field, KeyboardScroll, ScreenHeader, Segmented, T, Toggle } from '../../ui/kit';
 import { useTheme } from '../../ui/theme';
 import { useActiveInterval } from '../../ui/useActiveInterval';
 import { useDeveloperVisible } from '../../ui/shell/devGate';
@@ -87,7 +87,7 @@ export default function Developer() {
 
   return (
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 12, gap: 14, paddingBottom: insets.bottom + 30 }}>
-      <H>{t('set.developer')}</H>
+      <ScreenHeader title={t('set.developer')} />
 
       {__DEV__ && <DemoCard />}
 

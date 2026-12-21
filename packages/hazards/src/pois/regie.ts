@@ -171,15 +171,18 @@ export class RegieFuelSource {
     this.etag = s.etag ?? null;
   }
 
+  private triedAt = 0;
+
   /** Download the province file if due; returns true when new prices were stored. */
   async refresh(now: number, maxAgeMs = REGIE_REFRESH_MS): Promise<boolean> {
-    if (!this.due(now, maxAgeMs)) return false;
-    this.fetchedAt = now;
+    if (!this.due(now, maxAgeMs) || now - this.triedAt < 60_000) return false;
+    this.triedAt = now;
     this.tracker.attempt(now);
     this.onRequest?.();
     try {
       const res = await this.http(this.url, this.etag && this.stations.length ? { 'If-None-Match': this.etag } : undefined);
       if (res.status === 304) {
+        this.fetchedAt = now;
         this.tracker.ok(now);
         return false;
       }
@@ -192,6 +195,7 @@ export class RegieFuelSource {
         this.tracker.fail(now, 'shapeChanged', 'not a Régie stations FeatureCollection');
         return false;
       }
+      this.fetchedAt = now;
       this.stations = got.stations;
       this.at = got.at;
       this.etag = res.headers?.get('etag') ?? null;
