@@ -434,7 +434,7 @@ export default function Onboarding() {
               }}
             />
             <PermCard testID="perm-motion" icon="motion" label={t('onb.motion')} state={perms.motion} onAllow={() => void ask(perms.motion, () => platform.motion.request())} />
-            <PermCard testID="perm-notif" icon="bell" label={t('onb.notifications')} state={perms.notif} onAllow={() => void ask('undetermined', requestNotifications)} />
+            <PermCard testID="perm-notif" icon="bell" label={t('onb.notifications')} state={perms.notif} onAllow={() => void ask(perms.notif, requestNotifications)} />
             {platform.os === 'android' && (
               <>
                 <PermCard

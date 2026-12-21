@@ -17,6 +17,7 @@ const IOS_PLAYERS: { pkg: string; label: string; scheme: string; searchUrl: ((q:
 let preferredPkg: string | null = null;
 let detected: MediaApp[] = [{ pkg: 'music', label: 'Apple Music' }];
 let probed = false;
+const appListeners = new Set<(apps: MediaApp[]) => void>();
 
 function probeInstalled(): void {
   if (probed) return;
@@ -25,7 +26,10 @@ function probeInstalled(): void {
     IOS_PLAYERS.map(async (p) => ((await Linking.canOpenURL(p.scheme).catch(() => false)) ? { pkg: p.pkg, label: p.label } : null)),
   ).then((list) => {
     const found = list.filter((x): x is MediaApp => x !== null);
-    if (found.length > 0) detected = found;
+    if (found.length > 0) {
+      detected = found;
+      for (const cb of appListeners) cb(detected);
+    }
   });
 }
 
@@ -44,6 +48,12 @@ export const iosMedia: MediaService = {
     probeInstalled();
     return detected;
   },
+  onAppsChange: (cb) => {
+    appListeners.add(cb);
+    if (probed) cb(detected);
+    else probeInstalled();
+    return () => appListeners.delete(cb);
+  },
   preferred: () => preferredPkg,
   setPreferred: (pkg) => {
     preferredPkg = pkg;
@@ -56,7 +66,14 @@ export const iosMedia: MediaService = {
     if (!appleMusic || !appleDriven()) return [];
     return (await appleMusic.playlists()).map((p) => ({ id: p.id, title: p.title, subtitle: null, art: p.art, kind: 'media' as const, browsable: false, count: p.count }));
   },
-  playItem: (_pkg, kind, id) => {
+  playItem: (pkg, kind, id) => {
+    if (kind === 'open') {
+      const want = pkg || preferredPkg || detected[0]?.pkg || 'music';
+      const app = IOS_PLAYERS.find((p) => p.pkg === want);
+      if (!app || !detected.some((d) => d.pkg === want)) return false;
+      void Linking.openURL(app.scheme).catch(() => undefined);
+      return true;
+    }
     if (kind !== 'media' || !appleMusic || !appleDriven()) return false;
     void appleMusic.playPlaylist(id);
     return true;

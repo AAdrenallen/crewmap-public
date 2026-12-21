@@ -133,6 +133,7 @@ export async function addRegion(
 }
 
 export async function renameRegion(id: string, name: string): Promise<void> {
+  await loadOffline();
   const n = name.trim().slice(0, 40);
   if (!n) return;
   patchRegion(id, { name: n });
@@ -141,6 +142,7 @@ export async function renameRegion(id: string, name: string): Promise<void> {
 
 /** Download (or refresh) this region now: still Wi-Fi only, but without waiting for the charger. */
 export async function downloadNow(id: string): Promise<void> {
+  await loadOffline();
   patchRegion(id, { now: true });
   useOffline.setState((s) => ({ failedAt: { ...s.failedAt, [id]: 0 } }));
   await persist();
@@ -148,6 +150,7 @@ export async function downloadNow(id: string): Promise<void> {
 }
 
 export async function deleteRegion(id: string): Promise<void> {
+  await loadOffline();
   if (useOffline.getState().running?.id === id) cancelRun?.();
   useOffline.setState((s) => ({ regions: s.regions.filter((r) => r.id !== id) }));
   await persist();
@@ -277,6 +280,7 @@ async function run(region: OfflineRegion): Promise<void> {
   const n = region.boxes.length;
   let bytes = 0;
   let checkedAt = Date.now();
+  let lastShownPct = 0;
   try {
     for (let k = 0; k < n; k++) {
       if (cancelled) throw new Cancelled();
@@ -284,7 +288,12 @@ async function run(region: OfflineRegion): Promise<void> {
         packName(region.id, gen, k),
         region.boxes[k]!,
         (pct) => {
-          useOffline.setState({ running: { id: region.id, pct: Math.min(100, ((k + pct / 100) / n) * 100) } });
+          const totalPct = Math.min(100, ((k + pct / 100) / n) * 100);
+          const floored = Math.floor(totalPct);
+          if (floored !== lastShownPct || totalPct >= 100) {
+            lastShownPct = floored;
+            useOffline.setState({ running: { id: region.id, pct: totalPct } });
+          }
           if (Date.now() - checkedAt >= RECHECK_MS) {
             checkedAt = Date.now();
             void tick();

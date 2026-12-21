@@ -87,9 +87,14 @@ function ortNativeReady(): boolean {
   }
 }
 
+let modelAvailableCache: boolean | null = null;
+let synthChain: Promise<string | null> = Promise.resolve(null);
+
 /** True when all 7 FP16/INT8 Supertonic files are on device AND the native ORT module is ready. */
 export function supertonicAvailable(): boolean {
-  return ortNativeReady() && activeModelDir() !== null;
+  if (!ortNativeReady()) return false;
+  if (modelAvailableCache === null) modelAvailableCache = activeModelDir() !== null;
+  return modelAvailableCache;
 }
 
 interface LoadedEngine {
@@ -312,6 +317,13 @@ export async function synthesizeSupertonicEn(rawText: string): Promise<string | 
   if (!supertonicAvailable()) return null;
   const proc = preprocessEn(rawText);
   if (proc.length <= 9) return null;
+  const run = synthChain.then(() => runSynthesizeEn(proc), () => runSynthesizeEn(proc));
+  synthChain = run.catch(() => null);
+  return run;
+}
+
+async function runSynthesizeEn(proc: string): Promise<string | null> {
+  if (!supertonicAvailable()) return null;
   const cDir = cacheDir();
   if (!cDir.exists) cDir.create({ intermediates: true, idempotent: true });
   const key = `v2_${hashText(proc)}_${proc.length}`;
@@ -320,7 +332,7 @@ export async function synthesizeSupertonicEn(rawText: string): Promise<string | 
 
   // Battery guard: below 15% and unplugged, skip live neural synthesis (caller falls back to 0%-CPU pre-rendered clips).
   const bat = await platform.power.battery().catch(() => null);
-  if (bat && !bat.charging && bat.level <= 0.15) return null;
+  if (bat && !bat.charging && bat.level !== null && bat.level <= 15) return null;
 
   const e = await loadEngine();
   touchIdle();
@@ -384,6 +396,8 @@ export async function downloadSupertonicVoice(
   onProgress?: (pct: number) => void,
   baseUrl = SUPERTONIC_PACK_URL,
 ): Promise<boolean> {
+  // Never waste ~191 MB downloading if this binary does not link the native ONNX Runtime module.
+  if (!ortNativeReady()) return false;
   const dir = modelDir();
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
   try {
@@ -432,14 +446,17 @@ export async function downloadSupertonicVoice(
       if (!ok) return false;
       onProgress?.((i + 1) / SUPERTONIC_FILES.length);
     }
+    modelAvailableCache = null;
     return supertonicAvailable();
   } catch {
+    modelAvailableCache = null;
     return false;
   }
 }
 
 /** Deletes downloaded FP16 models and phrase cache to reclaim ~191 MB storage. */
 export async function deleteSupertonicVoice(): Promise<void> {
+  modelAvailableCache = false;
   await releaseSupertonic();
   for (const d of [modelDir(), cacheDir()]) {
     try {

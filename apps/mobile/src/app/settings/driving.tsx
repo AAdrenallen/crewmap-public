@@ -34,7 +34,7 @@ export default function DrivingSettings() {
   const cycleMusic = () => {
     const order = [null, ...musicApps.map((a) => a.pkg)];
     const next = order[(order.indexOf(musicApp) + 1) % order.length] ?? null;
-    platform.media.setPreferred(next);
+    engine.musicQueues.setPlayerApp(next);
     setMusicApp(next);
   };
 
@@ -49,6 +49,7 @@ export default function DrivingSettings() {
       setOverlayOk(platform.navOverlay.canDraw());
       setNavStatusOk(platform.externalNavStatus.hasAccess());
     });
+    const offApps = platform.media.onAppsChange?.(setMusicApps);
     const sub = canOverlay
       ? AppState.addEventListener('change', (st) => {
           if (st !== 'active') return;
@@ -61,6 +62,7 @@ export default function DrivingSettings() {
     return () => {
       live = false;
       cancel();
+      offApps?.();
       sub?.remove();
     };
   }, [canOverlay]);

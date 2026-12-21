@@ -3,7 +3,7 @@ import { Asset } from 'expo-asset';
 import { platform } from '@crewmap/platform';
 import { HazardAnnouncer, hazardsOnRoute, isRoadConditionHazard, routeHazardCostS, type FriendReportType, type HazardOnRoute } from '@crewmap/hazards';
 import { selectVoiceClipId, selectVoiceClipSequence, type EnVoiceClipId } from '@crewmap/shared/voiceClip';
-import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, serializeStoredRoute, LiveDestination, liveDelta, type LiveSwap, type LiveTarget } from '@crewmap/shared/navigation';
+import { buildUtteranceSegments, DEFAULT_ROUTE_OPTIONS, excludeList, normalizeRouteOptions, type RouteOptions, RouteProgress, inQuebec, namesFromStep, type SpeechLang, discoverRoutes, learnedRoutes, nextViaCache, odKey, previewRecord, recommend, type DriveSample, type NavRoute, type RouteCandidate, type Via, currentRouteQuery, decideFaster, dismiss, emptyMemory, isBusy, jamAhead, matchCurrent, remainingLine, remainingS, shouldCheck, type LearnedRoute, type ReevalClock, type ReevalMemory, type ReevalTrigger, DISCOVERY, ROUTE_CACHE, discoveryMode, periodOf, routeCacheKey, timeBucket, type TimedTrace, buildNavSummary, etaContextOf, navPathLengthM, shouldSummarize, type EtaContext, type NavSample, type NavSummary, OfflineNav, GpsLossEstimator, parseStoredRoute, serializeStoredRoute, LiveDestination, liveDelta, type LiveSwap, type LiveTarget } from '@crewmap/shared/navigation';
 import { haversineM } from '@crewmap/shared/geo';
 import { TtlCache } from '@crewmap/shared/ttlCache';
 import { formatDistance } from '@crewmap/shared/units';
@@ -237,6 +237,7 @@ export class Navigator {
     /** The destination is this crewmate's position (D140); `on` = Live (route follows them). */
     friend?: { id: string; on: boolean } | null,
   ): Promise<RouteCandidate[]> {
+    this.navGen++;
     await refreshVoices();
     const want = useApp.getState().settings.voiceLang ?? useApp.getState().settings.lang;
     // Offer the system voice download once, while still parked at route preview.
@@ -320,9 +321,12 @@ export class Navigator {
     if (nav) useApp.getState().set({ nav: { ...nav, route } });
   }
 
+  private navGen = 0;
+
   start(): void {
     const nav = useApp.getState().nav;
     if (!nav) return;
+    this.navGen++;
     void refreshVoices();
     this.progress = new RouteProgress(nav.route);
     this.position = new GpsLossEstimator(nav.route);
@@ -334,6 +338,9 @@ export class Navigator {
     roadWarnings.start(nav.route, true);
     this.arrivalSaid = false;
     this.rerouteSaid = false;
+    this.speedOverSince = 0;
+    this.speedWarned = false;
+    this.lastSpeedWarnAt = 0;
     this.announcer = new HazardAnnouncer();
     roadWeather.reset();
     routeWeather.reset();
@@ -406,11 +413,44 @@ export class Navigator {
     });
   }
 
+  /** Resume a fresh stored route (D91) on foreground launch if no route is currently open and the phone is near it. */
+  async restoreStoredRoute(): Promise<boolean> {
+    if (AppState.currentState !== 'active' || useApp.getState().nav) return false;
+    const gen = this.navGen;
+    const raw = await db.kvGet<string | null>(STORED_ROUTE_KEY, null);
+    if (gen !== this.navGen || AppState.currentState !== 'active' || useApp.getState().nav) return false;
+    const stored = parseStoredRoute(raw, Date.now(), { storedMaxAgeMs: 4 * 3_600_000 });
+    if (!stored) return false;
+    const fix = useApp.getState().fix;
+    if (fix) {
+      // Skip stale routes when the user is already far from the stored corridor (> 2 km).
+      const near = stored.route.geometry.some((pt, i) => i % 4 === 0 && haversineM(fix, pt) <= 2_000);
+      if (!near) return false;
+    }
+    const dest = stored.destination as { name?: string; lat: number; lng: number };
+    useApp.getState().set({
+      nav: {
+        route: stored.route,
+        candidates: [{ route: stored.route, source: 'base', label: { kind: 'letter', letter: '' } }],
+        destination: { name: dest.name ?? '', lat: dest.lat, lng: dest.lng },
+        progress: null,
+        active: false,
+        rerouting: false,
+      },
+    });
+    this.start();
+    return true;
+  }
+
   /** Latches, reset on every new navigation: "arrived" and "rerouting" are each spoken once. */
   private arrivalSaid = false;
   private rerouteSaid = false;
+  private speedOverSince = 0;
+  private speedWarned = false;
+  private lastSpeedWarnAt = 0;
 
   end(): void {
+    this.navGen++;
     roadWarnings.stop();
     routeWeather.reset();
     ghostStop();
@@ -707,6 +747,25 @@ export class Navigator {
     }
     const bw = s.settings.hazardAlerts ? roadWeather.border(nav.route, p.alongM, Date.now()) : null;
     if (bw) say(tIn(vl, bw.minutes > 0 ? 'border.wait' : 'border.none', { name: bw.office, min: bw.minutes }), 'alert', [bw.office]);
+    // Spoken speeding warning (sustained > limit + 8 km/h for 3 s; unconditional 45 s cooldown).
+    if (s.settings.hazardAlerts && !est && p.limitKph !== null && p.limitKph > 0) {
+      const kph = Math.max(0, at.speed ?? 0) * 3.6;
+      const nowMs = Date.now();
+      if (kph > p.limitKph + 8) {
+        if (this.speedOverSince === 0) this.speedOverSince = nowMs;
+        if (nowMs - this.speedOverSince >= 3_000 && nowMs - this.lastSpeedWarnAt >= 45_000) {
+          this.speedWarned = true;
+          this.lastSpeedWarnAt = nowMs;
+          say(tIn(vl, 'nav.slowDown'), 'alert');
+          platform.haptics.play('warning');
+        }
+      } else {
+        this.speedOverSince = 0;
+        if (kph <= p.limitKph + 3) this.speedWarned = false;
+      }
+    } else {
+      this.speedOverSince = 0;
+    }
     // Live crewmate destination (D140): only on real fixes; it never claims a position their presence does not give.
     const lv = this.live && !est && nav.live
       ? this.live.tick({

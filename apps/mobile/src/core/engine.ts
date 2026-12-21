@@ -234,6 +234,7 @@ class Engine {
     void this.hazards.start().catch((e: unknown) => {
       if (__DEV__) console.warn('hazards start failed', e);
     });
+    void this.nav.restoreStoredRoute().catch(() => undefined);
     this.dashcam.start();
     void platform.wake.register().catch(() => false);
     void loadVoices().catch(() => undefined);

@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { platform } from '@crewmap/platform';
 import { hubScore } from '@crewmap/p2p';
 import { LINK_BOOST, linkPlan, presenceFreshAt, type LinkPeer } from '@crewmap/shared/location';
@@ -56,9 +57,15 @@ export class LinkBoost {
         this.refresh(true);
       }),
       useApp.subscribe((st, prev) => {
-        if (st.fix !== prev.fix || st.friends !== prev.friends) this.refresh(false);
+        if (st.fix !== prev.fix || st.friends !== prev.friends || st.driving !== prev.driving || st.nav?.active !== prev.nav?.active) {
+          this.refresh(false);
+        }
       }),
     );
+    if (platform.os === 'ios') {
+      const appSub = AppState.addEventListener('change', () => this.refresh(true));
+      this.offs.push(() => appSub.remove());
+    }
     this.refresh(true);
   }
 
@@ -72,7 +79,7 @@ export class LinkBoost {
     if (this.lastKey) {
       this.lastKey = '';
       const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi };
-      this.crews.applyLinks({ groupHub: useApp.getState().settings.groupHub, status, warm: [], near: [] });
+      this.crews.applyLinks({ groupHub: false, status, warm: [], near: [] });
     }
   }
 
@@ -100,9 +107,11 @@ export class LinkBoost {
       if (!p || f.paused || p.prec !== 'p') continue;
       friends.push({ id, lat: p.lat, lng: p.lng, acc: p.acc, freshAt: presenceFreshAt(p) });
     }
+    const iosBgIdle = platform.os === 'ios' && AppState.currentState !== 'active' && !st.driving && !st.nav?.active;
+    const allowGroupHub = s.groupHub && !iosBgIdle;
     const plan = linkPlan({
       homeBoost: s.homeWifiBoost,
-      groupHub: s.groupHub,
+      groupHub: allowGroupHub,
       wifi: this.wifi,
       me: fix ? { lat: fix.lat, lng: fix.lng, acc: fix.accuracy } : null,
       friends,
@@ -112,10 +121,10 @@ export class LinkBoost {
     });
     const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi };
     // Only changes reach the routers (each crew filters the lists to its own members).
-    const key = JSON.stringify([s.groupHub, hubScore(status), plan.warm, plan.near]);
+    const key = JSON.stringify([allowGroupHub, hubScore(status), plan.warm, plan.near]);
     if (key !== this.lastKey) {
       this.lastKey = key;
-      this.crews.applyLinks({ groupHub: s.groupHub, status, warm: plan.warm, near: plan.near });
+      this.crews.applyLinks({ groupHub: allowGroupHub, status, warm: plan.warm, near: plan.near });
     }
     // Used up only when a crew could run it; a narrowed radio runs it on the next widen (engine reopenRadio).
     if (plan.bulk && this.crews.bulkCatchUp(LINK_BOOST.bulkReplayS)) {

@@ -61,8 +61,9 @@ function MusicDrawerBody() {
   const allFriends = useApp((s) => s.allFriends);
 
   const [hasAccess, setHasAccess] = useState(() => platform.os !== 'android' || platform.media.hasAccess());
-  const [apps] = useState(() => platform.media.installed());
+  const [apps, setApps] = useState(() => platform.media.installed());
   const [selectedPkg, setSelectedPkg] = useState<string | null>(() => platform.media.preferred());
+  useEffect(() => platform.media.onAppsChange?.(setApps), []);
   const [items, setItems] = useState<MediaBrowseItem[]>([]);
   const [folderStack, setFolderStack] = useState<{ id: string; title: string }[]>([]);
   const [loading, setLoading] = useState(false);
@@ -101,7 +102,10 @@ function MusicDrawerBody() {
   }, [open, folderStack.length, close]);
 
   const loadBrowse = useCallback(async () => {
-    if (!open || platform.os !== 'android' || !activePkg) return;
+    if (!open || !activePkg || !platform.media.hasAccess()) {
+      setItems([]);
+      return;
+    }
     setLoading(true);
     const res = await platform.media.browse(activePkg, currentParent);
     setItems(res);
@@ -128,9 +132,11 @@ function MusicDrawerBody() {
   ).current;
 
   const chooseApp = (pkg: string) => {
-    platform.media.setPreferred(pkg);
+    engine.musicQueues.setPlayerApp(pkg);
     setSelectedPkg(pkg);
+    setHasAccess(platform.os !== 'android' || platform.media.hasAccess());
     setFolderStack([]);
+    setItems([]);
   };
 
   const act = (a: MediaAction) => {
@@ -252,13 +258,14 @@ function MusicDrawerBody() {
             <Text style={[type.headline, font('bold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
               {folderStack.length > 0 ? folderStack[folderStack.length - 1]!.title : activeLabel}
             </Text>
-            {platform.os === 'android' && activePkg && (
+            {activePkg && (
               <Pressable
                 testID="music-open-external"
                 accessibilityRole="button"
                 accessibilityLabel={t('music.openApp', { app: activeLabel })}
                 onPress={() => {
-                  platform.media.playItem(activePkg, 'open', '');
+                  if (platform.os === 'ios') void platform.media.openSplit(activePkg);
+                  else platform.media.playItem(activePkg, 'open', '');
                   close();
                 }}
                 style={[styles.openChip, { backgroundColor: th.cardAlt, borderColor: th.border }]}
@@ -329,7 +336,7 @@ function MusicDrawerBody() {
                     ) : null}
                   </View>
                 </View>
-                {platform.os === 'android' && (
+                {platform.media.hasAccess() && (
                   <View style={styles.transportRow}>
                     {transportBtn('prev', t('music.prev'), () => act('previous'), false, 'music-drawer-prev')}
                     {transportBtn(np?.playing ? 'pause' : 'play', t(np?.playing ? 'music.pause' : 'music.play'), () => act('toggle'), true, 'music-drawer-toggle')}

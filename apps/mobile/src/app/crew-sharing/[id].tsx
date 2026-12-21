@@ -44,13 +44,20 @@ export default function CrewSharing() {
   const [open, setOpen] = useState<string | null>(null);
 
   const crewPolicies = useMemo(() => crews.map((c) => sharing[c.id] ?? DEFAULT_SHARING), [crews, sharing]);
-  const allMode: 'crew' | 'override' = allFriendsOv ? 'override' : 'crew';
-  const allShown: SharingPolicy = useMemo(() => resolveShare(DEFAULT_SHARING, allFriendsOv), [allFriendsOv]);
+  const [editingAll, setEditingAll] = useState(!!allFriendsOv);
+  const allMode: 'crew' | 'override' = allFriendsOv || editingAll ? 'override' : 'crew';
+  const allFloor = useMemo(() => floorOverrideFromCrews(crewPolicies), [crewPolicies]);
+  const allShown: SharingPolicy = useMemo(() => resolveShare(resolveShare(DEFAULT_SHARING, allFloor), allFriendsOv), [allFloor, allFriendsOv]);
 
   const setCrew = (p: Partial<SharingPolicy>) => void engine.crews.setPolicy(id, p);
   const setAllMode = (m: 'crew' | 'override') => {
-    if (m === allMode) return;
-    void engine.crews.setAllFriendsOverride(m === 'override' ? floorOverrideFromCrews(crewPolicies) : null);
+    if (m === 'override') {
+      // Do not pin any fields yet: each crew's settings stay active until the user changes a specific field.
+      setEditingAll(true);
+      return;
+    }
+    setEditingAll(false);
+    if (allFriendsOv) void engine.crews.setAllFriendsOverride(null);
   };
   const editAll = (p: Partial<SharingPolicy>) => {
     const next: UserOverride = { ...(allFriendsOv ?? {}) };
@@ -58,17 +65,15 @@ export default function CrewSharing() {
     if (p.location === 'hidden') {
       next.driveAlong = false;
       next.checkIn = false;
-    } else if (p.location !== undefined && p.location !== 'exact' && p.driveAlong === undefined) {
-      // Leaving exact clears pinned driveAlong so downgrading to city/approx never leaks exact live GPS.
+    } else if (p.location !== undefined && p.location !== 'exact' && p.driveAlong === undefined && allShown.driveAlong) {
+      // Leaving exact clears driveAlong only if it would otherwise stay on and leak exact live GPS.
       next.driveAlong = false;
     } else if (p.location === 'exact' && allShown.location === 'hidden') {
-      const floor = floorOverrideFromCrews(crewPolicies);
-      next.driveAlong = floor.driveAlong;
-      next.checkIn = floor.checkIn;
+      next.driveAlong = allFloor.driveAlong;
+      next.checkIn = allFloor.checkIn;
     }
     if (p.location !== undefined && p.location !== 'hidden' && allShown.location === 'hidden') {
-      const floor = floorOverrideFromCrews(crewPolicies);
-      next.checkIn = floor.checkIn;
+      next.checkIn = allFloor.checkIn;
     }
     void engine.crews.setAllFriendsOverride(next);
   };

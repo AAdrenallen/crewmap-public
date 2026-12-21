@@ -33,13 +33,21 @@ function file(): File {
   return new File(Paths.document, FILE_NAME);
 }
 
+let cachedNamesMe: unknown = null;
+let cachedNamesFriends: unknown = null;
+let cachedNamesList: string[] = [];
+
 function names(): string[] {
   try {
     const s = useApp.getState();
-    const out: string[] = [];
     const me = (s as { me?: { name?: string } | null }).me;
+    if (me === cachedNamesMe && s.allFriends === cachedNamesFriends) return cachedNamesList;
+    const out: string[] = [];
     if (me?.name) out.push(me.name);
     for (const f of Object.values(s.allFriends ?? {})) if (f?.profile?.name) out.push(f.profile.name);
+    cachedNamesMe = me;
+    cachedNamesFriends = s.allFriends;
+    cachedNamesList = out;
     return out;
   } catch {
     return [];
@@ -99,6 +107,10 @@ export function recordError(kind: ErrorKind, e: unknown): void {
 }
 
 export function clearErrors(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
   useErrorLog.setState({ entries: [] });
   try {
     const f = file();

@@ -442,6 +442,8 @@ export interface MediaService {
   hasAccess(): boolean;
   /** Installed music / podcast players. */
   installed(): MediaApp[];
+  /** Optional listener notified when async player detection finishes (iOS). */
+  onAppsChange?(cb: (apps: MediaApp[]) => void): () => void;
   /** User's pick; null = follow the most recently active session. */
   preferred(): string | null;
   setPreferred(pkg: string | null): void;

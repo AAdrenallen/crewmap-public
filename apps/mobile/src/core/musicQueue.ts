@@ -127,6 +127,7 @@ export const useMusic = create<MusicView>(() => ({
 const PIN_KEY = 'music.pin';
 const HOST_KEY = 'music.host';
 const AM_KEY = 'music.am';
+const PREF_KEY = 'music.pref';
 const FETCH_MS = 8_000;
 const SAVE_MS = 2_000;
 
@@ -248,8 +249,17 @@ export class MusicQueues {
     private readonly me: DeviceIdentity,
   ) {}
 
+  private prefTouched = false;
+  private resetGen = 0;
+
   start(): void {
+    const gen = this.resetGen;
+    void kvGet<string | null>(PREF_KEY, null).then((saved) => {
+      if (gen !== this.resetGen || this.prefTouched) return;
+      if (typeof saved === 'string' && saved) platform.media.setPreferred(saved);
+    });
     void kvGet<unknown>(PIN_KEY, null).then((raw) => {
+      if (gen !== this.resetGen) return;
       const pin = parsePinned(raw, true) ?? null;
       if (pin && !useMusic.getState().pin) useMusic.setState({ pin });
     });
@@ -258,6 +268,7 @@ export class MusicQueues {
     this.offs.push(r.on('music', (m) => this.onMessage(m)));
     // D148: a player phone whose app was killed comes back hosting the same session (guests keep their copy).
     void kvGet<unknown>(HOST_KEY, null).then((raw) => {
+      if (gen !== this.resetGen) return;
       const h = restoreHost(raw, this.me.deviceId, Date.now());
       if (!h || useMusic.getState().host) return;
       useMusic.setState({ host: h, running: false, status: 'waiting', lastPlay: null });
@@ -312,9 +323,12 @@ export class MusicQueues {
     this.snapTimer = null;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    this.resetGen++;
+    this.prefTouched = false;
+    platform.media.setPreferred(null);
     this.amCache = {};
     useMusic.setState({ host: null, running: false, status: 'waiting', lastPlay: null, guests: [], syncHost: null, lastSyncedSongId: null, pin: null, tiers: {}, ahead: null, choice: null, prompt: null, wrong: null });
-    for (const k of [PIN_KEY, HOST_KEY, AM_KEY]) void kvSet(k, null).catch(() => undefined);
+    for (const k of [PIN_KEY, HOST_KEY, AM_KEY, PREF_KEY]) void kvSet(k, null).catch(() => undefined);
   }
 
   private scheduleSave(): void {
@@ -692,7 +706,9 @@ export class MusicQueues {
 
   /** Picks this phone's music app (null = follow the active one); the crew sees it with the next snapshot. */
   setPlayerApp(pkg: string | null): void {
+    this.prefTouched = true;
     platform.media.setPreferred(pkg);
+    void kvSet(PREF_KEY, pkg).catch(() => undefined);
     const h = useMusic.getState().host;
     if (h) this.setHost({ ...h, app: this.playerApp() });
   }

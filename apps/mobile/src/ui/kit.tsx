@@ -503,7 +503,7 @@ const styles = StyleSheet.create({
   groupBadge: { position: 'absolute', top: 5, right: 5 },
   groupSep: { height: StyleSheet.hairlineWidth, marginHorizontal: 10 },
   segTrack: { flexDirection: 'row', borderRadius: radius.m, padding: 3 },
-  seg: { flex: 1, minHeight: 40, borderRadius: radius.m - 3, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space(2) },
+  seg: { flex: 1, minHeight: hit, borderRadius: radius.m - 3, alignItems: 'center', justifyContent: 'center', paddingHorizontal: space(2) },
   header: { flexDirection: 'row', alignItems: 'center', gap: space(1), marginLeft: -space(2) },
   sheet: { borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, paddingHorizontal: space(5), paddingTop: space(2.5), gap: space(3) },
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, marginBottom: space(1) },

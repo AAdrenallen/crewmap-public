@@ -1,5 +1,5 @@
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
-import { platform, type MediaOpenResult } from '@crewmap/platform';
+import { type MediaOpenResult } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { useTheme } from '../theme';
 import { MusicIcon } from './MusicIcons';
@@ -22,7 +22,7 @@ export function MusicButton({ size = 64, style, testID = 'music-split' }: MusicB
   const cardMode = useMusicUi((st) => st.cardMode);
   const toggleDrawer = useMusicUi((st) => st.toggleDrawer);
   const restoreCard = useMusicUi((st) => st.restoreCard);
-  if (platform.os !== 'android' || cardMode === 'hidden') return null;
+  if (cardMode === 'hidden') return null;
   return (
     <Pressable
       testID={testID}

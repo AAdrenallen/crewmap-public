@@ -25,12 +25,11 @@ export interface MusicCardProps {
 export function useNowPlaying(): NowPlaying | null {
   const [np, setNp] = useState<NowPlaying | null>(null);
   useEffect(() => {
-    if (platform.os !== 'android' || !platform.media.hasAccess()) return;
     let off: (() => void) | null = null;
     const start = () => {
       if (off) return;
-      off = platform.media.onChange(setNp);
-      setNp(platform.media.current());
+      off = platform.media.onChange((next) => setNp(platform.media.hasAccess() ? next : null));
+      setNp(platform.media.hasAccess() ? platform.media.current() : null);
     };
     const stop = () => {
       off?.();
@@ -38,8 +37,10 @@ export function useNowPlaying(): NowPlaying | null {
     };
     if (AppState.currentState === 'active') start();
     const sub = AppState.addEventListener('change', (st) => {
-      if (st === 'active') start();
-      else stop();
+      if (st === 'active') {
+        start();
+        setNp(platform.media.hasAccess() ? platform.media.current() : null);
+      } else stop();
     });
     return () => {
       sub.remove();

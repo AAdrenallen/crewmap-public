@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { AppState, Image, Linking, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform, type MediaBrowseItem } from '@crewmap/platform';
@@ -88,7 +88,7 @@ export default function Music() {
                 <Button testID="mq-access" compact label={t('mq.allow')} onPress={() => void platform.externalNavStatus.requestAccess()} />
               </Card>
             )}
-            <PlayerCard />
+            <PlayerCard onAccess={setAccess} />
             <Card style={{ gap: 8 }}>
               <SectionLabel>{t('mq.nowPlaying')}</SectionLabel>
               {host.queue.current ? (
@@ -260,11 +260,12 @@ interface ListRow {
  * (Android media browser, iOS Music library) or pastes a playlist link (any app), pins one, and
  * starts it with one tap. The crew sees app + pinned playlist; the line under it says how it comes back after crew songs.
  */
-function PlayerCard() {
+function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
   const th = useTheme();
   const pin = useMusic((s) => s.pin);
   const hostApp = useMusic((s) => s.host?.app);
-  const [apps] = useState(() => platform.media.installed());
+  const [apps, setApps] = useState(() => platform.media.installed());
+  useEffect(() => platform.media.onAppsChange?.(setApps), []);
   const [pref, setPref] = useState(() => platform.media.preferred());
   const [lists, setLists] = useState<ListRow[] | null>(null);
   const [filter, setFilter] = useState('');
@@ -273,6 +274,16 @@ function PlayerCard() {
   const [busy, setBusy] = useState(false);
   const am = platform.media.appleMusic;
   const [amAuth, setAmAuth] = useState(() => am?.auth() ?? 'denied');
+  useEffect(() => {
+    if (platform.os !== 'ios' || !am) return;
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') return;
+      const next = am.auth();
+      setAmAuth(next);
+      if (next === 'granted') onAccess?.(true);
+    });
+    return () => sub.remove();
+  }, [am, onAccess]);
   const app = engine.musicQueues.playerApp();
   const canList = platform.os === 'android' || (platform.os === 'ios' && !!am && amAuth === 'granted' && app === 'apple');
 
@@ -333,7 +344,25 @@ function PlayerCard() {
       />
       {missing && <Text style={[type.small, { color: th.danger }]}>{t('mq.notInstalled', { app: appLabel(app) })}</Text>}
       {platform.os === 'ios' && am && app === 'apple' && amAuth !== 'granted' && (
-        <Button testID="mq-am-allow" compact kind="secondary" label={t('mq.amAllow')} disabled={amAuth === 'denied'} onPress={() => void am.requestAuth().then(setAmAuth)} />
+        <View style={{ gap: 6 }}>
+          {amAuth === 'denied' && <Text style={[type.small, { color: th.textSoft }]}>{t('mq.amDenied')}</Text>}
+          <Button
+            testID="mq-am-allow"
+            compact
+            kind="secondary"
+            label={amAuth === 'denied' ? t('onb.openSettings') : t('mq.amAllow')}
+            onPress={() => {
+              if (amAuth === 'denied') {
+                void Linking.openSettings().catch(() => undefined);
+                return;
+              }
+              void am.requestAuth().then((st) => {
+                setAmAuth(st);
+                if (st === 'granted') onAccess?.(true);
+              });
+            }}
+          />
+        </View>
       )}
       {pin ? (
         <>
