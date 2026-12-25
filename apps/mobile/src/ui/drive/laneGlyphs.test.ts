@@ -76,6 +76,14 @@ describe('lane glyph geometry', () => {
   it('10 lanes in the banner column (~170 px) keep cells at least 15 px wide', () => {
     expect(laneStripLayout(10, 170, 84).scale * CELL.w).toBeGreaterThanOrEqual(15);
   });
+  it('spreads lanes over spare width, at most 2.5 times as far apart, without changing arrow size', () => {
+    const narrow = laneStripLayout(3, (3 * CELL.w * 96) / CELL.h, 96);
+    const wide = laneStripLayout(3, 900, 96);
+    expect(wide.scale).toBeCloseTo(narrow.scale);
+    expect(narrow.pitch).toBeCloseTo(CELL.w);
+    expect(wide.pitch).toBe(CELL.w * 2.5);
+    expect(laneStripLayout(5, 385, 96).width).toBeCloseTo(385);
+  });
   it('rendered strokes never fall under the px minimum', () => {
     for (const scale of [0.3, 0.55, 0.9, 1]) {
       expect(strokeUnits('hot', scale) * scale).toBeGreaterThanOrEqual(MIN_STROKE_PX.hot - 1e-9);

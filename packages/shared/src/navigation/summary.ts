@@ -162,7 +162,8 @@ function distToIndexedLineM(p: LatLng, idx: IndexedLine): number {
 function speedKphOf(s: NavSample, prev: NavSample | undefined): number {
   if (s.speed !== null) return s.speed * 3.6;
   if (!prev || s.t <= prev.t) return 0;
-  return (haversineM(prev, s) / ((s.t - prev.t) / 1000)) * 3.6;
+  // Fixes closer than a second apart are judged over one second (position noise / batching).
+  return (haversineM(prev, s) / Math.max(1, (s.t - prev.t) / 1000)) * 3.6;
 }
 
 export interface StopContext {
@@ -233,7 +234,9 @@ export function navSpeedSeries(samples: readonly NavSample[], maxPoints: number 
   const lim = new Array<number | null>(n).fill(null);
   samples.forEach((s, k) => {
     const b = Math.min(n - 1, Math.floor(((s.t - t0) / span) * n));
-    sum[b]! += speedKphOf(s, samples[k - 1]);
+    const v = speedKphOf(s, samples[k - 1]);
+    if (v > NAV_SUMMARY.maxJumpKph) return;
+    sum[b]! += v;
     ts[b]! += s.t;
     cnt[b]!++;
     if (s.limitKph !== null) lim[b] = s.limitKph;
@@ -261,10 +264,13 @@ export function buildNavSummary(input: NavSummaryInput, cfg = NAV_SUMMARY): NavS
     const v = speedKphOf(samples[k]!, samples[k - 1]);
     if (v > cfg.maxJumpKph) continue;
     top = Math.max(top, v);
-    const dt = (samples[k]!.t - samples[k - 1]!.t) / 1000;
-    if (v >= cfg.stopKph && dt > 0 && dt <= cfg.maxGapS) {
+    const gap = (samples[k]!.t - samples[k - 1]!.t) / 1000;
+    const dt = gap > 0 ? Math.max(1, gap) : 0;
+    // The reported speed can look normal while the position teleports: judge the leg by its length too.
+    const m = haversineM(samples[k - 1]!, samples[k]!);
+    if (v >= cfg.stopKph && dt > 0 && dt <= cfg.maxGapS && (m / dt) * 3.6 <= cfg.maxJumpKph) {
       movingS += dt;
-      movingM += haversineM(samples[k - 1]!, samples[k]!);
+      movingM += m;
     }
   }
   if (samples[0]) top = Math.max(top, speedKphOf(samples[0], undefined));

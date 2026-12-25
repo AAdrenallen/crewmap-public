@@ -38,3 +38,9 @@ Request timed out \(60 seconds\)|Overlong response from network
 CMERRLOG \{"t":[0-9]+,"kind":"info"
 # Dev client: Metro stopped (hot-reload socket gives up after max retries); never happens in preview/release.
 Error happened from the WebSocket connection: Exceeded max retries
+# Emulator GPU: Mapbox's cached shader binaries fail to load and are recompiled from source; the log dumps their #define lines.
+program failed to link
+glProgramBinary failed
+W/Mapbox +\( *[0-9]+\): #(define|extension|version)
+# followUserLocation creates Mapbox's location puck; the app draws avatars instead, so the puck has no images.
+LocationPuck2D\]: No image holder data

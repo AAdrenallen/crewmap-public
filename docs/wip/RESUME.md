@@ -20,7 +20,7 @@ All agent branches are merged on `main` (D157-D161, iOS simulator workflow, inte
 | iOS simulator | run 51719101201 on crewmap-public (`ios-simulator.yml`) | read result and screenshots, fix |
 | Android <-> iOS exchange | not run; `docs/wip/ios-sim.md` | after the smoke run is green (`create --wipe` erases the emulator app) |
 | Preview build | not built | publish snapshot, prebuild preview, assembleRelease (arm64), check-page-size, check-embedded-config, publish-preview.sh, ios-sidestore.yml |
-| Voice requantisation (cloud) | `claude/voice-requant`, session `cse_012ihhYncLD5oUGWGTufpo7N` | check result; scripts of run 1 on local `keep/voice-requant-run1` |
+| Voice requantisation (cloud) | branch `claude/voice-requant-2`, session `cse_012ihhYncLD5oUGWGTufpo7N`; still running, test set unopened | read its results file, then run the bar in `docs/wip/voice-cloud.md`; `claude/voice-requant` is an earlier attempt |
 | Voice street-name retraining (cloud) | not started; inputs in private pre-release `voice-lab-20261224` | after requantisation |
 
 ## Lead notes

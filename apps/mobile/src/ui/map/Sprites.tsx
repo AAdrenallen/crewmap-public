@@ -30,6 +30,8 @@ function cachePut(key: string, uri: string): void {
 
 /** Keys whose bake failed this session: not retried on every mount (the flat badge shows instead). */
 const failedKeys = new Set<string>();
+/** Keys whose bake timed out once: a slow start is not a broken GPU, so the next mount tries again. */
+const timedOutKeys = new Set<string>();
 /** Ride models whose bake failed this session: they ride the default model instead. */
 const failedRides = new Set<string>();
 
@@ -67,7 +69,8 @@ function useSheet(key: string | null, make: () => Promise<string>, onFail?: (e: 
       }
       p = started
         .catch((e: unknown) => {
-          failedKeys.add(key);
+          if (timedOutKeys.has(key) || !String(e).includes('timed out')) failedKeys.add(key);
+          timedOutKeys.add(key);
           logBakeFailure(key.slice(0, 1), e);
           onFail?.(e);
           throw e;

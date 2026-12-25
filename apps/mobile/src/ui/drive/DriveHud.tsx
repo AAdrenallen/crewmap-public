@@ -193,6 +193,9 @@ export function EtaPill({
   children?: ReactNode;
 }) {
   const th = useTheme();
+  // A narrow pill (phones, the landscape side panel) has no room for chips between the ETA and End: own line.
+  const [width, setWidth] = useState(0);
+  const stack = width < 360;
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -244,6 +247,8 @@ export function EtaPill({
             </Bouncy>
           </Animated.View>
         )}
+        <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+        {stack && <View style={styles.pillChips}>{children}</View>}
         <View style={styles.pillRow}>
           <Bouncy
             testID="nav-eta"
@@ -251,18 +256,19 @@ export function EtaPill({
             onPress={() => setOpen((o) => !o)}
             style={styles.eta}
           >
-            <Text style={[styles.etaMin, { color: th.ok }]}>{formatMinutes(remainingS)}</Text>
-            <Text style={styles.etaSub}>{`${formatKm(remainingM / 1000, lang())} · ${arrival}`}</Text>
+            <Text style={[styles.etaMin, { color: th.ok }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{formatMinutes(remainingS)}</Text>
+            <Text style={styles.etaSub} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{`${formatKm(remainingM / 1000, lang())} · ${arrival}`}</Text>
           </Bouncy>
-          {children}
+          {!stack && children}
           <Bouncy
             accessibilityLabel={t('nav.end')}
             testID="nav-end"
             onPress={onEnd}
-            style={[styles.endBtn, { backgroundColor: th.danger, minHeight: endDp, minWidth: endDp }]}
+            style={[styles.endBtn, { flexGrow: 1, backgroundColor: th.danger, minHeight: endDp, minWidth: endDp }]}
           >
             <Text style={styles.endText}>{t('nav.end')}</Text>
           </Bouncy>
+        </View>
         </View>
       </View>
     </GestureDetector>
@@ -283,8 +289,10 @@ const styles = StyleSheet.create({
   },
   chipText: { color: '#fff', fontSize: 15, fontWeight: '800', fontVariant: ['tabular-nums'] },
   pillWrap: { gap: 10 },
-  pillRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  eta: { flex: 1, justifyContent: 'center', minHeight: 64 },
+  pillChips: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 8 },
+  // Wraps End under the ETA when both do not fit (360 dp phones): the arrival time is never cut.
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  eta: { flexGrow: 100, flexShrink: 1, flexBasis: 80, justifyContent: 'center', minHeight: 64 },
   etaMin: { color: '#3DD68C', fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] },
   etaSub: { color: 'rgba(255,255,255,0.6)', fontSize: 13, fontWeight: '700' },
   endBtn: {

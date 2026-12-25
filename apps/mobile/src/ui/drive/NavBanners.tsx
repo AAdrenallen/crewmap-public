@@ -120,14 +120,15 @@ type LaneExtras = { dividers?: LaneDivider[] | null; currentLane?: CurrentLane |
 const Lanes = memo(function Lanes({ lanes, modifier, compact, h, dividers, currentLane }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact?: boolean; h: number } & LaneExtras) {
   const [w, setW] = useState(0);
   const lay = laneStripLayout(lanes.length, w || 120, h, compact);
-  const { lines, edges, marked } = laneDividers(lanes.length, dividers);
+  const { pitch } = lay;
+  const { lines, edges, marked } = laneDividers(lanes.length, dividers, pitch);
   const here = currentLane && currentLane.index < lanes.length ? currentLane : null;
   const hotW = strokeUnits('hot', lay.scale);
   const dimW = strokeUnits('dim', lay.scale);
   const edgeW = strokeUnits('edge', lay.scale);
   return (
     <View
-      style={[styles.lanes, { height: h }]}
+      style={[styles.lanes, compact && styles.lanesC, { height: h }]}
       accessibilityLabel={here ? `${t('nav.lanes')}, ${t('nav.laneHere', { n: here.index + 1, total: lanes.length })}` : t('nav.lanes')}
       testID="nav-lanes"
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
@@ -138,8 +139,8 @@ const Lanes = memo(function Lanes({ lanes, modifier, compact, h, dividers, curre
           const s = laneShape(l, matchingIndication(l, modifier));
           const hotLane = l.valid;
           return (
-            <G key={i} transform={`translate(${i * CELL.w} 0)`}>
-              {hotLane && <Rect x={1} y={0} width={CELL.w - 2} height={CELL.h} fill="rgba(255,255,255,0.16)" />}
+            <G key={i} transform={`translate(${i * pitch + (pitch - CELL.w) / 2} 0)`}>
+              {hotLane && <Rect x={1 - (pitch - CELL.w) / 2} y={0} width={pitch - 2} height={CELL.h} fill="rgba(255,255,255,0.16)" />}
               <Path d={s.stem} stroke={s.stemHot ? ON : hotLane ? DIM : OFF} strokeWidth={s.stemHot ? hotW : dimW} strokeLinecap="round" fill="none" />
               {s.arrows.map((a) => {
                 const c = a.hot ? ON : hotLane ? DIM : OFF;
@@ -172,9 +173,9 @@ const Lanes = memo(function Lanes({ lanes, modifier, compact, h, dividers, curre
         {here && (
           <Rect
             testID="nav-lane-here"
-            x={here.index * CELL.w + 2.5}
+            x={here.index * pitch + 2.5}
             y={1.5}
-            width={CELL.w - 5}
+            width={pitch - 5}
             height={CELL.h - 3}
             rx={4}
             stroke={HERE}
@@ -192,12 +193,12 @@ const Lanes = memo(function Lanes({ lanes, modifier, compact, h, dividers, curre
   );
 });
 
-/** Right-hand column: the lane strip, as tall as the banner row allows. */
+/** Right-hand column: the lane strip. The column sets the row height; the strip also reaches into the banner's padding. */
 const InfoColumn = memo(function InfoColumn({ lanes, modifier, compact, dividers, currentLane }: { lanes: Lane[]; modifier: ManeuverModifier | undefined; compact: boolean } & LaneExtras) {
   const rowH = compact ? 60 : 84;
   return (
     <View style={[styles.info, { height: rowH }]} testID="nav-info">
-      <Lanes lanes={lanes} modifier={modifier} compact={compact} h={rowH} dividers={dividers ?? null} currentLane={currentLane ?? null} />
+      <Lanes lanes={lanes} modifier={modifier} compact={compact} h={rowH + (compact ? 6 : 12)} dividers={dividers ?? null} currentLane={currentLane ?? null} />
     </View>
   );
 });
@@ -280,7 +281,8 @@ export function NavBanners({ p, onLayout, compact = false }: { p: ProgressState;
         <View style={[styles.iconBox, compact && styles.iconBoxC]}>
           <ManeuverIcon type={type} modifier={modifier} exit={next.step.maneuver.exit} size={compact ? 50 : 72} />
         </View>
-        <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+        {/* With lanes, the text takes only what it needs and the strip gets the rest. */}
+        <View style={[{ gap: 2, minWidth: 0 }, next.lanes ? { flexShrink: 1, minWidth: compact ? 96 : 120 } : { flex: 1 }]}>
           <Text style={[styles.dist, compact && styles.distC]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{formatNavDistance(next.distanceM, lang())}</Text>
           <View style={styles.roadRow}>
             {exitNo ? (
@@ -352,8 +354,11 @@ const styles = StyleSheet.create({
   shieldText: { color: '#0A6B41', fontWeight: '900', fontSize: 15, fontVariant: ['tabular-nums'] },
   exit: { backgroundColor: '#FFD466', borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
   exitText: { color: '#2A1A00', fontWeight: '900', fontSize: 15, fontVariant: ['tabular-nums'] },
-  info: { width: '48%', justifyContent: 'center' },
-  lanes: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center' },
+  info: { flexBasis: '48%', flexGrow: 1, flexShrink: 1, justifyContent: 'center' },
+  // Stretch: the strip is sized from this View's width. Shrink-to-content would measure the strip itself and stay at the first guess.
+  // Negative margins cancel the extra height, so the banner keeps its size.
+  lanes: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: -8, marginBottom: -4 },
+  lanesC: { marginTop: -4, marginBottom: -2 },
   timeLine: { flexDirection: 'row', alignItems: 'center', gap: 8, height: 16, marginHorizontal: 4, marginTop: 2 },
   timeLineC: { height: 14, marginTop: 0 },
   track: { flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(0,0,0,0.25)', overflow: 'hidden' },

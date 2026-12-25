@@ -5,6 +5,18 @@ tags:
 ---
 - launchApp:
     clearState: true
+# Android 17: the dev launcher asks for local network access (to reach Metro) after a data wipe. Debug builds only.
+- runFlow:
+    when:
+      visible: ".*nearby devices.*"
+    commands:
+      - tapOn: Allow
+# Android 16+ warns about the x86_64 debug build's page alignment until told not to; a data wipe forgets that.
+- runFlow:
+    when:
+      visible: Android App Compatibility
+    commands:
+      - tapOn: Don't Show Again
 # A dev client loads its bundle on first launch, which can take longer than a tap's own wait.
 - extendedWaitUntil:
     visible:

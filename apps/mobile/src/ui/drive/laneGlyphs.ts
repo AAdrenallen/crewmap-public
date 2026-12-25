@@ -114,11 +114,11 @@ export type DividerLine = { x: number; kind: DividerStyle };
  * Separator x positions (between lanes) with their marking, and the solid road edges, in strip units. Without OSM
  * `change:lanes` data (`kinds` missing or of the wrong length) every separator is the plain dashed line.
  */
-export function laneDividers(count: number, kinds?: readonly { kind: DividerStyle }[] | null): { lines: DividerLine[]; edges: [number, number]; marked: boolean } {
+export function laneDividers(count: number, kinds?: readonly { kind: DividerStyle }[] | null, pitch: number = CELL.w): { lines: DividerLine[]; edges: [number, number]; marked: boolean } {
   const n = Math.max(1, Math.floor(count));
   const marked = !!kinds && kinds.length === n - 1 && n > 1;
-  const lines = Array.from({ length: n - 1 }, (_, i) => ({ x: (i + 1) * CELL.w, kind: marked ? kinds[i]!.kind : ('dashed' as const) }));
-  return { lines, edges: [0, n * CELL.w], marked };
+  const lines = Array.from({ length: n - 1 }, (_, i) => ({ x: (i + 1) * pitch, kind: marked ? kinds[i]!.kind : ('dashed' as const) }));
+  return { lines, edges: [0, n * pitch], marked };
 }
 
 /** Strokes for one separator: a single line, or two side by side (solid + dashed) when crossing is allowed one way. */
@@ -131,15 +131,16 @@ export function dividerStrokes(line: DividerLine, strokeW: number): { x: number;
   ];
 }
 
-export type StripLayout = { scale: number; width: number; height: number; units: { w: number; h: number } };
+export type StripLayout = { scale: number; width: number; height: number; units: { w: number; h: number }; /** Lane spacing in glyph units (>= CELL.w). */ pitch: number };
 
-/** Fit `count` lane cells in a w x h box; scale is uniform so lanes stay centred with equal gaps. */
+/** Fit `count` lane cells in a w x h box: arrows scale uniformly with the height, then lanes spread (up to 2.5 times) to use the width. */
 export function laneStripLayout(count: number, w: number, h: number, compact = false): StripLayout {
   const n = Math.max(1, Math.floor(count));
-  const units = { w: n * CELL.w, h: CELL.h };
-  const maxScale = compact ? 1.2 : 1.7;
-  const scale = Math.max(0.2, Math.min(maxScale, Math.max(0, h) / units.h, Math.max(0, w) / units.w));
-  return { scale, width: units.w * scale, height: units.h * scale, units };
+  const maxScale = compact ? 1.4 : 2;
+  const scale = Math.max(0.2, Math.min(maxScale, Math.max(0, h) / CELL.h, Math.max(0, w) / (n * CELL.w)));
+  const pitch = Math.max(CELL.w, Math.min(CELL.w * 2.5, Math.max(0, w) / (scale * n)));
+  const units = { w: n * pitch, h: CELL.h };
+  return { scale, width: units.w * scale, height: units.h * scale, units, pitch };
 }
 
 /** Stroke width in glyph units so the rendered width never drops below the px minimum. */

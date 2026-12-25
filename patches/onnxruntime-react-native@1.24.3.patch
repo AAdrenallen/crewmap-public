@@ -1,0 +1,17 @@
+diff --git a/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java b/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java
+index c362e6ad71bbe11265efd6beaab614af0632a70f..335314c78bf0dee06859c0b8d309d40994927918 100644
+--- a/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java
++++ b/android/src/main/java/ai/onnxruntime/reactnative/OnnxruntimeModule.java
+@@ -36,7 +36,11 @@ public class OnnxruntimeModule extends ReactContextBaseJavaModule {
+   @Override
+   public void invalidate() {
+     super.invalidate();
+-    nativeCleanup();
++    try {
++      nativeCleanup();
++    } catch (UnsatisfiedLinkError e) {
++      // install() never ran, so the library is not loaded and there is nothing to clean up.
++    }
+   }
+ 
+   /**

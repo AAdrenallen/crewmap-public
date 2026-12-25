@@ -491,7 +491,8 @@ export class Navigator {
     if (!log || !dest || log.samples.length < 2 || !shouldSummarize(navPathLengthM(log.samples), log.arrived)) return null;
     const st = useApp.getState();
     const summary = buildNavSummary({
-      startedAt: log.startedAt,
+      // Dev replays run on their own clock, ahead of the wall clock: the drive starts at its first fix then.
+      startedAt: Math.max(log.startedAt, log.samples[0]!.t),
       endedAt: log.samples[log.samples.length - 1]!.t,
       samples: log.samples,
       events: st.liveEvents,
@@ -687,7 +688,9 @@ export class Navigator {
         (fix.speed ?? 0) < 0.5 &&
         fix.t - prevSample.t < 10_000 &&
         haversineM(prevSample, fix) < 2;
-      if (prevSample?.t !== fix.t && !stationaryDup) {
+      // Only new fixes: a stored one from before the start, or a late batch, would invent distance and time.
+      const fresh = prevSample ? fix.t > prevSample.t : fix.t >= this.log.startedAt - 30_000;
+      if (fresh && !stationaryDup) {
         this.log.samples.push({ t: fix.t, lat: fix.lat, lng: fix.lng, speed: fix.speed, limitKph: p.limitKph });
       }
       if (p.arrived) this.log.arrived = true;

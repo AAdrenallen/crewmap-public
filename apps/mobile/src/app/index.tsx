@@ -542,7 +542,8 @@ export default function Home() {
             style={[
               styles.still,
               {
-                bottom: insets.bottom + (wide ? 112 : 140),
+                // On phones the trip bar grows a chip line: stay above it.
+                bottom: insets.bottom + (wide ? 112 : Math.max(140, navActive && layout.footer ? layout.footer.height + 28 : 0)),
                 // Stay between the speed/limit-sign column and the report column: a wide banner must never cover either.
                 left: layout.speed ? layout.speed.x + layout.speed.width + 8 : 14,
                 right: layout.report ? Math.max(14, lay.width - layout.report.x + 8) : 14,
