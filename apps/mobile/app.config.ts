@@ -89,7 +89,7 @@ const config: ExpoConfig = {
       NSLocationAlwaysAndWhenInUseUsageDescription: LOCATION_WHY,
       NSMotionUsageDescription: 'CrewMap uses motion data to detect when you start and stop driving.',
       NSMicrophoneUsageDescription: 'Record short audio emotes for your friends.',
-      NSCameraUsageDescription: 'Scan a friend’s QR code to join their circle.',
+      NSCameraUsageDescription: 'Scan a friend’s QR code to join their crew and take photos for your trip memories.',
       NSPhotoLibraryAddUsageDescription: 'Save and share CrewMap trip memories and 3D postcards.',
       // D147: iOS asks before an app touches the LAN (home Wi-Fi warm links, D135) or the Apple Music library.
       NSLocalNetworkUsageDescription: 'CrewMap connects to friends’ phones on the same Wi-Fi directly.',
@@ -142,7 +142,7 @@ const config: ExpoConfig = {
       },
     ],
     ['expo-notifications', { color: '#5B6CFF' }],
-    ['expo-camera', { cameraPermission: 'Scan a friend’s QR code to join their circle.', recordAudioAndroid: false }],
+    ['expo-camera', { cameraPermission: 'Scan a friend’s QR code to join their crew and take photos for your trip memories.', recordAudioAndroid: false }],
     ['expo-audio', { microphonePermission: 'Record short audio emotes for your friends.' }],
     'expo-sqlite',
     'expo-secure-store',

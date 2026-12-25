@@ -8,7 +8,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber/native';
 import * as THREE from 'three';
 import { DEFAULT_CAR, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
 import { BAKE_PHASE, type FinishClock } from '../../avatar3d/finishes';
-import { buildAvatar, buildRide, pose, type AvatarRig } from '../../avatar3d/kit';
+import { buildAvatar, buildRide, disposeModel, pose, type AvatarRig } from '../../avatar3d/kit';
 import { recordError } from '../../core/errorLog';
 import { Icon } from '../kitIcons';
 import { AvatarStill, SpriteBoundary } from '../map/Sprites';
@@ -30,13 +30,13 @@ const AVATAR_Y = -0.45;
 const FULL: Frame = { y: 0, dist: 2.38, pitch: 0.39 };
 const RIDE: Frame = { y: 0, dist: 3.58, pitch: 0.46 };
 const FOCUS: Record<string, Frame> = {
-  hair: { y: 0.5, dist: 1.25, pitch: 0.3 },
-  hat: { y: 0.56, dist: 1.8, pitch: 0.3 },
-  face: { y: 0.42, dist: 1.0, pitch: 0.15 },
-  glasses: { y: 0.42, dist: 1.0, pitch: 0.15 },
-  top: { y: 0.1, dist: 1.55, pitch: 0.25 },
+  hair: { y: 0.45, dist: 1.3, pitch: 0.3 },
+  hat: { y: 0.5, dist: 1.8, pitch: 0.3 },
+  face: { y: 0.38, dist: 0.95, pitch: 0.15 },
+  glasses: { y: 0.38, dist: 0.95, pitch: 0.15 },
+  top: { y: 0.08, dist: 1.5, pitch: 0.25 },
   accessory: { y: 0.15, dist: 1.6, pitch: 0.25 },
-  bottom: { y: -0.2, dist: 1.5, pitch: 0.25 },
+  bottom: { y: -0.18, dist: 1.5, pitch: 0.25 },
   shoes: { y: -0.38, dist: 1.2, pitch: 0.45 },
 };
 /** Drag sensitivity (rad per dp), tilt and zoom limits, and how long a touch pauses the ride's auto-spin. */
@@ -59,8 +59,9 @@ interface Orbit {
   reset: boolean;
 }
 const newOrbit = (): Orbit => ({ yaw: STILL_ANGLE, tilt: 0, zoom: 1, touchedAt: 0, reset: false });
-/** Rapid taps (swatches, chips) settle before the model is rebuilt. */
-const BUILD_SETTLE_MS = 150;
+/** The model itself rebuilds at once (small part files, shared shader); only the fallback portrait's bake waits for rapid taps to settle. */
+const BAKE_SETTLE_MS = 400;
+const DISPOSE_AFTER_MS = 500;
 /** No model by then (GL context never came up, driver hang): show the flat fallback. */
 const FALLBACK_AFTER_MS = 8000;
 /** Spin speed (rad/s); with reduce motion the model stands still at a 3/4 angle. */
@@ -82,19 +83,11 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-function disposeMaterials(root: THREE.Object3D): void {
-  // Geometry and the toon ramp are shared with the kit cache; only the per-instance materials are freed.
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      try {
-        m.dispose();
-      } catch {
-        // Already gone with the context.
-      }
-    }
-  });
+/** The same object while the content is the same, so a re-rendering parent never rebuilds the model. */
+function useSame<T>(value: T): T {
+  const ref = useRef(value);
+  if (ref.current !== value && JSON.stringify(ref.current) !== JSON.stringify(value)) ref.current = value;
+  return ref.current;
 }
 
 function Model({ avatar, car, ride, still, orbit, onState }: { avatar: AvatarConfig; car: CarConfig; ride: boolean; still: boolean; orbit: MutableRefObject<Orbit>; onState: (s: StageState) => void }) {
@@ -112,18 +105,18 @@ function Model({ avatar, car, ride, still, orbit, onState }: { avatar: AvatarCon
   useEffect(() => {
     let live = true;
     const build = ride
-      ? buildRide(avatar, car, clock)
+      ? buildRide(avatar, car, { clock, display: true })
           .catch((e: unknown) => {
             // A ride that fails to build previews the default model instead of an empty stage.
             recordError('js', new Error(`ride preview failed (${car.model}): ${e instanceof Error ? e.message : String(e)}`));
-            return buildRide(avatar, { ...car, model: DEFAULT_CAR.model }, clock);
+            return buildRide(avatar, { ...car, model: DEFAULT_CAR.model }, { clock, display: true });
           })
           .then((root) => ({ root, rig: null }))
-      : buildAvatar(avatar, clock).then((r) => ({ root: r.root, rig: r }));
+      : buildAvatar(avatar, { clock, display: true }).then((r) => ({ root: r.root, rig: r }));
     build
       .then((m) => {
         if (!live) {
-          disposeMaterials(m.root);
+          disposeModel(m.root);
           return;
         }
         rig.current = m.rig;
@@ -145,7 +138,8 @@ function Model({ avatar, car, ride, still, orbit, onState }: { avatar: AvatarCon
 
   useEffect(
     () => () => {
-      if (obj) disposeMaterials(obj);
+      // After the next model's first frame: disposing earlier would delete the shaders both share.
+      if (obj) setTimeout(() => disposeModel(obj), DISPOSE_AFTER_MS);
     },
     [obj],
   );
@@ -269,8 +263,10 @@ export function AvatarStage({
   const th = useTheme();
   const still = useReduceMotion();
   const appActive = useAppActive();
-  const a = useSettled(avatar, BUILD_SETTLE_MS);
-  const c = useSettled(car, BUILD_SETTLE_MS);
+  const liveAvatar = useSame(avatar);
+  const liveCar = useSame(car);
+  const a = useSettled(avatar, BAKE_SETTLE_MS);
+  const c = useSettled(car, BAKE_SETTLE_MS);
   const [state, setState] = useState<StageState>('loading');
   const [camera] = useState(() => {
     const f = ride ? RIDE : FULL;
@@ -355,11 +351,9 @@ export function AvatarStage({
           <View style={{ flex: 1, marginTop: insetTop }}>
           {glReady && (
           <Canvas frameloop={appActive && !paused ? 'always' : 'never'} camera={camera} style={{ flex: 1 }} pointerEvents="none">
-            <hemisphereLight args={['#ffffff', '#8899bb', 2.2]} />
-            <directionalLight position={[2, 4, 3]} intensity={2.4} />
             <Suspense fallback={null}>
               <Framing ride={ride} focus={focus} still={still} orbit={orbit}>
-                <Model avatar={a} car={c} ride={ride} still={still} orbit={orbit} onState={(s) => setState((cur) => (cur === 'ready' ? cur : s))} />
+                <Model avatar={liveAvatar} car={liveCar} ride={ride} still={still} orbit={orbit} onState={(s) => setState((cur) => (cur === 'ready' ? cur : s))} />
               </Framing>
             </Suspense>
           </Canvas>

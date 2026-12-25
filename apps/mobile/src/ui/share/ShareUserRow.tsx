@@ -4,10 +4,9 @@ import { DEFAULT_SHARING, resolveShare, resolveShareChain, shareSummary, shareUs
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
-import { Segmented } from '../kit';
-import { palette, type, useTheme } from '../theme';
-import { Group, ListRow } from '../screens-common/Layout';
-import { LOCATION_ICON, ShareFields, type ShareFlag } from './ShareFields';
+import { type, useTheme } from '../theme';
+import { Block, ChoiceRow, Group, ListRow } from '../screens-common/Layout';
+import { ShareFields, type ShareFlag } from './ShareFields';
 
 /** Per-friend fields (UserOverride): places, emotes and chat stay crew-wide (D52). */
 const FLAGS: ShareFlag[] = ['speed', 'battery', 'driveAlong', 'stats', 'trips', 'checkIn', 'rideCard'];
@@ -60,37 +59,37 @@ export function ShareUserRow({ friendId, name }: { friendId: string; name: strin
     }
     void engine.crews.setOverride(friendId, next);
   };
-  const on = (v: boolean) => t(v ? 'common.on' : 'common.off');
+  const parts: [boolean, string][] = [
+    [sum.speed, t('share.speed')],
+    [sum.battery, t('share.battery')],
+    [sum.stats, t('share.stats')],
+    [sum.checkIn, t('checkIn.title')],
+  ];
+  const list = (v: boolean) => parts.filter(([on]) => on === v).map(([, label]) => label).join(', ') || t('share.none');
 
   return (
     <View testID={`share-user-${friendId}`} style={styles.box}>
       <Group title={t('share.with', { name })}>
-        <View style={{ padding: 12, gap: 8 }}>
-          <Segmented
-            testIDPrefix="share-user-mode-"
-            value={mode}
-            onChange={setMode}
-            options={[
-              { key: 'crew', label: baseModeLabel },
-              { key: 'custom', label: t('share.custom') },
-            ]}
-          />
-          {mode === 'custom' && <Text style={[type.small, { color: th.textSoft }]}>{t('share.userHint')}</Text>}
-        </View>
+        <ChoiceRow
+          testIDPrefix="share-user-mode-"
+          value={mode}
+          onChange={setMode}
+          options={[
+            { key: 'crew', label: baseModeLabel },
+            { key: 'custom', label: t('share.custom') },
+          ]}
+        />
+        {mode === 'custom' && (
+          <Block>
+            <Text style={[type.small, { color: th.textSoft }]}>{t('share.userHint')}</Text>
+          </Block>
+        )}
         {mode === 'crew' && (
           <>
-            <ListRow
-              testID="share-user-sum-location"
-              icon={LOCATION_ICON[sum.location]}
-              tint={sum.location === 'hidden' ? palette.grey : palette.brand}
-              label={t(`share.${sum.location}`)}
-              value={from}
-            />
-            {sum.tripOnly && sum.location !== 'hidden' && <ListRow testID="share-user-sum-tripOnly" icon="car" tint={palette.grey} label={t('share.tripOnly')} />}
-            <ListRow testID="share-user-sum-speed" icon="speed" tint={palette.grey} label={t('share.speed')} value={on(sum.speed)} />
-            <ListRow testID="share-user-sum-battery" icon="battery" tint={palette.grey} label={t('share.battery')} value={on(sum.battery)} />
-            <ListRow testID="share-user-sum-stats" icon="trophy" tint={palette.grey} label={t('share.stats')} value={on(sum.stats)} />
-            <ListRow testID="share-user-sum-checkIn" icon="shield" tint={palette.grey} label={t('checkIn.title')} value={on(sum.checkIn)} last />
+            <ListRow testID="share-user-sum-location" label={t('share.location')} value={[t(`share.${sum.location}`), from].filter(Boolean).join(' · ')} />
+            {sum.tripOnly && sum.location !== 'hidden' && <ListRow testID="share-user-sum-tripOnly" label={t('share.tripOnly')} />}
+            <ListRow testID="share-user-sum-on" label={t('share.shared')} value={list(true)} />
+            <ListRow testID="share-user-sum-off" label={t('share.notShared')} value={list(false)} />
           </>
         )}
       </Group>
@@ -100,5 +99,5 @@ export function ShareUserRow({ friendId, name }: { friendId: string; name: strin
 }
 
 const styles = StyleSheet.create({
-  box: { gap: 16 },
+  box: { gap: 20 },
 });

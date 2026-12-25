@@ -92,7 +92,7 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
   everything is > 1 h old (`pickWakeFix`, `packages/shared/src/location/presenceCadence.ts`).
 - iOS: `platform.location.resume()` re-applies an auto-paused request on the here-fence exit, a far background fix or
   an old-fix wake (≤ 1 per 10 min).
-- Offline trail: 30 s / 50 m spacing, cap 60, sent whole on reconnect; reconnect publishes at once.
+- Offline: a reconnect publishes at once. The offline trail is no longer sent (no build ever showed it).
 
 ## Alert burst (D126, 2026-12-08)
 - Crash spike: publish now, then every 4 s for 3 min (driving request kept). Hard brake / harsh cornering: 30 s.
@@ -109,3 +109,10 @@ optimisation → CrewMap → Don't optimise; App info → Battery → Allow back
   in the background after the map screen: JS turned follow off, but Fabric never applied it to a hidden activity.
   The patched `@rnmapbox/maps` turns it off natively on host pause and back on at resume. Only our own sampling
   request (still / walking / driving profile) runs when CrewMap is hidden.
+
+## Audit (D160, 2026-12-24): MODELLED, not measured
+- Read: every `setInterval` in `apps/mobile/src` and `packages`, the radio governor, both location profiles, IMU, Activity
+  Recognition receiver, headless sync and its wake lock, network callback. No timer, request or wake lock found that
+  outlives its use.
+- Changed: map markers and the places layer no longer redraw for other friends' updates. CPU saving with the map open;
+  size unknown until a `battery-window.sh` run.

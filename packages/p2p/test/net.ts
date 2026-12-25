@@ -12,12 +12,13 @@ export class TestNet {
   private seq = 0;
 
   pool(phone: string): RelayPool & { reconnect(): void } {
-    const subs: { filter: Filter; cb: (e: NostrEvent) => void; conn: string | null }[] = [];
+    const subs: { filter: Filter; cb: (e: NostrEvent) => void; eose?: () => void; conn: string | null }[] = [];
     const attach = (s: (typeof subs)[number]) => {
       const conn = `${phone}:${this.seq++}`;
       s.conn = conn;
       this.core.connect(conn, (m) => {
         if (m[0] === 'EVENT' && this.online.get(phone) !== false) s.cb(m[2] as unknown as NostrEvent);
+        if (m[0] === 'EOSE') s.eose?.();
       });
       this.core.handle(conn, ['REQ', 's', s.filter]);
     };
@@ -32,7 +33,7 @@ export class TestNet {
         return [Promise.resolve('ok')];
       },
       subscribe: (_relays, filter, params) => {
-        const s = { filter: filter as Filter, cb: params.onevent, conn: null as string | null };
+        const s = { filter: filter as Filter, cb: params.onevent, eose: params.oneose, conn: null as string | null };
         subs.push(s);
         attach(s);
         return { close: () => s.conn && this.core.disconnect(s.conn) };

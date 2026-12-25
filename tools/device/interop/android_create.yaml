@@ -1,0 +1,72 @@
+appId: ${APP_ID}
+name: Interop, Android side 1 - throwaway account and crew, 24 h join code
+tags:
+  - destructive
+---
+# Run by run.sh create on an EMULATOR whose app data was just cleared (permissions already granted, app launched).
+- extendedWaitUntil:
+    visible:
+      id: onb-name
+    timeout: 180000
+- tapOn:
+    id: onb-name
+- inputText: Test Android
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-back
+    timeout: 20000
+- scrollUntilVisible:
+    element:
+      id: onb-next
+    timeout: 20000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-shuffle
+    timeout: 60000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-car-.*
+    timeout: 30000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-crew-name
+    timeout: 20000
+- tapOn:
+    id: onb-crew-name
+- inputText: Interop Test
+- tapOn:
+    id: onb-create
+- extendedWaitUntil:
+    visible:
+      id: open-crew
+    timeout: 90000
+- tapOn:
+    id: open-crew
+- scrollUntilVisible:
+    element:
+      id: crew-invite
+    timeout: 30000
+- tapOn:
+    id: crew-invite
+- extendedWaitUntil:
+    visible:
+      id: code-ttl-86400000
+    timeout: 20000
+# 24 h: the default 10 minutes runs out while the runner starts.
+- tapOn:
+    id: code-ttl-86400000
+- tapOn:
+    id: invite-code-create
+- scrollUntilVisible:
+    element:
+      id: invite-code
+    timeout: 60000
+- takeScreenshot: interop-android-1-code

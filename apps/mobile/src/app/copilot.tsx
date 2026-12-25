@@ -1,10 +1,13 @@
+import { useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../core/engine';
 import { useCopilot } from '../core/copilotGate';
+import { succeeded } from '../ui/succeeded';
 import { Bouncy, Icon, ScreenHeader } from '../ui/kit';
+import { useNotice } from '../ui/useNotice';
 import { font, radius, type, useTheme } from '../ui/theme';
 
 /**
@@ -18,8 +21,24 @@ export default function CopilotScreen() {
   const role = useCopilot((s) => s.role);
   const peerName = useCopilot((s) => s.peerName);
 
+  const { notice, show, attempt } = useNotice();
+
+  const sentAt = useRef(0);
   const flag = (kind: 'brake' | 'pothole' | 'merge') => {
-    void engine.copilot.flag(kind);
+    // The co-pilot takes one warning every 8 s: a second tap is early, not failed.
+    const early = Date.now() - sentAt.current < 8_000;
+    void attempt(() => engine.copilot.flag(kind), t(early ? 'mq.errRate' : 'ns.failed')).then((ok) => {
+      if (!ok) return;
+      sentAt.current = Date.now();
+      show(t('ns.sent'));
+    });
+  };
+  /** The co-pilot writes why in its own notice, which only the map's bar draws; say the same here. */
+  const suggestStop = async () => {
+    const from = Date.now();
+    const ok = await succeeded(() => engine.copilot.suggestStop());
+    const said = useCopilot.getState().notice;
+    show(said && said.at >= from ? said.text : t(ok ? 'ns.sent' : 'ns.failed'), ok ? 'neutral' : 'danger');
   };
 
   return (
@@ -42,9 +61,7 @@ export default function CopilotScreen() {
         </View>
         <Bouncy
           testID="cp-add-stop"
-          onPress={() => {
-            void engine.copilot.suggestStop();
-          }}
+          onPress={() => void suggestStop()}
           style={[styles.wide, { backgroundColor: th.card, borderColor: th.separator }]}
         >
           <Icon name="pin" size={22} color={th.accent} />
@@ -80,6 +97,7 @@ export default function CopilotScreen() {
           </Bouncy>
         )}
       </View>
+      {notice}
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import { platform } from '@crewmap/platform';
 import {
+  authorKeys,
   CircleSync,
   DEFAULT_PUBLIC_RELAYS,
   docStatsPolicy,
@@ -26,7 +27,7 @@ import type { CircleManager } from './circle';
 import { CircleDoc } from './doc';
 import { kvGet, kvSet, ydocStore } from './db';
 import { useApp, type FriendView, type Profile } from './store';
-import { sameRelay } from './relayPool';
+import { reportRelayDown, sameRelay } from './relayPool';
 import { onTripNow } from './tripGate';
 
 /** UnifiedPush endpoints are plain HTTPS URLs (ntfy topic); a ping is an empty POST. */
@@ -64,6 +65,9 @@ function trackOnline(write: () => void): () => void {
     }
   };
 }
+
+/** Friends' relay author keys of these days (slow to work out, see AuthorKeys), kept across launches. */
+const AUTHOR_KEYS = 'authorKeys.v1';
 
 /** D135 link state from LinkBoost, applied to every crew router. */
 export interface LinkState {
@@ -149,6 +153,11 @@ export class Network {
       return;
     }
     if (cachedPresence.length) book.hydrate(cachedPresence);
+    authorKeys.load(await kvGet<unknown>(AUTHOR_KEYS, null));
+    if (this.router !== router) {
+      router.stop();
+      return;
+    }
     let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
     let presenceCacheDirty = false;
     const flushPresenceCache = () => {
@@ -185,14 +194,19 @@ export class Network {
     this.hasLoadedPresence = true;
     router.start(sinceS);
     // Frozen while in sentinel mode: one socket up is not "online on every relay", and widening replays from here.
+    const saveAuthorKeys = () => {
+      if (authorKeys.dirty) void kvSet(AUTHOR_KEYS, authorKeys.entries(Date.now())).catch(() => undefined);
+    };
     const markOnline = () => {
-      if (router.inSentinel) return this.checkSentinel(router, onlineKey);
+      saveAuthorKeys();
+      if (router.inSentinel) return this.checkSentinel(router);
       if (this.connectivity().relaysUp > 0) void kvSet(onlineKey, Math.floor(Date.now() / 1000));
     };
     const untrack = trackOnline(markOnline);
     this.offs.push(() => {
       untrack();
       markOnline();
+      saveAuthorKeys();
       flushPresenceCache();
     });
     await sync.start({ skipInitialLoad: this.docHydrated });
@@ -270,14 +284,13 @@ export class Network {
     await this.sync?.announce();
   }
 
-  /** Every 5 min while narrowed: if the sentinel relay's socket is down (dead or half-open, the ping failed), move to the next relay. */
-  private checkSentinel(router: Router, onlineKey: string): void {
+  /** Every 5 min while narrowed: if the first sentinel relay (the public one, when any function uses it) is down, move to the next. */
+  private checkSentinel(router: Router): void {
     const keep = router.sentinelRelays();
     const status = this.pool.listConnectionStatus?.();
     if (!status || keep.length === 0) return;
-    const up = [...status].some(([url, ok]) => ok && keep.some((k) => sameRelay(k, url)));
-    if (up) return;
-    void kvGet<number>(onlineKey, 0).then((l) => router.failoverSentinel(Math.max(0, Math.min(Math.floor(Date.now() / 1000) - 600, l - 600))));
+    const up = [...status].some(([url, ok]) => ok && sameRelay(keep[0]!, url));
+    if (!up) reportRelayDown(keep[0]!);
   }
 
   /** The sentinel relay's socket is gone: move to the next relay and replay what the gap may have held. */

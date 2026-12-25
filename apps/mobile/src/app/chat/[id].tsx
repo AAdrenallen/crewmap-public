@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Animated,
   FlatList,
@@ -245,6 +246,7 @@ export default function ChatScreen() {
   const blocked = useApp((s) => (!crewId && peerSupports(s.allFriends[id]?.presence, 'chat') === false));
   const cantReceive = useApp((s) => (crewId ? Object.values(s.allFriends).filter((f) => f.crews.includes(crewId) && peerSupports(f.presence, 'chat') === false).length : 0));
   const [msgs, setMsgs] = useState<StoredChat[]>([]);
+  const [loaded, setLoaded] = useState<'no' | 'yes' | 'failed'>('no');
   const [text, setText] = useState('');
   const [copiedBanner, setCopiedBanner] = useState(false);
   const [newCount, setNewCount] = useState(0);
@@ -315,9 +317,10 @@ export default function ChatScreen() {
         }
         lastId.current = m[m.length - 1]?.id ?? null;
         setMsgs(m);
+        setLoaded('yes');
         if (m.some((x) => !x.mine && !x.read)) void engine.chat.markRead(id).catch(() => undefined);
       },
-      () => undefined,
+      () => live && setLoaded((x) => (x === 'yes' ? x : 'failed')),
     );
     return () => {
       live = false;
@@ -418,10 +421,14 @@ export default function ChatScreen() {
         initialNumToRender={20}
         windowSize={11}
         ListEmptyComponent={
+          loaded === 'no' ? (
+            <ActivityIndicator testID="chat-loading" color={th.accent} style={styles.emptyWrap} />
+          ) : (
           <View style={styles.emptyWrap}>
             <Icon name="chat" size={32} color={th.textFaint} />
-            <Text style={[type.small, { color: th.textSoft, textAlign: 'center' }]}>{t('chat.empty')}</Text>
+            <Text style={[type.small, { color: th.textSoft, textAlign: 'center' }]}>{t(loaded === 'failed' ? 'err.title' : 'chat.empty')}</Text>
           </View>
+          )
         }
         onContentSizeChange={() => {
           // First load jumps straight to the latest message; later ones follow only while pinned to the bottom.
@@ -436,6 +443,7 @@ export default function ChatScreen() {
           testID="chat-new-pill"
           accessibilityRole="button"
           onPress={() => toBottom(true)}
+          hitSlop={8}
           style={[styles.newPill, { backgroundColor: th.accent }]}
         >
           <Text style={[type.caption, font('bold'), { color: th.onAccent }]}>{`${t('chat.newMsgs')} · ${newCount}`}</Text>
@@ -467,13 +475,14 @@ export default function ChatScreen() {
           testID="chat-share-route"
           accessibilityRole="button"
           accessibilityLabel={t(navigating ? 'card.shareRoute' : 'card.sharePin')}
-          onPress={() => void engine.companions.shareRouteInChat(id, engine.chat).then((ok) => ok || Alert.alert(t('card.notAllowed'))).catch(() => undefined)}
+          onPress={() => void engine.companions.shareRouteInChat(id, engine.chat).then((ok) => ok || Alert.alert(t('card.notAllowed')), () => Alert.alert(t('err.title')))}
           style={[styles.send, { backgroundColor: th.cardAlt }]}
         >
           <Icon name={navigating ? 'route' : 'pin'} size={22} color={th.text} />
         </Bouncy>
         <TextInput
           testID="chat-input"
+          accessibilityLabel={t('chat.placeholder')}
           value={text}
           onChangeText={setText}
           placeholder={t('chat.placeholder')}
@@ -508,7 +517,7 @@ const styles = StyleSheet.create({
   emoteMeta: { gap: 4, flexShrink: 1 },
   emoteFooter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stackBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: radius.pill },
-  newPill: { position: 'absolute', alignSelf: 'center', bottom: 8, paddingHorizontal: 14, paddingVertical: 6, borderRadius: radius.pill },
+  newPill: { position: 'absolute', alignSelf: 'center', bottom: 8, paddingHorizontal: 14, paddingVertical: 6, minHeight: 36, justifyContent: 'center', borderRadius: radius.pill },
   copiedPill: {
     alignSelf: 'center',
     paddingHorizontal: 12,

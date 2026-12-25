@@ -21,6 +21,12 @@ name: F1e — stats page with trend + per-crew visibility control
     id: crew-sees
 - scrollUntilVisible:
     element:
+      id: share-stats-fields
+    timeout: 60000
+- tapOn:
+    id: share-stats-fields
+- scrollUntilVisible:
+    element:
       id: vis-score
     timeout: 60000
 - tapOn:

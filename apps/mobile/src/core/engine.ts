@@ -1,7 +1,10 @@
 import { AppState } from 'react-native';
 import { startArrivalChip, stopArrivalChip } from './arrivalChip';
 import { clearErrors } from './errorLog';
+import { Asset } from 'expo-asset';
 import { pruneUnusedSprites, wipeSprites } from '../avatar3d/baker';
+import { PARTS } from '../avatar3d/parts.gen';
+import { sweepPicks, sweepStaleParts, sweepTemp } from './tempCache';
 import { Directory, File, Paths } from 'expo-file-system';
 import { platform } from '@crewmap/platform';
 import { b64, concat, fromUtf8, sodium, splitLegacySharing, unb64, utf8, type DeviceIdentity, type LegacySharingSettings, type RelayPool } from '@crewmap/p2p';
@@ -183,6 +186,11 @@ class Engine {
         void this.finishOnboarding().catch(() => undefined);
       }
     };
+    try {
+      sweepPicks(new Directory(Paths.cache), Date.now());
+    } catch {
+      // non-fatal
+    }
     useApp.getState().set({
       me: profile,
       places: this.allPlaces(),
@@ -396,9 +404,9 @@ class Engine {
   /** A sentinel socket was dropped (dead, half-open, closed): move the sentinel to the next relay (at most every 30 s). */
   private onRelayGone = (url: string): void => {
     if (this.radioMode !== 'sentinel' || !this.sentinelKeep.some((k) => sameRelay(k, url))) return;
-    if (Date.now() - this.lastFailoverAt < 30_000) return;
+    if (Math.abs(Date.now() - this.lastFailoverAt) < 30_000) return;
     this.lastFailoverAt = Date.now();
-    void this.crews.failoverSentinel().then(() => {
+    void this.crews.failoverSentinel().catch(() => undefined).then(() => {
       if (this.radioMode !== 'sentinel') return;
       this.sentinelKeep = this.crews.sentinelRelays();
       setRelayPing(this.pool, this.sentinelKeep, SENTINEL_PING_MS);
@@ -511,6 +519,8 @@ class Engine {
     ];
     pruneUnusedSprites(activeProfiles);
     sweepTempCache(false);
+    const now = useApp.getState();
+    if (!now.driving && !now.nav?.active) void db.compactDb();
   }
 
   /** Stats summary into the crew docs, plus the leaderboard aggregate sealed per friend (D57). */
@@ -737,7 +747,7 @@ class Engine {
     const box = s.crypto_secretbox_easy(utf8(JSON.stringify(payload)), nonce, key);
     const file = new File(Paths.cache, `crewmap-backup-${new Date().toISOString().slice(0, 10)}.cmb`);
     file.create({ overwrite: true });
-    file.write(b64(concat(nonce, box)));
+    await file.write(b64(concat(nonce, box)));
     return { file, recoveryKey: b64(key) };
   }
 
@@ -834,25 +844,17 @@ class Engine {
 
 export const engine = new Engine();
 
-/** Removes stale temp audio clips, recap PNGs and exported backup files from Paths.cache. */
+let sweptOnce = false;
+
+/** Orphaned temp files (all of them on an account wipe) and, once per launch, 3D parts of earlier app versions. */
 function sweepTempCache(all: boolean): void {
   try {
-    const cacheDir = new Directory(Paths.cache);
-    if (!cacheDir.exists) return;
-    const cutoff = Date.now() - 24 * 3600_000;
-    for (const f of cacheDir.list()) {
-      if (!(f instanceof File)) continue;
-      const n = f.name;
-      const isTemp =
-        (n.startsWith('emote-') && n.endsWith('.m4a')) ||
-        (n.startsWith('quip-') && n.endsWith('.m4a')) ||
-        (n.startsWith('crewmap-recap-') && n.endsWith('.png')) ||
-        (n.startsWith('crewmap-backup-') && n.endsWith('.cmb'));
-      if (!isTemp) continue;
-      if (all || (f.modificationTime !== null && f.modificationTime < cutoff)) {
-        try { f.delete(); } catch { /* ignore */ }
-      }
-    }
+    const cache = new Directory(Paths.cache);
+    sweepTemp(cache, Date.now(), all);
+    if (sweptOnce) return;
+    sweptOnce = true;
+    // The same hash expo-asset names its copy after.
+    sweepStaleParts(cache, () => new Set(Object.values(PARTS).flatMap((m) => (m ? [Asset.fromModule(m()).hash ?? ''] : [])).filter(Boolean)));
   } catch {
     // non-fatal
   }

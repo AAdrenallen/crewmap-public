@@ -83,7 +83,7 @@ let model: { at: number; m: StopDelayModel } | null = null;
 let looking: string | null = null;
 const tried = new Map<string, number>();
 const RETRY_MS = 30 * 60_000;
-let alertedTo: string[] = [];
+let alerted: AlertRun = { to: [], over: false };
 let started = false;
 let receiving = false;
 
@@ -259,9 +259,8 @@ function apply(actions: CheckInAction[]): void {
         void notify(t('checkIn.ask'), t('checkIn.stoppedAt', { time: formatClock(a.stop.since) }), { channel: 'alerts', data: { type: 'checkIn' }, identifier: NOTIF_ID });
         break;
       case 'alert':
-        void sendAlert(a.stop).then((sent) => {
-          alertedTo = sent;
-        });
+        alerted = { to: [], over: false };
+        void sendAlert(a.stop, alerted);
         break;
       case 'dismiss':
         if (a.how === 'ok') rememberOk(monitor.snapshot().stop);
@@ -270,7 +269,8 @@ function apply(actions: CheckInAction[]): void {
       case 'resolve':
         if (a.how === 'ok') rememberOk(a.stop);
         clearAsk();
-        void sendResolve(alertedTo.splice(0));
+        void sendResolve(alerted);
+        alerted = { to: [], over: false };
         break;
     }
   }
@@ -281,21 +281,33 @@ function clearAsk(): void {
   void Notifications.dismissNotificationAsync(NOTIF_ID).catch(() => undefined);
 }
 
-async function sendAlert(s: Stop): Promise<string[]> {
-  if (!crews) return [];
+/** One alert: who it goes to, known while it is still going out, so an answer in the middle reaches them all. */
+interface AlertRun {
+  to: string[];
+  /** Answered: nobody else is told. */
+  over: boolean;
+}
+
+async function sendAlert(s: Stop, run: AlertRun, started: () => void = () => undefined): Promise<void> {
+  if (!crews) return;
   await beforeSend().catch(() => undefined);
+  if (run.over) return;
   const value: CheckInValue = { v: 1, s: 'alert', lat: s.lat, lng: s.lng, acc: Math.round(s.acc), since: s.since, crash: s.crash, t: now() };
   // Dead-zone outbox (D106): SMS fallback armed before sending (a send that gets out disarms it), beacon if stranded.
   armSmsFallback({ kind: 'checkin', lat: s.lat, lng: s.lng, crash: s.crash });
   const b = beacon.fromCheckIn(value);
-  const sent: string[] = [];
-  for (const to of crews.checkInRecipients()) {
-    if (await crews.companionSend(to, 'check-in', () => value, b).catch(() => false)) sent.push(to);
+  // Everyone at once, before the first send: whoever gets the "all fine" without the alert ignores it.
+  run.to = crews.checkInRecipients();
+  started();
+  for (const to of run.to) {
+    if (run.over) return;
+    await crews.companionSend(to, 'check-in', () => value, b).catch(() => false);
   }
-  return sent;
 }
 
-async function sendResolve(to: string[]): Promise<void> {
+async function sendResolve(run: AlertRun): Promise<void> {
+  run.over = true;
+  const to = run.to;
   disarmSmsFallback();
   if (!crews || !to.length) return;
   await beforeSend().catch(() => undefined);
@@ -372,7 +384,7 @@ const watch = new WatchHome();
 let watchTimer: ReturnType<typeof setTimeout> | null = null;
 let lastFix: Fix | null = null;
 /** Crewmates told by the watch's alert (the D66 monitor keeps its own list). */
-let watchTo: string[] = [];
+let watchRun: AlertRun = { to: [], over: false };
 /** The deadline passed unanswered but there was nobody to tell or no position yet: send as soon as there is. */
 let watchAlertPending = false;
 const WATCH_KEY = 'watchHome.v1';
@@ -390,7 +402,7 @@ function watchSync(): void {
   const s = watch.snapshot();
   const nextUntil = s.phase === 'armed' || s.phase === 'asked' ? s.deadline : null;
   if (useCheckIn.getState().watchUntil !== nextUntil) useCheckIn.setState({ watchUntil: nextUntil });
-  const saved: WatchSaved | null = s.phase === 'none' ? null : { ...s, to: watchTo, pending: watchAlertPending };
+  const saved: WatchSaved | null = s.phase === 'none' ? null : { ...s, to: watchRun.to, pending: watchAlertPending };
   void db.kvSet(WATCH_KEY, saved).catch(() => undefined);
   if (watchTimer) clearTimeout(watchTimer);
   watchTimer = null;
@@ -428,7 +440,8 @@ async function watchSendAlert(deadline: number): Promise<void> {
     return;
   }
   watchAlertPending = false;
-  watchTo = await sendAlert({ lat: f.lat, lng: f.lng, acc: Math.round(f.accuracy), since: deadline, crash: false, approach: [] });
+  watchRun = { to: [], over: false };
+  await sendAlert({ lat: f.lat, lng: f.lng, acc: Math.round(f.accuracy), since: deadline, crash: false, approach: [] }, watchRun, watchSync);
   watchSync();
 }
 
@@ -439,8 +452,8 @@ function watchApply(actions: WatchAction[]): void {
     else {
       clearWatchAsk();
       watchAlertPending = false;
-      if (a.kind === 'resolve') void sendResolve(watchTo.splice(0));
-      else watchTo = [];
+      if (a.kind === 'resolve') void sendResolve(watchRun);
+      watchRun = { to: [], over: false };
     }
   }
   watchSync();
@@ -496,7 +509,7 @@ export async function restoreWatchHome(): Promise<void> {
   const s = await db.kvGet<WatchSaved | null>(WATCH_KEY, null).catch(() => null);
   if (!s || s.deadline === null || watch.snapshot().phase !== 'none') return;
   if (s.phase !== 'armed' && s.phase !== 'asked' && s.phase !== 'alerted') return;
-  watchTo = s.to ?? [];
+  watchRun = { to: s.to ?? [], over: false };
   watchAlertPending = !!s.pending;
   watch.restore(s.deadline, s.askedAt, s.phase === 'alerted');
   if (s.phase === 'asked') showWatchAsk(s.deadline);

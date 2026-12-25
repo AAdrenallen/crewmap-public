@@ -1,4 +1,6 @@
 import { useCoarseFix } from '../../ui/useCoarseFix';
+import { useNotice } from '../../ui/useNotice';
+import { COLLAB_ICON_GLYPH } from '../../ui/places';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -9,7 +11,7 @@ import { engine } from '../../core/engine';
 import { editShared, sharedInfo } from '../../core/placeCollab';
 import { useApp } from '../../core/store';
 import { goBack } from '../../ui/goBack';
-import { Button, Chip, Field, KeyboardScroll, ScreenHeader, SectionLabel, T } from '../../ui/kit';
+import { Button, Chip, EmptyState, Field, KeyboardScroll, ScreenHeader, SectionLabel, T } from '../../ui/kit';
 import { useTheme } from '../../ui/theme';
 
 /** Edit a place shared with me (name, pin, radius, notes, icon). Last writer per field wins; the last editor is shown. */
@@ -21,6 +23,7 @@ export default function SharedPlaceEdit() {
   const me = useApp((s) => s.me?.deviceId);
   const fix = useCoarseFix();
   const friends = useApp((s) => s.allFriends);
+  const { notice, show } = useNotice();
   const info = me && id ? sharedInfo(engine.crews.collabStores(), id)[0] : undefined;
   const sp = info?.place;
   const [name, setName] = useState(sp?.name ?? '');
@@ -28,13 +31,25 @@ export default function SharedPlaceEdit() {
   const [radius, setRadius] = useState(sp?.radiusM ?? 150);
   const [icon, setIcon] = useState<PlaceIcon>(sp?.icon ?? 'star');
   const [pos, setPos] = useState(sp ? { lat: sp.lat, lng: sp.lng } : null);
-  if (!sp || !me || !id) return null;
+  if (!sp || !me || !id)
+    return (
+      <View style={{ flex: 1, backgroundColor: th.bg, padding: 16, paddingTop: insets.top + 8 }}>
+        <ScreenHeader title={t('places.title')} />
+        <EmptyState testID="shared-gone" icon="pin" title={t('common.gone')} action={{ label: t('common.close'), onPress: () => goBack(router) }} />
+      </View>
+    );
   const by = sp.lastEditor === me ? t('places.you') : friends[sp.lastEditor]?.profile.name ?? '';
   const save = () => {
-    editShared(engine.crews.collabStores(), id, me, { name, notes, radiusM: radius, icon, ...(pos ?? {}) });
+    try {
+      // False only means that nothing was different.
+      editShared(engine.crews.collabStores(), id, me, { name, notes, radiusM: radius, icon, ...(pos ?? {}) });
+    } catch {
+      return show(t('err.title'), 'danger');
+    }
     goBack(router);
   };
   return (
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingTop: insets.top + 8, gap: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
       <ScreenHeader title={sp.name} />
       <T soft testID="shared-last-edit">{t('places.lastEdit', { name: by })}</T>
@@ -52,12 +67,14 @@ export default function SharedPlaceEdit() {
         <SectionLabel>{t('places.icon')}</SectionLabel>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {COLLAB_ICONS.map((i) => (
-            <Chip key={i} testID={`shared-icon-${i}`} label={i} active={icon === i} onPress={() => setIcon(i)} />
+            <Chip key={i} testID={`shared-icon-${i}`} icon={COLLAB_ICON_GLYPH[i]} label={t(`placeIcon.${i}`)} active={icon === i} onPress={() => setIcon(i)} />
           ))}
         </View>
       </View>
-      {fix && <Button testID="shared-here" kind="secondary" label={t('places.here')} onPress={() => { const f = useApp.getState().fix ?? fix; setPos({ lat: f.lat, lng: f.lng }); }} />}
+      {fix && <Button testID="shared-here" kind="secondary" label={t('places.here')} onPress={() => { const f = useApp.getState().fix ?? fix; setPos({ lat: f.lat, lng: f.lng }); show(t('places.moved')); }} />}
       <Button testID="shared-save" label={t('places.save')} disabled={!validPlaceName(name)} onPress={save} />
     </KeyboardScroll>
+    {notice}
+    </View>
   );
 }

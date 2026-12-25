@@ -7,6 +7,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/tools/env.sh" >/dev/null 2>&1
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 APP_ID="${APP_ID:-app.crewmap}"
 ADB="${ADB:-adb}"
 P="${1:?usage: dev-link.sh <path, e.g. state?action=dump>}"

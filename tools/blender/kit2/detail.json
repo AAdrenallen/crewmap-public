@@ -1,0 +1,14 @@
+{
+  "all": 1.0,
+  "body": 1.0,
+  "face": 1.0,
+  "hair": 1.3,
+  "hair_curly": 1.7,
+  "top": 0.9,
+  "bottom": 0.8,
+  "shoes": 0.9,
+  "hat": 0.9,
+  "glasses": 0.9,
+  "acc": 0.9,
+  "car": 0.8
+}

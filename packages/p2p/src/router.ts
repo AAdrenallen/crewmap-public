@@ -5,7 +5,7 @@ import { fromUtf8, utf8 } from './crypto/sodium';
 import { GroupHub, HUB, HUB_FRAME, type HubChange, type HubRole, type HubStatus } from './hub';
 import { raceRelays } from './outbox';
 import { CAPS } from './protocol';
-import { NostrCarrier, type ReplayCursors } from './transport/nostr';
+import { NostrCarrier, type ReplayCursors, type SealedInfo } from './transport/nostr';
 import {
   DEFAULT_PUBLIC_RELAYS,
   DEFAULT_TRANSPORT_CONFIG,
@@ -222,7 +222,7 @@ export class Router {
 
   constructor(private readonly o: RouterOptions) {
     const clockOf = o.clock ?? systemClock;
-    this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds, o.replayCursors, () => clockOf.now());
+    this.carrier = new NostrCarrier(o.pool, o.self.deviceId, o.seenNostrIds, o.replayCursors, () => clockOf.now(), clockOf);
     this.seenIds = o.seenEnvelopeIds ?? new Set<string>();
     this.config = o.config ?? { ...DEFAULT_TRANSPORT_CONFIG };
     this.pcRelays = [...(o.pcRelays ?? [])];
@@ -413,10 +413,6 @@ export class Router {
     else if (c.covered || c.followersChanged) this.resubscribe(nowS - HUB.joinReplayS);
   }
 
-  get transportConfig(): TransportConfig {
-    return { ...this.config };
-  }
-
   /** Switch functions between P2P and the PC relay at runtime (no app changes). */
   setConfig(cfg: TransportConfig): void {
     this.config = { ...cfg };
@@ -471,22 +467,22 @@ export class Router {
   }
 
   /** D135 hub: an event from my relays. A follower's inbox goes down only; the rest is mine and goes down too. */
-  private fromRelay(env: Uint8Array, ev: Parameters<GroupHub['forward']>[0], historic: boolean): void {
+  private fromRelay(env: Uint8Array, ev: Parameters<GroupHub['forward']>[0], historic: boolean): SealedInfo | void {
     const hub = this.hub;
     const fs = hub?.followers() ?? [];
     if (!hub || fs.length === 0) {
-      this.receive(env, 'nostr', undefined, historic);
-      return;
+      return this.receive(env, 'nostr', undefined, historic);
     }
     const t = this.carrier.classify(this.o.circle(), ev, this.clock.now(), fs);
     if (t !== null && t !== 'circle' && t !== 'presence' && t !== this.o.self.deviceId) {
       hub.forward(ev, env, null, historic);
       return;
     }
-    let sender: string | null = null;
-    const r = this.accept(env, 'nostr', undefined, historic, (s) => (sender = s));
+    let info = undefined as SealedInfo | undefined;
+    const r = this.accept(env, 'nostr', undefined, historic, (m) => (info = m));
     // 'dup' too: I may have had it directly from a peer my followers are not linked to (links decide in forward).
-    if (r !== 'bad') hub.forward(ev, env, sender, historic, r === 'dup');
+    if (r !== 'bad') hub.forward(ev, env, info?.sender ?? null, historic, r === 'dup');
+    return info;
   }
 
   private foreground = true;
@@ -697,11 +693,6 @@ export class Router {
     return ok || direct;
   }
 
-  /** Last time we heard anything from each peer. */
-  peerLastSeen(deviceId: string): number | null {
-    return this.lastSeen.get(deviceId) ?? null;
-  }
-
   /** Send a content-free wake ping (UnifiedPush / ntfy) to peers so sleeping phones publish a fresh fix (rate-limited). */
   wakePeers(peers: string[], minGapMs = 60_000, urgent = false): void {
     if (!this.running || !this.o.wake || !this.o.wakeEndpointOf) return;
@@ -717,14 +708,19 @@ export class Router {
   }
 
   async broadcast(kind: Kind, payload: Uint8Array): Promise<string> {
-    if (!this.running) return '';
+    return (await this.broadcastReach(kind, payload)).id;
+  }
+
+  /** `broadcast`, also telling whether anything took it (a relay, a hub or every direct link). */
+  async broadcastReach(kind: Kind, payload: Uint8Array): Promise<{ id: string; reached: boolean }> {
+    if (!this.running) return { id: '', reached: false };
     const st = this.o.circle();
     const now = this.clock.now();
     const { id, wire: env } = sealWithId(st, this.o.self, kind, payload, now);
     this.markSeen(id);
     const spec = KINDS[kind];
     const members = [...st.members.keys()].filter((m) => m !== this.o.self.deviceId);
-    if (members.length === 0) return id;
+    if (members.length === 0) return { id, reached: false };
     const direct = new Set(this.direct?.connected() ?? []);
     let sentDirectCount = 0;
     // D135: the followed hub gets this broadcast inside the uplink below, not a second time directly.
@@ -745,15 +741,22 @@ export class Router {
     // Everyone got it directly: a durable kind keeps one relay copy for catch-up instead of one per relay.
     const ok = hubDirect ? false : spec.durable || !allDirect ? await this.viaNostr(kind, env, now, undefined, allDirect ? 1 : undefined) : true;
     // The hub copy did not go (direct-only, or the link dropped mid-send): the hub still gets it directly when it can.
+    let hubGot = !skippedHub;
     if (!ok && viaHub && direct.has(viaHub) && this.direct!.send(viaHub, env)) {
+      hubGot = true;
       this.stats.sentDirect++;
       this.stats.bytesOut += env.length;
     }
-    return id;
+    return { id, reached: ok || (allDirect && hubGot) };
   }
 
   async sendTo(peer: string, kind: Kind, payload: Uint8Array): Promise<string> {
-    if (!this.running) return '';
+    return (await this.sendToReach(peer, kind, payload)).id;
+  }
+
+  /** `sendTo`, also telling whether anything took it (a direct link or a relay). */
+  async sendToReach(peer: string, kind: Kind, payload: Uint8Array): Promise<{ id: string; reached: boolean }> {
+    if (!this.running) return { id: '', reached: false };
     const st = this.o.circle();
     const now = this.clock.now();
     const { id, wire: env } = sealWithId(st, this.o.self, kind, payload, now);
@@ -767,7 +770,7 @@ export class Router {
     const reached = await this.transmit(peer, kind, env, now);
     if (p) this.emitOutgoing(p, reached);
     if (p && this.pending.has(id)) this.scheduleRetry(p);
-    return id;
+    return { id, reached };
   }
 
   /** No direct link and not heard from for `ASLEEP_AFTER_MS` (or never): likely backgrounded. */
@@ -890,21 +893,15 @@ export class Router {
     for (const l of this.deliveryListeners) l(r);
   }
 
-  /** Content-free wake ping to a backgrounded peer. */
-  async wakePeer(peer: string, urgent = false): Promise<boolean> {
-    const ep = this.o.wakeEndpointOf?.(peer);
-    if (!ep || !this.o.wake) return false;
-    this.stats.wakes++;
-    return this.o.wake.ping(ep, urgent);
-  }
-
-  /** Entry point for envelopes from any carrier. */
-  receive(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false): void {
-    this.accept(env, via, directPeer, historic);
+  /** Entry point for envelopes from any carrier. Returns what was inside (nothing = rejected). */
+  receive(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false): SealedInfo | void {
+    let info: SealedInfo | undefined;
+    this.accept(env, via, directPeer, historic, (m) => (info = m));
+    return info;
   }
 
   /** `receive`, telling whether the envelope was new, a duplicate, or rejected (bad / not a member / wrong peer). */
-  private accept(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false, senderOut?: (s: string) => void): 'new' | 'dup' | 'bad' {
+  private accept(env: Uint8Array, via: Incoming['via'], directPeer?: string, historic = false, opened?: (m: SealedInfo) => void): 'new' | 'dup' | 'bad' {
     let m: Opened;
     try {
       m = open(this.o.circle(), env);
@@ -916,7 +913,7 @@ export class Router {
       this.stats.rejected++;
       return 'bad';
     }
-    senderOut?.(m.sender);
+    opened?.(m);
     const now = this.clock.now();
     if (!historic) {
       this.lastSeen.set(m.sender, Math.max(this.lastSeen.get(m.sender) ?? 0, now));

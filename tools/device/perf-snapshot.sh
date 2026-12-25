@@ -4,6 +4,7 @@
 # package: app.crewmap (APP_VARIANT=preview builds: app.crewmap.preview). The activity is resolved from the
 # installed package's launcher (MainActivity in the generated AndroidManifest) unless given.
 set -u
+source "$(cd "$(dirname "$0")" && pwd)/target-guard.sh" || exit 3
 PKG="${1:-app.crewmap}"
 A="adb shell"
 ACT="${2:-$($A cmd package resolve-activity --brief "$PKG" 2>/dev/null | tr -d '' | tail -1)}"

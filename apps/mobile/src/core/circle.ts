@@ -3,6 +3,8 @@ import {
   absorbLog,
   acceptJoinRequest,
   CircleAdmin,
+  needsRekey,
+  reissueLost,
   createInvite,
   decodeInvite,
   DEFAULT_PUBLIC_RELAYS,
@@ -377,11 +379,11 @@ export class CircleManager {
     await this.propagate();
   }
 
-  /** Weekly key rotation by the owner (also limits how long a stolen epoch key is useful). */
+  /** Key rotation by the owner: weekly (limits how long a stolen epoch key is useful), and at once when someone left. */
   async rotateIfStale(): Promise<void> {
     if (!this.state || this.state.ownerId !== this.me.deviceId) return;
     const lastEpoch = [...this.ops].reverse().find((o) => o.body.type === 'epoch');
-    if (lastEpoch && Date.now() - lastEpoch.at < 7 * 86_400_000) return;
+    if (lastEpoch && Date.now() - lastEpoch.at < 7 * 86_400_000 && !needsRekey(this.ops)) return;
     this.ops = [...this.ops, ...new CircleAdmin(this.me).rotate(this.state, Date.now())];
     await this.commit();
     await this.propagate();
@@ -455,8 +457,11 @@ export class CircleManager {
         return;
       }
       if (!r) return;
-      this.ops = r;
+      const again = reissueLost(this.ops, r, this.me, Date.now());
+      this.ops = [...r, ...again];
       await this.commit();
+      if (again.length) await this.propagate(true);
+      if (needsRekey(this.ops)) await this.rotateIfStale();
     });
   }
 

@@ -170,9 +170,6 @@ export function FreeDriveBar({ motion }: { motion: Motion }) {
           <Text numberOfLines={1} style={[type.body, font('bold'), { color: th.text }]}>
             {t('freeDrive.offer')}
           </Text>
-          <Text numberOfLines={2} style={[type.caption, { color: th.textSoft }]}>
-            {t('freeDrive.offerSub')}
-          </Text>
         </View>
         <Button
           testID="free-drive-start"
@@ -199,6 +196,8 @@ export function FreeDriveBar({ motion }: { motion: Motion }) {
 
 const styles = StyleSheet.create({
   card: {
+    marginHorizontal: 14,
+    marginTop: 6,
     borderRadius: radius.l,
     borderWidth: 1,
     paddingHorizontal: space(3),

@@ -272,7 +272,6 @@ export interface AppState {
   mapboxTokenRev: number;
   set: (p: Partial<AppState>) => void;
   patchSettings: (p: Partial<Settings>) => void;
-  patchFriend: (id: string, p: Partial<FriendView>) => void;
 }
 
 export const useApp = create<AppState>((set) => ({
@@ -377,10 +376,4 @@ export const useApp = create<AppState>((set) => ({
   mapboxTokenRev: 0,
   set: (p) => set(p),
   patchSettings: (p) => set((s) => ({ settings: { ...s.settings, ...p } })),
-  patchFriend: (id, p) =>
-    set((s) => {
-      const f = s.friends[id];
-      if (!f) return {};
-      return { friends: { ...s.friends, [id]: { ...f, ...p } } };
-    }),
 }));

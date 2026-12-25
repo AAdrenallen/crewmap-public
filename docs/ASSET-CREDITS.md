@@ -1,12 +1,11 @@
 # Asset credits
 
-All shipped 3D assets (`apps/mobile/assets/models/*.glb`) are original and generated procedurally by
-`tools/blender/build_assets.py`; no third-party models, textures or animations are included.
+All shipped 3D assets (`apps/mobile/assets/models/kit/*.glb`) are original and generated procedurally by
+`tools/blender/kit2`; no third-party models, textures or animations are included.
 
 | Item | Use | Source | Licence |
 | --- | --- | --- | --- |
 | Blender 4.x | headless asset build (tool only; its output is ours) | https://www.blender.org | GPL-3.0 (tool) |
-| glTF-Transform (`@gltf-transform/core`, `extensions`, `functions`) | `tools/blender/optimize.mjs`: dedup, weld, quantize (dev dependency, not shipped) | https://github.com/donmccurdy/glTF-Transform | MIT |
 
 ## Emote voice ("Crew Radio" announcer) and stings
 

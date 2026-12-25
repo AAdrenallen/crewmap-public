@@ -339,6 +339,7 @@ function MiniChatPopover({ b, left, onClose }: { b: Blip; left: number; onClose:
             accessibilityRole="button"
             accessibilityLabel={t('chat.send')}
             disabled={!draft.trim() || sending}
+            hitSlop={6}
             onPress={() => void sendText(draft)}
             style={[styles.sendBtn, { backgroundColor: draft.trim() ? th.accent : th.cardAlt }]}
           >
@@ -402,6 +403,6 @@ const styles = StyleSheet.create({
   quickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 10, paddingBottom: 8 },
   quickChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, borderWidth: StyleSheet.hairlineWidth },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  input: { flex: 1, height: 36, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 0 },
+  input: { flex: 1, minHeight: 36, borderRadius: 18, paddingHorizontal: 12, paddingVertical: 0 },
   sendBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
 });

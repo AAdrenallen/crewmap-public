@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Linking, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
@@ -37,6 +37,10 @@ export default function Scan() {
   const [perm, request] = useCameraPermissions();
   const [done, setDone] = useState(false);
   const active = useAppActive();
+  /** A QR code that is not an invite: say so while it is in view. */
+  const [wrong, setWrong] = useState(false);
+  const wrongTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (wrongTimer.current && clearTimeout(wrongTimer.current)), []);
   const sweep = useSharedValue(0);
   useEffect(() => {
     if (!perm?.granted || done || !active) {
@@ -95,7 +99,12 @@ export default function Scan() {
             ? undefined
             : ({ data }) => {
                 const link = extractInviteLink(data);
-                if (!link) return;
+                if (!link) {
+                  setWrong(true);
+                  if (wrongTimer.current) clearTimeout(wrongTimer.current);
+                  wrongTimer.current = setTimeout(() => setWrong(false), 2_000);
+                  return;
+                }
                 setDone(true);
                 router.replace({ pathname: '/join', params: { link } });
               }
@@ -110,8 +119,8 @@ export default function Scan() {
       </View>
       <View style={[styles.bottom, { bottom: insets.bottom + (wide ? 8 : 48) }]}>
         <View style={styles.pill}>
-          <Icon name="qr" size={18} color="#FFFFFF" />
-          <Text style={[type.headline, { color: '#FFFFFF' }]}>{t('circle.scan')}</Text>
+          <Icon name={wrong ? 'alert' : 'qr'} size={18} color="#FFFFFF" />
+          <Text testID="scan-hint" accessibilityLiveRegion="polite" style={[type.headline, { color: '#FFFFFF' }]}>{t(wrong ? 'invite.invalid' : 'circle.scan')}</Text>
         </View>
       </View>
     </View>

@@ -5,6 +5,11 @@ tags:
 ---
 - launchApp:
     clearState: true
+# A dev client loads its bundle on first launch, which can take longer than a tap's own wait.
+- extendedWaitUntil:
+    visible:
+      id: onb-name
+    timeout: 90000
 - tapOn:
     id: onb-name
 - inputText: Maestro
@@ -24,6 +29,12 @@ tags:
 - runFlow:
     when:
       visible: Allow
+    commands:
+      - tapOn: Allow
+# The "Allow" above can be the Battery row's button, which opens the system's background dialog (same label again).
+- runFlow:
+    when:
+      visible: Let app always run in background.*
     commands:
       - tapOn: Allow
 - tapOn:

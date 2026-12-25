@@ -16,6 +16,7 @@ import { sayReported } from '../../core/nav';
 import { DRIVE_UX } from './driveUx';
 import { WalkieButton } from './WalkieButton';
 import { Bouncy, Icon } from '../kit';
+import { appear } from '../motion';
 
 const INK = '#0B0F1A';
 const SIGN_FONT = Platform.select({ ios: 'HelveticaNeue-CondensedBold', default: 'sans-serif-condensed' });
@@ -129,12 +130,12 @@ export function SpeedBadge({ onLayout }: { onLayout?: (r: LayoutRectangle) => vo
         <Text style={[styles.unit, over && styles.onRedSoft]}>{speedUnit(lang())}</Text>
       </Animated.View>
       {limit !== null && (
-        <Animated.View entering={ZoomIn.springify().damping(14)} exiting={ZoomOut.duration(150)} style={styles.shadow} testID="speed-limit" accessibilityLabel={`${t('sign.speedLimit')} ${limit}`}>
+        <Animated.View entering={appear(ZoomIn.springify().damping(14))} exiting={ZoomOut.duration(150)} style={styles.shadow} testID="speed-limit" accessibilityLabel={`${t('sign.speedLimit')} ${limit}`}>
           <LimitSign limit={limit} quebec={quebec} />
         </Animated.View>
       )}
       {advisory && (
-        <Animated.View key={`${advisory.startAlongM}`} entering={ZoomIn.springify().damping(14)} exiting={ZoomOut.duration(150)} style={styles.shadow} testID="curve-advisory" accessibilityLabel={`${t('sign.curve')} ${formatSpeed(advisory.speedKph, lang())}`}>
+        <Animated.View key={`${advisory.startAlongM}`} entering={appear(ZoomIn.springify().damping(14))} exiting={ZoomOut.duration(150)} style={styles.shadow} testID="curve-advisory" accessibilityLabel={`${t('sign.curve')} ${formatSpeed(advisory.speedKph, lang())}`}>
           <AdvisorySign a={advisory} />
         </Animated.View>
       )}
@@ -180,7 +181,7 @@ export function VoiceToggle() {
       style={[styles.voice, styles.shadow, mode === 'off' ? styles.voiceOff : {}]}
       onPress={() => void engine.saveSettings({ voice: NEXT_VOICE[mode] })}
     >
-      <Animated.View key={mode} entering={ZoomIn.duration(160)}>
+      <Animated.View key={mode} entering={appear(ZoomIn.duration(160))}>
         <SpeakerIcon mode={mode} color="#fff" />
       </Animated.View>
     </Bouncy>
@@ -306,9 +307,9 @@ export function ReportBar({ onLayout, size = DRIVE_UX.targetDp, music }: { onLay
   return (
     <View style={styles.reportWrap} onLayout={(e) => onLayout?.(e.nativeEvent.layout)}>
       {open && (
-        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)} style={styles.reportGrid}>
+        <Animated.View entering={appear(FadeIn.duration(160))} exiting={FadeOut.duration(120)} style={styles.reportGrid}>
           {FRIEND_REPORT_TYPES.map((r, i) => (
-            <Animated.View key={r} entering={ZoomIn.delay(i * 25).springify().damping(15)}>
+            <Animated.View key={r} entering={appear(ZoomIn.delay(i * 25).springify().damping(15))}>
               <ReportTile
                 type={r}
                 onPress={() => {
@@ -369,7 +370,7 @@ export function StillThere() {
     setHazardId(null);
   };
   return (
-    <Animated.View entering={ZoomIn.springify().damping(14)} exiting={FadeOut.duration(150)} style={[styles.still, styles.shadow]} testID="still-there">
+    <Animated.View entering={appear(ZoomIn.springify().damping(14))} exiting={FadeOut.duration(150)} style={[styles.still, styles.shadow]} testID="still-there">
       {h && <ReportIcon type={(FRIEND_REPORT_TYPES as readonly string[]).includes(h.type) ? (h.type as FriendReportType) : 'hazard'} size={40} />}
       <Text style={styles.stillQ}>
         {t('nav.stillThere')} {h ? t(`hz.${h.type}`) : ''}

@@ -13,6 +13,7 @@ import { ConvergeBlock } from '../ui/meetup/ConvergeBlock';
 import { useApp } from '../core/store';
 import { Badge, Button, Card, ListItem, ScreenHeader, SectionLabel } from '../ui/kit';
 import { pageX, useLayoutMode } from '../ui/layout';
+import { succeeded } from '../ui/succeeded';
 import { useNow } from '../ui/friend/useNow';
 import { font, type, useTheme } from '../ui/theme';
 
@@ -36,16 +37,25 @@ export default function Meetup() {
   const host = useConverge((s) => (s.host && s.host.id === org?.id ? s.host : null));
   const now = useNow(1000, gathering);
   const [msg, setMsg] = useState('');
+  const [beginFailed, setBeginFailed] = useState(false);
   const started = useRef(false);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    begin();
+  }, []);
+  const begin = () => {
+    setMsg('');
     const all = useApp.getState().allFriends;
     const ids = friend ? [friend] : Object.values(all).filter((f) => !!crew && f.crews.includes(crew)).map((f) => f.profile.deviceId);
-    if (ids.length === 0) return;
-    void engine.meetups.begin(ids).then((ok) => setMsg(ok ? '' : t('meet.offline')));
-  }, [crew, friend]);
+    setBeginFailed(ids.length === 0);
+    if (ids.length === 0) return setMsg(t('lb.empty'));
+    void succeeded(() => engine.meetups.begin(ids)).then((ok) => {
+      setMsg(ok ? '' : t('meet.offline'));
+      setBeginFailed(!ok);
+    });
+  };
   // Leaving the screen any way (header, system back) ends the meetup: invitees are told, positions wiped.
   useEffect(() => () => engine.meetups.close(), []);
 
@@ -104,6 +114,7 @@ export default function Meetup() {
           </Card>
         )}
         {!!msg && <Text style={[type.small, { color: th.danger }]}>{msg}</Text>}
+        {beginFailed && <Button testID="meet-retry" kind="secondary" label={t('common.retry')} onPress={begin} />}
         {org && gathering && !result && (
           <Button
             testID="meet-find"

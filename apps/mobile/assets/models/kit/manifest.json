@@ -1,0 +1,1388 @@
+{
+ "rig": {
+  "hip": 0.408,
+  "skull": [
+   0,
+   0.2134,
+   0.0235
+  ],
+  "eye": [
+   0.0598,
+   0.8364,
+   0.0258
+  ],
+  "knee": [
+   -0.1785,
+   0,
+   0.046
+  ],
+  "elbow": [
+   -0.1122,
+   0,
+   0.035
+  ],
+  "pivots": {
+   "headP": [
+    0,
+    0.6681,
+    -0.015
+   ],
+   "legL": [
+    -0.0591,
+    0.408,
+    -0.0
+   ],
+   "legR": [
+    0.0591,
+    0.408,
+    -0.0
+   ],
+   "armL": [
+    -0.1319,
+    0.6171,
+    -0.0042
+   ],
+   "armR": [
+    0.1319,
+    0.6171,
+    -0.0042
+   ],
+   "skirt": [
+    0.0,
+    0.408,
+    -0.0
+   ]
+  }
+ },
+ "covers": {
+  "top": {
+   "hoodie": [
+    "torso",
+    "arm"
+   ],
+   "jacket": [
+    "torso",
+    "arm"
+   ],
+   "sweater": [
+    "torso",
+    "arm"
+   ],
+   "tee": [
+    "torso"
+   ],
+   "jersey": [
+    "torso"
+   ]
+  },
+  "bottom": {
+   "jeans": [
+    "leg"
+   ],
+   "joggers": [
+    "leg"
+   ],
+   "cargo": [
+    "leg"
+   ],
+   "bootcut": [
+    "leg"
+   ],
+   "baggy": [
+    "leg"
+   ],
+   "overalls": [
+    "leg"
+   ],
+   "flares": [
+    "leg"
+   ],
+   "harem": [
+    "leg"
+   ],
+   "chinos": [
+    "leg"
+   ],
+   "palazzo": [
+    "leg"
+   ],
+   "leggings": [
+    "leg"
+   ],
+   "skinny": [
+    "leg"
+   ]
+  }
+ },
+ "fits": {
+  "acc_backpack": {
+   "broad": "acc_backpack.broad",
+   "curvy": "acc_backpack.curvy",
+   "regular": "acc_backpack.regular",
+   "slim": "acc_backpack.slim"
+  },
+  "acc_bandana": {
+   "broad": "acc_bandana.broad",
+   "curvy": "acc_bandana.curvy",
+   "regular": "acc_bandana.regular",
+   "slim": "acc_bandana.slim"
+  },
+  "acc_beard": {
+   "broad": "acc_beard.broad",
+   "curvy": "acc_beard.curvy",
+   "slim": "acc_beard.slim",
+   "regular": "acc_beard.slim"
+  },
+  "acc_blush": {
+   "broad": "acc_blush.broad",
+   "curvy": "acc_blush.curvy",
+   "slim": "acc_blush.slim",
+   "regular": "acc_blush.slim"
+  },
+  "acc_bowTie": {
+   "broad": "acc_bowTie.broad",
+   "curvy": "acc_bowTie.curvy",
+   "regular": "acc_bowTie.regular",
+   "slim": "acc_bowTie.slim"
+  },
+  "acc_cape": {
+   "broad": "acc_cape.broad",
+   "curvy": "acc_cape.curvy",
+   "regular": "acc_cape.regular",
+   "slim": "acc_cape.slim"
+  },
+  "acc_chain": {
+   "broad": "acc_chain.broad",
+   "curvy": "acc_chain.curvy",
+   "regular": "acc_chain.regular",
+   "slim": "acc_chain.slim"
+  },
+  "acc_facePaint": {
+   "broad": "acc_facePaint.broad",
+   "curvy": "acc_facePaint.curvy",
+   "slim": "acc_facePaint.slim",
+   "regular": "acc_facePaint.slim"
+  },
+  "acc_freckles": {
+   "broad": "acc_freckles.broad",
+   "curvy": "acc_freckles.curvy",
+   "slim": "acc_freckles.slim",
+   "regular": "acc_freckles.slim"
+  },
+  "acc_goatee": {
+   "broad": "acc_goatee.broad",
+   "curvy": "acc_goatee.curvy",
+   "slim": "acc_goatee.slim",
+   "regular": "acc_goatee.slim"
+  },
+  "acc_mask": {
+   "broad": "acc_mask.broad",
+   "curvy": "acc_mask.curvy",
+   "slim": "acc_mask.slim",
+   "regular": "acc_mask.slim"
+  },
+  "acc_pearls": {
+   "broad": "acc_pearls.broad",
+   "curvy": "acc_pearls.curvy",
+   "regular": "acc_pearls.regular",
+   "slim": "acc_pearls.slim"
+  },
+  "acc_scar": {
+   "broad": "acc_scar.broad",
+   "curvy": "acc_scar.curvy",
+   "slim": "acc_scar.slim",
+   "regular": "acc_scar.slim"
+  },
+  "acc_scarf": {
+   "broad": "acc_scarf.broad",
+   "curvy": "acc_scarf.curvy",
+   "regular": "acc_scarf.regular",
+   "slim": "acc_scarf.slim"
+  },
+  "acc_tail": {
+   "broad": "acc_tail.broad",
+   "curvy": "acc_tail.curvy",
+   "regular": "acc_tail.regular",
+   "slim": "acc_tail.slim"
+  },
+  "acc_tie": {
+   "broad": "acc_tie.broad",
+   "curvy": "acc_tie.curvy",
+   "regular": "acc_tie.regular",
+   "slim": "acc_tie.slim"
+  },
+  "acc_wings": {
+   "broad": "acc_wings.broad",
+   "curvy": "acc_wings.curvy",
+   "regular": "acc_wings.regular",
+   "slim": "acc_wings.slim"
+  },
+  "bottom_baggy": {
+   "broad": "bottom_baggy.broad",
+   "curvy": "bottom_baggy.curvy",
+   "regular": "bottom_baggy.regular",
+   "slim": "bottom_baggy.slim"
+  },
+  "bottom_bikeshorts": {
+   "broad": "bottom_bikeshorts.broad",
+   "curvy": "bottom_bikeshorts.curvy",
+   "regular": "bottom_bikeshorts.regular",
+   "slim": "bottom_bikeshorts.slim"
+  },
+  "bottom_boardshorts": {
+   "broad": "bottom_boardshorts.broad",
+   "curvy": "bottom_boardshorts.curvy",
+   "regular": "bottom_boardshorts.regular",
+   "slim": "bottom_boardshorts.slim"
+  },
+  "bottom_bootcut": {
+   "broad": "bottom_bootcut.broad",
+   "curvy": "bottom_bootcut.curvy",
+   "regular": "bottom_bootcut.regular",
+   "slim": "bottom_bootcut.slim"
+  },
+  "bottom_capri": {
+   "broad": "bottom_capri.broad",
+   "curvy": "bottom_capri.curvy",
+   "regular": "bottom_capri.regular",
+   "slim": "bottom_capri.slim"
+  },
+  "bottom_cargo": {
+   "broad": "bottom_cargo.broad",
+   "curvy": "bottom_cargo.curvy",
+   "regular": "bottom_cargo.regular",
+   "slim": "bottom_cargo.slim"
+  },
+  "bottom_chinos": {
+   "broad": "bottom_chinos.broad",
+   "curvy": "bottom_chinos.curvy",
+   "regular": "bottom_chinos.regular",
+   "slim": "bottom_chinos.slim"
+  },
+  "bottom_cutoffs": {
+   "broad": "bottom_cutoffs.broad",
+   "curvy": "bottom_cutoffs.curvy",
+   "regular": "bottom_cutoffs.regular",
+   "slim": "bottom_cutoffs.slim"
+  },
+  "bottom_flares": {
+   "broad": "bottom_flares.broad",
+   "curvy": "bottom_flares.curvy",
+   "regular": "bottom_flares.regular",
+   "slim": "bottom_flares.slim"
+  },
+  "bottom_harem": {
+   "broad": "bottom_harem.broad",
+   "curvy": "bottom_harem.curvy",
+   "regular": "bottom_harem.regular",
+   "slim": "bottom_harem.slim"
+  },
+  "bottom_jeans": {
+   "broad": "bottom_jeans.broad",
+   "curvy": "bottom_jeans.curvy",
+   "regular": "bottom_jeans.regular",
+   "slim": "bottom_jeans.slim"
+  },
+  "bottom_joggers": {
+   "broad": "bottom_joggers.broad",
+   "curvy": "bottom_joggers.curvy",
+   "regular": "bottom_joggers.regular",
+   "slim": "bottom_joggers.slim"
+  },
+  "bottom_kilt": {
+   "broad": "bottom_kilt.broad",
+   "curvy": "bottom_kilt.curvy",
+   "regular": "bottom_kilt.regular",
+   "slim": "bottom_kilt.slim"
+  },
+  "bottom_leggings": {
+   "broad": "bottom_leggings.broad",
+   "curvy": "bottom_leggings.curvy",
+   "regular": "bottom_leggings.regular",
+   "slim": "bottom_leggings.slim"
+  },
+  "bottom_overalls": {
+   "broad": "bottom_overalls.broad",
+   "curvy": "bottom_overalls.curvy",
+   "regular": "bottom_overalls.regular",
+   "slim": "bottom_overalls.slim"
+  },
+  "bottom_palazzo": {
+   "broad": "bottom_palazzo.broad",
+   "curvy": "bottom_palazzo.curvy",
+   "regular": "bottom_palazzo.regular",
+   "slim": "bottom_palazzo.slim"
+  },
+  "bottom_pleated": {
+   "broad": "bottom_pleated.broad",
+   "curvy": "bottom_pleated.curvy",
+   "regular": "bottom_pleated.regular",
+   "slim": "bottom_pleated.slim"
+  },
+  "bottom_shorts": {
+   "broad": "bottom_shorts.broad",
+   "curvy": "bottom_shorts.curvy",
+   "regular": "bottom_shorts.regular",
+   "slim": "bottom_shorts.slim"
+  },
+  "bottom_skinny": {
+   "broad": "bottom_skinny.broad",
+   "curvy": "bottom_skinny.curvy",
+   "regular": "bottom_skinny.regular",
+   "slim": "bottom_skinny.slim"
+  },
+  "bottom_skirt": {
+   "broad": "bottom_skirt.broad",
+   "curvy": "bottom_skirt.curvy",
+   "regular": "bottom_skirt.regular",
+   "slim": "bottom_skirt.slim"
+  },
+  "face_calm": {
+   "broad": "face_calm.broad",
+   "curvy": "face_calm.curvy",
+   "slim": "face_calm.slim",
+   "regular": "face_calm.slim"
+  },
+  "face_cool": {
+   "broad": "face_cool.broad",
+   "curvy": "face_cool.curvy",
+   "slim": "face_cool.slim",
+   "regular": "face_cool.slim"
+  },
+  "face_grin": {
+   "broad": "face_grin.broad",
+   "curvy": "face_grin.curvy",
+   "slim": "face_grin.slim",
+   "regular": "face_grin.slim"
+  },
+  "face_smile": {
+   "broad": "face_smile.broad",
+   "curvy": "face_smile.curvy",
+   "slim": "face_smile.slim",
+   "regular": "face_smile.slim"
+  },
+  "face_surprised": {
+   "broad": "face_surprised.broad",
+   "curvy": "face_surprised.curvy",
+   "slim": "face_surprised.slim",
+   "regular": "face_surprised.slim"
+  },
+  "face_wink": {
+   "broad": "face_wink.broad",
+   "curvy": "face_wink.curvy",
+   "slim": "face_wink.slim",
+   "regular": "face_wink.slim"
+  },
+  "top_hoodie": {
+   "broad": "top_hoodie.broad",
+   "curvy": "top_hoodie.curvy",
+   "regular": "top_hoodie.regular",
+   "slim": "top_hoodie.slim"
+  },
+  "top_jacket": {
+   "broad": "top_jacket.broad",
+   "curvy": "top_jacket.curvy",
+   "regular": "top_jacket.regular",
+   "slim": "top_jacket.slim"
+  },
+  "top_jersey": {
+   "broad": "top_jersey.broad",
+   "curvy": "top_jersey.curvy",
+   "regular": "top_jersey.regular",
+   "slim": "top_jersey.slim"
+  },
+  "top_sweater": {
+   "broad": "top_sweater.broad",
+   "curvy": "top_sweater.curvy",
+   "regular": "top_sweater.regular",
+   "slim": "top_sweater.slim"
+  },
+  "top_tank": {
+   "broad": "top_tank.broad",
+   "curvy": "top_tank.curvy",
+   "regular": "top_tank.regular",
+   "slim": "top_tank.slim"
+  },
+  "top_tee": {
+   "broad": "top_tee.broad",
+   "curvy": "top_tee.curvy",
+   "regular": "top_tee.regular",
+   "slim": "top_tee.slim"
+  }
+ },
+ "avatar": {
+  "accessory": [
+   "none",
+   "antennae",
+   "backpack",
+   "bandana",
+   "beard",
+   "blush",
+   "bowTie",
+   "cape",
+   "chain",
+   "earrings",
+   "eyePatch",
+   "facePaint",
+   "freckles",
+   "goatee",
+   "halo",
+   "handlebar",
+   "headphones",
+   "horns",
+   "mask",
+   "moustache",
+   "pearls",
+   "scar",
+   "scarf",
+   "tail",
+   "tie",
+   "wings"
+  ],
+  "body": [
+   "broad",
+   "curvy",
+   "regular",
+   "slim"
+  ],
+  "bottom": [
+   "baggy",
+   "bikeshorts",
+   "boardshorts",
+   "bootcut",
+   "capri",
+   "cargo",
+   "chinos",
+   "cutoffs",
+   "flares",
+   "harem",
+   "jeans",
+   "joggers",
+   "kilt",
+   "leggings",
+   "overalls",
+   "palazzo",
+   "pleated",
+   "shorts",
+   "skinny",
+   "skirt"
+  ],
+  "face": [
+   "calm",
+   "cool",
+   "grin",
+   "smile",
+   "surprised",
+   "wink"
+  ],
+  "glasses": [
+   "none",
+   "aviator",
+   "boxed",
+   "catEye",
+   "cyber",
+   "goggles",
+   "heart",
+   "monocle",
+   "nerd",
+   "paper3d",
+   "pixel",
+   "round",
+   "shades",
+   "slim",
+   "square",
+   "star",
+   "steampunk",
+   "visor",
+   "wire"
+  ],
+  "hair": [
+   "none",
+   "afro",
+   "bob",
+   "bowl",
+   "braids",
+   "bun",
+   "buzz",
+   "cornrows",
+   "curly",
+   "curtainBangs",
+   "dreads",
+   "fade",
+   "frenchCrop",
+   "lob",
+   "long",
+   "messyBun",
+   "mohawk",
+   "mullet",
+   "pigtails",
+   "pixie",
+   "ponytail",
+   "quiff",
+   "receding",
+   "shag",
+   "short",
+   "sidePart",
+   "slicked",
+   "spaceBuns",
+   "spiky",
+   "topKnot",
+   "undercut",
+   "wavy"
+  ],
+  "hat": [
+   "none",
+   "backCap",
+   "beanie",
+   "beret",
+   "bucket",
+   "cap",
+   "catEars",
+   "chef",
+   "cowboy",
+   "crown",
+   "hardHat",
+   "headband",
+   "party",
+   "pirate",
+   "propeller",
+   "sombrero",
+   "topHat",
+   "tuque",
+   "viking",
+   "wizard"
+  ],
+  "shoes": [
+   "boots",
+   "clogs",
+   "hightops",
+   "loafers",
+   "sandals",
+   "slippers",
+   "sneakers"
+  ],
+  "top": [
+   "hoodie",
+   "jacket",
+   "jersey",
+   "sweater",
+   "tank",
+   "tee"
+  ]
+ },
+ "rides": {
+  "bathtub": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    0.115,
+    0.29
+   ],
+   "rider": 0.68,
+   "pose": {
+    "legL": [
+     -1.42,
+     -0.06
+    ],
+    "legR": [
+     -1.42,
+     0.06
+    ],
+    "armL": [
+     -0.6969,
+     -0.6847
+    ],
+    "armR": [
+     -0.6969,
+     0.6847
+    ],
+    "lean": -0.2,
+    "yaw": 0.0,
+    "knee": [
+     0.55,
+     0.55
+    ],
+    "elbow": [
+     -0.6304,
+     -0.6304
+    ],
+    "head": [
+     0.04,
+     0.0
+    ]
+   }
+  },
+  "carpet": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    0.075,
+    0.36534960627555846
+   ],
+   "rider": 0.7,
+   "pose": {
+    "legL": [
+     -1.36,
+     -0.52
+    ],
+    "legR": [
+     -1.36,
+     0.52
+    ],
+    "armL": [
+     -0.62,
+     -0.16
+    ],
+    "armR": [
+     -0.62,
+     0.16
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     1.55,
+     1.55
+    ],
+    "elbow": [
+     -0.55,
+     -0.55
+    ],
+    "head": [
+     -0.1,
+     0.0
+    ]
+   }
+  },
+  "cart": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    0.075,
+    0.3
+   ],
+   "rider": 0.7,
+   "pose": {
+    "legL": [
+     -1.02,
+     -0.16
+    ],
+    "legR": [
+     -1.02,
+     0.16
+    ],
+    "armL": [
+     -2.7,
+     -0.42
+    ],
+    "armR": [
+     -2.7,
+     0.42
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     1.05,
+     1.05
+    ],
+    "elbow": [
+     -0.35,
+     -0.35
+    ],
+    "head": [
+     -0.16,
+     0.0
+    ]
+   },
+   "room": [
+    0.233,
+    0.4,
+    0.4,
+    0.4
+   ]
+  },
+  "compact": {
+   "scale": 0.355,
+   "seat": [
+    0.2,
+    0.13,
+    0.62
+   ],
+   "rider": 0.6,
+   "pose": {
+    "legL": [
+     -1.5,
+     -0.05
+    ],
+    "legR": [
+     -1.5,
+     0.05
+    ],
+    "armL": [
+     -1.4283,
+     0.3698
+    ],
+    "armR": [
+     -1.4283,
+     -0.3698
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.3,
+     0.3
+    ],
+    "elbow": [
+     -0.3672,
+     -0.3672
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   },
+   "room": [
+    0.189,
+    0.4,
+    0.264,
+    0.4
+   ]
+  },
+  "convertible": {
+   "scale": 0.335,
+   "seat": [
+    0.27,
+    0.28,
+    0.65
+   ],
+   "rider": 0.64,
+   "pose": {
+    "legL": [
+     -1.42,
+     -0.05
+    ],
+    "legR": [
+     -1.42,
+     0.05
+    ],
+    "armL": [
+     -0.09,
+     0.9596
+    ],
+    "armR": [
+     -0.09,
+     -0.9596
+    ],
+    "lean": -0.05,
+    "yaw": 0.0,
+    "knee": [
+     0.5,
+     0.5
+    ],
+    "elbow": [
+     -1.6378,
+     -1.6378
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   }
+  },
+  "hatchback": {
+   "scale": 0.335,
+   "seat": [
+    0.2,
+    0.16,
+    0.65
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.5,
+     -0.05
+    ],
+    "legR": [
+     -1.5,
+     0.05
+    ],
+    "armL": [
+     -1.4412,
+     0.3652
+    ],
+    "armR": [
+     -1.4412,
+     -0.3652
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.3,
+     0.3
+    ],
+    "elbow": [
+     -0.2033,
+     -0.2033
+    ],
+    "head": [
+     -0.12,
+     0
+    ]
+   },
+   "room": [
+    0.184,
+    0.4,
+    0.337,
+    0.4
+   ]
+  },
+  "hotdog": {
+   "scale": 0.31,
+   "seat": [
+    0,
+    0.36,
+    1.13
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.42,
+     -0.06
+    ],
+    "legR": [
+     -1.42,
+     0.06
+    ],
+    "armL": [
+     -0.3961,
+     0.9239
+    ],
+    "armR": [
+     -2.55,
+     0.42
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.95,
+     0.95
+    ],
+    "elbow": [
+     -1.4477,
+     -0.45
+    ],
+    "head": [
+     -0.12,
+     0
+    ]
+   }
+  },
+  "motorcycle": {
+   "scale": 0.57,
+   "seat": [
+    0,
+    0.09,
+    0.905
+   ],
+   "rider": 0.68,
+   "pose": {
+    "legL": [
+     -0.6446,
+     -0.415
+    ],
+    "legR": [
+     -0.6446,
+     0.415
+    ],
+    "armL": [
+     -1.3398,
+     -0.335
+    ],
+    "armR": [
+     -1.3398,
+     0.335
+    ],
+    "lean": 0.46,
+    "yaw": 0.0,
+    "knee": [
+     1.0299,
+     1.0299
+    ],
+    "elbow": [
+     -0.372,
+     -0.372
+    ],
+    "head": [
+     -0.5,
+     0.0
+    ]
+   }
+  },
+  "pickup": {
+   "scale": 0.305,
+   "seat": [
+    0.2,
+    -0.1,
+    0.69
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.5,
+     -0.05
+    ],
+    "legR": [
+     -1.5,
+     0.05
+    ],
+    "armL": [
+     -0.4259,
+     1.1696
+    ],
+    "armR": [
+     -0.4259,
+     -1.1696
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.3,
+     0.3
+    ],
+    "elbow": [
+     -1.7764,
+     -1.7764
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   },
+   "room": [
+    0.365,
+    0.4,
+    0.267,
+    0.4
+   ]
+  },
+  "rocket": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    0.055,
+    0.49
+   ],
+   "rider": 0.66,
+   "pose": {
+    "legL": [
+     -0.72,
+     -0.62
+    ],
+    "legR": [
+     -0.72,
+     0.62
+    ],
+    "armL": [
+     -0.882,
+     0.192
+    ],
+    "armR": [
+     -0.882,
+     -0.192
+    ],
+    "lean": 0.34,
+    "yaw": 0.0,
+    "knee": [
+     1.05,
+     1.05
+    ],
+    "elbow": [
+     -0.2033,
+     -0.2033
+    ],
+    "head": [
+     -0.42,
+     0.0
+    ]
+   }
+  },
+  "scooter": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    -0.015,
+    0.424
+   ],
+   "rider": 0.75,
+   "pose": {
+    "legL": [
+     -0.8183,
+     0.1053
+    ],
+    "legR": [
+     0.1787,
+     -0.0823
+    ],
+    "armL": [
+     -1.8735,
+     0.0783
+    ],
+    "armR": [
+     -1.8735,
+     -0.0783
+    ],
+    "lean": 0.24,
+    "yaw": 0.0,
+    "knee": [
+     0.6653,
+     0.2002
+    ],
+    "elbow": [
+     -0.6377,
+     -0.6377
+    ],
+    "head": [
+     -0.24,
+     0.0
+    ]
+   }
+  },
+  "skateboard": {
+   "scale": 1.0,
+   "seat": [
+    0,
+    0,
+    0.392
+   ],
+   "rider": 0.8,
+   "pose": {
+    "legL": [
+     -0.2252,
+     -0.6006
+    ],
+    "legR": [
+     -0.5145,
+     0.5135
+    ],
+    "armL": [
+     0.1,
+     -1.05
+    ],
+    "armR": [
+     0.1,
+     1.05
+    ],
+    "lean": 0.1,
+    "yaw": 1.5707963267948966,
+    "knee": [
+     0.2002,
+     0.7075
+    ],
+    "elbow": [
+     -0.55,
+     -0.35
+    ],
+    "head": [
+     -0.08,
+     -0.75
+    ]
+   }
+  },
+  "sports": {
+   "scale": 0.325,
+   "seat": [
+    0.22,
+    0.12,
+    0.49
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.46,
+     -0.05
+    ],
+    "legR": [
+     -1.46,
+     0.05
+    ],
+    "armL": [
+     -1.1166,
+     0.4295
+    ],
+    "armR": [
+     -1.1166,
+     -0.4295
+    ],
+    "lean": -0.12,
+    "yaw": 0.0,
+    "knee": [
+     0.45,
+     0.45
+    ],
+    "elbow": [
+     -0.3736,
+     -0.3736
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   }
+  },
+  "suv": {
+   "scale": 0.315,
+   "seat": [
+    0.2,
+    0.02,
+    0.71
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.5,
+     -0.05
+    ],
+    "legR": [
+     -1.5,
+     0.05
+    ],
+    "armL": [
+     -0.7137,
+     0.7962
+    ],
+    "armR": [
+     -0.7137,
+     -0.7962
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.3,
+     0.3
+    ],
+    "elbow": [
+     -1.5177,
+     -1.5177
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   },
+   "room": [
+    0.211,
+    0.4,
+    0.236,
+    0.4
+   ]
+  },
+  "van": {
+   "scale": 0.31,
+   "seat": [
+    0.2,
+    -0.58,
+    0.62
+   ],
+   "rider": 0.62,
+   "pose": {
+    "legL": [
+     -1.5,
+     -0.05
+    ],
+    "legR": [
+     -1.5,
+     0.05
+    ],
+    "armL": [
+     -0.6922,
+     0.941
+    ],
+    "armR": [
+     -0.6922,
+     -0.941
+    ],
+    "lean": 0.0,
+    "yaw": 0.0,
+    "knee": [
+     0.3,
+     0.3
+    ],
+    "elbow": [
+     -1.6406,
+     -1.6406
+    ],
+    "head": [
+     -0.12,
+     0.0
+    ]
+   },
+   "room": [
+    0.199,
+    0.281,
+    0.261,
+    0.325
+   ]
+  }
+ },
+ "crest": {
+  "none": [
+   -0.0102,
+   -0.0394,
+   0.0131
+  ],
+  "afro": [
+   0.012,
+   0.0466,
+   -0.0155
+  ],
+  "bob": [
+   -0.0031,
+   -0.012,
+   0.004
+  ],
+  "bowl": [
+   -0.0051,
+   -0.0199,
+   0.0066
+  ],
+  "braids": [
+   -0.0062,
+   -0.0241,
+   0.008
+  ],
+  "bun": [
+   -0.0032,
+   -0.0123,
+   0.0041
+  ],
+  "buzz": [
+   -0.0086,
+   -0.0335,
+   0.0112
+  ],
+  "cornrows": [
+   -0.0075,
+   -0.0292,
+   0.0097
+  ],
+  "curly": [
+   0.004,
+   0.0154,
+   -0.0051
+  ],
+  "curtainBangs": [
+   -0.0027,
+   -0.0106,
+   0.0035
+  ],
+  "dreads": [
+   -0.0053,
+   -0.0207,
+   0.0069
+  ],
+  "fade": [
+   -0.0035,
+   -0.0138,
+   0.0046
+  ],
+  "frenchCrop": [
+   -0.0035,
+   -0.0138,
+   0.0046
+  ],
+  "lob": [
+   -0.0027,
+   -0.0107,
+   0.0035
+  ],
+  "long": [
+   -0.0029,
+   -0.0112,
+   0.0037
+  ],
+  "messyBun": [
+   -0.0049,
+   -0.0189,
+   0.0063
+  ],
+  "mohawk": [
+   -0.0087,
+   -0.034,
+   0.0113
+  ],
+  "mullet": [
+   -0.0012,
+   -0.0047,
+   0.0016
+  ],
+  "pigtails": [
+   -0.0065,
+   -0.0253,
+   0.0084
+  ],
+  "pixie": [
+   -0.0053,
+   -0.0206,
+   0.0069
+  ],
+  "ponytail": [
+   -0.0062,
+   -0.0239,
+   0.008
+  ],
+  "quiff": [
+   0.0002,
+   0.0006,
+   -0.0002
+  ],
+  "receding": [
+   -0.006,
+   -0.0232,
+   0.0077
+  ],
+  "shag": [
+   -0.003,
+   -0.0115,
+   0.0038
+  ],
+  "short": [
+   0.002,
+   0.0078,
+   -0.0026
+  ],
+  "sidePart": [
+   0.0012,
+   0.0048,
+   -0.0016
+  ],
+  "slicked": [
+   -0.0014,
+   -0.0054,
+   0.0018
+  ],
+  "spaceBuns": [
+   -0.0046,
+   -0.018,
+   0.006
+  ],
+  "spiky": [
+   0.0057,
+   0.0222,
+   -0.0074
+  ],
+  "topKnot": [
+   -0.0058,
+   -0.0224,
+   0.0075
+  ],
+  "undercut": [
+   0.0029,
+   0.0112,
+   -0.0037
+  ],
+  "wavy": [
+   -0.0032,
+   -0.0124,
+   0.0041
+  ]
+ }
+}

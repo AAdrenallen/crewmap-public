@@ -1,0 +1,58 @@
+appId: app.crewmap.preview
+name: iOS relaunch keeps the account; every main screen opens and goes back to the map
+---
+# A cold start straight to the map proves that the Keychain identity and the database survived.
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: open-search
+    timeout: 60000
+- assertNotVisible:
+    id: onb-name
+- runFlow:
+    file: subflows/menu_screen.yaml
+    env: { ITEM: open-stats, BACK: header-back }
+- runFlow:
+    file: subflows/menu_screen.yaml
+    env: { ITEM: open-trips, BACK: header-back }
+- runFlow:
+    file: subflows/menu_screen.yaml
+    env: { ITEM: open-places, BACK: places-back }
+- runFlow:
+    file: subflows/menu_screen.yaml
+    env: { ITEM: menu-memories, BACK: header-back }
+- tapOn:
+    id: open-crew
+- extendedWaitUntil:
+    visible:
+      id: member-me
+    timeout: 20000
+- takeScreenshot: ios-crew
+- tapOn:
+    id: crew-invite
+- extendedWaitUntil:
+    visible:
+      id: invite-code-create
+    timeout: 20000
+- takeScreenshot: ios-invite
+- tapOn:
+    id: header-back
+- extendedWaitUntil:
+    visible:
+      id: member-me
+    timeout: 20000
+- tapOn:
+    id: header-back
+- extendedWaitUntil:
+    visible:
+      id: open-layers
+    timeout: 20000
+- tapOn:
+    id: open-layers
+- extendedWaitUntil:
+    visible:
+      id: set-explore-map
+    timeout: 20000
+- takeScreenshot: ios-layers
+- assertNotVisible:
+    id: error-boundary

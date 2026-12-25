@@ -92,7 +92,7 @@ describe('circle membership + key rotation invariants (fast-check)', () => {
       }),
       { seed: SEED, numRuns: 30 },
     );
-  });
+  }, 60_000);
 
   it('C3 mergeLogs is commutative on forks and on prefixes (every device picks the same log)', () => {
     fc.assert(

@@ -1,6 +1,6 @@
 import * as Y from 'yjs';
 import { describe, expect, it } from 'vitest';
-import { alertRecipients, createList, editSharedPlace, listAdd, readLists, readSharedPlace, setAudience, sharePlace, unsharePlace, visiblePlaces } from '../src/places/collab';
+import { alertRecipients, canManageList, createList, deleteList, editSharedPlace, listAdd, readLists, readSharedPlace, renameList, setAudience, sharePlace, unsharePlace, visiblePlaces } from '../src/places/collab';
 import type { ArrivalSubscription } from '../src/places';
 
 const base = { name: 'Cabin', lat: 45.5, lng: -73.5, radiusM: 150, notes: '', icon: 'home' as const };
@@ -57,6 +57,39 @@ describe('shared places', () => {
     expect(readLists(store(mb), 'o')[0]!.placeIds.sort()).toEqual(['p1', 'p2']);
     unsharePlace(store(ma), 'p1', 'o');
     expect(readLists(store(ma), 'o')[0]!.placeIds).toEqual(['p2']);
+  });
+  it('renames a list and keeps its maker and places', () => {
+    const s = store(new Y.Doc().getMap('c'));
+    sharePlace(s, 'o', 'p1', base, { members: null }, 1);
+    createList(s, 'o', 'L', 'Weekend', 1);
+    listAdd(s, 'L', 'p1', 'o', 2);
+    expect(renameList(s, 'L', 'f', '  Cabins ', 3)).toBe(true);
+    expect(readLists(s, 'o')).toEqual([{ id: 'L', name: 'Cabins', owner: 'o', placeIds: ['p1'] }]);
+    expect(renameList(s, 'L', 'o', '   ', 4)).toBe(false);
+    expect(renameList(s, 'gone', 'o', 'X', 4)).toBe(false);
+  });
+  it('deletes a list but not its places; a place added or a rename elsewhere at that moment does not bring it back', () => {
+    const { ma, mb, sync } = pair();
+    sharePlace(store(ma), 'o', 'p1', base, { members: null }, 1);
+    createList(store(ma), 'o', 'L', 'Weekend', 1);
+    createList(store(ma), 'o', 'L2', 'Other', 1);
+    listAdd(store(ma), 'L2', 'p1', 'o', 1);
+    sync();
+    expect(deleteList(store(ma), 'L', 'o', 2)).toBe(true);
+    listAdd(store(mb), 'L', 'p1', 'f', 2);
+    expect(renameList(store(mb), 'L', 'f', 'Back', 2)).toBe(true);
+    sync();
+    for (const m of [ma, mb]) {
+      expect(readLists(store(m), 'o').map((l) => l.id)).toEqual(['L2']);
+      expect(readLists(store(m), 'o')[0]!.placeIds).toEqual(['p1']);
+      expect(readSharedPlace(store(m), 'p1')).not.toBeNull();
+    }
+    expect(deleteList(store(ma), 'L', 'o', 3)).toBe(false);
+  });
+  it('the maker manages a list, anyone once the maker has left', () => {
+    expect(canManageList({ owner: 'o' }, 'o', () => true)).toBe(true);
+    expect(canManageList({ owner: 'o' }, 'f', () => true)).toBe(false);
+    expect(canManageList({ owner: 'o' }, 'f', () => false)).toBe(true);
   });
   it('alerts go only to members with their own subscription', () => {
     const subs: ArrivalSubscription[] = [{ id: 's', subscriber: 'f', target: 'o', placeId: 'p1', arrive: true, leave: false }];

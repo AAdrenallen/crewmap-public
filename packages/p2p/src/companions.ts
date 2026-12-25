@@ -46,7 +46,7 @@ export function companionKindAllowed(kind: CompanionKind, pol: SharingPolicy): b
 /** Live presence as the crew policy allows it (never the offline trail, never ghost). Null = must not send. */
 export function livePresenceFor(p: Presence, pol: SharingPolicy, ghost: boolean): Presence | null {
   if (ghost || !driveAlongAllowed(pol)) return null;
-  const { trail: _trail, ...rest } = stripPresence(p, pol);
+  const rest = stripPresence(p, pol);
   return { ...rest, prec: 'p' };
 }
 

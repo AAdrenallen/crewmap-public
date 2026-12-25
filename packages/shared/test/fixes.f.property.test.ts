@@ -1,4 +1,4 @@
-/** Fix regressions as properties, chunk f (table: docs/fix-properties/f.md). Fixed seed, fails on the pre-fix source. */
+/** Fix regressions as properties, chunk f (table: docs/BUG-PROPERTIES.md). Fixed seed, fails on the pre-fix source. */
 import fc from 'fast-check';
 import { describe, it } from 'vitest';
 import { destination, haversineM } from '../src/geo';

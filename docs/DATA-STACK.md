@@ -15,6 +15,9 @@ Items marked *(verify)* were not re-checked live in this pass.
 | MTMD WFS `ws.mapserver.transports.gouv.qc.ca/swtq` | `ms:evenements` (closures/incidents = the Québec 511 feed), `ms:chantiers_mtmdet` (works), `ms:conditions_routieres` (winter conditions), `ms:radars_photos` | WFS 2.0, `outputformat=geojson`, `bbox=` | CC-BY 4.0 | "continuous", stamps within hours |
 | Données Québec "Travaux routiers" | same endpoint (GeoJSON/CSV/WFS) | — | CC-BY 4.0 | continuous |
 | Montréal "Entraves et travaux en cours" (`donnees.montreal.ca`, CKAN `datastore_search`) | permits + street impacts | JSON / CSV | CC-BY 4.0 | daily (~07:00 UTC) |
+| Montréal "Stationnements (déneigement)" (CKAN, D158) | lots open during snow removal | JSON | CC-BY 4.0 | one list per winter |
+| ECCC MSC GeoMet `aqhi-forecasts-realtime` (D158) | air quality index forecast, Montréal / Québec / Gatineau | GeoJSON | ECCC End-use Licence | twice a day, hourly values |
+| BIXI GBFS 2.2 (D158) | bikes and docks per station | JSON | no licence in the feed; website terms: non-commercial, credit BIXI | live |
 | Ville-Centre / Québec City / Gatineau open data portals *(verify)* | mostly static road works; no real-time incident APIs found | CSV/GeoJSON | mostly CC-BY 4.0 | weekly to daily |
 
 Québec 511 has no public developer API of its own. Its data comes from the same MTMD WFS. [Québec 511 FAQ](https://www.quebec511.info/en/quebec511/faq.asp)

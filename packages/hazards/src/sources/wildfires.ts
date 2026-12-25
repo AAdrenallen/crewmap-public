@@ -11,7 +11,6 @@ import type { FetchContext, Hazard, HazardSource, HttpGet } from '../types';
 export const NIFC_WFIGS_URL =
   'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Interagency_Perimeters_Current/FeatureServer/0/query';
 export const CWFIS_WFS_URL = 'https://cwfis.cfs.nrcan.gc.ca/geoserver/public/ows';
-export const WILDFIRE_CREDIT = 'NIFC WFIGS / NRCan CWFIS';
 export const WILDFIRE_MIN_INTERVAL_MS = 30 * 60_000;
 
 export function inCanadaBox(b: BBox): boolean {

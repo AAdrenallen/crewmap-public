@@ -25,6 +25,7 @@ import { RouteHazards } from '../ui/nav/RouteHazards';
 import { RouteOptionsPanel } from '../ui/nav/RouteOptionsPanel';
 import { ShareEta } from '../ui/nav/ShareEta';
 import { routeColor } from '../ui/map/routeColors';
+import { appear } from '../ui/motion';
 
 const TRAFFIC: Record<Congestion, string | null> = {
   unknown: null,
@@ -222,7 +223,7 @@ export default function RoutePreview() {
           <Toast message={toastMsg} icon="download" onPress={() => setToastMsg(null)} />
         </View>
       )}
-      <Sheet style={[styles.sheet, wide ? [styles.panel, { width: lay.panelW + insets.left, paddingLeft: insets.left + 16, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }] : { paddingBottom: insets.bottom + 16 }]}>
+      <Sheet style={[styles.sheet, wide ? [styles.panel, { width: lay.panelW + insets.left, paddingLeft: insets.left + 16, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }] : { paddingBottom: insets.bottom + 16, maxHeight: lay.height - insets.top - 64 }]}>
         <View style={styles.odWrap}>
           <View style={{ flex: 1, gap: 6 }}>
             <View style={styles.originRow}>
@@ -290,6 +291,8 @@ export default function RoutePreview() {
           </View>
         )}
 
+        {/* Everything but Go scrolls: large text or a landscape phone would push buttons off the screen (D159). */}
+        <ScrollView nestedScrollEnabled style={wide ? styles.panelList : styles.body} contentContainerStyle={styles.bodyIn} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {optsOpen && <RouteOptionsPanel value={opts} onChange={changeOpts} />}
         {insight && !optsOpen && (
           <Text testID="route-insight" style={[type.caption, font('medium'), { color: th.textSoft }]} numberOfLines={2}>
@@ -305,7 +308,7 @@ export default function RoutePreview() {
         ) : routes.length === 0 ? (
           <EmptyState icon="route" title={t('nav.noRoute')} action={{ label: t('common.retry'), onPress: () => setAttempt((n) => n + 1) }} />
         ) : (
-          <ScrollView style={wide ? styles.panelList : { maxHeight: 240 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
+          <ScrollView nestedScrollEnabled scrollEnabled={!wide} style={wide ? undefined : { maxHeight: 240 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
             {routes.map((c, i) => {
               const r = c.route;
               const label = c.label.kind === 'road' ? t('nav.via', { road: c.label.road }) : t('nav.routeLetter', { letter: c.label.letter });
@@ -315,7 +318,7 @@ export default function RoutePreview() {
               const etaColor = c.badge === 'recommended' ? palette.trafficFree : th.text;
               const delayColor = delay > 10 ? palette.trafficHeavy : palette.trafficModerate;
               return (
-                <Animated.View key={r.id} entering={FadeInDown.delay(i * 60).springify().damping(16)}>
+                <Animated.View key={r.id} entering={appear(FadeInDown.delay(i * 60).springify().damping(16))}>
                   <Bouncy
                     testID={`route-alt-${i}`}
                     accessibilityLabel={`${formatMinutes(r.durationS)} ${label}`}
@@ -396,6 +399,7 @@ export default function RoutePreview() {
             }}
           />
         )}
+        </ScrollView>
         {routes !== null && routes.length > 0 && (
           <Button
             testID="nav-go"
@@ -419,9 +423,11 @@ const styles = StyleSheet.create({
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   panel: { top: 0, right: 'auto', borderTopLeftRadius: 0, borderTopRightRadius: radius.xl, borderBottomRightRadius: radius.xl, gap: 10 },
   panelList: { flex: 1 },
+  body: { flexGrow: 0, flexShrink: 1 },
+  bodyIn: { gap: 12 },
   odWrap: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   originRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  originBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.s, borderWidth: StyleSheet.hairlineWidth },
+  originBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, minHeight: 44, borderRadius: radius.s, borderWidth: StyleSheet.hairlineWidth },
   destRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   liveRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   destIcon: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },

@@ -14,7 +14,6 @@ import type { FuelGrade, FuelPrice, Poi } from './types';
  * `generated_at` ("as of").
  */
 export const REGIE_URL = 'https://regieessencequebec.ca/stations.geojson.gz';
-export const REGIE_ATTRIBUTION = 'Régie de l’énergie du Québec — Régie essence Québec';
 /** Poll interval while someone drives or has the map open (the file is ~130 kB gzipped; a 304 costs ~nothing). */
 export const REGIE_REFRESH_MS = 10 * 60_000;
 /** Prices older than this are not shown. */

@@ -26,6 +26,8 @@ import { lang, t } from '@crewmap/shared/i18n';
 import { useApp } from '../../core/store';
 import { Bouncy, Button, Card, Segmented } from '../../ui/kit';
 import { Bars, ScoreRing, TrendChart } from '../../ui/charts';
+import { MODAL_ORIENTATIONS } from '../../ui/afterModal';
+import { goBack } from '../../ui/goBack';
 import { AvatarStill } from '../../ui/map/Sprites';
 import { palette, useTheme } from '../../ui/theme';
 import { EmptyState, SectionLabel } from '../../ui/screens-common/Layout';
@@ -34,6 +36,7 @@ import { Icon, IconTile, type IconName } from '../../ui/kitIcons';
 import { BadgeMedal } from '../../ui/screens-common/BadgeMedal';
 import { Skeleton } from '../../ui/screens-common/Skeleton';
 import { useMyStats } from '../../ui/screens-common/useStatsData';
+import { appear } from '../../ui/motion';
 
 const EVENTS: { k: 'hardBrake' | 'rapidAccel' | 'cornering' | 'speeding' | 'phoneHandling' | 'lateNight'; icon: IconName; color: string }[] = [
   { k: 'hardBrake', icon: 'brake', color: '#E5484D' },
@@ -43,29 +46,29 @@ const EVENTS: { k: 'hardBrake' | 'rapidAccel' | 'cornering' | 'speeding' | 'phon
   { k: 'phoneHandling', icon: 'phone', color: '#2EC4B6' },
   { k: 'lateNight', icon: 'moon', color: '#3C46C9' },
 ];
-const CAT_LOOK: Record<CategoryId, { icon: IconName; color: string }> = {
-  driven: { icon: 'car', color: palette.brand },
-  topSpeed: { icon: 'speed', color: '#FFB224' },
-  riskingIt: { icon: 'battery', color: '#E5484D' },
-  driveHours: { icon: 'clock', color: '#5B6CFF' },
-  weekendKm: { icon: 'flame', color: '#FB8C00' },
-  shortTrips: { icon: 'shop', color: '#2EC4B6' },
-  walked: { icon: 'walk', color: palette.ok },
-  longest: { icon: 'road', color: palette.brandDeep },
-  drives: { icon: 'route', color: '#6E56CF' },
-  score: { icon: 'shield', color: palette.ok },
-  smooth: { icon: 'butter', color: '#F59E0B' },
-  noBrake: { icon: 'brake', color: '#E5484D' },
-  homeRuns: { icon: 'home', color: '#5B6CFF' },
-  nightOwl: { icon: 'owl', color: '#3C46C9' },
-  earlyBird: { icon: 'sunrise', color: '#EA580C' },
+const CAT_ICON: Record<CategoryId, IconName> = {
+  driven: 'car',
+  topSpeed: 'speed',
+  riskingIt: 'battery',
+  driveHours: 'clock',
+  weekendKm: 'flame',
+  shortTrips: 'shop',
+  walked: 'walk',
+  longest: 'road',
+  drives: 'route',
+  score: 'shield',
+  smooth: 'butter',
+  noBrake: 'brake',
+  homeRuns: 'home',
+  nightOwl: 'owl',
+  earlyBird: 'sunrise',
 };
 const MEDAL = ['#F5B400', '#A8B3C4', '#C7834A'];
 const GAP = 10;
 /** Headline cards: distance driven and walked over the selected period (calendar month by default view). */
-const HERO: { k: 'drivenKm' | 'walkedKm'; icon: IconName; tint: string; label: 'stats.driven' | 'stats.walked'; m: StatMetric; testID: string }[] = [
-  { k: 'drivenKm', icon: 'car', tint: palette.brand, label: 'stats.driven', m: 'distance', testID: 'stat-driven' },
-  { k: 'walkedKm', icon: 'walk', tint: palette.ok, label: 'stats.walked', m: 'walks', testID: 'stat-walked' },
+const HERO: { k: 'drivenKm' | 'walkedKm'; icon: IconName; label: 'stats.driven' | 'stats.walked'; m: StatMetric; testID: string }[] = [
+  { k: 'drivenKm', icon: 'car', label: 'stats.driven', m: 'distance', testID: 'stat-driven' },
+  { k: 'walkedKm', icon: 'walk', label: 'stats.walked', m: 'walks', testID: 'stat-walked' },
 ];
 
 function catValue(c: Category, v: number): string {
@@ -122,20 +125,30 @@ export default function StatsScreen() {
   const name = friend ? friend.profile.name : (me?.name ?? '');
   const avatar = friend?.profile.avatar ?? me?.avatar;
   const open = (m: StatMetric) => (friend ? undefined : () => router.push({ pathname: '/stats/detail', params: { metric: m } }));
-  const tile = (icon: IconName, tint: string, label: string, value: string | number | undefined | null, testID?: string, onPress?: () => void) =>
+  const tile = (icon: IconName, label: string, value: string | number | undefined | null, testID?: string, onPress?: () => void) =>
     value === undefined || value === null ? null : (
       <View key={label} style={{ width: w ? cellW(w, cols) : '47%' }}>
         <Bouncy disabled={!onPress} onPress={onPress} accessibilityRole={onPress ? 'button' : undefined} accessibilityLabel={`${label} ${value}`}>
           <Card style={styles.tile}>
-            <IconTile name={icon} color={tint} size={30} />
+            <View style={styles.inline}>
+              <Icon name={icon} color={th.textSoft} size={18} />
+              <Text style={[styles.tileLabel, styles.shrink, { color: th.textSoft }]} numberOfLines={1}>
+                {label}
+              </Text>
+            </View>
             <Text style={[styles.num, { color: th.text }]} testID={testID} numberOfLines={1} adjustsFontSizeToFit>
               {value}
             </Text>
-            <Text style={[styles.tileLabel, { color: th.textSoft }]} numberOfLines={1}>
-              {label}
-            </Text>
           </Card>
         </Bouncy>
+      </View>
+    );
+
+  if (who && !friend)
+    return (
+      <View style={{ flex: 1, backgroundColor: th.bg, ...pageX(lay), paddingTop: insets.top + 8 }}>
+        <ScreenHeader title={t('stats.title')} />
+        <EmptyState testID="stats-gone" icon="person" title={t('friend.gone')} action={<Button label={t('common.close')} onPress={() => goBack(router)} />} />
       </View>
     );
 
@@ -175,7 +188,7 @@ export default function StatsScreen() {
           { key: 'all', label: t('stats.all') },
         ]}
       />
-      <View onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))} style={{ gap: 16 }}>
+      <View onLayout={(e) => setW(Math.floor(e.nativeEvent.layout.width))} style={{ gap: 16 }}>
         {loadingMine ? (
           <View style={{ gap: 16 }} testID="stats-loading">
             <Skeleton height={120} radius={20} />
@@ -199,7 +212,7 @@ export default function StatsScreen() {
                 <View key={c.id} style={{ width: w ? cellW(w, w >= 560 ? 2 : 1) : '100%' }} testID={`board-cat-${c.id}`}>
                   <Card style={{ gap: 6 }}>
                     <View style={styles.inline}>
-                      <IconTile name={CAT_LOOK[c.id].icon} color={CAT_LOOK[c.id].color} size={30} />
+                      <Icon name={CAT_ICON[c.id]} color={th.textSoft} size={20} />
                       <Text style={[styles.catTitle, { color: th.text }]} numberOfLines={1}>
                         {t(`lb.cat.${c.id}`)}
                       </Text>
@@ -244,7 +257,7 @@ export default function StatsScreen() {
         ) : (
           <>
             {(s.drivenKm !== undefined || s.walkedKm !== undefined) && (
-              <Animated.View entering={FadeInDown.duration(300)} style={styles.grid}>
+              <Animated.View entering={appear(FadeInDown.duration(300))} style={styles.grid}>
                 {HERO.map((h) => {
                   const v = s[h.k];
                   if (v === undefined) return null;
@@ -253,12 +266,14 @@ export default function StatsScreen() {
                     <View key={h.k} style={{ width: w ? cellW(w, 2) : '47%' }}>
                       <Bouncy disabled={!!friend} onPress={open(h.m)} accessibilityRole={friend ? undefined : 'button'} accessibilityLabel={`${label} ${formatKm(v, lang())}`}>
                         <Card style={styles.hero}>
-                          <IconTile name={h.icon} color={h.tint} size={36} />
+                          <View style={styles.inline}>
+                            <Icon name={h.icon} color={th.textSoft} size={20} />
+                            <Text style={[styles.tileLabel, styles.shrink, { color: th.textSoft }]} numberOfLines={1}>
+                              {label}
+                            </Text>
+                          </View>
                           <Text style={[styles.heroNum, { color: th.text }]} testID={h.testID} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                             {formatKm(v, lang())}
-                          </Text>
-                          <Text style={[styles.tileLabel, { color: th.textSoft }]} numberOfLines={1}>
-                            {label}
                           </Text>
                         </Card>
                       </Bouncy>
@@ -291,13 +306,13 @@ export default function StatsScreen() {
               </Card>
             )}
             <View style={styles.grid}>
-              {tile('clock', '#6E56CF', t('stats.moving'), s.movingMin !== undefined ? `${Math.round(s.movingMin / 6) / 10} h` : undefined, undefined, open('driveTime'))}
-              {tile('road', palette.brandDeep, t('stats.trips'), s.trips)}
-              {tile('chart', palette.mint, t('stats.longest'), s.longestTrip ? formatKm(s.longestTrip.km, lang()) : undefined)}
-              {tile('speed', palette.pop, t('stats.top'), s.topSpeedKph !== undefined ? formatSpeed(s.topSpeedKph, lang()) : undefined, undefined, open('topSpeed'))}
-              {tile('pin', '#FB8C00', t('stats.places'), s.places)}
-              {tile('city', palette.grey, t('stats.cities'), s.cities)}
-              {tile('shield', palette.ok, t('stats.cleanStreak'), s.cleanTripStreak)}
+              {tile('clock', t('stats.moving'), s.movingMin !== undefined ? `${Math.round(s.movingMin / 6) / 10} h` : undefined, undefined, open('driveTime'))}
+              {tile('road', t('stats.trips'), s.trips)}
+              {tile('chart', t('stats.longest'), s.longestTrip ? formatKm(s.longestTrip.km, lang()) : undefined)}
+              {tile('speed', t('stats.top'), s.topSpeedKph !== undefined ? formatSpeed(s.topSpeedKph, lang()) : undefined, undefined, open('topSpeed'))}
+              {tile('pin', t('stats.places'), s.places)}
+              {tile('city', t('stats.cities'), s.cities)}
+              {tile('shield', t('stats.cleanStreak'), s.cleanTripStreak)}
             </View>
             {s.events && (
               <View>
@@ -344,7 +359,7 @@ function BadgeSheet({ id, onClose, mine, earned, data }: { id: BadgeId | null; o
   const insets = useSafeAreaInsets();
   const prog = id && mine && data.input && data.stats ? badgeProgress(id, data.input, data.stats.all, data.tz) : null;
   return (
-    <Modal visible={id !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={id !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel={t('common.close')}>
         {id && (
           <Pressable style={[styles.sheet, { backgroundColor: th.card, paddingBottom: insets.bottom + 20 }]} onPress={() => undefined}>
@@ -374,8 +389,8 @@ function BadgeSheet({ id, onClose, mine, earned, data }: { id: BadgeId | null; o
 
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: GAP },
-  tile: { padding: 14, gap: 6, minHeight: 110 },
-  hero: { padding: 16, gap: 8, minHeight: 132 },
+  tile: { padding: 14, gap: 6 },
+  hero: { padding: 16, gap: 8 },
   heroNum: { fontSize: 28, fontWeight: '800', fontVariant: ['tabular-nums'] },
   minor: { fontSize: 12, fontWeight: '600' },
   minorNum: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
@@ -393,8 +408,6 @@ const styles = StyleSheet.create({
   rank: { fontSize: 13, fontWeight: '800', textAlign: 'center' },
   boardName: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700' },
   boardVal: { fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  delta: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  change: { fontSize: 12, fontWeight: '800' },
   scrim: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   sheet: { alignItems: 'center', gap: 12, padding: 24, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
   sheetTitle: { fontSize: 22, fontWeight: '800' },

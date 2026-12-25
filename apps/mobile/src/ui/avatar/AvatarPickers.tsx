@@ -7,8 +7,10 @@ import { Bouncy, Chip } from '../kit';
 import { Icon } from '../kitIcons';
 import { radius, space, type, useTheme } from '../theme';
 import { ColorField } from './ColorPicker';
+import { EyePicker } from './EyePicker';
 import { FinishPicker } from './FinishPicker';
 import { groupOf, hasLens, hasTrim, isLight, PART_GROUPS, partOptions, partValue, RIDE_ICON, withPart } from './avatarParts';
+import { appear } from '../motion';
 
 /**
  * Avatar and ride pickers shared by the avatar editor and onboarding. testIDs: `<prefix>-tab-<tab>`,
@@ -41,7 +43,7 @@ export function PartOptions({ value, tab, onChange, testPrefix }: { value: Avata
   const trim = g.trim && hasTrim(value, g.trim) ? g.trim : null;
   const lens = g.lens && hasLens(value) ? (value.lens ?? '') : null;
   return (
-    <Animated.View key={tab} entering={FadeIn.duration(180)} style={{ gap: space(4) }}>
+    <Animated.View key={tab} entering={appear(FadeIn.duration(180))} style={{ gap: space(4) }}>
       <View style={styles.wrap}>
         {partOptions(g.style).map((v) => (
           <Chip key={v} testID={`${testPrefix}-opt-${v}`} label={t(`part.${g.style}.${v}` as I18nKey)} active={partValue(value, g.style) === v} onPress={() => onChange(withPart(value, g.style, v))} />
@@ -54,6 +56,7 @@ export function PartOptions({ value, tab, onChange, testPrefix }: { value: Avata
           <ColorField testPrefix={`${testPrefix}-2`} presets={partOptions(g.color2)} value={colorOf(value, g.color2)} onChange={(c) => onChange(withColor(value, g.color2!, c))} />
         </>
       )}
+      {g.eyes && <EyePicker testPrefix={testPrefix} value={value} onChange={onChange} />}
       {trim && (
         <>
           <Caption k="avatar.trim" />
@@ -148,8 +151,6 @@ export function RidePicker({ car, onChange, layout, testPrefix }: { car: CarConf
 const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2) },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: space(2.5) },
-  swatch: { width: 52, height: 52, borderRadius: 26, borderWidth: 3, alignItems: 'center', justifyContent: 'center' },
-  swatchInner: { width: 40, height: 40, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, alignItems: 'center', justifyContent: 'center' },
   tile: { width: TILE, alignItems: 'center', gap: space(1.5), paddingVertical: space(2), paddingHorizontal: space(1), borderRadius: radius.m, borderWidth: 2 },
   tileIcon: { width: 56, height: 56, borderRadius: radius.m, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
 });

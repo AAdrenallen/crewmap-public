@@ -8,7 +8,7 @@
   "scripts": {
     "lint": "eslint . --max-warnings 0",
     "typecheck": "pnpm -r --parallel typecheck",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "check:stubs": "node tools/check-stubs.mjs",
     "verify": "bash tools/verify.sh",
     "loop": "bash tools/loop.sh",

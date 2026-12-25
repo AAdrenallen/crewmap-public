@@ -1,5 +1,6 @@
 import type { MediaAction, MediaBrowseItem, MediaOpenResult, MediaService, NowPlaying } from '../contracts';
 import { native, type NativeNowPlaying } from '../native';
+import { BrowseError } from './browseError';
 
 const toNow = (e: NativeNowPlaying | null): NowPlaying | null =>
   e
@@ -43,9 +44,10 @@ export const androidMedia: MediaService = {
   control: (action: MediaAction) => native.mediaControl(action),
   browse: async (pkg, parentId) => {
     if (typeof native.mediaBrowse !== 'function') return [];
-    try {
-      const items = await native.mediaBrowse(pkg ?? null, parentId ?? null);
-      return (items ?? []).map((x) => ({
+    const raw = (await native.mediaBrowse(pkg ?? null, parentId ?? null)) ?? [];
+    const items = raw
+      .filter((x) => x.kind !== 'failed')
+      .map((x) => ({
         id: x.id,
         title: x.title,
         subtitle: x.subtitle ?? null,
@@ -53,9 +55,9 @@ export const androidMedia: MediaService = {
         kind: (x.kind === 'queue' || x.kind === 'folder' || x.kind === 'search' ? x.kind : 'media') as MediaBrowseItem['kind'],
         browsable: !!x.browsable,
       }));
-    } catch {
-      return [];
-    }
+    // MediaBridge.kt marks a player that refused, failed or took too long; its queue items still come along.
+    if (items.length < raw.length) throw new BrowseError(items);
+    return items;
   },
   playItem: (pkg, kind, id) => {
     if (typeof native.mediaPlayItem !== 'function') return false;

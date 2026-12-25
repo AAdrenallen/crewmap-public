@@ -14,6 +14,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$ROOT/tools/env.sh" >/dev/null 2>&1
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 export MSYS_NO_PATHCONV=1
 MIN="${1:-5}"
 PKG="${2:-app.crewmap}"

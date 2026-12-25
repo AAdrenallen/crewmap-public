@@ -1,0 +1,77 @@
+{
+ "last_updated": 1798156089,
+ "ttl": 10,
+ "version": "2.2",
+ "data": {
+  "stations": [
+   {
+    "station_id": "15",
+    "external_id": "0b0ffa68-08f3-11e7-a1cb-3863bb33a4e4",
+    "name": "Métro Berri-UQAM (St-Denis / de Maisonneuve)",
+    "short_name": "6015",
+    "lat": 45.514249880536184,
+    "lon": -73.561496795337,
+    "rental_methods": [
+     "KEY",
+     "CREDITCARD"
+    ],
+    "capacity": 15,
+    "electric_bike_surcharge_waiver": false,
+    "is_charging": false,
+    "eightd_has_key_dispenser": false,
+    "has_kiosk": true
+   },
+   {
+    "station_id": "594",
+    "external_id": "0b165999-08f3-11e7-a1cb-3863bb33a4e4",
+    "name": "St-Hubert / de Maisonneuve",
+    "short_name": "7081",
+    "lat": 45.51613214980722,
+    "lon": -73.56049686670303,
+    "rental_methods": [
+     "KEY",
+     "CREDITCARD"
+    ],
+    "capacity": 23,
+    "electric_bike_surcharge_waiver": false,
+    "is_charging": false,
+    "eightd_has_key_dispenser": false,
+    "has_kiosk": true
+   },
+   {
+    "station_id": "822",
+    "external_id": "d0f80c10-1c9f-44dd-aedd-344f9c355863",
+    "name": "Place Émilie-Gamelin (St-Hubert / de Maisonneuve)",
+    "short_name": "8110",
+    "lat": 45.51586835126322,
+    "lon": -73.56008380651474,
+    "rental_methods": [
+     "KEY",
+     "CREDITCARD"
+    ],
+    "capacity": 23,
+    "electric_bike_surcharge_waiver": false,
+    "is_charging": true,
+    "eightd_has_key_dispenser": false,
+    "has_kiosk": true
+   },
+   {
+    "station_id": "823",
+    "external_id": "3c9cd0b8-981e-40a9-a17b-58bab3e6e4c6",
+    "name": "Cégep du Vieux-Montréal (Ontario / de l'Hôtel-de-Ville)",
+    "short_name": "8167",
+    "lat": 45.51401222645779,
+    "lon": -73.56598667800426,
+    "rental_methods": [
+     "KEY",
+     "CREDITCARD"
+    ],
+    "capacity": 15,
+    "electric_bike_surcharge_waiver": false,
+    "is_charging": true,
+    "eightd_has_key_dispenser": false,
+    "has_kiosk": true
+   }
+  ]
+ }
+}

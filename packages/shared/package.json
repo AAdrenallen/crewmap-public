@@ -9,9 +9,6 @@
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
-  "dependencies": {
-    "zod": "^4.6.7"
-  },
   "exports": {
     ".": "./src/index.ts",
     "./geo": "./src/geo.ts",
@@ -64,6 +61,7 @@
     "./trips": "./src/trips/index.ts",
     "./mapboxKey": "./src/mapboxKey.ts",
     "./voiceClip": "./src/voiceClip.ts",
+    "./voicePack": "./src/voicePack.ts",
     "./dashcam": "./src/dashcam/index.ts"
   },
   "devDependencies": {

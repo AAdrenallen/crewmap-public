@@ -66,7 +66,7 @@ tools/blender        headless Blender avatar/car pipeline
   row's class split and duplicate causes. MODELLED only.
 - Battery: `bash tools/device/battery-window.sh [min] [pkg]` measures GPS, wake-lock, radio and CPU time WITHOUT unplugging (never use `dumpsys battery unplug`; the script resets any override on exit).
 - Device tests: `maestro test --exclude-tags destructive apps/mobile/.maestro` (Maestro in `.tools/maestro/bin`; 01_onboarding wipes app data). `scrcpy --record=x.mkv` / `--no-video --record=tts.opus` captures screen + phone audio (TTS checks); it uses our adb via `$ADB`.
-- Assets: `.tools/blender/blender.exe -b -P tools/blender/build_assets.py -- apps/mobile/assets/models` then `node tools/blender/optimize.mjs apps/mobile/assets/models` (weld/dedup/quantize; no decoder needed)
+- Assets: `BLENDER=$PWD/.tools/blender/blender.exe node tools/blender/kit2/build.mjs apps/mobile/assets/models/kit [part,part*|all|none]`; preview and checks in `docs/wip/models.md`
 
 ## Privacy (owner rule: no personal info ever reaches GitHub)
 - `node tools/privacy/check.mjs` scans for the owner's private terms and coordinates listed in git-ignored `.secrets/private-terms.txt` and `.secrets/private-places.txt`. It runs as the pre-commit and pre-push hook (`git config core.hooksPath tools/githooks`).

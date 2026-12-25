@@ -32,7 +32,9 @@ export class ViewerDemand {
       } catch {
         return;
       }
-      if (m.sentAt < (this.lastSentAt.get(m.sender) ?? -Infinity)) return;
+      // An older claim delivered late (relay catch-up). Older than a claim can live: their clock was set back, so it counts.
+      const ago = (this.lastSentAt.get(m.sender) ?? -Infinity) - m.sentAt;
+      if (ago > 0 && ago < WATCH_TTL_MS + 30_000) return;
       this.lastSentAt.set(m.sender, m.sentAt);
       const was = (this.until.get(m.sender) ?? 0) > this.now();
       // Clamp: a peer's clock (or a bad payload) can't keep us in the fast cadence for longer than one TTL.

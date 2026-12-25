@@ -13,6 +13,8 @@ export function MetricChart({
   selected,
   onSelect,
   label,
+  title,
+  format,
 }: {
   buckets: Bucket[];
   previous: Bucket[];
@@ -22,6 +24,9 @@ export function MetricChart({
   selected: number | null;
   onSelect: (i: number | null) => void;
   label: (b: Bucket, i: number) => string;
+  /** What the bars show, and a value in words: a screen reader steps through the bars. */
+  title: string;
+  format: (v: number | null) => string;
 }) {
   const th = useTheme();
   const left = 8;
@@ -35,9 +40,18 @@ export function MetricChart({
   const max = Math.max(1, ...buckets.map((b) => b.value ?? 0), ...previous.slice(0, n).map((b) => b.value ?? 0));
   const h = (v: number | null) => (v === null || v <= 0 ? 0 : Math.max(3, (v / max) * (plotB - top)));
   const every = Math.max(1, Math.ceil(n / 7));
+  const step = (d: 1 | -1) => {
+    const from = selected ?? (d > 0 ? -1 : n);
+    for (let i = from + d; i >= 0 && i < buckets.length; i += d) if (!buckets[i]!.future) return onSelect(i);
+  };
+  const cur = selected === null ? undefined : buckets[selected];
   return (
     <Pressable
-      accessibilityRole="image"
+      accessibilityRole="adjustable"
+      accessibilityLabel={title}
+      accessibilityValue={cur ? { text: `${label(cur, selected!)}: ${format(cur.value)}` } : undefined}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}
       onPress={(e) => {
         const i = Math.floor((e.nativeEvent.locationX - left) / slot);
         onSelect(i >= 0 && i < n && !buckets[i]!.future && i !== selected ? i : null);

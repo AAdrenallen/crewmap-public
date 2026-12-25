@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AVATAR_PARTS, CARS, DEFAULT_AVATAR, TRIM_ITEMS, type AvatarPartKey } from '@crewmap/shared/avatar';
-import { groupOf, hasLens, hasTrim, isLight, optionLabel, PART_GROUPS, partOptions, partValue, pushUndo, RIDE_ICON, withPart } from './avatarParts';
+import { AVATAR_PARTS, CARS, DEFAULT_AVATAR, EYE_SPECIALS, TRIM_ITEMS, type AvatarPartKey } from '@crewmap/shared/avatar';
+import { eyeSlices, eyeStops, groupOf, hasLens, hasTrim, isLight, optionLabel, PART_GROUPS, partOptions, partValue, pushUndo, RIDE_ICON, withPart } from './avatarParts';
 
 describe('avatar part picker options', () => {
   it('covers every avatar part exactly once', () => {
@@ -41,6 +41,13 @@ describe('avatar part picker options', () => {
     expect(partValue(lob, 'hair')).toBe('lob');
     expect(lob.hair).toBe('bob');
     expect(hasTrim(withPart(DEFAULT_AVATAR, 'hair', 'messyBun'), 'hair')).toBe(true);
+  });
+
+  it('offers eyes on the face tab, each special iris with its own icon (D157)', () => {
+    expect(PART_GROUPS.filter((g) => g.eyes).map((g) => g.tab)).toEqual(['face']);
+    const icons = EYE_SPECIALS.map((p) => [...eyeStops(p), ...eyeSlices(p)].join());
+    expect(new Set(icons).size).toBe(EYE_SPECIALS.length);
+    expect(eyeStops({ c: '#123456' })).toEqual(['#123456', '#123456']);
   });
 
   it('labels and contrasts options', () => {

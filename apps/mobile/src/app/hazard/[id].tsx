@@ -1,6 +1,6 @@
 import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useRef, useState } from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { attribution, CONFIRMABLE, FRIEND_REPORT_TYPES, type MergedHazard } from '@crewmap/hazards';
 import { haversineM } from '@crewmap/shared/geo';
@@ -65,7 +65,8 @@ export default function HazardSheet() {
   };
 
   return (
-    <View style={[styles.root, { backgroundColor: th.bg }]}>
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
+      <ScrollView nestedScrollEnabled contentContainerStyle={styles.scroll}>
       <Card style={{ gap: 12 }}>
         <View style={styles.head}>
           <Image source={HAZARD_ICON[h.type]} style={{ width: 44, height: 55 }} resizeMode="contain" />
@@ -101,6 +102,7 @@ export default function HazardSheet() {
         <Button testID="hazard-navigate" kind="secondary" icon="route" label={t('hz.navigate')} onPress={navigate} />
         {own ? <Button testID="hazard-clear" kind="ghost" icon="trash" label={t('hz.clear')} onPress={clear} /> : null}
       </Card>
+      </ScrollView>
       {voted ? <Toast testID="hazard-undo" style={styles.toast} icon="check" message={`${t('hz.voted')} · ${t('hz.undo')}`} onPress={undoVote} /> : null}
     </View>
   );
@@ -108,8 +110,9 @@ export default function HazardSheet() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, padding: 16 },
+  scroll: { padding: 16, paddingBottom: 32 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   conf: { flexDirection: 'row', alignItems: 'center', gap: 3 },
-  toast: { position: 'absolute', alignSelf: 'center', bottom: 12 },
+  toast: { position: 'absolute', alignSelf: 'center', top: 12 },
 });

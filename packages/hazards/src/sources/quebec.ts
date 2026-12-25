@@ -13,7 +13,6 @@ import { DEFAULT_TTL_MS, feedExpiry, type FetchContext, type Hazard, type Hazard
  * Attribution: "Source : Gouvernement du Québec — Ministère des Transports et de la Mobilité durable".
  */
 export const QC_WFS = 'https://ws.mapserver.transports.gouv.qc.ca/swtq';
-export const QC_ATTRIBUTION = 'Gouvernement du Québec (MTMD), CC-BY 4.0';
 export const QC_LAYERS = ['ms:chantiers_mtmdet', 'ms:evenements', 'ms:radars_photos', 'ms:evenements_inondation', 'ms:conditions_routieres'] as const;
 /** Surface codes that are normal driving (bare and dry / bare and wet) and the "good" visibility code: not hazards. */
 export const QC_NORMAL_SURFACE: ReadonlySet<string> = new Set(['Ds', 'Dm']);

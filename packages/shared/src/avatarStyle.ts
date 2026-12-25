@@ -34,7 +34,43 @@ export const HAIR_MORE = {
 export type HairMoreId = keyof typeof HAIR_MORE;
 const isHairMore = (v: unknown): v is HairMoreId => typeof v === 'string' && Object.prototype.hasOwnProperty.call(HAIR_MORE, v);
 
+/**
+ * Eye colours (D157). A stored paint always has a plain colour next to its effect id, so a build that does not know a
+ * later effect still paints the eye in the closest colour. Builds before D157 carry the field along and draw brown.
+ * Append only; ids are on the wire. The index is the effect number in avatar3d/shader.ts.
+ */
+export const EYE_FX = ['none', 'rainbow', 'rgb', 'galaxy', 'fire', 'ocean', 'halo', 'neon'] as const;
+export type EyeFxId = (typeof EYE_FX)[number];
+/** The kit's own iris, as it reads on screen; never stored, so looks from before D157 keep their key. */
+export const EYE_BROWN = '#8C6239';
+export const EYE_NATURAL = [EYE_BROWN, '#4A2C17', '#6E4020', '#A9743A', '#8A8145', '#D39A2D', '#5C9A52', '#4A90D0', '#A6CBE8', '#8E9BA8'] as const;
+export const EYE_FUN = ['#9B5DE5', '#FF5FA2', '#E5383B', '#FFC72C', '#19C9BE', '#F5F5F5'] as const;
+
+/** One eye: a colour, with or without an effect. */
+export interface EyePaint {
+  c: string;
+  fx?: EyeFxId;
+}
+/** The multicolour and glowing irises the editor offers. */
+export const EYE_SPECIALS: readonly (EyePaint & { id: string; fx: EyeFxId })[] = [
+  { id: 'rainbow', c: '#9B5DE5', fx: 'rainbow' },
+  { id: 'rgb', c: '#E5383B', fx: 'rgb' },
+  { id: 'galaxy', c: '#5B3FC4', fx: 'galaxy' },
+  { id: 'fire', c: '#F0701E', fx: 'fire' },
+  { id: 'ocean', c: '#1E9BD0', fx: 'ocean' },
+  { id: 'halo', c: '#5C9A52', fx: 'halo' },
+  { id: 'neonGreen', c: '#39FF14', fx: 'neon' },
+  { id: 'neonPink', c: '#FF2BD6', fx: 'neon' },
+  { id: 'neonBlue', c: '#12D8FF', fx: 'neon' },
+];
+/** First eye, and the other one where it differs. */
+export interface EyeColors extends Partial<EyePaint> {
+  other?: EyePaint;
+}
+
 export interface AvatarStyle {
+  /** Eye colours; unset is the kit's brown (D157). */
+  eyes?: EyeColors;
   /** A later hair style (see `HAIR_MORE`); `hair` then holds its closest original cut. */
   hairStyle?: HairMoreId;
   /** Exact colours for palette slots (only where they differ from the slot's stored palette value). */
@@ -56,13 +92,13 @@ export interface AvatarStyle {
 export const TRIM_ITEMS = ['hair', 'top', 'bottom', 'hat', 'accessory'] as const;
 export type TrimItem = (typeof TRIM_ITEMS)[number];
 /**
- * Styles that have trim pieces (`<slot>2_*` materials in avatar.glb; checked in tests). The trim colour field shows
+ * Styles that have trim pieces (`<slot>2_*` materials in the kit; checked in tests). The trim colour field shows
  * only for these, so the Look tab stays short.
  */
 export const TRIM_STYLES: Record<TrimItem, readonly string[]> = {
   hair: ['braids', 'bun', 'pigtails', 'ponytail', 'spaceBuns', 'topKnot', 'messyBun'],
   top: ['hoodie', 'jacket', 'jersey', 'tank', 'tee'],
-  bottom: ['jeans', 'chinos', 'cutoffs', 'kilt', 'bikeshorts', 'boardshorts', 'joggers', 'overalls', 'pleated', 'shorts', 'skinny'],
+  bottom: ['jeans', 'baggy', 'bootcut', 'capri', 'chinos', 'cutoffs', 'kilt', 'bikeshorts', 'boardshorts', 'joggers', 'overalls', 'pleated', 'shorts', 'skinny'],
   hat: ['backCap', 'beanie', 'beret', 'bucket', 'cap', 'cowboy', 'crown', 'hardHat', 'party', 'pirate', 'propeller', 'sombrero', 'topHat', 'tuque', 'viking', 'wizard'],
   accessory: ['antennae', 'backpack', 'cape', 'chain', 'earrings', 'eyePatch', 'halo', 'headphones', 'scar'],
 };
@@ -96,6 +132,62 @@ export function withHair(cfg: AvatarConfig, id: string): AvatarConfig {
   const { hairStyle: _old, ...rest } = cfg;
   if (isHairMore(id)) return { ...rest, hair: HAIR_MORE[id], hairStyle: id };
   return (AVATAR_PARTS.hair as readonly string[]).includes(id) ? { ...rest, hair: id as AvatarConfig['hair'] } : cfg;
+}
+
+function eyePaint(v: unknown): EyePaint | null {
+  const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+  const c = normalizeHex(o.c);
+  if (!c) return null;
+  const fx = (EYE_FX as readonly unknown[]).includes(o.fx) && o.fx !== 'none' ? (o.fx as EyeFxId) : undefined;
+  return fx ? { c, fx } : { c };
+}
+
+export const sameEye = (a: EyePaint, b: EyePaint): boolean => a.c === b.c && (a.fx ?? 'none') === (b.fx ?? 'none');
+
+/** What both eyes are painted with. `c` is EYE_BROWN for the kit's own iris. */
+export function eyesOf(cfg: Pick<AvatarStyle, 'eyes'>): [EyePaint, EyePaint] {
+  const first = eyePaint(cfg.eyes) ?? { c: EYE_BROWN };
+  return [first, eyePaint(cfg.eyes?.other) ?? first];
+}
+
+/** Canonical eye field: absent for two brown eyes, `other` only where it differs. */
+function eyesField(first: EyePaint, other: EyePaint): EyeColors | undefined {
+  const plain = sameEye(first, { c: EYE_BROWN });
+  if (sameEye(first, other)) return plain ? undefined : first;
+  return plain ? { other } : { ...first, other };
+}
+
+/** Both eyes as stored: an effect only a newer build knows is kept, so painting the other eye does not erase it. */
+function storedEyes(cfg: Pick<AvatarStyle, 'eyes'>): [EyePaint, EyePaint] {
+  const raw = (v: EyePaint | EyeColors | undefined): EyePaint | null => {
+    const p = eyePaint(v);
+    const fx: unknown = v?.fx;
+    return p && typeof fx === 'string' && fx !== 'none' ? { c: p.c, fx: fx as EyeFxId } : p;
+  };
+  const first = raw(cfg.eyes) ?? { c: EYE_BROWN };
+  return [first, raw(cfg.eyes?.other) ?? first];
+}
+
+export const eyesDiffer = (cfg: Pick<AvatarStyle, 'eyes'>): boolean => !sameEye(...storedEyes(cfg));
+
+function setEyes(cfg: AvatarConfig, first: EyePaint, other: EyePaint): AvatarConfig {
+  const field = eyesField(first, other);
+  const { eyes: _old, ...rest } = cfg;
+  return field ? { ...rest, eyes: field } : rest;
+}
+
+/** Config with one eye or both painted; the eye not named keeps its paint. */
+export function withEye(cfg: AvatarConfig, which: 'both' | 'first' | 'other', paint: EyePaint): AvatarConfig {
+  const p = eyePaint(paint);
+  if (!p) return cfg;
+  const [first, other] = storedEyes(cfg);
+  return setEyes(cfg, which === 'other' ? first : p, which === 'first' ? other : p);
+}
+
+/** Config with the second eye painted like the first. */
+export function matchEyes(cfg: AvatarConfig): AvatarConfig {
+  const [first] = storedEyes(cfg);
+  return setEyes(cfg, first, first);
 }
 
 /** `#RRGGBB` (upper case) from `#RGB`/`#RRGGBB`/`RRGGBB` in any case; anything else is null. */
@@ -222,6 +314,8 @@ export function normalizeStyle(raw: Record<string, unknown>, cfg: AvatarConfig):
   if (Object.keys(trim).length) out.trim = trim;
   const lens = normalizeLens(raw.lens);
   if (lens) out.lens = lens;
+  const eyes = eyesField(...eyesOf({ eyes: raw.eyes && typeof raw.eyes === 'object' ? (raw.eyes as EyeColors) : undefined }));
+  if (eyes) out.eyes = eyes;
   // dropped when `hair` no longer matches (changed on a build that kept the field but not its meaning)
   if (isHairMore(raw.hairStyle) && HAIR_MORE[raw.hairStyle] === cfg.hair) out.hairStyle = raw.hairStyle;
   return out;
@@ -241,9 +335,9 @@ export function withCarColor(car: CarConfig, color: string): CarConfig {
   return next;
 }
 
-/** Rides whose kit node has an `accent` material (plates, pinstripes, fins, ...); checked against cars.glb in tests. */
+/** Rides whose kit node has an `accent` material (plates, pinstripes, fins, ...); checked against the kit in tests. */
 export const RIDES_WITH_ACCENT: readonly string[] = ['compact', 'hatchback', 'pickup', 'suv', 'sports', 'van', 'convertible', 'motorcycle', 'hotdog', 'skateboard', 'scooter', 'rocket', 'cart', 'bathtub', 'carpet'];
-/** Rides with natural `paint_*` materials (checked against cars.glb in tests): they offer a Natural paint choice. */
+/** Rides with natural `paint_*` materials (checked against the kit in tests): they offer a Natural paint choice. */
 export const RIDES_NATURAL: readonly string[] = ['hotdog', 'skateboard', 'carpet'];
 
 /** Natural look (`false`) or tinted by the paint (`true`). Picking a paint colour turns the tint on. */

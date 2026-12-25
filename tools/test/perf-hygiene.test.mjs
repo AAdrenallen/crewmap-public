@@ -28,6 +28,12 @@ test('perf-hygiene accepts setInterval in files that stop it on AppState backgro
   );
 });
 
+test('perf-hygiene counts the kit disposeModel as disposal of built models', () => {
+  const file = 'apps/mobile/src/ui/avatar/Example.tsx';
+  assert.deepEqual(scanFile(file, 'const m = await buildRide(a, car);\ndisposeModel(m.root);'), []);
+  assert.equal(scanFile(file, 'const m = await buildAvatar(a);').length, 1);
+});
+
 test('perf-hygiene allows opt-out comment and ignores non-UI setInterval', () => {
   assert.deepEqual(
     scanFile('apps/mobile/src/ui/Example.tsx', 'setInterval(() => {}, 1000); // perf-hygiene-ok\nconst active = useApp((s) => s.nav?.active === true);'),

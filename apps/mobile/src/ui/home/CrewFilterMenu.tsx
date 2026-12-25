@@ -5,6 +5,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from '
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
+import { MODAL_ORIENTATIONS } from '../afterModal';
 import { Bouncy, Icon } from '../kit';
 import { elevation, font, radius, type, useTheme } from '../theme';
 import { crewColor, crewInitial } from './sheetLogic';
@@ -73,7 +74,7 @@ export function CrewFilterMenu() {
         </Bouncy>
       </View>
       {open && (
-        <Modal visible transparent animationType="none" onRequestClose={() => hide()} statusBarTranslucent>
+        <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="none" onRequestClose={() => hide()} statusBarTranslucent>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => hide()} accessibilityLabel={t('common.close')} testID="crew-filter-scrim" />
           <Animated.View style={[styles.menu, { top: anchor.y + anchor.h + 6, left, width, maxHeight: maxH, backgroundColor: th.card, borderColor: th.separator }, elevation.high, style]}>
             <ScrollView bounces={false}>
@@ -82,7 +83,7 @@ export function CrewFilterMenu() {
                 <Option key={c.id} testID={`crew-filter-option-${i + 1}`} label={c.name} count={c.memberIds.length} color={crewColor(c.id)} initial={crewInitial(c.name)} selected={crewFilter === c.id} onPress={() => choose(c.id)} />
               ))}
               <View style={[styles.sep, { backgroundColor: th.separator }]} />
-              <Option testID="crew-filter-add-friend" label={t('crew.addFriend')} icon="plus" onPress={() => hide(() => router.push({ pathname: '/crew', params: { add: '1' } }))} />
+              <Option testID="crew-filter-add-friend" label={t('crew.addFriend')} icon="plus" onPress={() => hide(() => router.push('/invite'))} />
               <Option testID="crew-filter-manage" label={t('crew.manage')} icon="settings" onPress={() => hide(() => router.push('/crew'))} />
             </ScrollView>
           </Animated.View>
@@ -109,7 +110,7 @@ function Option({ label, count, color, initial, icon, selected, onPress, testID 
 }
 
 const styles = StyleSheet.create({
-  wrap: { flexDirection: 'row', marginHorizontal: 14, marginTop: 8 },
+  wrap: { flexDirection: 'row' },
   btn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48, maxWidth: 240, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
   menu: { position: 'absolute', borderRadius: radius.m, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', paddingVertical: 4 },
   opt: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingHorizontal: 14 },

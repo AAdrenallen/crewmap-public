@@ -23,7 +23,10 @@ import { useTheme } from '../../ui/theme';
 import { EmptyState, SectionLabel, SwitchRow } from '../../ui/screens-common/Layout';
 import { ScreenHeader } from '../../ui/kit';
 import { Icon, IconTile, type IconName } from '../../ui/kitIcons';
+import { MODAL_ORIENTATIONS } from '../../ui/afterModal';
+import { goBack } from '../../ui/goBack';
 import { useActiveInterval } from '../../ui/useActiveInterval';
+import { appear } from '../../ui/motion';
 
 type EvKind = 'hardBrake' | 'rapidAccel' | 'cornering' | 'speeding' | 'phoneHandling' | 'lateNight' | 'crash';
 const EVENT_STYLE: Record<EvKind, { icon: IconName; color: string }> = {
@@ -216,7 +219,7 @@ export default function TripDetail() {
         <View style={{ paddingHorizontal: 16 }}>
           <ScreenHeader title={t('trips.title')} />
         </View>
-        <EmptyState icon="car" title={t('trips.empty')} />
+        <EmptyState testID="trip-gone" icon="car" title={t('common.gone')} action={{ label: t('common.close'), onPress: () => goBack(router, '/trips') }} />
       </View>
     );
 
@@ -308,7 +311,7 @@ export default function TripDetail() {
               <SpeedChart samples={series} width={chartW} cursorD={state?.d ?? null} onScrub={scrubToDistance} unit={formatSpeed(0, l).replace(/^0 /, '')} />
             </View>
           </Card>
-          <Animated.View entering={FadeInDown.duration(300)}>
+          <Animated.View entering={appear(FadeInDown.duration(300))}>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
               {trip.passenger ? (
                 <View testID="trip-score-passenger" style={[styles.passenger, { backgroundColor: th.cardAlt }]}>
@@ -330,7 +333,7 @@ export default function TripDetail() {
           </Animated.View>
           <View style={styles.grid}>
             {tiles.map(([icon, k, v], i) => (
-              <Animated.View key={k} entering={FadeInDown.delay(60 + i * 40).duration(260)} style={styles.tileWrap}>
+              <Animated.View key={k} entering={appear(FadeInDown.delay(60 + i * 40).duration(260))} style={styles.tileWrap}>
                 <Card style={styles.tile}>
                   <Icon name={icon} color={th.accent} size={20} />
                   <Text style={[styles.tileNum, { color: th.text }]}>{v}</Text>
@@ -381,12 +384,12 @@ export default function TripDetail() {
             <Button testID="trip-again" label={t('trip.again')} onPress={() => void driveAgain()} />
           </View>
           <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }]}>
-            <SwitchRow testID="trip-passenger" icon="users" tint="#6E56CF" label={t('trip.passenger')} value={trip.passenger} onChange={(v) => void engine.tracking.setPassenger(trip, v).then((next) => { setTrip(next); setNote(t(v ? 'trip.passengerOn' : 'trip.passengerOff')); })} last />
+            <SwitchRow testID="trip-passenger" icon="users" label={t('trip.passenger')} value={trip.passenger} onChange={(v) => void engine.tracking.setPassenger(trip, v).then((next) => { setTrip(next); setNote(t(v ? 'trip.passengerOn' : 'trip.passengerOff')); }, () => setNote(t('err.title')))} />
           </View>
         </View>
       </ScrollView>
       {note && <Toast testID="trip-passenger-note" icon="users" message={note} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16 }} />}
-      <Modal transparent visible={scoreOpen} animationType="fade" onRequestClose={() => setScoreOpen(false)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent visible={scoreOpen} animationType="fade" onRequestClose={() => setScoreOpen(false)}>
         <Pressable style={styles.scrim} onPress={() => setScoreOpen(false)} accessibilityLabel={t('common.close')}>
           <Pressable testID="trip-score-sheet" style={[styles.sheet, { backgroundColor: th.card, borderColor: th.border, marginBottom: insets.bottom + 16 }]}>
             <Text style={[styles.date, { color: th.text }]}>{t('score.how')}</Text>

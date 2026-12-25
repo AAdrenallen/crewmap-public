@@ -237,15 +237,6 @@ function cachedFootprint(line: LatLng[], gridM: number): Footprint {
   return fp;
 }
 
-/** Length (m) of `line` that lies on any of `others`. */
-export function coveredLengthM(line: LatLng[], others: Footprint[], gridM: number = CANDIDATES.gridM): number {
-  const step = gridM / 2;
-  const self = cachedFootprint(line, gridM);
-  let n = 0;
-  for (const p of self.pts) if (others.some((f) => f.covers(p))) n++;
-  return Math.min(n * step, self.lengthM);
-}
-
 export function polylineLengthM(line: LatLng[]): number {
   return cumulativeDistances(line)[line.length - 1] ?? 0;
 }

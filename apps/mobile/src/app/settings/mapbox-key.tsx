@@ -36,7 +36,7 @@ export default function MapboxKeyScreen() {
         try {
           const probe = await fetch(`https://api.mapbox.com/styles/v1/mapbox/streets-v12?access_token=${encodeURIComponent(trimmed)}`);
           if (probe.status === 401 || probe.status === 403) {
-            setFeedback({ kind: 'err', text: t('mapboxKey.err.prefix') });
+            setFeedback({ kind: 'err', text: t('mapboxKey.err.rejected') });
             return;
           }
         } catch {
@@ -50,8 +50,8 @@ export default function MapboxKeyScreen() {
       }
       setInput('');
       setFeedback({ kind: 'ok', text: t('mapboxKey.saved') });
-    } catch (e) {
-      setFeedback({ kind: 'err', text: e instanceof Error ? e.message : String(e) });
+    } catch {
+      setFeedback({ kind: 'err', text: t('err.title') });
     } finally {
       setBusy(false);
     }
@@ -64,8 +64,8 @@ export default function MapboxKeyScreen() {
       await clearMapboxToken();
       setInput('');
       setFeedback({ kind: 'ok', text: t('mapboxKey.resetDone') });
-    } catch (e) {
-      setFeedback({ kind: 'err', text: e instanceof Error ? e.message : String(e) });
+    } catch {
+      setFeedback({ kind: 'err', text: t('err.title') });
     } finally {
       setBusy(false);
     }

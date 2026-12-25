@@ -31,7 +31,7 @@ import { cellKey, StayDetector, StrideModel, WalkTracker, type StrideState, type
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatKm } from '@crewmap/shared/units';
 import { BATTERY_PUBLISH_GAP_MS, LowBatLastKnownLatch, batteryChanged, presenceFreshAt, utf8, type Presence } from '@crewmap/p2p';
-import { alertBurstMs, atHomePlace, carriedBy, idleEveryMs, keepTrailPoint, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
+import { alertBurstMs, atHomePlace, carriedBy, idleEveryMs, pickWakeFix, PRESENCE_CADENCE, presenceEveryMs, stationaryHold } from '@crewmap/shared/location';
 import * as db from './db';
 import { hasMapboxToken, matchLimits, reverseCity } from './mapbox';
 import { budgetLevel, countSaved } from './apiBudget';
@@ -146,7 +146,8 @@ export class Tracking {
   onBackgroundFix: () => void = () => undefined;
   private lastPresenceAt = 0;
   private lastPresencePos: { lat: number; lng: number } | null = null;
-  private offlineTrail: [number, number, number][] = [];
+  /** A due update could not go out while offline: publish as soon as the network is back. */
+  private missedOffline = false;
   private recent: Fix[] = [];
   private imuBuf: ImuSample[] = [];
   private driveRough = new Map<string, RoughCell>();
@@ -326,8 +327,8 @@ export class Tracking {
         if (now - this.lastReconnectAt < DEMAND_MIN_GAP_MS) return;
         this.lastReconnectAt = now;
         void this.net.catchUp().catch(() => undefined);
-        // A queued dead-zone trail goes out at once; a Wi-Fi↔cell flap with nothing queued only follows the cadence.
-        if (this.offlineTrail.length) void this.publishNow();
+        // An update missed in a dead zone goes out at once; a Wi-Fi↔cell flap with nothing missed only follows the cadence.
+        if (this.missedOffline) void this.publishNow();
         else {
           const f = useApp.getState().fix;
           if (f) void this.maybePresence(f);
@@ -965,18 +966,10 @@ export class Tracking {
     }
     const online = st.online;
     if (!online) {
-      // Spaced points (30 s / 50 m), not every 1 Hz fix: a long dead zone keeps its whole shape within the cap.
-      const last = this.offlineTrail[this.offlineTrail.length - 1];
-      if (keepTrailPoint(last ? { lat: last[0], lng: last[1], t: last[2] } : null, f)) {
-        this.offlineTrail.push([Math.round(f.lat * 1e5) / 1e5, Math.round(f.lng * 1e5) / 1e5, Math.round(f.t)]);
-        if (this.offlineTrail.length > PRESENCE_CADENCE.trailCap) this.offlineTrail.shift();
-      }
+      this.missedOffline = true;
       return;
     }
-    if (this.offlineTrail.length) {
-      p.trail = this.offlineTrail;
-      this.offlineTrail = [];
-    }
+    this.missedOffline = false;
     this.lastPresenceAt = now;
     this.lastPresencePos = f;
     this.lastPresenceFix = f;

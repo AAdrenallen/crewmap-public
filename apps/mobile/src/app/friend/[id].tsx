@@ -1,7 +1,7 @@
 import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BackHandler, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { destinationCards, incomingPrompts, minutesLeft } from '@crewmap/shared/companions';
 import { agoParts } from '@crewmap/shared/friend';
 import { t } from '@crewmap/shared/i18n';
@@ -16,22 +16,9 @@ import { locateFriend } from '../../core/locate';
 import { useAsks } from '../../core/asksStore';
 import { loadMuted, setAskMuted, setMuted, useFriendPrefs } from '../../core/friendPrefs';
 import { useApp } from '../../core/store';
-import {
-  BatteryIcon,
-  Bouncy,
-  Card,
-  Button,
-  CountBadge,
-  EmptyState,
-  H,
-  Icon,
-  PresenceDot,
-  presenceState,
-  SectionLabel,
-  Toast,
-  Toggle,
-  type IconName,
-} from '../../ui/kit';
+import { ActionTiles, BatteryIcon, EmptyState, H, PresenceDot, presenceState, Toast, type ActionTile } from '../../ui/kit';
+import { ConfirmSheet } from '../../ui/ConfirmSheet';
+import { Fold, Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
 import { FriendInfo } from '../../ui/friend/FriendInfo';
 import { useNow } from '../../ui/friend/useNow';
 import { AvatarStill } from '../../ui/map/Sprites';
@@ -41,54 +28,17 @@ import { MeetupCard } from '../../ui/drive/MeetupCards';
 import { useMeetup } from '../../core/meetup';
 import { MEETUP } from '@crewmap/shared/meetup';
 import { ShareUserRow } from '../../ui/share/ShareUserRow';
+import { succeeded } from '../../ui/succeeded';
 import { useFriendContext } from '../../ui/drive/DriveHud';
 import { DRIVE_UX } from '../../ui/drive/driveUx';
 import { CheckInAlertBanner } from '../../ui/safety/CheckInAlertBanner';
 import { promptSosMute, unmuteSos } from '../../ui/safety/sosMute';
-import { font, palette, radius, type, useTheme } from '../../ui/theme';
-
-function Action({
-  icon,
-  label,
-  color,
-  onPress,
-  testID,
-  badge,
-  disabled,
-}: {
-  icon: IconName;
-  label: string;
-  color: string;
-  onPress: () => void;
-  testID: string;
-  badge?: number;
-  disabled?: boolean;
-}) {
-  const th = useTheme();
-  return (
-    <Bouncy
-      testID={testID}
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled }}
-      accessibilityLabel={label}
-      disabled={disabled}
-      style={[styles.action, disabled && { opacity: 0.4 }]}
-      onPress={onPress}
-    >
-      <View style={[styles.actionIcon, { backgroundColor: color }]}>
-        <Icon name={icon} size={24} color="#FFFFFF" />
-        {!!badge && <CountBadge n={badge} style={{ position: 'absolute', top: -2, right: -2 }} />}
-      </View>
-      <Text style={[type.small, { color: th.text }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </Bouncy>
-  );
-}
+import { font, palette, type, useTheme } from '../../ui/theme';
 
 export default function FriendSheet() {
   const { id, sosMute } = useLocalSearchParams<{ id: string; sosMute?: string }>();
   const router = useRouter();
+  const nav = useNavigation();
   const th = useTheme();
   const now = useNow();
   const f = useApp((s) => s.allFriends[id]);
@@ -113,6 +63,7 @@ export default function FriendSheet() {
   const askMuted = useFriendPrefs((s) => !!s.askMuted[id]);
   const asks = useAsks((s) => s.entries);
   const meetInvites = useMeetup((s) => s.invites);
+  const [removeAsk, setRemoveAsk] = useState(false);
   const [rev, setRev] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'neutral' | 'danger' } | null>(null);
   const fix = useCoarseFix();
@@ -176,6 +127,9 @@ export default function FriendSheet() {
     setToast({ message: t(ok ? 'friend.etaSent' : 'friend.etaFailed'), tone: ok ? 'neutral' : 'danger' });
   }, [id]);
 
+  // Before the early return: the friend can vanish while this sheet is open (removed, left), and hooks must not change.
+  const followable = useDriveAlong((s) => !!s.followLines[id] && !s.followLines[id]?.end && s.etaIn[id]?.sid === s.followLines[id]?.sid && s.following !== id);
+
   if (!f || !me) {
     return (
       <View style={{ flex: 1, backgroundColor: th.bg }}>
@@ -215,7 +169,6 @@ export default function FriendSheet() {
   const myAsks = [...incomingPrompts(asks), ...destinationCards(asks)].filter((e) => e.peer === id);
   const myMeets = meetInvites.filter((e) => e.from === id && (e.state === 'pending' || e.state === 'placed' || (e.state === 'joined' && now <= e.until + MEETUP.skewMs)));
   const canLiveEta = navigating && engine.companions.availability(id, 'etaShare', 'eta-share') === 'ok';
-  const followable = useDriveAlong((s) => !!s.followLines[id] && !s.followLines[id]?.end && s.etaIn[id]?.sid === s.followLines[id]?.sid && s.following !== id);
   const canChat = peerSupports(p, 'chat') !== false;
   const hasStats = !!f.profile.stats;
   const ago = p ? agoParts(p.t, now) : null;
@@ -226,6 +179,38 @@ export default function FriendSheet() {
         params: { name: f.profile.name, lat: String(p.lat), lng: String(p.lng), friend: id },
       });
   };
+
+  const meetable = engine.meetups.availability(id);
+  const locate = () => {
+    locateFriend(id);
+    router.dismissTo('/');
+  };
+  const ring = () =>
+    void engine.asks.ring(id).then((r) =>
+      setToast({
+        message: r === 'ok' ? t('ring.sent', { name: f.profile.name }) : r === 'wait' ? t('ask.tooSoon') : r === 'old' ? t('ask.needsUpdate') : t('friend.etaFailed'),
+        tone: r === 'ok' ? 'neutral' : 'danger',
+      }),
+    );
+  const setHomeSub = (v: boolean) => {
+    const home = theirPlaces.find((pl) => pl.icon === 'home');
+    const sid = `${me.deviceId.slice(0, 8)}-${id.slice(0, 8)}-home`;
+    if (v) engine.net.doc.subscriptions.set(sid, { id: sid, subscriber: me.deviceId, target: id, placeId: home?.id ?? 'home', arrive: false, leave: false, drivingHome: true });
+    else engine.net.doc.subscriptions.delete(homeSub?.id ?? sid);
+    setRev((r) => r + 1);
+  };
+  const arrivalsOn = subs.reduce((n, x) => n + (x.arrive ? 1 : 0) + (x.leave ? 1 : 0) + (x.drivingHome ? 1 : 0), 0);
+  // The four things people open a friend for (three while driving); the rest is a list below. Someone hidden offers "ask" instead of "locate".
+  const tiles: ActionTile[] = [
+    ...(compact
+      ? []
+      : [{ key: 'chat', testID: 'open-chat', icon: 'chat', label: t('friend.message'), badge: unread, disabled: !canChat, onPress: () => router.push({ pathname: '/chat/[id]', params: { id } }) } as const]),
+    { key: 'emote', testID: 'friend-emote', icon: 'heart', label: t('friend.emote'), onPress: () => router.push({ pathname: '/emote/[id]', params: { id } }) },
+    compact || canLocate
+      ? { key: 'locate', testID: 'friend-locate', icon: 'locate', label: t('friend.locate'), onPress: locate }
+      : { key: 'ask', testID: 'friend-ask-location', icon: 'locate', label: askLabel(askWhere, t('fa.askLocation')), disabled: askWhere !== 'ok', onPress: () => void engine.asks.ask(id, 'where').then(askToast) },
+    { key: 'drive', testID: 'friend-drive-along', icon: 'car', label: t('gd.title'), onPress: () => router.push(inDriveAlong ? '/drive-along' : { pathname: '/search', params: { with: id } }) },
+  ];
 
   return (
     <View
@@ -259,7 +244,7 @@ export default function FriendSheet() {
                     {t('friend.etaVia', { time: formatClock(p.eta), app: t(`friend.etaVia.${p.etaSrc}`) })}
                   </Text>
                 )}
-                <View style={styles.meta}>
+                {compact && <View style={styles.meta}>
                   {p.bat !== null && (
                     <>
                       <BatteryIcon pct={p.bat} charging={p.chg} size={12} color={th.textSoft} />
@@ -274,7 +259,7 @@ export default function FriendSheet() {
                       {t(`friend.ago.${ago.unit}`, { n: ago.n })}
                     </Text>
                   )}
-                </View>
+                </View>}
                 {!!f.once && (
                   <Text style={[type.small, font('bold'), { color: palette.sun }]} testID="friend-once-badge">
                     {t('ask.sharedOnce', { min: minutesLeft(f.once.until, now) })}
@@ -301,232 +286,111 @@ export default function FriendSheet() {
           <MeetupCard key={e.id} inv={e} pill={false} />
         ))}
 
-        <View style={styles.actions}>
-          {/* Locate: back to the map, fly there, then the action pill (directions, drive together, ask...). */}
-          <Action
-            testID="friend-locate"
-            icon="locate"
-            label={t('friend.locate')}
-            color={th.accent}
-            onPress={() => {
-              locateFriend(id);
-              router.dismissTo('/');
-            }}
-          />
-          {!compact && (
-            <Action
-              testID="open-chat"
-              icon="send"
-              label={t('friend.message')}
-              color={palette.brand}
-              badge={unread}
-              disabled={!canChat}
-              onPress={() => router.push({ pathname: '/chat/[id]', params: { id } })}
-            />
-          )}
-          <Action
-            testID="friend-emote"
-            icon="chat"
-            label={t('friend.emote')}
-            color={palette.pop}
-            onPress={() => router.push({ pathname: '/emote/[id]', params: { id } })}
-          />
-          <Action
-            testID="friend-drive-along"
-            icon="users"
-            label={t('gd.title')}
-            color={palette.mint}
-            onPress={() => {
-              router.push(inDriveAlong ? '/drive-along' : { pathname: '/search', params: { with: id } });
-            }}
-          />
-          {!compact && (
-            <Action
-              testID="friend-meet-halfway"
-              icon="pin"
-              label={engine.meetups.availability(id) === 'old' ? t('ask.needsUpdate') : t('meet.halfway')}
-              color={palette.pop}
-              disabled={engine.meetups.availability(id) !== 'ok'}
-              onPress={() => router.push({ pathname: '/meetup', params: { friend: id } })}
-            />
-          )}
-          {!compact && !canLocate && (
-            <Action
-              testID="friend-ask-location"
-              icon="locate"
-              label={askLabel(askWhere, t('fa.askLocation'))}
-              color={palette.brandDeep}
-              disabled={askWhere !== 'ok'}
-              onPress={() => void engine.asks.ask(id, 'where').then(askToast)}
-            />
-          )}
-          {!compact && locHidden && !f.once && (
-            <Action
-              testID="friend-ask-once"
-              icon="clock"
-              label={askLabel(askOnce, t('ask.askOnce'))}
-              color={palette.sun}
-              disabled={askOnce !== 'ok'}
-              onPress={() => void engine.asks.ask(id, 'once').then(askToast)}
-            />
-          )}
-          {!compact && (
-            <Action
-              testID="friend-ring"
-              icon="bell"
-              label={t('ring.action')}
-              color={palette.sun}
-              onPress={() =>
-                void engine.asks.ring(id).then((r) =>
-                  setToast({
-                    message: r === 'ok' ? t('ring.sent', { name: f.profile.name }) : r === 'wait' ? t('ask.tooSoon') : r === 'old' ? t('ask.needsUpdate') : t('friend.etaFailed'),
-                    tone: r === 'ok' ? 'neutral' : 'danger',
-                  }),
-                )
-              }
-            />
-          )}
-          {!compact && (
-            <Action
-              testID="friend-ask-mute"
-              icon="alert"
-              label={askMuted ? t('ask.unmute') : t('ask.mute')}
-              color={th.textSoft}
-              onPress={() => void setAskMuted(id, !askMuted)}
-            />
-          )}
-          {(canLocate || navigating) && (
-            <Action
-              testID="friend-share-eta"
-              icon="clock"
-              label={t('friend.shareEta')}
-              color={palette.sun}
-              onPress={() => {
-                if (navigating) void shareEta();
-                else goTo();
-              }}
-            />
-          )}
-        </View>
+        <ActionTiles items={tiles} large={compact} />
 
         {!!etaIn && (
           <Text testID="friend-live-eta" style={[type.small, font('bold'), { color: th.accent }]}>
             {t('fa.etaIn', { time: formatClock(etaIn.eta), dest: etaIn.dest })}
           </Text>
         )}
-        {(canLiveEta || liveEtaOn) && (
-          <Card style={{ paddingVertical: 0 }}>
-            <Toggle
-              testID="friend-live-eta-toggle"
-              label={t('fa.liveEta')}
-              value={liveEtaOn}
-              onChange={(v) => void engine.companions.shareEta(id, v)}
-            />
-          </Card>
-        )}
-        {canLiveEta && (
-          <Button testID="friend-send-route" kind="secondary" icon="route" label={t('card.shareRoute')} onPress={() => void engine.companions.shareRouteInChat(id, engine.chat).catch(() => undefined)} />
-        )}
-        {followable && (
-          <Button
-            testID="friend-follow"
-            kind="secondary"
-            icon="eye"
-            label={t('card.follow')}
-            onPress={() => {
-              engine.companions.follow(id);
-              router.replace('/');
-            }}
-          />
+
+        {!compact && <FriendInfo id={id} f={f} />}
+
+        {(!compact || canLocate || navigating || canLiveEta || liveEtaOn || followable) && (
+          <Group>
+            {(canLiveEta || liveEtaOn) && <SwitchRow testID="friend-live-eta-toggle" icon="clock" label={t('fa.liveEta')} value={liveEtaOn} onChange={(v) => void engine.companions.shareEta(id, v)} />}
+            {(canLocate || navigating) && (
+              <ListRow
+                testID="friend-share-eta"
+                icon="share"
+                label={t('friend.shareEta')}
+                onPress={() => {
+                  if (navigating) void shareEta();
+                  else goTo();
+                }}
+              />
+            )}
+            {canLiveEta && <ListRow testID="friend-send-route" icon="route" label={t('card.shareRoute')} onPress={() => void succeeded(() => engine.companions.shareRouteInChat(id, engine.chat)).then((ok) => setToast({ message: t(ok ? 'ns.sent' : 'ns.failed'), tone: ok ? 'neutral' : 'danger' }))} />}
+            {followable && (
+              <ListRow
+                testID="friend-follow"
+                icon="eye"
+                label={t('card.follow')}
+                onPress={() => {
+                  engine.companions.follow(id);
+                  router.replace('/');
+                }}
+              />
+            )}
+            {!compact && !canLocate && <ListRow testID="friend-locate" icon="locate" label={t('friend.locate')} onPress={locate} />}
+            {!compact && locHidden && !f.once && (
+              <ListRow testID="friend-ask-once" icon="clock" label={askLabel(askOnce, t('ask.askOnce'))} disabled={askOnce !== 'ok'} onPress={() => void engine.asks.ask(id, 'once').then(askToast)} />
+            )}
+            {!compact && (
+              <ListRow
+                testID="friend-meet-halfway"
+                icon="pin"
+                label={t('meet.halfway')}
+                value={meetable === 'old' ? t('ask.needsUpdate') : undefined}
+                disabled={meetable !== 'ok'}
+                onPress={() => router.push({ pathname: '/meetup', params: { friend: id } })}
+              />
+            )}
+            {!compact && <ListRow testID="friend-ring" icon="bell" label={t('ring.action')} onPress={ring} />}
+            {!compact && (
+              <ListRow testID="friend-stats" icon="trophy" label={t('friend.stats')} value={hasStats ? undefined : t('friend.noStats')} disabled={!hasStats} onPress={() => router.push({ pathname: '/stats', params: { who: id } })} />
+            )}
+          </Group>
         )}
 
         {!compact && (
           <>
-            <FriendInfo id={id} f={f} />
-
-            <Card style={{ paddingVertical: 0 }}>
-              <Bouncy
-                testID="friend-stats"
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !hasStats }}
-                accessibilityLabel={t('friend.stats')}
-                disabled={!hasStats}
-                haptic={hasStats ? 'tap' : null}
-                style={[styles.statsRow, { opacity: hasStats ? 1 : 0.5 }]}
-                onPress={() => router.push({ pathname: '/stats', params: { who: id } })}
-              >
-                <Icon name="trophy" size={22} color={hasStats ? palette.pop : th.textSoft} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[type.body, { color: th.text }]}>{t('friend.stats')}</Text>
-                  {!hasStats && (
-                    <Text style={[type.caption, { color: th.textSoft }]}>{t('friend.noStats')}</Text>
-                  )}
-                </View>
-                {hasStats && <Icon name="chevron" size={18} color={th.textFaint} />}
-              </Bouncy>
-            </Card>
-
-            <SectionLabel>{t('friend.notify')}</SectionLabel>
-            <Card style={{ paddingVertical: 0 }}>
-              <Toggle
-                testID="friend-mute"
-                label={t('friend.mute')}
-                value={muted}
-                onChange={(v) => void setMuted(id, v).catch(() => undefined)}
-              />
-              <Toggle
-                testID="friend-sos-mute"
-                label={t('sos.muteRow')}
-                value={sosOff}
-                onChange={(v) => (v ? promptSosMute(id, f.profile.name) : unmuteSos(id))}
-              />
-              {theirPlaces.map((pl) => (
-                <View key={pl.id}>
-                  <Toggle
-                    label={t('friend.arrives', { place: pl.name })}
-                    value={subFor(pl.id)?.arrive ?? false}
-                    onChange={(v) => setSub(pl.id, { arrive: v })}
-                  />
-                  <Toggle
-                    label={t('friend.leaves', { place: pl.name })}
-                    value={subFor(pl.id)?.leave ?? false}
-                    onChange={(v) => setSub(pl.id, { leave: v })}
-                  />
-                  {(subFor(pl.id)?.arrive || subFor(pl.id)?.leave) && (
-                    <Toggle
-                      label={t('fa.once')}
-                      value={subFor(pl.id)?.once ?? false}
-                      onChange={(v) => setSub(pl.id, { once: v })}
-                    />
-                  )}
-                </View>
-              ))}
-              <Toggle
-                label={t('friend.drivingHome')}
-                value={!!homeSub}
-                onChange={(v) => {
-                  const home = theirPlaces.find((pl) => pl.icon === 'home');
-                  const sid = `${me.deviceId.slice(0, 8)}-${id.slice(0, 8)}-home`;
-                  if (v)
-                    engine.net.doc.subscriptions.set(sid, {
-                      id: sid,
-                      subscriber: me.deviceId,
-                      target: id,
-                      placeId: home?.id ?? 'home',
-                      arrive: false,
-                      leave: false,
-                      drivingHome: true,
-                    });
-                  else engine.net.doc.subscriptions.delete(homeSub?.id ?? sid);
-                  setRev((r) => r + 1);
-                }}
-              />
-            </Card>
+            <Group title={t('friend.notify')}>
+              <SwitchRow testID="friend-mute" label={t('friend.mute')} value={muted} onChange={(v) => void setMuted(id, v).catch(() => undefined)} />
+              <SwitchRow testID="friend-ask-mute" label={t('ask.mute')} value={askMuted} onChange={(v) => void setAskMuted(id, v)} />
+              <SwitchRow testID="friend-sos-mute" label={t('sos.muteRow')} value={sosOff} onChange={(v) => (v ? promptSosMute(id, f.profile.name) : unmuteSos(id))} />
+              <Fold testID="friend-arrivals" label={t('friend.arrivals')} value={arrivalsOn > 0 ? String(arrivalsOn) : t('common.off')}>
+                <SwitchRow testID="friend-driving-home" label={t('friend.drivingHome')} value={!!homeSub} onChange={setHomeSub} />
+                {theirPlaces.flatMap((pl) => {
+                  const sub = subFor(pl.id);
+                  return [
+                    <SwitchRow key={`${pl.id}-a`} label={t('friend.arrives', { place: pl.name })} value={sub?.arrive ?? false} onChange={(v) => setSub(pl.id, { arrive: v })} />,
+                    <SwitchRow key={`${pl.id}-l`} label={t('friend.leaves', { place: pl.name })} value={sub?.leave ?? false} onChange={(v) => setSub(pl.id, { leave: v })} />,
+                    sub?.arrive || sub?.leave ? <SwitchRow key={`${pl.id}-o`} label={t('fa.once')} value={sub.once ?? false} onChange={(v) => setSub(pl.id, { once: v })} /> : null,
+                  ];
+                })}
+              </Fold>
+            </Group>
 
             <ShareUserRow friendId={id} name={f.profile.name} />
+
+            {engine.crews.canRemoveFriend(id) && (
+              <Group>
+                <ListRow testID="friend-remove" danger label={t('friend.remove')} onPress={() => setRemoveAsk(true)} />
+              </Group>
+            )}
           </>
         )}
       </ScrollView>
+      <ConfirmSheet
+        visible={removeAsk}
+        title={f.profile.name}
+        message={t('crew.removeFriendConfirm', { name: f.profile.name })}
+        confirmLabel={t('circle.remove')}
+        onConfirm={() => {
+          setRemoveAsk(false);
+          void engine.crews.removeFriend(id).then(
+            (r) => {
+              if (r.blocked === 0) {
+                if (nav.isFocused()) goBack(router);
+              } else if (r.removedFrom > 0) setToast({ message: t('crew.removeFriendPartial', { n: r.removedFrom }), tone: 'neutral' });
+              else setToast({ message: t('err.title'), tone: 'danger' });
+            },
+            () => setToast({ message: t('err.title'), tone: 'danger' }),
+          );
+        }}
+        onCancel={() => setRemoveAsk(false)}
+      />
       {toast && (
         <Toast
           testID="friend-toast"
@@ -552,17 +416,5 @@ const styles = StyleSheet.create({
   },
   dot: { position: 'absolute', right: 2, bottom: 2 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 12, columnGap: 10 },
-  action: {
-    flexBasis: '30%',
-    flexGrow: 1,
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 6,
-    borderRadius: radius.m,
-    minHeight: 48,
-  },
-  actionIcon: { width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center' },
-  statsRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 56, paddingVertical: 8 },
-  toast: { position: 'absolute', left: 16, right: 16, bottom: 24 },
+  toast: { position: 'absolute', left: 16, right: 16, top: 16 },
 });

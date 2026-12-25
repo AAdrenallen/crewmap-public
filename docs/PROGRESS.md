@@ -1162,3 +1162,111 @@ Read-only review of the 54 commits since 2026-12-12 (three reviewers + direct ch
 - Follow-up iOS RN 0.88 fix: `2163213` passed `pod install`, Android `assembleDebug`, and CI, leaving a single xcodebuild error in `onnxruntime-react-native/ios/OnnxruntimeModule.mm` (`RCTCxxBridge` removed under RN 0.88 Bridgeless). Extended `apps/mobile/plugins/withOrtGradle9Fix.js` to patch `OnnxruntimeModule.mm` to `RCTTurboModule` + `RCTTurboModuleWithJSIBindings` via `ObjCInteropTurboModule` (same pattern as `withLibsodiumIosFix.js`).
 - Unverified on a phone: Quantized presence fixes and `offline -> online` `catchUp()` recovery across a dead zone on Android and iPhone.
 
+
+## Voice engine and street names (D156, 2026-12-21, in progress)
+- Done: slim Android ONNX Runtime 1.32.0 (36.3 MB → 9.85 MB, no telemetry), linked by `withOrtGradle9Fix.js`; `:onnxruntime-react-native:assembleRelease` builds with it.
+- Done: published packs give the right numbers in the slim engine on emulated cortex-a53, cortex-a76, neoverse-n2 and `max` ARM CPUs.
+- Done: Supertonic-3 trainable on the RX 9070 XT; teacher, judges, held-out street names and take selection in `tools/voice/distill`. State: `docs/wip/voice.md`.
+- Done: voice packs list their languages and may carry a second encoder for street names; French and Russian are wired behind the same setting and stay on the system voice until a pack passes. Phone speed test: `tools/device/voice-bench.sh`.
+- Done: the taught voice was tested on 1,050 held-out name lines and 1,360 ordinary ones. Names improve in all three languages; ordinary guidance was not proven unharmed, so no new pack is listed (D156).
+- Unverified on a phone: voice pack speed and sound with the slim CPU-only engine.
+- Unverified: the slim iOS engine (`tools/ci/build-ort-ios.sh`) has never been built on a Mac; CI falls back to the official one.
+
+## Status 2026-12-22 — D150 3D kit remake, full set (handoff)
+- All bodies, faces, hair, clothes, shoes, hats, glasses, accessories and 15 rides are remade and in the app, with a new runtime (one file per part, one shader, sliced baking). Sprite version v17: sheets rebake once. Contact sheets: `docs/wip/models/set-*.jpg`; how to work on it: `docs/wip/models.md`.
+- `crewmapdev://dev/bench` measures bakes, the live editor and part swaps on a phone; it needs no account.
+- Unverified on a phone: D150 full set in the benchmark (only the slice was measured), the live editor's frame rate and swap time, memory with 20 friends on the map, and the look in the editor, on the map and in the trip postcard on Android and iPhone.
+## Status 2026-12-21 — D151 invariant audit, bug properties, dead code (tests and simulator only) (handoff)
+- Invariants: second pass in `docs/INVARIANTS.md` (3 proven by enumeration, the rest property-tested, 2 broken and left to the owner: ML1, ML4). Fixed breaks: ghost mode race, unsent "paused", trips-only and drive-along layers, documents over 40 KB never synced, removals undone by a concurrent admin, key kept by an admin who left, backlog handled newest first, check-in "OK" lost while the alert was going out.
+- Bugs: `docs/BUG-PROPERTIES.md` replaces `docs/fix-properties/` (one row per fixed bug). Code: `packages/p2p/src/{presence,sharing,sync,router}.ts`, `packages/p2p/src/crypto/circle.ts`, `packages/p2p/src/transport/nostr.ts`; tests `packages/p2p/test/invariants.recent.property.test.ts`, `packages/p2p/test/fixes.audit.property.test.ts`, `packages/shared/test/invariants.recent.property.test.ts`.
+- Dead code: 131 lines and zod in `packages/shared` removed; nothing else was unreachable.
+- Unverified on a phone: D151 ghost mode switched on in a dead zone shows "paused" to friends after reconnecting.
+- Unverified on a phone: D151 a check-in alert answered while it is still being sent clears on every friend's phone.
+- Unverified on a phone: D151 two admins changing the crew at the same time (one removing, one admitting) end up with both changes.
+- Unverified on a phone: D151 a new crewmate receives all places and profiles of a crew with a large shared document.
+- D153 fast presence stream on one relay (`packages/p2p/src/transport/presenceLive.ts`): modelled mobile data −9 % driving, −27 % four in a car, nothing worse. D155: received relay events cost 0.01 instead of 2.1 ms (PC), friends' relay keys are remembered, JS bundle −6.4 %.
+- Unverified on a phone: D153 a friend's car keeps moving without gaps when one relay goes away during a drive.
+- Unverified on a phone: D155 app open and drives feel at least as smooth, live positions still arrive after an update (kv `authorKeys.v1`), and the invite QR code still draws.
+- Unverified on a phone: D151 a crew you leave stays gone after an admin opens the app, and joining it again by invite works.
+## Status 2026-12-21 — D152 calmer UI (emulator)
+- Map, menu, layers, settings, crew, invite, friend, sharing, drives and stats regrouped onto one list style. Inventory with every feature's new place: `docs/UI-INVENTORY.md` (checked by `tools/test/ui-inventory.test.mjs`). Code: `apps/mobile/src/ui/screens-common/Layout.tsx`, `apps/mobile/src/ui/kit.tsx`, `apps/mobile/src/app/`.
+- Seen on an x86_64 Android emulator with demo data: light and dark, English, Russian with 1.3x text; invite with QR and code, rename with undo, removing a friend, guidance and free-drive replays. Map tiles were blank (no map key there).
+- Unverified on a phone: D152 look of the menu, layers and side buttons over a real map, in light and dark.
+- Unverified on a phone: D152 screens on iPhone (sheet heights of `/menu` and `/layers`) and in landscape.
+- Unverified on a phone: D152 with a screen reader: folds say expanded or collapsed, rows read label and value.
+- Unverified on a phone: D152 music card and button while a song plays, stopped and moving.
+- Unverified on a phone: Maestro flow 04 (stats now behind "Which stats") and flow 09 on the new friend sheet.
+
+## Status 2026-12-21 — D151-D155 landed; 3D remake and voice in progress (handoff)
+- Landed on local `main`, NOT pushed (`pnpm verify` green, ratchet ok): D151 invariant audit fixes (ghost race, sharing layers, leaving a crew, lost removals, large documents, check-in answers), D153 fast presence on one relay, D155 cheaper relay checks and smaller bundle, dead code removal, D152 calmer UI with 6 review fixes. `docs/BUG-PROPERTIES.md`, `docs/INVARIANTS.md` and `docs/UI-INVENTORY.md` are the reference lists.
+- In progress, agent worktrees (notes in their `docs/wip`): D150 3D remake (`agent-ae1ab86898d1f9e01`, models.md): the owner approved going on to the full set; envelope is the owner's OnePlus 8 (2.55x scale, 90 Hz, 8 GB), a dev-only benchmark comes first and the lead runs it on the phone. Voice (`agent-a56e84d0584969420`, voice.md): slim ONNX Runtime, teacher-to-student pronunciation for en/fr/ru, error-minimising quantization, on the owner's GPU.
+- Owner decisions open: ML1 and ML4 (a modified app can demote the owner or undo its own removal; fixing either splits crews with older builds, so only after everyone updated); Explore map button; member count on crew chips; whether test-only code goes (list in docs/wip/audit.md).
+- Release size: the APK of 2026-12-20 is 134.5 MB, 34.6 MB of it libonnxruntime.so (voice). The JS bundle is about 9.4 MB, measured with `--source-maps`; exports without it read larger.
+- Next: a new preview APK and IPA for the D151 privacy fixes when the owner says so. Update in place only: the phone holds real data.
+- Phone session 2026-12-21 (OnePlus 8, adb server port 5038): the preview app was updated in place to a build of `main`; data kept, opens without errors, map screen 0.7 % janky frames while panning (app UI only, not the map surface). Old APK saved in `.cache/apk-backup/phone-preview-2026-12-16.apk`. 3D benchmark (`crewmapdev://dev/bench`, raw lines `.cache/bench-raw.txt`): new sprite bakes 230-625 ms, 2-3x faster than the old kit, no late UI frame; the editor part of the benchmark still has to run.
+- Fixed after that session: onboarding showed "Open settings" for Location before it had ever asked. Unverified on a phone: the button now says "Allow" on a fresh install. Walkthrough of the D152 screens on the phone stopped there. Never use Maestro or uiautomator on this phone without telling the owner (it broke their accessibility button once).
+- Run one native build at a time: two at once ran the PC out of memory (LLVM out of memory). Dev server for the benchmark: `EXPO_NO_METRO_LAZY=1 EXPO_PUBLIC_KIT_BENCH=1 ... --no-dev --minify` with the root `.env` passed by `node --env-file`.
+
+## Status 2026-12-22 — D150 full 3D set landed, voice training overnight (handoff)
+- Local `main`, NOT pushed: D150 new characters and rides (all ids kept, per-part files, sprites v17), onboarding permission label fix, D151-D155 from 2026-12-21. The owner saw the contact sheets (`docs/wip/models/set-*.jpg`); `pnpm verify` green.
+- The kit is 32 MB on disk, about 21.6 MB compressed (measured), so it cancels most of what the slim voice engine saves. Packing it tighter is open. Weakest parts: overalls hip, mohawk with party hat, jacket collar, shag fringe.
+- Fixed after the 3D landing: a hung sprite bake no longer blocks later ones (20 s limit per step), and the trip postcard keeps its place after backgrounding. Unverified on a phone: both. The Assets command in CLAUDE.md is outdated; the current one is in `docs/wip/models.md`.
+- Voice (`agent-a56e84d0584969420`, its docs/wip/voice.md): training runs overnight; `.tools/voice/runs/finish.log` says "GPU work over" when the GPU is free (the Govori training waits for that) and "done" when results are in. Then resume that agent for evaluation, landing and packaging. The slim engine is 9.9 MB, in `.cache/voice-dev.apk`.
+- When the OnePlus 8 is back (adb server port 5038): voice benchmark (three steps in voice.md), 3D benchmark with the full set, the walkthrough of the D152 screens, then a new preview build. The phone runs the 2026-12-21 build of `main`. Friends get nothing until the owner says so.
+- Owner decisions open: ML1/ML4 after everyone updated; test-only code list in docs/wip/audit.md.
+
+## Status 2026-12-24 — device target guard, voice state corrected
+- Voice (D156) is fully on `main`; no training is running. No new voice pack is listed. This replaces the "training overnight" line of the 2026-12-22 handoff.
+- Device scripts pick their device through `tools/device/target-guard.sh`: never a TV, no guessing between two devices (`tools/test/target-guard.test.mjs`).
+- `perf-hygiene` counts the kit's `disposeModel` as disposal (the `AvatarStage` warning was a false positive).
+
+## Status 2026-12-24 — D157 eye colours, lively eyes, weak kit parts fixed
+- Editor, Face tab: ten natural and six fun colours, any custom colour, nine multicolour or neon irises, and "Two colours" for a different second eye (`apps/mobile/src/ui/avatar/EyePicker.tsx`). Shuffle picks eyes too. Existing avatars stay brown. Sprite version v18: sheets rebake once.
+- Overalls, mohawk with party hat, jacket collar and shag fringe rebuilt; the lump beside the mouth of grin and wink removed; tall hats no longer cropped in standing, walking and pose sprites. Contact sheets: `docs/wip/models/eyes-*.jpg`. Seen in headless Chrome with the app's own kit and baker code only.
+- Unverified on a phone: D157 the eye picker's layout and touch targets in English, French and Russian, light and dark.
+- Unverified on a phone: D157 the moving rainbow, RGB, fire and neon irises in the live editor and its frame rate.
+- Unverified on a phone: D157 eye colours in map sprites and the trip postcard on Android and iPhone.
+- Unverified on a phone: D157 markers on foot sit 2-4 dp lower in their cell after the reframing.
+- Unverified on a phone: D157 a friend on an older build sees brown eyes and keeps everything else of the look.
+- **Unverified:** name chip under a friend on the map: the feet sit about 3.7 dp lower in the new sprite cell (calculated: still clear of the chip); two-eye picker with TalkBack.
+
+## Status 2026-12-24 — D160 storage, database and map re-render fixes (tests only)
+- Cache: gallery picks and camera shots for memories are deleted after compression (every one used to stay); the sweep covers five more folders and walkie clips; 3D parts of earlier app versions are removed (the kit is 32 MB, a phone holds the parts it opened).
+- Database: route search caches expire (never did), leaving a crew forgets its members' last positions, and the file shrinks after a big purge (test: 20.7 MB to 0.4 MB). Trip points take 174 instead of 245 KB per driving hour (synthetic 2 s fixes).
+- Map: one friend's update re-renders that friend only (20 friends, 100 presences: 100 changed views instead of 2000); places are no longer rebuilt on every presence.
+- Battery: audited, no defect found and nothing measured; fewer re-renders is a modelled saving only.
+- Unverified on a phone: D160 cache size before and after adding ten memory photos, and after an update that changes the 3D kit.
+- Unverified on a phone: D160 time the database rewrite takes after lowering the history setting.
+- Unverified on a phone: D160 map frame time with 20 friends moving.
+## Status 2026-12-24 — D159 every tap answers
+- Audit of every screen: failures are shown (`apps/mobile/src/ui/useNotice.tsx`), gone items say so, five deletes ask first, place lists can be renamed and deleted (`packages/shared/src/places/collab.ts`, tests in `packages/shared/test/places-collab.test.ts`), more controls have labels and bigger targets.
+- Checked by types, lint and tests only: nothing in D159 has been seen running.
+- Unverified on a phone: D159 route sheet: the middle scrolls and Go stays visible, in portrait, landscape and with large text.
+- Unverified on a phone: D159 place and hazard sheets scroll and expand by pulling up.
+- Unverified on a phone: D159 removing a memory photo: the question opens above the photo viewer, on Android and iPhone.
+- Unverified on a phone: D159 place lists: rename and delete reach another crewmate's phone.
+- Unverified on a phone: D159 drive prompts (ask, meet-up, drive together) with 48 dp buttons do not cover the route or the next turn.
+- Unverified on a phone: D159 with a screen reader: quiet-hours steppers, the stats chart (swipe up or down moves between bars), notices read aloud.
+
+## Status 2026-12-24 — fix-everything batch in flight (handoff)
+- Where each piece stands and what comes next: `docs/wip/RESUME.md`. Save agent work with `bash tools/agent/checkpoint.sh`.
+- Emulator: F1b, F1d and F1e Maestro flows pass; 05-10 timed out on a loaded PC.
+- Unverified on a phone: the onboarding flow's battery-dialog step.
+## Status 2026-12-24 — D158 free open data: snow-removal parking, air quality, BIXI
+- Search near Montréal lists snow-removal lots and BIXI stations; the navigation weather card shows the air quality index. Code: `apps/mobile/src/core/openData.ts`, `packages/hazards/src/info/`. Contract tests run on recorded live answers, and all four feeds answered in a live run on 2026-12-24.
+- The city's newest snow-removal list is winter 2025-2026. The app picks up the next one within a week of it being published.
+- Unverified on a phone: D158 the two shortcuts in Search near Montréal, both lists, and choosing an entry as the destination.
+- Unverified on a phone: D158 the air quality line in the weather card while navigating, closed and opened.
+
+## Status 2026-12-24 — D161 interop with the preview friends run, and iOS fixes (tests only)
+- 36 tests run the real a99145f code against this build, both ways (`packages/p2p/test/previewInterop.test.ts`, `packages/shared/test/previewInterop.test.ts`): no protocol defect found.
+- Fixed: Android backups never left the cache; files used before they were written (backup, memory photos, quips, walkie clips, sprites); iOS sheets opened over a closing one; failed playlist loads read as empty.
+- iOS checklist for a simulator run: `docs/wip/interop.md`. Nothing in D161 has been seen running.
+- Unverified on a phone: D161 an encrypted backup saved into a picked folder on Android opens again with its key.
+- Unverified on a phone: D161 the share sheet and then the recovery key on iPhone.
+- Unverified on a phone: D161 confirm sheets on iPhone close before the next screen opens.
+- Unverified on a phone: D161 a failed playlist load shows the error (needs the Kotlin change built).
+## Status 2026-12-24 — iOS simulator run and Android <-> iPhone test written (not run)
+- `.github/workflows/ios-simulator.yml` runs the preview app on an iPhone simulator with Maestro and fails on a crash or a render error. With a join code it plays the iPhone side of a two-phone test; `tools/device/interop/run.sh` plays the Android side on an emulator. Commands: `docs/wip/ios-sim.md`; static checks: `tools/test/ios-sim.test.mjs`.
+- Unverified on a simulator: every iOS flow (onboarding, screens, avatar editor with eye colours, search lists, settings) and the ad hoc signed Release simulator build.
+- Unverified on an emulator with a simulator: joining by code, chat both ways and positions between Android and iOS.

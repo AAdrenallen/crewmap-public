@@ -471,7 +471,9 @@ export function ConvoyStage({
                     {drivers.length > 1 && (
                       <Pressable
                         testID={`convoy-remove-driver-${drv.name}`}
-                        hitSlop={8}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${t('circle.remove')} ${drv.name}`}
+                        hitSlop={14}
                         onPress={() => {
                           platform.haptics.play('select');
                           onRemoveDriver(drvId);

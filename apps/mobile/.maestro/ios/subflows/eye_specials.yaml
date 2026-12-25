@@ -1,0 +1,15 @@
+appId: app.crewmap.preview
+---
+# To the end of the Face tab, where the multicolour eyes are. The options scroll in a small panel between the tabs and
+# Save, so the swipes stay inside it (a centred scroll would start on the tabs).
+- tapOn:
+    id: avatar-tab-face
+- repeat:
+    times: 7
+    commands:
+      - swipe:
+          start: 50%,84%
+          end: 50%,70%
+          duration: 400
+- waitForAnimationToEnd:
+    timeout: 3000

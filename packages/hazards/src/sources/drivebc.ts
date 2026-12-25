@@ -8,7 +8,6 @@ import type { FetchContext, Hazard, HazardSource, HazardType, HttpGet } from '..
  * Strictly geo-gated: never probed unless the active viewport/route overlaps British Columbia.
  */
 export const DRIVEBC_URL = 'https://api.open511.gov.bc.ca/events';
-export const DRIVEBC_CREDIT = 'DriveBC Open511 (Open Government Licence – British Columbia)';
 export const DRIVEBC_MIN_INTERVAL_MS = 5 * 60_000;
 
 /** True only when `b` overlaps British Columbia (excludes Calgary/Banff AB and northern WA). */

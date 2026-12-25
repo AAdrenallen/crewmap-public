@@ -71,7 +71,9 @@ function Preview({ id, spin }: { id: FinishId; spin: SharedValue<number> }) {
 /** Special finishes for one item: a sideways row of tiles; all unlocked, the sparkle is just the "rare" look. */
 export function FinishPicker({ value, onChange, testPrefix }: { value: FinishId; onChange: (f: FinishId) => void; testPrefix: string }) {
   const th = useTheme();
-  const still = useReduceMotion() || !useAppActive();
+  const reduceMotion = useReduceMotion();
+  const active = useAppActive();
+  const still = reduceMotion || !active;
   const spin = useSharedValue(0);
   useEffect(() => {
     if (still) return;

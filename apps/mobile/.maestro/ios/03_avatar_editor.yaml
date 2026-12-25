@@ -1,0 +1,55 @@
+appId: app.crewmap.preview
+name: iOS avatar editor - hair, ride, D157 eye colours, two different eyes, saved
+---
+- launchApp
+- runFlow: subflows/open_avatar.yaml
+- tapOn:
+    id: avatar-tab-hair
+- tapOn:
+    id: avatar-opt-.*
+    index: 2
+- tapOn:
+    id: avatar-tab-car
+- extendedWaitUntil:
+    visible:
+      id: avatar-car-pickup
+    timeout: 15000
+- tapOn:
+    id: avatar-car-pickup
+- waitForAnimationToEnd:
+    timeout: 8000
+- takeScreenshot: ios-avatar-ride
+- tapOn:
+    id: avatar-tab-look
+- runFlow: subflows/eye_specials.yaml
+- tapOn:
+    id: avatar-eye-fx-rgb
+- assertVisible:
+    id: avatar-eye-fx-rgb
+    selected: true
+- takeScreenshot: ios-avatar-eyes-rgb
+- tapOn:
+    id: avatar-eye-two
+- runFlow: subflows/eye_specials.yaml
+- tapOn:
+    id: avatar-eye2-fx-fire
+- assertVisible:
+    id: avatar-eye2-fx-fire
+    selected: true
+- takeScreenshot: ios-avatar-eyes-two
+- tapOn:
+    id: avatar-save
+- extendedWaitUntil:
+    visible:
+      id: open-menu
+    timeout: 20000
+# Cold start: the saved look is read back from the database.
+- launchApp
+- runFlow: subflows/open_avatar.yaml
+- runFlow: subflows/eye_specials.yaml
+- assertVisible:
+    id: avatar-eye2-fx-fire
+    selected: true
+- takeScreenshot: ios-avatar-reopened
+- assertNotVisible:
+    id: error-boundary

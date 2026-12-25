@@ -1,11 +1,13 @@
 # Invariants
 
-Implicit invariants of the pure logic, checked with deterministic fast-check properties (fixed seeds). These are
-tests, not proofs: each row says how many generated cases it was tested over. Counterexamples are kept as `it.fails`
-with the exact input; counterexamples found were fixed in production code.
+Implicit invariants of the pure logic. Status words:
+- **proven (exhaustive)**: every case of the stated finite model is enumerated by a test; the model and its size are given.
+- **property-tested**: random cases with fixed seeds. This is evidence, not a proof, also where a proof sketch is given below.
+- **broken**: a counterexample is known and not fixed; it is kept as `it.fails` with the exact input.
 
 Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/shared/test/invariants.fc.property.test.ts`,
-`packages/p2p/test/invariants.property.test.ts`.
+`packages/p2p/test/invariants.property.test.ts`, and for the second table `invariants.recent.property.test.ts` in
+`packages/p2p/test` and `packages/shared/test`.
 
 | ID | Invariant | Module | Method | Status |
 |----|-----------|--------|--------|--------|
@@ -51,7 +53,68 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 | K6 | `PickupWatcher`: leaving `>= rearmM` preserves newer `needRide` requests (`reqAt > prev.at`); dismiss suppresses `dest` auto-send | shared/companions/pickup | fast-check + unit + proof | held (fixed 2026-12-12) |
 | K7 | `fairCentre([])` returns finite `{ lat: 0, lng: 0, radiusM: 0 }`; `incidentsAlong([pt], hazards)` checks single-point routes | shared/meetup/fair, hazards/route | counterexamples + proof | held (fixed 2026-12-12) |
 
-## Formal Proof Sketches (Algebraic & Inductive)
+## Second pass (2026-12-21, D151)
+
+"Broken before" = the test fails on the code of a99145f; the case is described under Counterexamples.
+
+| ID | Invariant | Module | Method and bound | Status |
+|----|-----------|--------|------------------|--------|
+| SH1 | A layer that only narrows the location never makes me visible where I was not | p2p/sharing resolveShareChain | exhaustive: crew 4 locations x trips-only or not, All Friends and friend layer 5 x 3 each, on / off trip = 3,600 | proven, broken before |
+| SH2 | Drive-along (exact live position) needs a yes at or above the layer that narrowed the location | p2p/sharing | exhaustive: 4 x 5 x 3 x 5 x 3 = 900 | proven, broken before |
+| SH3 | Presence plan: nobody can open more than their own view, and everyone who may see me does | p2p/sharing planPresence | exhaustive: crew view x 3 members' views (16 each) x who can read tiers = 524,288. Model: 3 members with resolved views; more members only repeat views | proven |
+| SH4 | A sent position holds only what the view allows, never the offline trail | p2p/sharing presenceForView | all 16 views x 200 random points | property-tested, broken before |
+| GH1 | After ghost mode is on, no message with a position is handed to a relay | p2p/presence PresencePublisher | held-back relay, one interleaving; by construction: a publish has no `await` before its last send | property-tested, broken before |
+| GH2, GH3 | After any on/off sequence with failures and overlaps, friends show me exactly when the last setting allows | p2p/presence | 25 random sequences up to 8 steps, real crypto | property-tested, broken before |
+| PB1 | Shown / paused does not depend on the order messages arrive | p2p/presence PresenceBook | 1,000 sequences up to 8, any order | property-tested, broken before |
+| PB2 | A corrected sender clock hides neither a pause nor an unpause | p2p/presence | 200 cases, 10 s to 6 h ahead | property-tested |
+| DM1 | A viewer whose clock was set back still counts as watching | p2p/demand | examples | tested, broken before |
+| SY1 | A document difference split into parts of at most N bytes rebuilds the same document in any order | p2p/sync splitUpdate | 150 documents, 3 authors, deletions, partial receivers | property-tested |
+| SY2 | A crewmate who missed any amount of data gets all of it, in events every relay accepts (64 KB) | p2p/sync | 100 KB document, both directions | tested, broken before |
+| OR1 | A phone coming online handles its backlog oldest first | p2p/transport/nostr | example (relay answers newest first). Not after a socket the pool re-opens by itself | tested, broken before |
+| ML2 | After concurrent changes by three admins, some out of reach, all phones agree; every removal and admission stands | p2p/crypto/circle mergeLogs + reissueLost | 60 histories up to 4 rounds x 3 actions (1,200 in a one-off sweep) | property-tested, broken before |
+| ML3 | Whoever left on their own is shut out by the owner's next key change, made as soon as the owner's phone sees it | p2p/crypto/circle needsRekey | example | tested, broken before (up to 7 days) |
+| ML5 | A one-time invite answered by two inviters admits one person | p2p/crypto/circle reissueLost | example | tested |
+| ML1 | No admin can take the owner's role away | p2p/crypto/circle replay | `it.fails` | **broken** (owner decision) |
+| ML4 | A removed admin cannot undo the removal | p2p/crypto/circle mergeLogs | `it.fails` | **broken** (owner decision) |
+| PB3 | A pause counts after an app restart; heartbeats of a parked friend end a pause whose end was missed | p2p/presence | example | tested |
+| ML6 | The owner repeats a removal whose signer lost their role in the same fork; the invite of a removed person stays used | p2p/crypto/circle reissueLost | example | tested |
+| PL1 | Whichever of a fix's two relays goes silent, and whenever, a streaming friend's fixes are held within one stall (7.5 s) | p2p/transport/presenceLive | 300 outage histories of 1,300 s | property-tested |
+| RE1 | An altered event of our kinds is refused without the Nostr signature | p2p/transport/nostr acceptEvent | 200 alterations of any field | property-tested |
+| TD1 | Trips: started, points, then one end or discard; no overlap; points ordered and inside; minimum length kept | shared/driving TripDetector | 500 drives up to 720 fixes with gaps, bad fixes, clock steps, activity noise | property-tested |
+| LT1 | Any sequence of retention purges keeps the all-time totals and earned badges | shared/stats/lifetime | 400 histories, up to 5 purges | property-tested |
+| LT2 | Restoring an older backup counts nothing twice | shared/stats/lifetime | 400 histories | property-tested |
+| MQ1 | Fair queue: while someone waits, no other person plays more than twice; one person's songs keep their order | shared/music/queue | exhaustive: every sequence of 8 steps over 3 people and "next" | proven |
+| MQ2 | Host and guests agree after adds, removes, skips, restarts and snapshots in any order; guests remove only their own | shared/music/session | 300 sessions up to 40 steps | property-tested |
+| MQ3 | Another recording of a song is never played without asking | shared/music/match | 500 cases | property-tested |
+
+### Counterexamples of the second pass
+
+- **ML1** (open): an admin signs `add` for the owner's own device with role `member`. Every phone then reads the owner as a
+  plain member: the owner can sign nothing, and the admin can remove them. Needs a modified app run by someone the owner
+  made admin or inviter. Fixing it changes what `replay` accepts, so phones on older builds would keep a different crew.
+- **ML4** (open): two changes to the same log position are settled by the lower hash. A removed admin signs a rename at the
+  position of their removal and retries names until its hash is lower (about two tries): every phone drops the removal.
+  Since D151 the owner's phone removes them again when it sees this; a modified app can repeat it.
+- **ML2** (fixed): the owner removes X while an inviter admits Y. Half the time the inviter's branch won and X stayed,
+  still receiving everyone's position, with nothing shown.
+- **Leaving** (fixed, app wiring, no test): a member who left stays on the crew's member list. Every start of an admin's app
+  mailed that list its log, and the phone that had left adopted the crew again, sharing location by the default policy.
+- **SY2** (fixed): since a99145f a difference over 40,000 B was not sent at all. A new crewmate joining a crew with a few
+  hundred road-knowledge entries never received any profile, place or list.
+- **GH1** (fixed): a friend held to "approximate" makes each fix two messages. Ghost mode switched on while the first waited
+  for a slow relay (up to 4 s) let the second, exact one out afterwards.
+- **GH2** (fixed): ghost mode switched on in a dead zone: "paused" reached nobody, was remembered as sent, and friends kept
+  the last position until it went stale.
+- **SH1** (fixed): crew "exact, only on trips", All Friends "approximate", friend "approximate": visible all day, although
+  either setting alone kept trips-only.
+- **SH2** (fixed): All Friends drive-along on, one friend set to hidden: that friend could still be sent the exact live position.
+- **SH4** (fixed): points recorded while offline in ghost mode went out as a "trail" after ghost mode was switched off. No
+  build ever displayed the trail, so it is no longer sent.
+- **PB1** (fixed): a still phone pauses with its last fix, taken before the position it had just sent: friends ignored it.
+- **OR1** (fixed): phone off while a friend's check-in alert went out and was answered: on return it showed the alert, and
+  the "all fine" had already been thrown away.
+
+## Proof sketches for the first table (not machine-checked)
 
 - **H1–H5 (`mergeHazards`)**: Total strict-weak tie-breaking order `(SOURCE_RANK desc, reliability desc, reportedAt desc, id asc, confirmations desc, expiresAt desc)` makes the sorted input sequence canonical across any permutation, including duplicate IDs with differing confirmations. The integer-keyed spatial hash `(fam, ⌊lat/0.01⌋, ⌊lng/0.015⌋)` probes all 9 neighbor cells covering `|Δlat| ≤ 0.01` and `|Δlng| ≤ 0.015` and selects the minimum matching cluster index, preserving exact equivalence with linear `findIndex`.
 - **S1–S2, S4 (`tripScore`)**: Every `eventPenalty(e)` clamps `dur = max(0, (tEnd - t)/1000)` and `phoneHandling.value = max(0, value)`, so `eventPenalty(e) ≥ 0`. Thus `raw = Σ eventPenalty ≥ 0`, `exposure ≥ 1`, `p = max(0, raw)/exposure ≥ 0`, and `exp(-p/decay) ∈ (0, 1]`, proving `tripScore ∈ [0, 100] ∩ ℤ` and monotonicity under event addition (`raw' ≥ raw ⇒ score' ≤ score`).

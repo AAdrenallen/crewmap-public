@@ -5,6 +5,7 @@ import {
   DEFAULT_AVATAR,
   DEFAULT_CAR,
   isAvatarConfig,
+  type AvatarConfig,
   nearestColor,
   normalizeAvatar,
   normalizeCar,
@@ -21,6 +22,16 @@ import {
   TRIM_ITEMS,
   TRIM_STYLES,
   trimOf,
+  EYE_BROWN,
+  EYE_FUN,
+  EYE_FX,
+  EYE_NATURAL,
+  EYE_SPECIALS,
+  eyesOf,
+  randomAvatar,
+  withEye,
+  eyesDiffer,
+  matchEyes,
   withCarTint,
   withLens,
   withTrim,
@@ -89,54 +100,33 @@ describe('avatar colours and finishes', () => {
   });
 });
 
+/** Material names per kit file (tools/blender/kit2/report.json, checked against the files in avatar-assets.test.ts). */
+async function kitMaterials(): Promise<Record<string, string[]>> {
+  const { readFileSync } = await import('node:fs');
+  const r = JSON.parse(readFileSync(new URL('../../../tools/blender/kit2/report.json', import.meta.url), 'utf8')) as { parts: Record<string, { materials: string[] }> };
+  return Object.fromEntries(Object.entries(r.parts).map(([k, p]) => [k, p.materials]));
+}
+
 describe('ride accent material', () => {
-  it('RIDES_WITH_ACCENT matches the rides with an accent material in cars.glb', async () => {
-    const { readFileSync } = await import('node:fs');
+  it('RIDES_WITH_ACCENT and RIDES_NATURAL match the materials of the kit', async () => {
     const { RIDES_WITH_ACCENT, CARS } = await import('../src/avatar');
-    const b = readFileSync(new URL('../../../apps/mobile/assets/models/cars.glb', import.meta.url));
-    const j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString('utf8')) as {
-      materials: { name: string }[];
-      nodes: { name?: string; mesh?: number; children?: number[] }[];
-      meshes: { primitives: { material?: number }[] }[];
-    };
-    const mats = (i: number): string[] => {
-      const n = j.nodes[i]!;
-      const own = n.mesh === undefined ? [] : j.meshes[n.mesh]!.primitives.map((p) => j.materials[p.material ?? -1]?.name ?? '');
-      return [...own, ...(n.children ?? []).flatMap(mats)];
-    };
-    const withAccent = CARS.filter((m) => {
-      const i = j.nodes.findIndex((n) => n.name === `car_${m}`);
-      return i >= 0 && mats(i).some((m) => m === 'accent' || m.startsWith('accent_'));
-    });
-    expect([...RIDES_WITH_ACCENT].sort()).toEqual([...withAccent].sort());
-    const natural = CARS.filter((m) => {
-      const i = j.nodes.findIndex((n) => n.name === `car_${m}`);
-      return i >= 0 && mats(i).some((x) => x.startsWith('paint_'));
-    });
-    expect([...RIDES_NATURAL].sort()).toEqual([...natural].sort());
+    const mats = await kitMaterials();
+    const having = (f: (m: string) => boolean) => CARS.filter((c) => mats[`car_${c}`]!.some(f)).sort();
+    expect([...RIDES_WITH_ACCENT].sort()).toEqual(having((m) => m === 'accent' || m.startsWith('accent_')));
+    expect([...RIDES_NATURAL].sort()).toEqual(having((m) => m.startsWith('paint_')));
   });
 });
 
 describe('avatar trims and lenses', () => {
-  it('TRIM_STYLES matches the styles with `<slot>2_*` trim materials in avatar.glb', async () => {
-    const { readFileSync } = await import('node:fs');
-    const b = readFileSync(new URL('../../../apps/mobile/assets/models/avatar.glb', import.meta.url));
-    const j = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString('utf8')) as {
-      materials: { name: string }[];
-      nodes: { name?: string; mesh?: number }[];
-      meshes: { primitives: { material?: number }[] }[];
-    };
+  it('TRIM_STYLES matches the styles with `<slot>2_*` trim materials in the kit', async () => {
+    const mats = await kitMaterials();
     const prefix: Record<string, [string, string]> = { hair: ['hair', 'hair2_'], top: ['top', 'top2_'], bottom: ['bottom', 'bottom2_'], hat: ['hat', 'hat2_'], accessory: ['acc', 'extra2_'] };
     for (const item of TRIM_ITEMS) {
-      const [node, mat] = prefix[item]!;
-      const found = new Set<string>();
-      for (const n of j.nodes) {
-        if (n.mesh === undefined || !n.name?.startsWith(`${node}_`)) continue;
-        if (j.meshes[n.mesh]!.primitives.some((p) => j.materials[p.material ?? -1]?.name.startsWith(mat))) found.add(n.name.split('_')[1]!);
-      }
+      const [slot, mat] = prefix[item]!;
+      const found = new Set(Object.entries(mats).filter(([k, m]) => k.startsWith(`${slot}_`) && m.some((x) => x.startsWith(mat))).map(([k]) => k.split('_')[1]!.split('.')[0]!));
       expect([...TRIM_STYLES[item]].sort(), item).toEqual([...found].sort());
     }
-    const lensless = AVATAR_PARTS.glasses.filter((g) => g !== 'none' && !j.nodes.some((n) => n.mesh !== undefined && n.name?.startsWith(`glasses_${g}_`) && j.meshes[n.mesh]!.primitives.some((p) => j.materials[p.material ?? -1]?.name.startsWith('lens_'))));
+    const lensless = AVATAR_PARTS.glasses.filter((g) => g !== 'none' && !mats[`glasses_${g}`]!.some((m) => m.startsWith('lens_')));
     expect(lensless).toEqual(['pixel']);
   });
 
@@ -163,5 +153,57 @@ describe('avatar trims and lenses', () => {
     expect(normalizeCar({ model: 'hotdog', color: '#E53935' }).tint).toBeUndefined();
     expect(normalizeCar({ model: 'hotdog', color: '#E53935', tint: true }).tint).toBe(true);
     expect(withCarTint(withCarTint(DEFAULT_CAR, true), false)).toEqual(DEFAULT_CAR);
+  });
+});
+
+describe('eye colours (D157)', () => {
+  const blue = { c: '#4A90D0' };
+  const rainbow = { c: '#9B5DE5', fx: 'rainbow' as const };
+
+  it('looks from before keep their key; brown is never stored', () => {
+    expect(normalizeAvatar(DEFAULT_AVATAR)).toEqual(DEFAULT_AVATAR);
+    expect('eyes' in normalizeAvatar({ ...DEFAULT_AVATAR, eyes: { c: EYE_BROWN } })).toBe(false);
+    expect(eyesOf(DEFAULT_AVATAR)).toEqual([{ c: EYE_BROWN }, { c: EYE_BROWN }]);
+    expect(withEye(withEye(DEFAULT_AVATAR, 'both', blue), 'both', { c: EYE_BROWN })).toEqual(DEFAULT_AVATAR);
+  });
+
+  it('one pick paints both eyes until the second gets its own', () => {
+    const both = withEye(DEFAULT_AVATAR, 'both', rainbow);
+    expect(eyesOf(both)).toEqual([rainbow, rainbow]);
+    const two = withEye(both, 'other', blue);
+    expect(eyesOf(two)).toEqual([rainbow, blue]);
+    expect(eyesOf(withEye(two, 'first', { c: '#111111' }))).toEqual([{ c: '#111111' }, blue]);
+    expect(eyesOf(withEye(DEFAULT_AVATAR, 'other', blue))).toEqual([{ c: EYE_BROWN }, blue]);
+    expect(eyesOf(withEye(both, 'other', { c: EYE_BROWN }))).toEqual([rainbow, { c: EYE_BROWN }]);
+    expect(eyesOf(withEye(DEFAULT_AVATAR, 'first', blue))).toEqual([blue, { c: EYE_BROWN }]);
+    expect(eyesOf(withEye(withEye(two, 'first', blue), 'first', rainbow))).toEqual([rainbow, blue]);
+    expect(matchEyes(two)).toEqual(both);
+    for (const c of [both, two]) {
+      expect(normalizeAvatar(JSON.parse(JSON.stringify(c)))).toEqual(c);
+      expect(isAvatarConfig(c)).toBe(true); // older builds check only the palette slots
+    }
+    expect(new Set([DEFAULT_AVATAR, both, two].map(avatarKey)).size).toBe(3);
+  });
+
+  it('an effect or shape this build does not know falls back to the colour next to it, and the input is left alone', () => {
+    const raw = { ...DEFAULT_AVATAR, eyes: { c: '#12d8ff', fx: 'laser', other: { c: 'red', fx: 'rgb' } } };
+    expect(eyesOf(normalizeAvatar(raw))).toEqual([{ c: '#12D8FF' }, { c: '#12D8FF' }]);
+    expect(raw.eyes.fx).toBe('laser');
+    const kept = { ...DEFAULT_AVATAR, eyes: { c: '#12D8FF', fx: 'laser', other: { c: '#12D8FF' } } } as unknown as AvatarConfig;
+    expect(eyesDiffer(kept)).toBe(true);
+    expect(withEye(kept, 'other', blue).eyes).toEqual({ c: '#12D8FF', fx: 'laser', other: blue });
+    expect(withEye(kept, 'first', blue).eyes).toEqual({ ...blue, other: { c: '#12D8FF' } });
+    for (const eyes of [null, 7, 'blue', [], {}, { fx: 'rainbow' }]) expect(normalizeAvatar({ ...DEFAULT_AVATAR, eyes })).toEqual(DEFAULT_AVATAR);
+  });
+
+  it('presets are canonical, distinct and all reachable; shuffle gives valid eyes', () => {
+    const plain = [...EYE_NATURAL, ...EYE_FUN];
+    expect(new Set(plain).size).toBe(plain.length);
+    for (const c of [...plain, ...EYE_SPECIALS.map((x) => x.c)]) expect(normalizeHex(c)).toBe(c);
+    expect(new Set(EYE_SPECIALS.map((x) => x.fx)).size).toBe(EYE_FX.length - 1);
+    for (const r of [0, 0.4, 0.8, 0.95]) {
+      const a = randomAvatar(() => r);
+      expect(normalizeAvatar(a)).toEqual(a);
+    }
   });
 });

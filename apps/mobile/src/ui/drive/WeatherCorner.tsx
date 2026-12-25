@@ -4,6 +4,7 @@ import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance } from '@crewmap/shared/units';
 import { useApp } from '../../core/store';
 import { routeWeather } from '../../core/routeWeather';
+import { AirLine, useAirText } from './AirLine';
 
 const temp = (c: number | null) => (c === null ? '' : ` ${c}°`);
 
@@ -21,12 +22,13 @@ export function WeatherCorner({ style }: { style?: object }) {
       routeWeather.listeners.delete(l);
     };
   }, []);
+  const air = useAirText(open);
   if (!on) return null;
   const v = routeWeather.view(alongM);
   if (!v.here) return null;
   const aheadLabel = v.ahead ? t('wx.in', { type: t(`wx.${v.ahead.sample.kind}`), dist: formatDistance(v.ahead.distanceM, lang()) }) : null;
   return (
-    <Pressable onPress={() => setOpen((o) => !o)} style={[styles.card, style]} testID="weather-corner" accessibilityRole="button" accessibilityLabel={aheadLabel ?? t(`wx.${v.here.kind}`)}>
+    <Pressable onPress={() => setOpen((o) => !o)} style={[styles.card, style]} testID="weather-corner" accessibilityRole="button" accessibilityLabel={[aheadLabel ?? t(`wx.${v.here.kind}`), air?.text].filter(Boolean).join(', ')}>
       <Text style={styles.main} testID="weather-here">
         {t(`wx.${v.here.kind}`)}
         {temp(v.here.tempC)}
@@ -36,6 +38,7 @@ export function WeatherCorner({ style }: { style?: object }) {
           {aheadLabel}
         </Text>
       ) : null}
+      <AirLine air={air} open={open} />
       {open ? (
         <View style={styles.strip} testID="weather-strip">
           {v.samples

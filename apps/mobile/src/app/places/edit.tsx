@@ -1,4 +1,5 @@
 import { useCoarseFix } from '../../ui/useCoarseFix';
+import { useNotice } from '../../ui/useNotice';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -46,23 +47,41 @@ export default function EditPlace() {
   );
   const [q, setQ] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [searchNote, setSearchNote] = useState<'none' | 'error' | null>(null);
+  const { notice, attempt } = useNotice();
   const [saving, setSaving] = useState(false);
+  /** One id per visit: saving again after a failure must not leave a second copy. */
+  const newId = useRef(`${me?.deviceId.slice(0, 8)}-${Date.now().toString(36)}`);
   const fixRef = useRef(fix);
   fixRef.current = fix;
+  // Opened before the first fix: start at the phone's position once it is known, never over one already picked.
+  useEffect(() => {
+    if (fix && !pos && !params.id) setPos({ lat: fix.lat, lng: fix.lng });
+  }, [fix, pos, params.id]);
 
   useEffect(() => {
+    setSearchNote(null);
     if (q.trim().length < 3) return setResults([]);
-    const timer = setTimeout(() => void searchForward(q.trim(), fixRef.current, lang()).then(setResults, () => setResults([])), 350);
-    return () => clearTimeout(timer);
+    let live = true;
+    const done = (r: SearchResult[], note: 'none' | 'error' | null) => {
+      if (!live) return;
+      setResults(r);
+      setSearchNote(note);
+    };
+    const timer = setTimeout(() => void searchForward(q.trim(), fixRef.current, lang()).then((r) => done(r, r.length ? null : 'none'), () => done([], 'error')), 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [q]);
 
   const save = async () => {
     if (!pos || !me) return;
     setSaving(true);
-    try {
-      await engine.savePlace(
+    const ok = await attempt(() =>
+      engine.savePlace(
         normalizePlace({
-          id: existing?.id ?? `${me.deviceId.slice(0, 8)}-${Date.now().toString(36)}`,
+          id: existing?.id ?? newId.current,
           owner: me.deviceId,
           name: name.trim(),
           type,
@@ -74,11 +93,10 @@ export default function EditPlace() {
           createdAt: existing?.createdAt ?? Date.now(),
           notes: existing?.notes,
         }),
-      );
-      goBack(router);
-    } finally {
-      setSaving(false);
-    }
+      ),
+    );
+    setSaving(false);
+    if (ok) goBack(router);
   };
 
   const [askDelete, setAskDelete] = useState(false);
@@ -88,6 +106,7 @@ export default function EditPlace() {
   const mPerPx = (z: number) => (156543.03 * Math.cos(((pos?.lat ?? 0) * Math.PI) / 180)) / 2 ** z / 2;
 
   return (
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
     <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingTop: insets.top + 8, gap: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
       <ScreenHeader title={existing ? existing.name : t('places.add')} right={<IconTile name={PLACE_TYPE_ICON[type]} color={shownDisplay} size={44} />} />
       <Field testID="place-name" label={t('places.name')} value={name} onChangeText={setName} maxLength={PLACE_NAME_MAX} />
@@ -97,6 +116,8 @@ export default function EditPlace() {
           {results.slice(0, 4).map((r, i) => (
             <Pressable
               key={r.id}
+              accessibilityRole="button"
+              accessibilityLabel={[r.name, r.address].filter(Boolean).join(', ')}
               onPress={() => {
                 setPos({ lat: r.lat, lng: r.lng });
                 if (!name) setName(r.name.slice(0, PLACE_NAME_MAX));
@@ -117,6 +138,8 @@ export default function EditPlace() {
           ))}
         </View>
       )}
+      {searchNote && <Text testID="place-search-note" style={{ color: th.textSoft }}>{t(searchNote === 'none' ? 'common.noResults' : 'search.error')}</Text>}
+      {!pos && <Text testID="place-no-fix" style={{ color: th.textSoft }}>{t('ask.noFix')}</Text>}
       {pos && (
         <View style={[styles.map, { borderColor: th.border }]}>
           <MapView style={{ flex: 1 }} styleURL="mapbox://styles/mapbox/standard" scaleBarEnabled={false} onMapLoadingError={onMapboxLoadingError} onPress={(f) => setPos({ lat: f.geometry.coordinates[1]!, lng: f.geometry.coordinates[0]! })}>
@@ -152,10 +175,10 @@ export default function EditPlace() {
       <View>
         <SectionLabel>{t('places.color')}</SectionLabel>
         <View style={styles.wrap}>
-          {PLACE_COLORS.map((c) => {
+          {PLACE_COLORS.map((c, i) => {
             const dc = placeDisplayColor(c, th.dark);
             return (
-              <Bouncy key={c} accessibilityRole="button" accessibilityLabel={c} accessibilityState={{ selected: shown === c }} onPress={() => setColor(c)} style={[styles.swatch, { borderColor: shown === c ? dc : 'transparent' }]}>
+              <Bouncy key={c} accessibilityRole="button" accessibilityLabel={`${t('places.color')} ${i + 1}`} accessibilityState={{ selected: shown === c }} onPress={() => setColor(c)} style={[styles.swatch, { borderColor: shown === c ? dc : 'transparent' }]}>
                 <View style={[styles.swatchInner, { backgroundColor: dc }]}>{shown === c && <Icon name="check" color="#FFFFFF" size={20} strokeWidth={3} />}</View>
               </Bouncy>
             );
@@ -188,12 +211,13 @@ export default function EditPlace() {
           onCancel={() => setAskDelete(false)}
           onConfirm={() => {
             setAskDelete(false);
-            void engine.deletePlace(existing.id);
-            goBack(router);
+            void attempt(() => engine.deletePlace(existing.id)).then((ok) => ok && goBack(router));
           }}
         />
       )}
     </KeyboardScroll>
+    {notice}
+    </View>
   );
 }
 

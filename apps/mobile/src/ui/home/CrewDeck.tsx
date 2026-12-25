@@ -8,6 +8,7 @@ import { Bouncy, Icon } from '../kit';
 import { radius, type, useTheme } from '../theme';
 import { useReduceMotion } from '../useReduceMotion';
 import { DECK, DECK_W, END_KEY, deckCardWidth, deckItems, enterDelay, fadeEdges, focusChanged, topIndex } from './deckLogic';
+import { appear } from '../motion';
 
 /** Soft fade into the sheet colour along one edge (pointer-transparent). */
 function Fade({ edge, color }: { edge: 'top' | 'bottom'; color: string }) {
@@ -92,7 +93,7 @@ export function CrewDeck({
 
   const layout = useCallback(
     (e: LayoutChangeEvent) => {
-      setBoxW(Math.round(e.nativeEvent.layout.width));
+      setBoxW(Math.floor(e.nativeEvent.layout.width));
       viewH.current = e.nativeEvent.layout.height;
       updateEdges();
     },
@@ -121,7 +122,7 @@ export function CrewDeck({
         contentContainerStyle={styles.content}
       >
         {data.map((item, i) => (
-          <Animated.View key={item} entering={reduce ? undefined : FadeInDown.delay(enterDelay(i)).duration(DECK.enterMs)} style={{ width: cardW, height: DECK.itemH }}>
+          <Animated.View key={item} entering={appear(reduce ? undefined : FadeInDown.delay(enterDelay(i)).duration(DECK.enterMs))} style={{ width: cardW, height: DECK.itemH }}>
             {item === END_KEY ? (
               <Bouncy testID="crew-deck-invite" accessibilityLabel={t('home.invite')} onPress={onInvite} style={[styles.end, { borderColor: th.border, backgroundColor: th.card }]}>
                 <Icon name="plus" size={20} color={th.textSoft} />

@@ -31,12 +31,6 @@ export interface InteractionSample {
   kind: 'touch' | 'screenOn' | 'screenOff';
 }
 
-/** Posted speed limit in km/h at a moment, from route `maxspeed` or map matching. */
-export interface SpeedLimitSample {
-  t: number;
-  limitKph: number | null;
-}
-
 export type Severity = 0 | 1 | 2; // minor, moderate, severe
 
 export type RiskyEventKind =

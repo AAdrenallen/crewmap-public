@@ -62,8 +62,9 @@ import { restrictAgg, type AggSet, type Period } from '@crewmap/shared/stats';
 import { displayEtaS, planEtaRefresh, type EtaBase, type EtaFriendInput, type EtaView } from '@crewmap/shared/etaRefresh';
 import { applyPlaceSharing, editSharedPlace, placeFields, readSharedPlace, unsharePlace, type StampedStore, arrivalCrews, placeFromWire, type ArrivalSubscription, type CrewPlaceTarget, type Place } from '@crewmap/shared/places';
 import { CircleManager, codeRelays, invitesKey } from './circle';
+import { keepUnchanged } from './friendViews';
 import { noteJoinPhase } from './joinProgress';
-import { chatDb, kvGet, kvSet } from './db';
+import { chatDb, deleteCrewKv, kvGet, kvSet } from './db';
 import { hasMapboxToken, matrixFrom } from './mapbox';
 import { loadCrewBias, setCrewBias } from './etaTruth';
 import { DRIVE_SAMPLES_KEY } from './tracking';
@@ -76,6 +77,8 @@ import { useApp, type AppFriendAggs, type CrewInfo, type FriendView, type Profil
 const STORAGE_KEY = 'crews.v2';
 /** Received leaderboard aggregates, by sender (D57). */
 const AGG_KEY = 'statsAgg.v1';
+/** Crews this phone left (newest last): their mailed logs do not bring them back; joining again by invite does. */
+const LEFT_CREWS = 'leftCrews.v1';
 
 interface Crew {
   circle: CircleManager;
@@ -246,6 +249,11 @@ export class Crews {
     const existing = this.crews.get(id);
     if (existing) {
       await existing.circle.absorb(ops);
+      return;
+    }
+    // A crew I left keeps mailing its log to its member list, which may still hold me.
+    if ((await kvGet<string[]>(LEFT_CREWS, [])).includes(id)) {
+      await c.circle.forget();
       return;
     }
     this.adopt(c);
@@ -498,6 +506,8 @@ export class Crews {
     this.order = this.order.filter((x) => x !== id);
     delete this.sharing[id];
     await chatDb.deleteThread(crewThread(id)).catch(() => undefined);
+    // After net.stop(), whose last flush writes some of them again (a write landing later goes with the next purge).
+    await deleteCrewKv(id).catch(() => undefined);
     if (useApp.getState().crewFilter === id) useApp.getState().set({ crewFilter: null });
     await this.save();
     this.publishState();
@@ -538,6 +548,7 @@ export class Crews {
       const c = this.makeCrew();
       c.circle.onJoinPhase = noteJoinPhase;
       const target = decodeInvite(link).c;
+      await kvSet(LEFT_CREWS, (await kvGet<string[]>(LEFT_CREWS, [])).filter((x) => x !== target));
       // D137: the inviter also mails the log; if the mailbox adopted the crew first, the join is done.
       await c.circle.join(link, myName, () => {
         const st = this.crews.get(target)?.circle.state;
@@ -590,6 +601,7 @@ export class Crews {
     } catch {
       // best effort
     }
+    await kvSet(LEFT_CREWS, [...(await kvGet<string[]>(LEFT_CREWS, [])).filter((x) => x !== id), id].slice(-50));
     await c.circle.forget();
     await this.drop(id);
   }
@@ -782,8 +794,10 @@ export class Crews {
       for (const [fid, v] of Object.entries(views)) all[fid] = mergeFriend(all[fid], v);
     }
     for (const [fid, v] of Object.entries(all)) all[fid] = { ...v, etaS: prev[fid]?.etaS ?? null, routeM: prev[fid]?.routeM ?? null };
-    all = withOnceShares(all, useAsks.getState().entries, Date.now());
-    useApp.getState().set({ allFriends: all, friends: this.filtered(all) });
+    all = keepUnchanged(prev, withOnceShares(all, useAsks.getState().entries, Date.now()));
+    const friends = keepUnchanged(useApp.getState().friends, this.filtered(all));
+    if (all === prev && friends === useApp.getState().friends) return;
+    useApp.getState().set({ allFriends: all, friends });
   }
 
   private filtered(all: Record<string, FriendView>): Record<string, FriendView> {

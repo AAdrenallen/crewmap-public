@@ -1,11 +1,8 @@
-import * as THREE from 'three';
-import { FINISHES, type FinishId } from '@crewmap/shared/avatar';
 
 /**
- * Special finishes as cheap procedural shader patches on the kit's toon materials (no textures). Patterns are
- * evaluated in object space (they stick to the part while it turns); view-space normals give the fresnel/specular
- * fakes for metals and holo. One compiled program per finish (`#define FINISH n` + program cache key), shared by
- * every material with that finish. Time comes from a uniform object the caller owns: the live stage advances it per
+ * Special finishes as cheap procedural code inside the kit shader (shader.ts, no textures). Patterns are evaluated in
+ * the part's own space (they stick to it while it turns); view-space normals give the fresnel/specular fakes for
+ * metals and holo. One compiled program per finish (`#define FINISH n`), shared by every part with that finish. Time comes from a uniform object the caller owns: the live stage advances it per
  * frame; sprite bakes keep the default still frame.
  */
 export interface FinishClock {
@@ -17,9 +14,7 @@ export const BAKE_PHASE = 1.7;
 
 export const stillClock = (): FinishClock => ({ value: BAKE_PHASE });
 
-const HEAD = /* glsl */ `
-varying vec3 vFinPos;
-uniform float uFinTime;
+export const FINISH_HEAD = /* glsl */ `
 float finH(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float finN(vec3 x) {
   vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -46,7 +41,7 @@ vec3 finTone(vec3 c, vec3 base) {
 `;
 
 /** Index = position in FINISHES (1 = rainbow, ...). */
-const BODY = /* glsl */ `
+export const FINISH_BODY = /* glsl */ `
 {
   vec3 p = vFinPos; float t = uFinTime; vec3 base = diffuseColor.rgb;
   vec3 fn = normalize(normal); vec3 fv = normalize(vViewPosition);
@@ -108,16 +103,3 @@ const BODY = /* glsl */ `
   diffuseColor.rgb = col; totalEmissiveRadiance += glow;
 }
 `;
-
-/** Patch a toon material with a finish; `none` (or an unknown id) leaves it untouched. */
-export function applyFinish(mat: THREE.MeshToonMaterial, finish: FinishId, clock: FinishClock): void {
-  const idx = FINISHES.indexOf(finish);
-  if (idx <= 0) return;
-  mat.defines = { ...mat.defines, FINISH: idx };
-  mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uFinTime = clock;
-    sh.vertexShader = `varying vec3 vFinPos;\n${sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvFinPos = position;')}`;
-    sh.fragmentShader = HEAD + sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${BODY}`);
-  };
-  mat.customProgramCacheKey = () => `finish${idx}`;
-}

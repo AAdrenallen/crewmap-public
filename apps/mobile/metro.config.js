@@ -7,7 +7,17 @@ const LIB0_WEBCRYPTO = path.resolve(__dirname, 'src/shims/lib0-webcrypto.js');
 // One copy of three.js, the ES module build (its CJS build calls Node's process.emitWarning, absent on Hermes).
 const THREE_ESM = path.resolve(__dirname, '../../node_modules/three/build/three.module.js');
 
+// Bundled only because a package's index imports them (about 1.1 MB of source): the QR code's logo support (a CSS parser;
+// we draw no logo) and zod's 50+ message languages (English is imported on its own).
+const EMPTY = path.resolve(__dirname, 'src/shims/empty.js');
+const NOT_USED = [
+  ['react-native-qrcode-svg', 'react-native-svg/css'],
+  ['zod', '../locales/index.js'],
+];
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const origin = context.originModulePath.replace(/\\/g, '/');
+  if (NOT_USED.some(([pkg, name]) => moduleName === name && origin.includes(`/node_modules/${pkg}/`))) return { type: 'sourceFile', filePath: EMPTY };
   // Yjs → lib0/webcrypto: use our getRandomValues shim instead of isomorphic-webcrypto.
   if (moduleName === 'lib0/webcrypto') return { type: 'sourceFile', filePath: LIB0_WEBCRYPTO };
   if (moduleName === 'three') return { type: 'sourceFile', filePath: THREE_ESM };

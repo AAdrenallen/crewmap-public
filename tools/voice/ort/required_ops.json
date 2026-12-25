@@ -1,0 +1,104 @@
+{
+ "ort": "1.32.0",
+ "configSha256": "06663d4116ffc1dde67af532c8bfd68b611d8139962c06c259ae60c702fee298",
+ "models": [
+  {
+   "pack": "fp16",
+   "file": "duration_predictor.onnx",
+   "bytes": 1282095,
+   "sha256": "ec9f6907a8dc133b12c058f18c10b74f27fa2c2796302201c86930ea51ab07e1",
+   "md5": "9c37be855c16d711fc1a9a8c7fdb7a0a"
+  },
+  {
+   "pack": "fp16",
+   "file": "text_encoder.onnx",
+   "bytes": 9805085,
+   "sha256": "372a33ce5a6f1e055953ae076da9223ecb2c32bfdaa68efd2d538da3d06fcd3e",
+   "md5": "343ed3dae7becc376eb8d68fa0a51f4d"
+  },
+  {
+   "pack": "fp16",
+   "file": "vector_estimator.onnx",
+   "bytes": 128842394,
+   "sha256": "1b3e946b154e4c6c4a2d69b97be7d48e58a041c7c16530a5ad35cbca3e6c8a66",
+   "md5": "b2bbd14927f01a97716bd99ba43424c3"
+  },
+  {
+   "pack": "fp16",
+   "file": "vocoder.onnx",
+   "bytes": 50854231,
+   "sha256": "9835b37d549bf537a7e9e39de85c781b0a87efc3f8b2db677a90b00bd2bda95a",
+   "md5": "b232ed2dcfbfa79f6690ac36c5aeacbf"
+  },
+  {
+   "pack": "hybrid",
+   "file": "duration_predictor.onnx",
+   "bytes": 1282095,
+   "sha256": "ec9f6907a8dc133b12c058f18c10b74f27fa2c2796302201c86930ea51ab07e1",
+   "md5": "9c37be855c16d711fc1a9a8c7fdb7a0a"
+  },
+  {
+   "pack": "hybrid",
+   "file": "text_encoder.onnx",
+   "bytes": 9805085,
+   "sha256": "372a33ce5a6f1e055953ae076da9223ecb2c32bfdaa68efd2d538da3d06fcd3e",
+   "md5": "343ed3dae7becc376eb8d68fa0a51f4d"
+  },
+  {
+   "pack": "hybrid",
+   "file": "vector_estimator.onnx",
+   "bytes": 128842394,
+   "sha256": "1b3e946b154e4c6c4a2d69b97be7d48e58a041c7c16530a5ad35cbca3e6c8a66",
+   "md5": "b2bbd14927f01a97716bd99ba43424c3"
+  },
+  {
+   "pack": "hybrid",
+   "file": "vocoder.onnx",
+   "bytes": 25742743,
+   "sha256": "27c7322e848b7b256ca9401ae563bf8cf4359d95df7db216f9a3d2b84a841979",
+   "md5": "eb07bdcbeabe74523261b51fc5b35042"
+  },
+  {
+   "pack": "streets1",
+   "file": "duration_predictor.onnx",
+   "bytes": 651239,
+   "sha256": "603c049ad0b41d6e5ee0b7fe97e8631bfe81e230600290b5cd8f6dbf29f1a303",
+   "md5": "eabbfcd6dcecfdeaf611cb0e89fbb3eb"
+  },
+  {
+   "pack": "streets1",
+   "file": "duration_predictor_names.onnx",
+   "bytes": 651239,
+   "sha256": "b5db8d3bba5c09a378da819a5bbf2aba8268a4d40aa897fee36e66bcaf4218ed",
+   "md5": "d93c5786d63cd81b923322d15d240719"
+  },
+  {
+   "pack": "streets1",
+   "file": "text_encoder.onnx",
+   "bytes": 7865648,
+   "sha256": "70dfa3369abe8fdc65df8362a2330bb66fa2f345cbdb3fe29c0620592ca00515",
+   "md5": "c874b62009aa097dc6d16dd5fafb2902"
+  },
+  {
+   "pack": "streets1",
+   "file": "text_encoder_names.onnx",
+   "bytes": 7157548,
+   "sha256": "a067f9db94ea3dfd5cc1e9045dcea657cf1ecdc67c802e5a14155328a78b0b47",
+   "md5": "bb657891e2cf9a3a11d685ea3541900d"
+  },
+  {
+   "pack": "streets1",
+   "file": "vector_estimator.onnx",
+   "bytes": 38101112,
+   "sha256": "2ec872c4ef9ed1be0ec5af6ea6d9e68c3b22d103f37c51873132b7fa3db3fedf",
+   "md5": "84ec8df639409ef516df7324205ef4cb"
+  },
+  {
+   "pack": "streets1",
+   "file": "vocoder.onnx",
+   "bytes": 24037192,
+   "sha256": "9cbc76fcc74acd4cf542a9f428399c0249caea25156e7b2000f167ba667153e9",
+   "md5": "12956392d65c5fd8cd7424f93fe983b5"
+  }
+ ]
+}

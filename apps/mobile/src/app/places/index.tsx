@@ -10,6 +10,7 @@ import { useTheme } from '../../ui/theme';
 import { EmptyState } from '../../ui/screens-common/Layout';
 import { Icon, IconTile } from '../../ui/kitIcons';
 import { Skeleton } from '../../ui/screens-common/Skeleton';
+import { appear } from '../../ui/motion';
 
 export default function Places() {
   const router = useRouter();
@@ -46,7 +47,7 @@ export default function Places() {
           const mine = item.owner === me?.deviceId;
           const names = mine ? reach(item.sharedWith) : [];
           return (
-            <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(260)}>
+            <Animated.View entering={appear(FadeInDown.delay(Math.min(index, 8) * 35).duration(260))}>
               <Bouncy
                 testID={`place-row-${item.name}`}
                 accessibilityLabel={item.name}

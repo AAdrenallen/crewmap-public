@@ -4,6 +4,7 @@ export * from './tripDetector';
 export * from './riskyEvents';
 export * from './score';
 export * from './tripBuilder';
+export * from './tripStorage';
 export * from './tripView';
 export * from './rideCard';
 export * from './roadDeparture';

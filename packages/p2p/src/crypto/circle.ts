@@ -270,4 +270,54 @@ export function mergeLogs(ours: CircleOp[], theirs: CircleOp[], self?: DeviceIde
   return opHash(theirs[i]!) < opHash(ours[i]!) ? theirs : ours;
 }
 
+/** Someone left on their own (an admin signs only the removal, never the key change): they still hold the current key. */
+export function needsRekey(ops: readonly CircleOp[]): boolean {
+  const last = [...ops].reverse().find((o) => o.body.type === 'epoch' || o.body.type === 'remove');
+  return last?.body.type === 'remove';
+}
+
+/**
+ * After `mergeLogs` picked the other branch of a fork: my own changes (for the owner, also anyone's removals) that are only in the branch we dropped, signed
+ * again on top of `merged` (new ops to append, possibly none). Without this a removal that raced another admin's change
+ * was silently undone, and a crewmate admitted at the same moment lost. Only what still held in `ours` is repeated (not
+ * someone added and removed again since), and an invite the other branch already used admits nobody else.
+ */
+export function reissueLost(ours: CircleOp[], merged: CircleOp[], me: DeviceIdentity, now: number): CircleOp[] {
+  let i = 0;
+  while (i < ours.length && i < merged.length && opHash(ours[i]!) === opHash(merged[i]!)) i++;
+  // The owner also repeats others' removals: whoever signed one may have lost their admin role in the same fork.
+  // Not someone's own leave: they may have joined again on the branch that won, and a removed id can never come back.
+  const own = replay(ours.slice(0, 1)).ownerId === me.deviceId;
+  const lost = ours.slice(i).filter((o) => o.by === me.deviceId || (own && o.body.type === 'remove' && o.body.deviceId !== o.by));
+  if (i === 0 || i === merged.length || lost.length === 0) return [];
+  const admin = new CircleAdmin(me);
+  let st = replay(merged, me);
+  const had = replay(ours, me).members;
+  const spent = new Set(merged.flatMap((o) => (o.body.type === 'add' && o.body.inviteId ? [o.body.inviteId] : [])));
+  const renamed = merged.slice(i).some((o) => o.body.type === 'rename');
+  const out: CircleOp[] = [];
+  for (const { body: b } of lost) {
+    const my = st.members.get(me.deviceId)?.role;
+    if (my !== 'owner' && my !== 'admin') break;
+    const target = b.type === 'remove' || b.type === 'role' ? st.members.get(b.deviceId) : undefined;
+    let ops: CircleOp[] = [];
+    if (b.type === 'remove' && target && b.deviceId !== me.deviceId && (target.role === 'member' || (my === 'owner' && target.role === 'admin'))) ops = admin.remove(st, b.deviceId, now);
+    else if (b.type === 'remove' && !target && !st.removed.has(b.deviceId) && b.deviceId !== me.deviceId) {
+      // Whoever admitted them may not have seen the removal and repeat the admission: add and remove, so it is on record.
+      const add = [...ours].reverse().find((o) => o.body.type === 'add' && o.body.member.deviceId === b.deviceId)?.body;
+      if (add?.type === 'add') {
+        // With its invite, so that stays used up.
+        ops = admin.add(st, add.member, add.name, now, 'member', add.inviteId && !spent.has(add.inviteId) ? add.inviteId : undefined);
+        ops = [...ops, ...admin.remove(replay([...st.ops, ...ops], me), b.deviceId, now)];
+      }
+    } else if (b.type === 'add' && !st.members.has(b.member.deviceId) && !st.removed.has(b.member.deviceId) && had.has(b.member.deviceId) && !(b.inviteId && spent.has(b.inviteId)) && (b.role === 'member' || my === 'owner')) ops = admin.add(st, b.member, b.name, now, b.role, b.inviteId);
+    else if (b.type === 'role' && my === 'owner' && target && target.role !== 'owner' && (target.role !== b.role || target.scope !== b.scope)) ops = admin.setRole(st, b.deviceId, b.role, now, b.scope);
+    else if (b.type === 'rename' && !renamed && b.name !== st.name) ops = admin.rename(st, b.name, now);
+    if (!ops.length) continue;
+    out.push(...ops);
+    st = replay([...st.ops, ...ops], me);
+  }
+  return out;
+}
+
 export { concat, deviceIdOf };

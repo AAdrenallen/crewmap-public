@@ -1,4 +1,4 @@
-/** Regression properties for chunk `a` (table in docs/fix-properties/a.md). Each failed before its fix. */
+/** Regression properties for chunk `a` (table in docs/BUG-PROPERTIES.md). Each failed before its fix. */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { coarsen } from '../src/geo';

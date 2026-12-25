@@ -1,0 +1,18 @@
+appId: app.crewmap.preview
+---
+- extendedWaitUntil:
+    visible:
+      id: open-menu
+    timeout: 60000
+- tapOn:
+    id: open-menu
+- extendedWaitUntil:
+    visible:
+      id: menu-avatar
+    timeout: 20000
+- tapOn:
+    id: menu-avatar
+- extendedWaitUntil:
+    visible:
+      id: avatar-tab-face
+    timeout: 30000

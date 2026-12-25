@@ -198,7 +198,7 @@ export class Walkie {
       if (op.audioB64 && !walkieStale(op, Date.now())) {
         const f = new File(Paths.cache, `walkie-${op.id.replace(/[^\w-]/g, '')}.m4a`);
         try {
-          f.write(op.audioB64, { encoding: 'base64' });
+          await f.write(op.audioB64, { encoding: 'base64' });
           await platform.audio.playClip(f.uri, { duckUnderVoice: true, once: true });
         } catch (e) {
           recordError('js', e);

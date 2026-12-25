@@ -10,6 +10,7 @@ import { nearManeuverM, routeInterrupt, type Motion } from '../drive/driveUx';
 import { useNow } from '../friend/useNow';
 import { Bouncy, Icon, PresenceDot } from '../kit';
 import { font, radius, type, useTheme } from '../theme';
+import { appear } from '../motion';
 
 /** The "destination moved" pill stays this long (the cue is also spoken once). */
 const MOVED_SHOW_MS = 6000;
@@ -67,7 +68,7 @@ export function LiveMovedNotice({ motion }: { motion: Motion }) {
   const d = liveDelta(moved.deltaS);
   const text = `${t('nav.live.moved', { name })} · ${t(d.key, { min: d.min })}`;
   return (
-    <Animated.View entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(150)} style={styles.notice} testID="nav-live-moved" accessibilityRole="alert" accessibilityLabel={text}>
+    <Animated.View entering={appear(FadeInDown.duration(200))} exiting={FadeOutDown.duration(150)} style={styles.notice} testID="nav-live-moved" accessibilityRole="alert" accessibilityLabel={text}>
       <Icon name="locate" size={18} color="#3DD68C" />
       <Text style={styles.noticeText} numberOfLines={2}>
         {text}

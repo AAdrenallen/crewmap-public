@@ -83,11 +83,11 @@ export default function StatDetail() {
       />
       {kind !== 'custom' ? (
         <View style={styles.nav}>
-          <Bouncy hitSlop={8} style={styles.arrow} accessibilityRole="button" accessibilityLabel={t('common.back')} onPress={() => { setOffset(offset - 1); setSel(null); }} testID="range-prev">
+          <Bouncy hitSlop={8} style={styles.arrow} accessibilityRole="button" accessibilityLabel={t('stats.prevPeriod')} onPress={() => { setOffset(offset - 1); setSel(null); }} testID="range-prev">
             <Icon name="chevronLeft" color={th.text} size={22} />
           </Bouncy>
           <Text style={[styles.range, { color: th.text }]}>{rangeLabel(range)}</Text>
-          <Bouncy hitSlop={8} disabled={offset >= 0} style={[styles.arrow, offset >= 0 && { opacity: 0.3 }]} accessibilityRole="button" accessibilityLabel={t('onb.next')} onPress={() => { setOffset(offset + 1); setSel(null); }} testID="range-next">
+          <Bouncy hitSlop={8} disabled={offset >= 0} style={[styles.arrow, offset >= 0 && { opacity: 0.3 }]} accessibilityRole="button" accessibilityLabel={t('stats.nextPeriod')} onPress={() => { setOffset(offset + 1); setSel(null); }} testID="range-next">
             <Icon name="chevronRight" color={th.text} size={22} />
           </Bouncy>
         </View>
@@ -140,7 +140,7 @@ export default function StatDetail() {
             <EmptyState icon="chart" title={t('stats.empty')} />
           ) : (
             <Card>
-              <MetricChart buckets={report.buckets} previous={report.previousBuckets} color={color} width={Math.min(width, lay.wide ? 760 : width) - Math.max(16, lay.gutterL) - Math.max(16, lay.gutterR) - 32} selected={sel} onSelect={setSel} label={bucketLabel} />
+              <MetricChart buckets={report.buckets} previous={report.previousBuckets} color={color} width={Math.min(width, lay.wide ? 760 : width) - Math.max(16, lay.gutterL) - Math.max(16, lay.gutterR) - 32} selected={sel} onSelect={setSel} label={bucketLabel} title={metricLabel(metric)} format={(v) => formatMetric(metric, v)} />
             </Card>
           )}
         </>

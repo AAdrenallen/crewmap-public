@@ -2,7 +2,6 @@ import { slicePolyline } from '@crewmap/shared/geo';
 import type { NavRoute, RouteIncident } from '@crewmap/shared/navigation';
 import { DEFAULT_TTL_MS, type Hazard, type HazardType } from '../types';
 
-export const MAPBOX_ATTRIBUTION = '© Mapbox';
 /** Route incidents are re-derived from the route on every publish; this caps how long a shared copy lives. */
 export const MAPBOX_INCIDENT_TTL_MS = 2 * 3600_000;
 

@@ -54,6 +54,7 @@ import type { Place } from '@crewmap/shared/places';
 import type { BBox } from '@crewmap/shared/geo';
 import { mapboxToken, onMapboxTokenChange } from '../../core/mapbox';
 import { useApp, type AppState as StoreState } from '../../core/store';
+import { afterModal } from '../afterModal';
 import { useActiveInterval } from '../useActiveInterval';
 import { palette } from '../theme';
 import { MapSprite } from './Sprites';
@@ -1000,7 +1001,7 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
   const closeClusterList = useCallback(() => setClusterList(null), []);
   const openFromCluster = useCallback((id: string) => {
     setClusterList(null);
-    cb.current.onFriendPress?.(id);
+    afterModal(() => cb.current.onFriendPress?.(id));
   }, []);
   // No onCameraChanged: it serialises the full camera state to JS on every rendered frame while following.
   // A native observer reports at most every CAMERA_POLL_MS; viewport and sprite bearing are read then.

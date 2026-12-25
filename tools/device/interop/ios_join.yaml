@@ -1,0 +1,99 @@
+appId: app.crewmap.preview
+name: Interop, iPhone side - join the Android crew by code, chat both ways, see its position
+---
+# Run by .github/workflows/ios-simulator.yml when `invite` is given. INVITE: the join code. The other side is
+# android_exchange.yaml, already waiting. Names and texts here must match it
+# and be ordinary words, or the iPhone keyboard corrects them.
+- launchApp:
+    permissions:
+      location: always
+      notifications: allow
+- extendedWaitUntil:
+    visible:
+      id: onb-name
+    timeout: 60000
+- tapOn:
+    id: onb-name
+- inputText: Test iPhone
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: onb-back
+    timeout: 15000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-tab-hair
+    timeout: 60000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-car-.*
+    timeout: 30000
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-crew-name
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: join-code-field
+    timeout: 20000
+- tapOn:
+    id: join-code-field
+- inputText: ${INVITE}
+- pressKey: Enter
+# The app itself asks the crew for up to 10 minutes.
+- extendedWaitUntil:
+    visible:
+      id: open-search
+    timeout: 660000
+- takeScreenshot: interop-ios-1-joined
+- tapOn:
+    id: open-crew
+- extendedWaitUntil:
+    visible:
+      id: member-Test Android
+    timeout: 120000
+- takeScreenshot: interop-ios-2-member
+- tapOn:
+    id: open-chat
+- extendedWaitUntil:
+    visible:
+      id: chat-input
+    timeout: 20000
+- tapOn:
+    id: chat-input
+- inputText: hello from apple
+- tapOn:
+    id: chat-send
+- extendedWaitUntil:
+    visible: ".*hello from android.*"
+    timeout: 300000
+- takeScreenshot: interop-ios-3-chat
+- tapOn:
+    id: header-back
+- extendedWaitUntil:
+    visible:
+      id: member-Test Android
+    timeout: 20000
+- tapOn:
+    id: member-Test Android
+# Olympic Stadium to Notre-Dame Basilica, straight line: 5.9 km. The exact number needs the Android position.
+- scrollUntilVisible:
+    element:
+      id: friend-away
+      text: ".*(5[.,][89]|6[.,]0) km.*"
+    timeout: 120000
+- takeScreenshot: interop-ios-4-position
+- assertNotVisible:
+    id: error-boundary
+# Stay online while the Android side reads this phone's position.
+- extendedWaitUntil:
+    visible:
+      id: interop-hold
+    timeout: 90000
+    optional: true

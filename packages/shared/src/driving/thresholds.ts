@@ -96,4 +96,3 @@ export const DRIVING_THRESHOLDS = {
   },
 } as const;
 
-export type DrivingThresholds = typeof DRIVING_THRESHOLDS;

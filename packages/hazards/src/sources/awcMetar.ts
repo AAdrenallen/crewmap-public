@@ -7,7 +7,6 @@ import type { FetchContext, Hazard, HazardSource, HttpGet } from '../types';
  * Only surfaces severe driving-weather hazards: dense fog (< 1.5 SM), freezing rain/drizzle, or high crosswind gusts (>= 40 kt).
  */
 export const AWC_METAR_URL = 'https://aviationweather.gov/api/data/metar';
-export const AWC_METAR_CREDIT = 'NOAA Aviation Weather Center (METAR)';
 export const AWC_MIN_INTERVAL_MS = 15 * 60_000;
 
 export function inNorthAmericaBox(b: BBox): boolean {

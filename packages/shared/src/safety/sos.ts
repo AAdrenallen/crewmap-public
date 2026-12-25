@@ -50,7 +50,6 @@ export type SosMsg =
   | { v: 1; s: 'start' | 'update'; id: string; t: number; until: number; lat: number | null; lng: number | null; acc: number | null; bat: number | null }
   | { v: 1; s: 'stop'; id: string; t: number };
 
-export type SosStopReason = 'cancel' | 'timeout';
 
 export class SosSession {
   private id: string | null = null;

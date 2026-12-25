@@ -15,7 +15,7 @@ export type HazardSourceId =
   | 'anon';
 
 /** Any feed with a health tracker: hazard sources plus the map-point feeds (D64). */
-export type FeedSourceId = HazardSourceId | 'regie' | 'osm-poi' | 'mtmd-cam' | 'ocm' | 'eccc' | 'nws' | 'cbsa' | 'wiki';
+export type FeedSourceId = HazardSourceId | 'regie' | 'osm-poi' | 'mtmd-cam' | 'ocm' | 'eccc' | 'nws' | 'cbsa' | 'wiki' | 'snowLots' | 'aqhi' | 'bixi';
 
 export type HazardType =
   | 'police'

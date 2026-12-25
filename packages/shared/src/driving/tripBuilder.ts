@@ -44,10 +44,6 @@ export class DrivingPipeline {
     return this.detector.currentState;
   }
 
-  get currentTripId(): string | null {
-    return this.events ? this.tripId : null;
-  }
-
   activity(a: ActivitySample): void {
     this.detector.onActivity(a);
   }

@@ -57,7 +57,8 @@ export const appleMusic: AppleMusicPlayer | null = mod
       },
       requestAuth: () => safe(() => mod.requestAuth(), 'denied' as const),
       playStoreId: (id, mode) => safe(() => mod.playStoreId(id, mode), false),
-      playlists: () => safe(async () => (await mod.playlists()).map((p) => ({ id: p.id, title: p.title, count: p.count, art: p.art ?? null })), []),
+      // Not `safe`: a failed read must not look like an empty library.
+      playlists: async () => (await mod.playlists()).map((p) => ({ id: p.id, title: p.title, count: p.count, art: p.art ?? null })),
       playPlaylist: (id) => safe(() => mod.playPlaylist(id), false),
     }
   : null;

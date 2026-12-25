@@ -12,6 +12,8 @@ import { useApp } from '../core/store';
 import { useBackClose } from '../ui/useBackClose';
 import { Button, Card, Field, H, T } from '../ui/kit';
 import { IconTile } from '../ui/screens-common/Icon';
+import { ConfirmSheet } from '../ui/ConfirmSheet';
+import { useNotice } from '../ui/useNotice';
 import { useTheme } from '../ui/theme';
 
 /** Tapped parked car (D67): when, where, how far; Walk there, a note, Forget, and an explicit share with the crew. */
@@ -26,7 +28,11 @@ export default function ParkedSheet() {
   const crew = useApp((s) => s.circle);
   const [note, setNote] = useState(spot?.note ?? '');
   const [shared, setShared] = useState(false);
+  const [forgetAsk, setForgetAsk] = useState(false);
+  const { notice, attempt } = useNotice('top');
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => setNote(spot?.note ?? ''), [spot?.tripId]);
+  if (!spot && leaving) return <View style={{ flex: 1, backgroundColor: th.bg }} />;
   if (!spot) {
     return (
       <View style={{ flex: 1, backgroundColor: th.bg, justifyContent: 'center', padding: 24, gap: 16 }}>
@@ -44,6 +50,7 @@ export default function ParkedSheet() {
     return note.trim() !== spot.note ? noteParked(note) : Promise.resolve();
   };
   return (
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
     <ScrollView style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
@@ -75,10 +82,7 @@ export default function ParkedSheet() {
               testID="parked-forget"
               kind="ghost"
               label={t('park.forget')}
-              onPress={() => {
-                void forgetParked();
-                close();
-              }}
+              onPress={() => setForgetAsk(true)}
             />
           </View>
         </View>
@@ -101,15 +105,27 @@ export default function ParkedSheet() {
             disabled={shared}
             onPress={() => {
               setShared(true);
-              void saveNote()
-                .then(() => shareParked((thread, text) => engine.chat.send(thread, text), crew.id))
-                .then((ok) => {
-                  if (!ok) setShared(false);
-                });
+              void attempt(() => saveNote().then(() => shareParked((thread, text) => engine.chat.send(thread, text), crew.id)), t('chat.failed')).then((ok) => {
+                if (!ok) setShared(false);
+              });
             }}
           />
         )}
       </Card>
     </ScrollView>
+    <ConfirmSheet
+      visible={forgetAsk}
+      title={t('park.forgetQ')}
+      message={spot.note || undefined}
+      confirmLabel={t('park.forget')}
+      onCancel={() => setForgetAsk(false)}
+      onConfirm={() => {
+        setForgetAsk(false);
+        setLeaving(true);
+        void attempt(forgetParked).then((ok) => (ok ? close() : setLeaving(false)));
+      }}
+    />
+    {notice}
+    </View>
   );
 }

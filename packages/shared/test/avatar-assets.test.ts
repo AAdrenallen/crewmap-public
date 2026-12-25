@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { AVATAR_PARTS, CAR_COLORS, CARS, DEFAULT_AVATAR, DEFAULT_CAR, HAIR_MORE, hairOf, hairStyles, headingFrame, normalizeAvatar, normalizeCar, randomAvatar, withHair } from '../src/avatar';
 import { en } from '../src/i18n/en';
@@ -8,29 +8,47 @@ interface Ride {
   seat: [number, number, number];
   rider: number;
   pose: Record<'legL' | 'legR' | 'armL' | 'armR', [number, number]> & { lean: number; yaw: number };
+  room?: [number, number, number, number];
 }
 
-const manifest = JSON.parse(readFileSync(new URL('../../../apps/mobile/assets/models/manifest.json', import.meta.url), 'utf8')) as {
+const manifest = JSON.parse(readFileSync(new URL('../../../apps/mobile/assets/models/kit/manifest.json', import.meta.url), 'utf8')) as {
   avatar: Record<string, string[]>;
-  avatarTris: { worstCaseTris: number };
-  cars: Record<string, number>;
+  fits: Record<string, Record<string, string>>;
   rides: Record<string, Ride>;
 };
+/** Written next to the kit by tools/blender/kit2 (pack.py), not bundled: sizes, materials and fit checks. */
+const report = JSON.parse(readFileSync(new URL('../../../tools/blender/kit2/report.json', import.meta.url), 'utf8')) as {
+  parts: Record<string, { tris: number; verts: number; bytes: number; materials: string[] }>;
+  rides: Record<string, { gap: number; head: number; parts: { n: string; min: number[]; max: number[] }[] }>;
+};
+const kitFiles = readdirSync(new URL('../../../apps/mobile/assets/models/kit/', import.meta.url)).filter((f) => f.endsWith('.glb'));
 
 describe('F8a Blender pipeline output matches the app', () => {
-  it('every avatar part id in the config exists in avatar.glb', () => {
+  it('every avatar part id in the config exists in the kit', () => {
     for (const key of ['body', 'hair', 'face', 'top', 'bottom', 'shoes', 'hat', 'glasses', 'accessory'] as const) {
       expect(manifest.avatar[key]!.sort()).toEqual([...(key === 'hair' ? hairStyles() : AVATAR_PARTS[key])].sort());
     }
   });
-  it('≥ 8 rides incl. something silly; within the triangle budget', () => {
-    expect(Object.keys(manifest.cars).sort()).toEqual([...CARS].sort());
+  it('every body has a fitted file for every cut-to-fit part, and the report matches the shipped files', () => {
+    for (const [part, fit] of Object.entries(manifest.fits)) for (const b of AVATAR_PARTS.body) expect(kitFiles, `${part} on ${b}`).toContain(`${fit[b]}.glb`);
+    expect(kitFiles.map((f) => f.slice(0, -4)).sort()).toEqual(Object.keys(report.parts).sort());
+    for (const f of kitFiles) expect(statSync(new URL(`../../../apps/mobile/assets/models/kit/${f}`, import.meta.url)).size, f).toBe(report.parts[f.slice(0, -4)]!.bytes);
+  });
+  it('≥ 8 rides incl. something silly; within the OnePlus 8 envelope (D150)', () => {
+    expect(Object.keys(manifest.rides).sort()).toEqual([...CARS].sort());
     expect(CARS).toContain('hotdog');
-    // 16k: the polished kit (subdivided head, sculpted hair, lashed eyes, cloth seams) for the heaviest variant of
-    // every slot at once (per-body fitted clothes count once); typical outfits are ~9–11k and a bake renders one
-    // avatar at a time, so this stays cheap.
-    expect(manifest.avatarTris.worstCaseTris).toBeLessThanOrEqual(16_000);
-    for (const n of Object.values(manifest.cars)) expect(n).toBeLessThanOrEqual(4000);
+    // Measured there: 2.3M triangles bake in under 35 ms of GPU time, so triangles are cheap; what costs is files,
+    // bytes read and vertices uploaded per character. Heaviest variant of every slot at once:
+    const slots: Record<string, number> = {};
+    for (const [k, p] of Object.entries(report.parts)) {
+      const slot = k.split('_')[0]!;
+      slots[slot] = Math.max(slots[slot] ?? 0, p.bytes);
+      expect(p.tris, k).toBeLessThanOrEqual(slot === 'car' ? 40_000 : 24_000);
+      expect(p.verts, k).toBeLessThan(65_536); // 16-bit indices
+    }
+    const { car, ...worn } = slots;
+    expect(car).toBeLessThanOrEqual(700_000);
+    expect(Object.values(worn).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2_000_000);
   });
   it('every ride has a seat, sane scales and a full rider pose', () => {
     expect(Object.keys(manifest.rides).sort()).toEqual([...CARS].sort());
@@ -90,54 +108,24 @@ describe('normalizeCar (rides from peers on other versions)', () => {
   });
 });
 
-/** Part boxes per ride written by build_assets.py (vehicle-local Blender units, Z up, front = -Y). */
-const geometry = JSON.parse(readFileSync(new URL('../../../tools/blender/rides-geometry.json', import.meta.url), 'utf8')) as Record<
-  string,
-  { parts: { n: string; min: number[]; max: number[] }[]; grips?: number[][] }
->;
-
-type V3 = [number, number, number];
-// avatar kit constants (build_assets.py HEAD_C, HR, HIP_Z, ARM_PIVOT, HAND_OFF)
-const HEAD_Z = 0.74;
-const HEAD_R = 0.22; // skull radius + hair volume
-const HIP_Z = 0.3;
-const rotX = (a: number, [x, y, z]: V3): V3 => [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
-const rotY = (a: number, [x, y, z]: V3): V3 => [x * Math.cos(a) + z * Math.sin(a), y, -x * Math.sin(a) + z * Math.cos(a)];
-const rotZ = (a: number, [x, y, z]: V3): V3 => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z];
-/** Avatar-local point -> vehicle units, exactly as kit.ts buildRide / preview_rides.py compose the rider. */
-function riderPoint(r: Ride, p: V3): V3 {
-  const k = r.rider / r.scale;
-  const q = rotZ(r.pose.yaw, rotX(r.pose.lean, [p[0] * k, p[1] * k, (p[2] - HIP_Z) * k]));
-  return [r.seat[0] + q[0], r.seat[1] + q[1], r.seat[2] + q[2]];
-}
-function handOf(r: Ride, side: -1 | 1): V3 {
-  const [rx, rz] = r.pose[side < 0 ? 'armL' : 'armR'];
-  const local = rotX(rx, rotY(-rz, [side * 0.026, 0, -0.217]));
-  return riderPoint(r, [side * 0.13 + local[0], local[1], 0.53 + local[2]]);
-}
-const boxDist = (c: V3, b: { min: number[]; max: number[] }) =>
-  Math.hypot(...c.map((v, i) => Math.max(b.min[i]! - v, 0, v - b.max[i]!)));
-
-describe('riders fit their rides (manifest + part boxes)', () => {
-  it('the head never intersects any part of the vehicle', () => {
+describe('riders fit their rides (checks written by the asset build)', () => {
+  it('closed vehicles leave room for hats: no roof straight above, and never less than the bare head', () => {
+    // half sizes round the skull: side, front, back, up (kit.ts squeezes hats and big hair into them)
     for (const [model, r] of Object.entries(manifest.rides)) {
-      const head = riderPoint(r, [0, 0, HEAD_Z]);
-      const radius = (HEAD_R * r.rider) / r.scale;
-      for (const part of geometry[model]!.parts) expect(boxDist(head, part), `${model}: head in ${part.n}`).toBeGreaterThan(radius);
+      if (!r.room) continue;
+      [0.165, 0.205, 0.185, 0.25].forEach((min, i) => expect(r.room![i], `${model}: room ${i}`).toBeGreaterThan(min));
     }
   });
-  it('closed cars: the whole head is above the roof', () => {
-    for (const [model, g] of Object.entries(geometry)) {
-      if (!g.parts.some((p) => p.n.includes('cabin'))) continue;
-      const r = manifest.rides[model]!;
-      const chin = riderPoint(r, [0, 0, HEAD_Z])[2] - (HEAD_R * r.rider) / r.scale;
-      const roof = Math.max(...g.parts.map((p) => p.max[2]!));
-      expect(chin, model).toBeGreaterThan(roof);
-    }
+  it('the skull never touches the vehicle', () => {
+    for (const [model, r] of Object.entries(report.rides)) expect(r.head, `${model}: nearest solid part, in skull radii`).toBeGreaterThan(1);
+  });
+  it('hands and feet reach the controls', () => {
+    // vehicle units; a hand is about 0.1 units across on the cars and 0.05 on the small rides
+    for (const [model, r] of Object.entries(report.rides)) expect(r.gap, model).toBeLessThan(0.02);
   });
   it('every wheel is attached to the body (part boxes touch, transitively)', () => {
     const tol = 0.006;
-    for (const [model, g] of Object.entries(geometry)) {
+    for (const [model, g] of Object.entries(report.rides)) {
       const touch = (a: (typeof g.parts)[0], b: (typeof g.parts)[0]) => [0, 1, 2].every((i) => a.min[i]! - tol <= b.max[i]! && b.min[i]! - tol <= a.max[i]!);
       const vol = (p: (typeof g.parts)[0]) => p.max.reduce((s, v, i) => s * (v - p.min[i]!), 1);
       const start = g.parts.reduce((a, b) => (vol(b) > vol(a) ? b : a));
@@ -154,16 +142,6 @@ describe('riders fit their rides (manifest + part boxes)', () => {
       const loose = g.parts.filter((p) => !seen.has(p)).map((p) => p.n);
       expect(loose.filter((n) => n.includes('tyre')), `${model}: floating wheels`).toEqual([]);
       expect(loose, `${model}: floating parts`).toEqual([]);
-    }
-  });
-  it('hands hold the grips on bar rides', () => {
-    for (const [model, g] of Object.entries(geometry)) {
-      if (!g.grips) continue;
-      const r = manifest.rides[model]!;
-      ([-1, 1] as const).forEach((side, i) => {
-        const d = Math.hypot(...handOf(r, side).map((v, j) => v - g.grips![i]![j]!));
-        expect(d, `${model} hand ${side}`).toBeLessThan(0.005);
-      });
     }
   });
 });

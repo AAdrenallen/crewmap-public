@@ -9,5 +9,6 @@ source "$ROOT/tools/env.sh"
 unset APP_VARIANT
 bash "$ROOT/tools/android-variant.sh" require dev || { echo "android-dev: android/ is not prebuilt for the dev variant (see the header of this script)"; exit 1; }
 bash "$ROOT/tools/device/adb-heal.sh"
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 (cd "$ROOT/apps/mobile/android" && ./gradlew :app:installDebug -x lint --console=plain)
 bash "$ROOT/tools/dev-relaunch.sh"

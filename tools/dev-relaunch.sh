@@ -4,6 +4,7 @@
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 source "$ROOT/tools/env.sh"
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 powershell -NoProfile -Command "\$p=(Get-NetTCPConnection -LocalPort 8081 -State Listen -ErrorAction SilentlyContinue).OwningProcess|Select-Object -Unique; foreach(\$id in \$p){ if((Get-Process -Id \$id).ProcessName -eq 'node'){ Stop-Process -Id \$id -Force } }" || true
 cd "$ROOT/apps/mobile"
 unset CI

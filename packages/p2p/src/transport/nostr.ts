@@ -1,11 +1,15 @@
 import { finalizeEvent, getEventHash, getPublicKey, verifyEvent } from 'nostr-tools/pure';
 import type { CircleState } from '../crypto/circle';
 import { b64, hex, keyedHash, u32be, unb64, utf8 } from '../crypto/sodium';
-import { KIND_DURABLE, KIND_EPHEMERAL, type NostrEvent, type NostrFilter, type RelayPool } from './types';
+import { PresenceLive } from './presenceLive';
+import { KIND_DURABLE, KIND_EPHEMERAL, systemClock, type Clock, type NostrEvent, type NostrFilter, type RelayPool } from './types';
 
 const DAY_MS = 86_400_000;
 /** Sender clock skew (behind) the live circle subscription still accepts (D136 follow-up). */
 export const LIVE_SKEW_S = 6 * 3600;
+
+/** Longest a stored event waits for the rest of its relay's answer before it is handed on. */
+export const STORED_HOLD_MS = 400;
 
 export function dayIndex(t: number): number {
   return Math.floor(t / DAY_MS);
@@ -16,18 +20,74 @@ export function dayIndex(t: number): number {
  * Derived from the epoch key, so it also changes on every rotation.
  */
 export function authorKey(st: CircleState, epoch: number, deviceId: string, day: number): Uint8Array {
+  return authorPair(st, epoch, deviceId, day).sk;
+}
+
+function authorPair(st: CircleState, epoch: number, deviceId: string, day: number): { sk: Uint8Array; pk: string } {
   const key = st.epochKeys.get(epoch);
   if (!key) throw new Error('no epoch key');
   for (let ctr = 0; ctr < 8; ctr++) {
     const sk = keyedHash(key, 'nostr-author', utf8(deviceId), u32be(day), u32be(ctr));
     try {
-      getPublicKey(sk); // throws if not a valid secp256k1 scalar (probability ~2^-128)
-      return sk;
+      // Throws if not a valid secp256k1 scalar (probability ~2^-128).
+      return { sk, pk: getPublicKey(sk) };
     } catch {
       continue;
     }
   }
   throw new Error('could not derive author key');
+}
+
+/**
+ * Public author keys already worked out. One costs a secp256k1 multiplication in plain JS, and opening the presence
+ * stream needs several per friend (days, previous epoch). Kept for the life of the process, and by the app on disk
+ * (`entries` / `load`): the phone holds the epoch keys they come from anyway.
+ */
+export class AuthorKeys {
+  private readonly m = new Map<string, string>();
+  /** Something new since `entries()`. */
+  dirty = false;
+
+  of(st: CircleState, epoch: number, deviceId: string, day: number): string {
+    const k = `${hex(keyedHash(st.epochKeys.get(epoch)!, 'author-cache')).slice(0, 16)}|${deviceId}|${day}`;
+    let pk = this.m.get(k);
+    if (!pk) {
+      pk = authorPair(st, epoch, deviceId, day).pk;
+      if (this.m.size >= AUTHOR_KEYS_MAX) this.m.delete(this.m.keys().next().value!);
+      this.m.set(k, pk);
+      this.dirty = true;
+    }
+    return pk;
+  }
+
+  /** Keys of days around `now` (the rest is never asked for again). */
+  entries(now: number): [string, string][] {
+    this.dirty = false;
+    const day = dayIndex(now);
+    return [...this.m].filter(([k]) => Math.abs(Number(k.slice(k.lastIndexOf('|') + 1)) - day) <= 2);
+  }
+
+  load(saved: unknown): void {
+    if (!Array.isArray(saved)) return;
+    for (const e of saved as unknown[]) if (Array.isArray(e) && typeof e[0] === 'string' && /^[0-9a-f]{64}$/.test(String(e[1])) && !this.m.has(e[0])) this.m.set(e[0], String(e[1]));
+  }
+}
+const AUTHOR_KEYS_MAX = 1000;
+/** Shared by every crew and router of this process. */
+export const authorKeys = new AuthorKeys();
+
+/**
+ * What a relay hands us, before it is used. Our own kinds carry sealed payloads: whoever sent them is proven by the
+ * envelope (or sealed box) inside, with libsodium. So only the id is checked here (it must be the hash of the content,
+ * or a relay could make us skip the real event). Every other kind needs its Nostr signature, a slow pure-JS check.
+ */
+export function acceptEvent(ev: NostrEvent): boolean {
+  if (ev.kind !== KIND_DURABLE && ev.kind !== KIND_EPHEMERAL) return verifyEvent(ev);
+  try {
+    return getEventHash(ev) === ev.id;
+  } catch {
+    return false;
+  }
 }
 
 /** Circle broadcast topic for a day (only members can compute it). */
@@ -117,6 +177,13 @@ export class ReplayCursors {
   }
 }
 
+/** What an opened envelope says about itself. */
+export interface SealedInfo {
+  kind: string;
+  sender: string;
+  sentAt: number;
+}
+
 export interface PublishOptions {
   durable: boolean;
   /** For durable events: NIP-40 expiration, seconds from now. */
@@ -147,8 +214,18 @@ export class NostrCarrier {
     /** D136 replay cursors (the app keeps one per crew across router restarts). */
     readonly cursors = new ReplayCursors(),
     private readonly clock: () => number = () => Date.now(),
+    private readonly timers: Pick<Clock, 'setTimeout' | 'clearTimeout'> = systemClock,
   ) {
     this.seen = seen;
+  }
+
+  /** Releases what the current main subscription still holds back (see `subscribe`). */
+  private releaseStored: (drop?: boolean) => void = () => undefined;
+  /** `drop`: the router is stopping and could not acknowledge anything: held events are forgotten, so the next replay brings them. */
+  private closeMain(drop = false): void {
+    for (const s of this.subs) s.close();
+    this.subs = [];
+    this.releaseStored(drop);
   }
 
   /** created_at of recently held event ids, so a duplicate copy from a slower relay still advances that relay's cursor. */
@@ -216,6 +293,11 @@ export class NostrCarrier {
   /**
    * Subscribe to the circle topics for yesterday, today and tomorrow (clock skew around midnight), for the current and previous epoch (rotation grace),
    * plus our unicast topics. `sinceS` replays durable events we missed while offline.
+   *
+   * Relays answer with the newest stored event first. Many messages only make sense in the order they were sent (an
+   * "all fine" after a check-in alert, a "close" after its "start"), so the stored part of an answer is held until that
+   * relay says it is complete (EOSE), at most STORED_HOLD_MS, and handed on oldest first. (After a dropped socket the pool
+   * repeats the request on its own; that answer still comes newest first.)
    */
   subscribe(
     relays: string[],
@@ -226,8 +308,7 @@ export class NostrCarrier {
     /** D135 hub: also the unicast topics of these followers (their inbox comes down through this phone). */
     alsoFor: readonly string[] = [],
   ): void {
-    for (const s of this.subs) s.close();
-    this.subs = [];
+    this.closeMain();
     if (relays.length === 0) return;
     const day = dayIndex(now);
     const topics: string[] = [];
@@ -250,23 +331,47 @@ export class NostrCarrier {
       if (t - startMs < REPLAY_CURSOR.settleMs) return;
       this.cursors.at.set(url, { s: Math.floor(t / 1000), topics: topicSet });
     };
-    const onevent = (url: string) => (e: NostrEvent) => {
-      touch(url, e.created_at);
-      this.noteCreated(e.id, e.created_at);
-      if (this.markSeen(e.id)) return;
+    const deliver = (e: NostrEvent) => {
       try {
         onEnvelope(unb64(e.content), e);
       } catch {
         // Not base64 / not ours: ignore.
       }
     };
-    const params = (url: string) => ({
+    let held: NostrEvent[] = [];
+    let timer: unknown = null;
+    const release = (drop = false) => {
+      if (timer !== null) this.timers.clearTimeout(timer);
+      timer = null;
+      const burst = held;
+      held = [];
+      if (drop) {
+        for (const e of burst) this.seen.delete(e.id);
+        return;
+      }
+      // Newest first as received: reversed, then sorted (stable), so events of one second keep their order too.
+      for (const e of burst.reverse().sort((a, b) => a.created_at - b.created_at)) deliver(e);
+    };
+    this.releaseStored = release;
+    const onevent = (url: string, answer: { complete: boolean }) => (e: NostrEvent) => {
+      touch(url, e.created_at);
+      this.noteCreated(e.id, e.created_at);
+      if (this.markSeen(e.id)) return;
+      if (answer.complete) return deliver(e);
+      held.push(e);
+      timer ??= this.timers.setTimeout(() => release(), STORED_HOLD_MS);
+    };
+    const params = (url: string, answer = { complete: false }) => ({
+      oneose: () => {
+        answer.complete = true;
+        release();
+      },
       alreadyHaveEvent: (id: string) => {
         if (!this.seen.has(id)) return false;
         touch(url, this.createdOf.get(id));
         return true;
       },
-      onevent: onevent(url),
+      onevent: onevent(url, answer),
     });
     // D136 follow-up: relays apply `since` to live events by the sender's created_at, so a sender whose clock runs
     // behind loses live events. Per main REQ, a second one with `limit: 0` (no stored events) ending just below its
@@ -307,8 +412,9 @@ export class NostrCarrier {
 
   /**
    * Presence-topic interest: a live subscription from now (no history) plus, per friend, one small REQ for the newest
-   * fix not already held (`since` = the held fix's second, else the presence TTL; `limit` covers the broadcast plus
-   * every tier copy of one fix). Both filter on the friends' derived author keys, so our own echoes are never
+   * fix not already held (`since` = the held fix's second, else the presence TTL). `limit` 2 is the broadcast plus one
+   * tier copy; a friend whose answer holds a tier copy may send more of them per fix (one per view), so ours may be
+   * missing: only then the rest of that fix is asked for. Both filter on the friends' derived author keys, so our own echoes are never
    * downloaded. `historic` marks events from the per-friend fetch. `on` false (or no friends) closes it.
    */
   subscribePresence(
@@ -318,7 +424,8 @@ export class NostrCarrier {
     friends: { id: string; heldS?: number }[],
     on: boolean,
     fetchRelays: string[],
-    onEnvelope: (env: Uint8Array, ev: NostrEvent, historic: boolean) => void,
+    /** Returns what was sealed inside; nothing when it does not open. */
+    onEnvelope: (env: Uint8Array, ev: NostrEvent, historic: boolean) => SealedInfo | void,
     /** False (D135 member of a hub): no live stream, only the per-friend newest-fix fetch. */
     live = true,
   ): void {
@@ -335,47 +442,70 @@ export class NostrCarrier {
     const firstFetchDay = dayIndex(now - LATEST_PRESENCE_LOOKBACK_S * 1000 - 3_600_000);
     const fetchDays = [...Array.from({ length: day - firstFetchDay + 1 }, (_, i) => firstFetchDay + i), ...tomorrow];
     const topicsFor = (days: number[]) => epochs.flatMap((ep) => days.map((d) => presenceTopic(st, ep, d)));
-    const authorsFor = (id: string, days: number[]) => epochs.flatMap((ep) => days.map((d) => getPublicKey(authorKey(st, ep, id, d))));
-    const handler = (historic: boolean) => (e: NostrEvent) => {
+    const authorsFor = (id: string, days: number[]) => epochs.flatMap((ep) => days.map((d) => authorKeys.of(st, ep, id, d)));
+    const handler = (historic: boolean, tier: () => void = () => undefined) => (e: NostrEvent) => {
       if (this.markSeen(e.id)) return;
       try {
-        onEnvelope(unb64(e.content), e, historic);
+        const m = onEnvelope(unb64(e.content), e, historic);
+        if (m?.kind === 'presence-tier') tier();
+        return m;
       } catch {
         // Not base64 / not ours: ignore.
       }
     };
     const have = (id: string) => this.seen.has(id);
-    const liveFilter: NostrFilter = { kinds: [KIND_EPHEMERAL, KIND_DURABLE], '#t': topicsFor(liveDays), authors: friends.flatMap((f) => authorsFor(f.id, liveDays)), since: nowS };
-    if (live) this.presenceSubs.push(this.pool.subscribe(relays, liveFilter, { alreadyHaveEvent: have, onevent: handler(false) }));
-    const limit = 2;
+    if (live) {
+      const keys = new Map(friends.map((f) => [f.id, authorsFor(f.id, liveDays)]));
+      const topics = topicsFor(liveDays);
+      this.live = new PresenceLive(this.pool, relays, friends.map((f) => f.id), {
+        // Presence was stored before this topic existed: no build ever sends it as an ephemeral event.
+        filterFor: (ids, since) => ({ kinds: [KIND_DURABLE], '#t': topics, authors: ids.flatMap((id) => keys.get(id) ?? []), since }),
+        have,
+        onevent: handler(false),
+        marginS: () => this.cursors.marginS(friends.map((f) => f.id)),
+        clock: this.clock,
+        timers: this.timers,
+      });
+    }
+    const fetch = (filter: NostrFilter, limit: number) => {
+      let tiered = false;
+      const box: { sub: { close(): void } | null; done: boolean } = { sub: null, done: false };
+      const at = this.presenceSubs;
+      box.sub = this.pool.subscribe(fetchRelays, { ...filter, limit }, {
+        alreadyHaveEvent: have,
+        onevent: handler(true, () => (tiered = true)),
+        oneose: () => {
+          if (box.done) return;
+          box.done = true;
+          box.sub?.close();
+          // Not after this subscription was replaced or closed (closePresence swaps the list).
+          if (tiered && limit === 2 && at === this.presenceSubs) fetch(filter, friends.length + 2);
+        },
+      });
+      if (box.done) box.sub.close();
+      else this.presenceSubs.push(box.sub);
+    };
     for (const f of fetchRelays.length ? friends : []) {
       const sinceS = Math.max(nowS - LATEST_PRESENCE_LOOKBACK_S, f.heldS ? f.heldS + 1 : 0);
       if (sinceS >= nowS) continue;
       // Only the days from the held fix (or the lookback) on.
       const days = fetchDays.filter((d) => d >= dayIndex(sinceS * 1000) - 1);
-      const filter: NostrFilter = { kinds: [KIND_DURABLE], '#t': topicsFor(days), authors: authorsFor(f.id, days), since: sinceS, until: nowS - 1, limit };
-      const box: { sub: { close(): void } | null; done: boolean } = { sub: null, done: false };
-      box.sub = this.pool.subscribe(fetchRelays, filter, {
-        alreadyHaveEvent: have,
-        onevent: handler(true),
-        oneose: () => {
-          box.done = true;
-          box.sub?.close();
-        },
-      });
-      if (box.done) box.sub.close();
-      else this.presenceSubs.push(box.sub);
+      const filter: NostrFilter = { kinds: [KIND_DURABLE], '#t': topicsFor(days), authors: authorsFor(f.id, days), since: sinceS, until: nowS - 1 };
+      fetch(filter, 2);
     }
   }
 
+  private live: PresenceLive | null = null;
+
   closePresence(): void {
+    this.live?.close();
+    this.live = null;
     for (const s of this.presenceSubs) s.close();
     this.presenceSubs = [];
   }
 
   close(): void {
-    for (const s of this.subs) s.close();
-    this.subs = [];
+    this.closeMain(true);
     this.closePresence();
   }
 
@@ -432,13 +562,7 @@ export class NostrCarrier {
     t: { createdAt: number; durable: boolean; expiration: number | null; presenceTopic: boolean; to: string | null; sig: string },
   ): NostrEvent | null {
     const day = dayIndex(t.createdAt * 1000);
-    const pkKey = `${sender}|${ep}|${day}`;
-    let pubkey = this.pubkeyCache.get(pkKey);
-    if (!pubkey) {
-      pubkey = getPublicKey(authorKey(st, ep, sender, day));
-      if (this.pubkeyCache.size >= 64) this.pubkeyCache.delete(this.pubkeyCache.keys().next().value!);
-      this.pubkeyCache.set(pkKey, pubkey);
-    }
+    const pubkey = authorKeys.of(st, ep, sender, day);
     const topic = t.to ? recipientTopic(st, ep, t.to, day) : t.presenceTopic ? presenceTopic(st, ep, day) : circleTopic(st, ep, day);
     const tags: string[][] = [['t', topic]];
     if (t.expiration !== null) tags.push(['expiration', String(t.expiration)]);
@@ -450,8 +574,6 @@ export class NostrCarrier {
       return null;
     }
   }
-
-  private readonly pubkeyCache = new Map<string, string>();
 
   private classKey = '';
   private classMap = new Map<string, string>();

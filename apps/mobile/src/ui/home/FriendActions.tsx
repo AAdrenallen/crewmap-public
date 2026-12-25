@@ -6,6 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
 import type { FriendView } from '../../core/store';
+import { afterModal, MODAL_ORIENTATIONS } from '../afterModal';
 import { Bouncy, Icon, type IconName } from '../kit';
 import { elevation, radius, type, useTheme } from '../theme';
 
@@ -24,7 +25,7 @@ export function FriendActions({ friend, onClose, onLocate, order }: { friend: Fr
   const pr = friend.presence;
   const go = (fn: () => void) => () => {
     onClose();
-    fn();
+    afterModal(fn, 100); // closes without an animation
   };
   const items: { key: string; icon: IconName; label: string; onPress: () => void }[] = [
     { key: 'chat', icon: 'send', label: t('friend.message'), onPress: go(() => router.push({ pathname: '/chat/[id]', params: { id } })) },
@@ -54,7 +55,7 @@ export function FriendActions({ friend, onClose, onLocate, order }: { friend: Fr
     if (order.index < order.count - 1) items.push({ key: 'down', icon: 'chevronDown', label: t('home.moveDown'), onPress: mv('down') });
   }
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: th.scrim }]} onPress={onClose} accessibilityLabel={t('common.close')} />
       <View style={styles.center} pointerEvents="box-none">
         <Animated.View style={[styles.card, { backgroundColor: th.card, borderColor: th.separator }, elevation.high, style]}>

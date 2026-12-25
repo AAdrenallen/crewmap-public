@@ -13,6 +13,7 @@ import { AvatarStage } from '../ui/avatar/AvatarStage';
 import { Button } from '../ui/kit';
 import { useTheme } from '../ui/theme';
 import { Icon } from '../ui/screens-common/Icon';
+import { appear } from '../ui/motion';
 
 type Mode = 'look' | 'car';
 const MODES: readonly Mode[] = ['look', 'car'];
@@ -55,7 +56,7 @@ export default function AvatarEditor() {
         <View style={{ height: StyleSheet.hairlineWidth * 2, marginHorizontal: 16, backgroundColor: th.border }} />
         <ScrollView contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12, gap: 16 }}>
           {showCar ? (
-            <Animated.View key="car" entering={FadeIn.duration(180)}>
+            <Animated.View key="car" entering={appear(FadeIn.duration(180))}>
               <RidePicker car={car} onChange={setCar} layout="wrap" testPrefix="avatar" />
             </Animated.View>
           ) : (

@@ -1,4 +1,5 @@
 import { Asset } from 'expo-asset';
+import { recordError } from './errorLog';
 import { File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 import { platform } from '@crewmap/platform';
@@ -630,10 +631,15 @@ export class Emotes {
     if (!driving && AppState.currentState === 'active' && (await this.liveStreak(from, id, msg))) return;
     let clipUri: string | undefined;
     if (msg.preset === 'custom' && msg.clip) {
-      const f = new File(Paths.cache, `emote-${id.replace(/[^a-z0-9]/gi, '')}.m4a`);
-      f.create({ overwrite: true });
-      f.write(msg.clip, { encoding: 'base64' });
-      clipUri = f.uri;
+      // A full disk costs the sound, never the emote.
+      try {
+        const f = new File(Paths.cache, `emote-${id.replace(/[^a-z0-9]/gi, '')}.m4a`);
+        f.create({ overwrite: true });
+        await f.write(msg.clip, { encoding: 'base64' });
+        clipUri = f.uri;
+      } catch (e) {
+        recordError('js', e);
+      }
     }
     const storedMsg = clipUri && msg.clip ? { ...msg, clip: undefined } : msg;
     const showPopup = emotePopup(fc.ctx, fc.next, s.settings.drivingEmotePopups);

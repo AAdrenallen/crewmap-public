@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, type PressableProps, type ScrollViewProps, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { FadeInDown, FadeOutUp, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -7,6 +7,7 @@ import { t } from '@crewmap/shared/i18n';
 import { presenceFreshAt } from '@crewmap/shared/location';
 import { Icon, type IconName } from './kitIcons';
 import { elevation, font, hit, motion, palette, radius, space, type as typo, useTheme } from './theme';
+import { appear } from './motion';
 
 /** Presence freshness for avatar dots: live < 5 min, stale after, off when paused or unknown. */
 export function presenceState(f: { paused: boolean; presence: { t: number; seen?: number; receivedAt?: number } | null | undefined }): 'live' | 'stale' | 'off' {
@@ -27,9 +28,11 @@ export function Bouncy({
 }: PressableProps & { style?: StyleProp<ViewStyle>; haptic?: 'tap' | 'select' | 'bounce' | null; scaleTo?: number; children: ReactNode }) {
   const s = useSharedValue(1);
   const o = useSharedValue(1);
-  const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }], opacity: o.value }));
   // Flex sizing must sit on the Pressable (the outer flex child), not only on the animated inner view.
   const flat = StyleSheet.flatten(style) ?? {};
+  // The press dim multiplies the caller's own opacity; replacing it made disabled buttons look enabled.
+  const base = typeof flat.opacity === 'number' ? flat.opacity : 1;
+  const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }], opacity: o.value * base }));
   const outer: ViewStyle = { flex: flat.flex, flexGrow: flat.flexGrow, flexShrink: flat.flexShrink, flexBasis: flat.flexBasis, alignSelf: flat.alignSelf };
   return (
     <Pressable
@@ -92,7 +95,6 @@ export function Button({
         styles.button,
         compact && styles.buttonCompact,
         { backgroundColor: bg, opacity: disabled ? 0.4 : 1, borderColor: kind === 'ghost' ? th.border : 'transparent' },
-        kind === 'primary' && !disabled ? elevation.low : null,
       ]}
     >
       {loading ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} size={20} color={fg} /> : null}
@@ -178,9 +180,10 @@ export function ControlGroup({ items }: { items: { icon: IconName; label: string
   );
 }
 
-export function Card({ children, style, flat }: { children: ReactNode; style?: StyleProp<ViewStyle>; flat?: boolean }) {
+/** Page surface: flat (D152). Depth is for things that float over the map. */
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   const th = useTheme();
-  return <View style={[{ backgroundColor: th.card, borderRadius: radius.l, padding: space(4), borderWidth: 1, borderColor: th.border }, !flat && !th.dark ? elevation.low : null, style]}>{children}</View>;
+  return <View style={[{ backgroundColor: th.card, borderRadius: radius.m, padding: space(4) }, style]}>{children}</View>;
 }
 
 export function H({ children, style }: { children: ReactNode; style?: object }) {
@@ -204,7 +207,11 @@ export function T({ children, soft, style, numberOfLines, testID }: { children: 
 /** Section label above a group of rows. */
 export function SectionLabel({ children }: { children: ReactNode }) {
   const th = useTheme();
-  return <Text style={[typo.overline, { color: th.textFaint, marginTop: space(2), marginLeft: space(1) }]}>{children}</Text>;
+  return (
+    <Text accessibilityRole="header" style={[typo.small, { color: th.textSoft, marginTop: space(1), marginLeft: space(4) }]}>
+      {children}
+    </Text>
+  );
 }
 
 /**
@@ -362,6 +369,45 @@ export function Chip({ label, active, onPress, testID, icon }: { label: string; 
   );
 }
 
+export interface ActionTile {
+  key: string;
+  icon: IconName;
+  label: string;
+  onPress: () => void;
+  testID?: string;
+  badge?: number;
+  disabled?: boolean;
+}
+
+/** The few main actions of a screen (D152): equal tiles in one row, one colour. Everything else belongs in a list below. */
+export function ActionTiles({ items, large }: { items: ActionTile[]; large?: boolean }) {
+  const th = useTheme();
+  return (
+    <View style={styles.tiles}>
+      {items.map((it) => (
+        <Bouncy
+          key={it.key}
+          testID={it.testID}
+          accessibilityLabel={it.label}
+          accessibilityState={{ disabled: !!it.disabled }}
+          disabled={it.disabled}
+          onPress={it.onPress}
+          style={[styles.tile, { backgroundColor: th.card, minHeight: large ? 96 : 76, opacity: it.disabled ? 0.4 : 1 }]}
+        >
+          <View>
+            <Icon name={it.icon} size={large ? 30 : 24} color={th.accent} />
+            {!!it.badge && <CountBadge n={it.badge} style={styles.tileBadge} />}
+          </View>
+          {/* One long word shrinks instead of breaking in the middle (Russian, large text). */}
+          <Text maxFontSizeMultiplier={1.3} numberOfLines={it.label.includes(' ') ? 2 : 1} adjustsFontSizeToFit minimumFontScale={0.7} style={[typo.caption, font('semibold'), { color: th.text, textAlign: 'center' }]}>
+            {it.label}
+          </Text>
+        </Bouncy>
+      ))}
+    </View>
+  );
+}
+
 /** Unread counter dot (chat). */
 export function CountBadge({ n, style, testID }: { n: number; style?: StyleProp<ViewStyle>; testID?: string }) {
   const th = useTheme();
@@ -411,9 +457,9 @@ export function Segmented<T extends string>({ options, value, onChange, testIDPr
               platform.haptics.play('select');
               onChange(o.key);
             }}
-            style={[styles.seg, on && [{ backgroundColor: th.card }, elevation.low]]}
+            style={[styles.seg, on && [{ backgroundColor: th.dark ? th.border : th.card }, elevation.low]]}
           >
-            <Text style={[typo.small, { color: on ? th.text : th.textSoft }]} numberOfLines={1}>
+            <Text maxFontSizeMultiplier={1.3} style={[typo.small, { color: on ? th.text : th.textSoft, textAlign: 'center' }]} numberOfLines={2}>
               {o.label}
             </Text>
           </Pressable>
@@ -460,7 +506,7 @@ export function Sheet({ children, style }: { children: ReactNode; style?: StyleP
 }
 
 /** Centered empty / error state with an icon and optional action. */
-export function EmptyState({ icon, title, action, testID }: { icon: IconName; title: string; action?: { label: string; onPress: () => void }; testID?: string }) {
+export function EmptyState({ icon, title, action, testID }: { icon: IconName; title: string; action?: { label: string; onPress: () => void } | ReactElement; testID?: string }) {
   const th = useTheme();
   return (
     <View testID={testID} style={styles.empty}>
@@ -468,7 +514,7 @@ export function EmptyState({ icon, title, action, testID }: { icon: IconName; ti
         <Icon name={icon} size={30} color={th.textSoft} />
       </View>
       <Text style={[typo.headline, { color: th.textSoft, textAlign: 'center' }]}>{title}</Text>
-      {action && <Button kind="secondary" compact label={action.label} onPress={action.onPress} />}
+      {isValidElement(action) ? action : action ? <Button kind="secondary" compact label={action.label} onPress={action.onPress} /> : null}
     </View>
   );
 }
@@ -479,7 +525,7 @@ export function Toast({ message, icon, tone = 'neutral', onPress, style, testID 
   const bg = tone === 'sun' ? palette.sun : tone === 'danger' ? th.danger : th.dark ? '#F4F6FC' : '#151B2B';
   const fg = tone === 'sun' ? '#1B1200' : tone === 'danger' ? '#FFFFFF' : th.dark ? '#0B0F1A' : '#F4F6FC';
   return (
-    <Animated.View entering={FadeInDown.springify().damping(16)} exiting={FadeOutUp.duration(180)} style={[styles.toast, { backgroundColor: bg }, elevation.high, style]}>
+    <Animated.View entering={appear(FadeInDown.springify().damping(16))} exiting={FadeOutUp.duration(180)} style={[styles.toast, { backgroundColor: bg }, elevation.high, style]}>
       <Pressable testID={testID} accessibilityRole={onPress ? 'button' : 'text'} accessibilityLabel={message} onPress={onPress} style={styles.toastInner}>
         {icon && <Icon name={icon} size={20} color={fg} />}
         <Text style={[typo.small, { color: fg, flexShrink: 1 }]} numberOfLines={2}>
@@ -509,6 +555,9 @@ const styles = StyleSheet.create({
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, marginBottom: space(1) },
   empty: { alignItems: 'center', justifyContent: 'center', gap: space(3), paddingVertical: space(10), paddingHorizontal: space(6) },
   emptyIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
+  tiles: { flexDirection: 'row', gap: space(2) },
+  tile: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space(1.5), borderRadius: radius.m, paddingHorizontal: space(1), paddingVertical: space(2.5) },
+  tileBadge: { position: 'absolute', top: -8, right: -12 },
   toast: { borderRadius: radius.m, maxWidth: '92%' },
   toastInner: { flexDirection: 'row', alignItems: 'center', gap: space(2.5), paddingHorizontal: space(4), paddingVertical: space(3), minHeight: hit },
 });

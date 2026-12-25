@@ -100,12 +100,6 @@ export function hostTake(h: HostSession, id: string): { h: HostSession; item: Qu
   return { h: { ...h, queue: { ...q, items: q.items.filter((i) => i.id !== id), served, current: item } }, item };
 }
 
-/** What the player phone keeps so a killed app comes back hosting (D148): the session plus when it was saved. */
-export interface SavedHost {
-  h: HostSession;
-  at: number;
-}
-
 const ids = (x: unknown, n: number): string[] =>
   Array.isArray(x) ? x.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64).slice(0, n) : [];
 

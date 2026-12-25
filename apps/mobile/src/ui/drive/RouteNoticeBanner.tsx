@@ -5,6 +5,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { lang, t } from '@crewmap/shared/i18n';
 import { formatDistance, formatMinutes } from '@crewmap/shared/units';
 import { roadWeather, type RouteNotice } from '../../core/roadWeather';
+import { appear } from '../motion';
 
 const SHOW_MS = 10_000;
 
@@ -47,7 +48,7 @@ export function RouteNoticeBanner() {
   if (!n) return null;
   const label = title(n);
   return (
-    <Animated.View entering={ZoomIn.springify().damping(14)} exiting={FadeOut.duration(150)} style={[styles.card, styles.shadow]} testID="route-notice" accessibilityRole="alert" accessibilityLabel={label}>
+    <Animated.View entering={appear(ZoomIn.springify().damping(14))} exiting={FadeOut.duration(150)} style={[styles.card, styles.shadow]} testID="route-notice" accessibilityRole="alert" accessibilityLabel={label}>
       <Glyph kind={n.kind} />
       <View style={{ flexShrink: 1, gap: 2 }}>
         <Text style={styles.title} numberOfLines={2}>

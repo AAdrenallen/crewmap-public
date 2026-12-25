@@ -11,16 +11,20 @@ import { formatClock, formatKm } from '@crewmap/shared/units';
 import { engine } from '../../core/engine';
 import { loadMemory, memoryTz, photoUri, useMemories, type StoredMemory } from '../../core/memories';
 import { useApp } from '../../core/store';
+import { MODAL_ORIENTATIONS } from '../../ui/afterModal';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
-import { Bouncy, Button, Card, Field, IconButton, ScreenHeader, SectionLabel, Toast } from '../../ui/kit';
+import { Bouncy, Button, Card, EmptyState, Field, IconButton, ScreenHeader, SectionLabel, Toast } from '../../ui/kit';
 import { Icon, type IconName } from '../../ui/kitIcons';
 import { RouteThumb } from '../../ui/charts';
+import { goBack } from '../../ui/goBack';
+import { succeeded } from '../../ui/succeeded';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { AvatarStill } from '../../ui/map/Sprites';
 import { PlaybackMap } from '../../ui/memories/PlaybackMap';
 import { ShareCard, type ShareCardHandle } from '../../ui/memories/ShareCard';
 import { HL_ICON, colorAt, emojiOf, hlLabel, hlValue, memoryDate, memoryTitle, usePeople } from '../../ui/memories/memoryUi';
 import { font, palette, radius, type, useTheme } from '../../ui/theme';
+import { appear } from '../../ui/motion';
 
 const TL_ICON: Record<TimelineItem['kind'], IconName> = { start: 'car', join: 'users', leave: 'walk', stop: 'pin', emote: 'sparkle', photo: 'camera', end: 'check' };
 
@@ -38,6 +42,10 @@ export default function MemoryScreen() {
   const [viewer, setViewer] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [photoAsk, setPhotoAsk] = useState(false);
+  /** Deleting: the memory goes before the screen does, which must not read as "gone". */
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => setPhotoAsk(false), [viewer]);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState<'photo' | 'share' | null>(null);
   const card = useRef<ShareCardHandle>(null);
@@ -103,6 +111,7 @@ export default function MemoryScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: th.bg, paddingTop: insets.top + 8, ...pageX(lay) }}>
         <ScreenHeader title={t('mem.title')} />
+        {!leaving && <EmptyState testID="mem-gone" icon="sparkle" title={t('common.gone')} />}
       </View>
     );
 
@@ -124,7 +133,7 @@ export default function MemoryScreen() {
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
         {playable ? (
-          <Animated.View entering={FadeIn.duration(300)}>
+          <Animated.View entering={appear(FadeIn.duration(300))}>
             <PlaybackMap tracks={recap.tracks} people={people} timeline={recap.timeline} height={lay.wide ? 300 : 340} />
           </Animated.View>
         ) : (
@@ -140,7 +149,7 @@ export default function MemoryScreen() {
 
           <View style={styles.grid}>
             {recap.highlights.map((h, i) => (
-              <Animated.View key={h.kind} entering={ZoomIn.delay(80 + i * 70).springify().damping(13)} style={styles.hlWrap}>
+              <Animated.View key={h.kind} entering={appear(ZoomIn.delay(80 + i * 70).springify().damping(13))} style={styles.hlWrap}>
                 <Card style={styles.hl}>
                   <View style={[styles.hlIcon, { backgroundColor: th.accentSoft }]}>
                     <Icon name={HL_ICON[h.kind]} size={18} color={th.accent} />
@@ -161,7 +170,7 @@ export default function MemoryScreen() {
               <SectionLabel>{t('mem.crew')}</SectionLabel>
               <Card style={{ gap: 10 }}>
                 {[{ id: me, joinedAt: mem.outing.start, leftAt: mem.outing.end }, ...mem.outing.members].map((m, i) => (
-                  <Animated.View key={m.id} entering={FadeInDown.delay(i * 60).springify().damping(16)} style={styles.person}>
+                  <Animated.View key={m.id} entering={appear(FadeInDown.delay(i * 60).springify().damping(16))} style={styles.person}>
                     <View style={[styles.ring, { borderColor: colorAt(i) }]}>{people[m.id] && <AvatarStill avatar={people[m.id]!.avatar} size={36} />}</View>
                     <Text style={[type.body, font('semibold'), { color: th.text, flex: 1 }]} numberOfLines={1}>
                       {people[m.id]?.name}
@@ -198,7 +207,7 @@ export default function MemoryScreen() {
               {mem.photos.map((p, i) => {
                 const uri = photoUri(p.h);
                 return (
-                  <Animated.View key={p.h} entering={ZoomIn.delay(i * 40).springify().damping(14)}>
+                  <Animated.View key={p.h} entering={appear(ZoomIn.delay(i * 40).springify().damping(14))}>
                     <Bouncy testID={`mem-photo-${i}`} accessibilityRole="imagebutton" accessibilityLabel={p.cap ?? t('mem.photo')} onPress={() => setViewer(p.h)} style={[styles.photo, { width: tile, height: tile, backgroundColor: th.cardAlt }]}>
                       {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} /> : <ActivityIndicator color={th.accent} />}
                       <View style={styles.photoBy}>{people[p.from] && <AvatarStill avatar={people[p.from]!.avatar} size={20} />}</View>
@@ -266,7 +275,7 @@ export default function MemoryScreen() {
 
       <ShareCard ref={card} title={title} date={memoryDate(mem.outing.start)} route={mem.myTrack} highlights={recap.highlights} initials={initials} emoji={emojiTop} />
 
-      <Modal visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewer(null)} statusBarTranslucent>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!!viewing} transparent animationType="fade" onRequestClose={() => setViewer(null)} statusBarTranslucent>
         {viewing && (
           <View style={[styles.viewer, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 16 }]}>
             <View style={styles.viewerTop}>
@@ -277,10 +286,7 @@ export default function MemoryScreen() {
                   icon="trash"
                   tone="danger"
                   label={t('mem.photo.remove')}
-                  onPress={() => {
-                    setViewer(null);
-                    void engine.memories.removePhoto(mem.id, viewing.h);
-                  }}
+                  onPress={() => setPhotoAsk(true)}
                 />
               )}
             </View>
@@ -293,6 +299,18 @@ export default function MemoryScreen() {
               </Text>
               <Reactions dark items={reactionSummary(mem.reacts, viewing.h, me)} onToggle={(e) => void engine.memories.react(mem.id, viewing.h, e)} testPrefix="mem-photo-react" />
             </View>
+            <ConfirmSheet
+              visible={photoAsk}
+              title={t('mem.photo.removeQ')}
+              confirmLabel={t('mem.photo.remove')}
+              onCancel={() => setPhotoAsk(false)}
+              onConfirm={() => {
+                const h = viewing.h;
+                setPhotoAsk(false);
+                setViewer(null);
+                void succeeded(() => engine.memories.removePhoto(mem.id, h)).then((ok) => ok || setToast(t('err.title')));
+              }}
+            />
           </View>
         )}
       </Modal>
@@ -303,7 +321,12 @@ export default function MemoryScreen() {
         onCancel={() => setConfirm(false)}
         onConfirm={() => {
           setConfirm(false);
-          void engine.memories.remove(mem.id).then(() => (router.canGoBack() ? router.back() : router.replace('/memories')));
+          setLeaving(true);
+          void succeeded(() => engine.memories.remove(mem.id)).then((ok) => {
+            if (ok) return goBack(router, '/memories');
+            setLeaving(false);
+            setToast(t('err.title'));
+          });
         }}
       />
       {toast && <Toast testID="mem-toast" message={toast} style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 24 }} />}

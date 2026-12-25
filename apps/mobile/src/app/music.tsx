@@ -27,6 +27,7 @@ import { useConvoyTopo } from '../core/convoyTopo';
 import { resolveSongLink, searchCatalog, useMusic, type SearchErr } from '../core/musicQueue';
 import { useApp } from '../core/store';
 import { Badge, Button, Card, EmptyState, Field, IconButton, KeyboardScroll, ListItem, ScreenHeader, SectionLabel } from '../ui/kit';
+import { succeeded } from '../ui/succeeded';
 import { pageX, useLayoutMode } from '../ui/layout';
 import { font, type, useTheme } from '../ui/theme';
 
@@ -68,7 +69,7 @@ export default function Music() {
   const startHost = async () => {
     if (!crew) return;
     setMsg('');
-    const ok = await engine.musicQueues.host(crew);
+    const ok = await succeeded(() => engine.musicQueues.host(crew));
     if (!ok) setMsg(t('mq.notSent'));
   };
 
@@ -179,12 +180,14 @@ function PlayIssues() {
 function GuestQueue({ g, me, name }: { g: GuestSession; me: string; name: (id: string) => string }) {
   const th = useTheme();
   const [joining, setJoining] = useState(false);
+  const [joinFailed, setJoinFailed] = useState(false);
   const syncHost = useMusic((s) => s.syncHost);
   const matching = syncHost === g.host;
   const mine = g.up.filter((s) => s.by === me).length;
   return (
     <>
       <SectionLabel>{t('mq.hostOf', { name: name(g.host) })}</SectionLabel>
+      {!g.joined && joinFailed && <Text testID="mq-join-failed" accessibilityLiveRegion="polite" style={[type.small, { color: th.danger }]}>{t('mq.notSent')}</Text>}
       {!g.joined ? (
         <Button
           testID="mq-join"
@@ -193,7 +196,12 @@ function GuestQueue({ g, me, name }: { g: GuestSession; me: string; name: (id: s
           disabled={joining}
           onPress={() => {
             setJoining(true);
-            void engine.musicQueues.join(g.host).then((ok) => !ok && setJoining(false));
+            setJoinFailed(false);
+            void succeeded(() => engine.musicQueues.join(g.host)).then((ok) => {
+              if (ok) return;
+              setJoining(false);
+              setJoinFailed(true);
+            });
           }}
         />
       ) : (
@@ -301,7 +309,9 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
   const loadLists = async () => {
     setBusy(true);
     setErr('');
-    const l = await engine.musicQueues.playlists();
+    const l = await engine.musicQueues.playlists().catch(() => null);
+    setBusy(false);
+    if (!l) return setErr(t('err.title'));
     setLists(
       l.map((i: MediaBrowseItem) => ({
         key: i.id,
@@ -311,7 +321,6 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
         pin: () => engine.musicQueues.pinBrowsed(i),
       })),
     );
-    setBusy(false);
   };
   // Pins on paste (the text jumps by more than one character) or on submit, never on a half-typed link.
   const pinLink = async (text: string, submit = false) => {
@@ -324,7 +333,7 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
       return;
     }
     setBusy(true);
-    const ok = await engine.musicQueues.pinLink(text, '');
+    const ok = await succeeded(() => engine.musicQueues.pinLink(text, ''));
     setBusy(false);
     if (ok) setLink('');
     else setErr(t('mq.pinBad'));

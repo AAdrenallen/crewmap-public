@@ -1,125 +1,189 @@
-import { type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { platform } from '@crewmap/platform';
-import { elevation, useTheme } from '../theme';
-import { Icon, IconTile, type IconName } from './Icon';
+import { KeyboardScroll, ScreenHeader, SectionLabel, Segmented } from '../kit';
+import { pageX, useLayoutMode } from '../layout';
+import { radius, space, type, useTheme } from '../theme';
+import { Icon, type IconName } from './Icon';
+import { rowsOf } from './rows';
 
-export { ScreenHeader } from '../kit';
+export { EmptyState, ScreenHeader, SectionLabel } from '../kit';
 
-export function SectionLabel({ children }: { children: string }) {
+/** A scrolling page: header, page margins and one gap between groups. */
+export function Page({ title, right, children }: { title: string; right?: ReactNode; children: ReactNode }) {
   const th = useTheme();
-  return <Text style={[styles.section, { color: th.textSoft }]}>{children.toUpperCase()}</Text>;
+  const lay = useLayoutMode();
+  const insets = useSafeAreaInsets();
+  return (
+    <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: space(5), paddingBottom: insets.bottom + 32 }}>
+      <ScreenHeader title={title} right={right} />
+      {children}
+    </KeyboardScroll>
+  );
 }
 
-/** Grouped settings card: rows separated by hairlines. */
-export function Group({ title, children }: { title?: string; children: ReactNode; index?: number }) {
+function Lines({ children }: { children: ReactNode }) {
+  const th = useTheme();
+  return rowsOf(children).map(({ key, row }, i) => (
+    <View key={key}>
+      {i > 0 && <View style={[styles.line, { backgroundColor: th.separator }]} />}
+      {row}
+    </View>
+  ));
+}
+
+/** The one list style (D152): a plain card of rows, separated by hairlines. Rows never say whether they are last. */
+export function Group({ title, children }: { title?: string; children: ReactNode }) {
   const th = useTheme();
   return (
-    <View>
+    <View style={{ gap: space(2) }}>
       {title && <SectionLabel>{title}</SectionLabel>}
-      <View style={[styles.group, { backgroundColor: th.card, borderColor: th.border }, !th.dark && elevation.low]}>{children}</View>
+      <View style={[styles.group, { backgroundColor: th.card }]}>
+        <Lines>{children}</Lines>
+      </View>
     </View>
   );
 }
 
+/** One row. Icons are plain and quiet; colour is kept for `danger` and `accent` (a row that wants attention). */
 export function ListRow({
   icon,
-  tint,
   label,
   value,
   onPress,
   right,
   danger,
+  accent,
+  disabled,
+  expanded,
+  checked,
   testID,
-  last,
 }: {
   icon?: IconName;
-  tint?: string;
   label: string;
   value?: string;
   onPress?: () => void;
   right?: ReactNode;
   danger?: boolean;
+  accent?: boolean;
+  disabled?: boolean;
+  expanded?: boolean;
+  /** Set by `SwitchRow`: a screen reader says "switch, on" for the row. */
+  checked?: boolean;
   testID?: string;
-  last?: boolean;
 }) {
   const th = useTheme();
-  return (
-    <Pressable
-      testID={testID}
-      disabled={!onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={label}
-      onPress={() => {
-        platform.haptics.play('select');
-        onPress?.();
-      }}
-      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? th.cardAlt : 'transparent' }]}
-    >
-      {icon && <IconTile name={icon} color={danger ? th.danger : (tint ?? th.accent)} size={32} />}
-      <View style={[styles.rowBody, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: th.border }]}>
-        <Text style={[styles.rowLabel, { color: danger ? th.danger : th.text }]} numberOfLines={2}>
-          {label}
-        </Text>
-        {value !== undefined && (
-          <Text style={[styles.rowValue, { color: th.textSoft }]} numberOfLines={2}>
+  const tone = danger ? th.danger : accent ? th.accent : null;
+  // A row that only holds controls is not a control itself: as one accessible element it would hide them from VoiceOver.
+  if (!onPress && right)
+    return (
+      <View testID={testID} style={[styles.row, { opacity: disabled ? 0.45 : 1 }]}>
+        {icon && <Icon name={icon} color={tone ?? th.textSoft} size={22} />}
+        <Text style={[type.body, styles.label, { color: tone ?? th.text }]}>{label}</Text>
+        {!!value && (
+          <Text style={[type.small, styles.value, { color: th.textSoft }]} numberOfLines={3}>
             {value}
           </Text>
         )}
         {right}
-        {onPress && !right && <Icon name="chevronRight" color={th.textSoft} size={18} />}
       </View>
+    );
+  return (
+    <Pressable
+      testID={testID}
+      disabled={!onPress || disabled}
+      accessibilityRole={checked !== undefined ? 'switch' : onPress ? 'button' : undefined}
+      accessibilityLabel={value ? `${label}, ${value}` : label}
+      accessibilityState={{ disabled: !!disabled, expanded, checked }}
+      onPress={() => {
+        platform.haptics.play('select');
+        onPress?.();
+      }}
+      style={({ pressed }) => [styles.row, { backgroundColor: pressed ? th.cardAlt : 'transparent', opacity: disabled ? 0.45 : 1 }]}
+    >
+      {icon && <Icon name={icon} color={tone ?? th.textSoft} size={22} />}
+      <Text style={[type.body, styles.label, { color: tone ?? th.text }]}>{label}</Text>
+      {!!value && (
+        <Text style={[type.small, styles.value, { color: th.textSoft }]} numberOfLines={3}>
+          {value}
+        </Text>
+      )}
+      {right}
+      {onPress && !right && !danger && <Icon name="chevronRight" color={th.textFaint} size={18} />}
     </Pressable>
   );
 }
 
-export function SwitchRow({ icon, tint, label, hint, value, onChange, testID, last }: { icon?: IconName; tint?: string; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string; last?: boolean }) {
+export function SwitchRow({ icon, label, hint, value, onChange, testID }: { icon?: IconName; label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; testID?: string }) {
   const th = useTheme();
   return (
     <ListRow
       icon={icon}
-      tint={tint}
       label={label}
       value={hint}
-      last={last}
+      checked={value}
       onPress={() => onChange(!value)}
       testID={testID}
-      right={
-        <Switch
-          value={value}
-          onValueChange={onChange}
-          accessibilityLabel={label}
-          trackColor={{ false: th.border, true: th.accent }}
-          thumbColor="#FFFFFF"
-        />
-      }
+      right={<Switch value={value} onValueChange={onChange} accessibilityLabel={label} trackColor={{ false: th.border, true: th.accent }} thumbColor="#FFFFFF" />}
     />
   );
 }
 
-/** Centered empty / error state with an icon medallion. */
-export function EmptyState({ icon, title, action }: { icon: IconName; title: string; action?: ReactNode }) {
+/** A labelled block inside a `Group`: a picker, a field, a note. */
+export function Block({ label, children }: { label?: string; children: ReactNode }) {
   const th = useTheme();
   return (
-    <Animated.View entering={FadeInDown.duration(300)} style={styles.empty}>
-      <View style={[styles.medal, { backgroundColor: th.cardAlt }]}>
-        <Icon name={icon} color={th.accent} size={40} />
-      </View>
-      <Text style={[styles.emptyTitle, { color: th.textSoft }]}>{title}</Text>
-      {action}
-    </Animated.View>
+    <View style={styles.block}>
+      {label && <Text style={[type.small, { color: th.textSoft }]}>{label}</Text>}
+      {children}
+    </View>
+  );
+}
+
+/** A labelled choice inside a `Group`. */
+export function ChoiceRow<T extends string>({ label, ...seg }: { label?: string; options: { key: T; label: string }[]; value: T; onChange: (v: T) => void; testIDPrefix?: string }) {
+  return (
+    <Block label={label}>
+      <Segmented {...seg} />
+    </Block>
+  );
+}
+
+/** A row that opens the rows it holds in place: for detail most people never change. `value` sums up what is inside. */
+export function Fold({ icon, label, value, testID, open: initial = false, children }: { icon?: IconName; label: string; value?: string; testID?: string; open?: boolean; children: ReactNode }) {
+  const th = useTheme();
+  const [open, setOpen] = useState(initial);
+  return (
+    <View>
+      <ListRow
+        expanded={open}
+        testID={testID}
+        icon={icon}
+        label={label}
+        value={value}
+        onPress={() => setOpen((o) => !o)}
+        right={
+          <View style={open ? styles.up : undefined}>
+            <Icon name="chevronDown" color={th.textFaint} size={18} />
+          </View>
+        }
+      />
+      {open && (
+        <View style={{ backgroundColor: th.cardAlt }}>
+          <Lines>{children}</Lines>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { fontSize: 12, fontWeight: '700', letterSpacing: 0.9, marginLeft: 16, marginBottom: 7, marginTop: 6 },
-  group: { borderRadius: 20, overflow: 'hidden', borderWidth: 1 },
-  row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 14, gap: 12, minHeight: 56 },
-  rowBody: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 10, paddingRight: 14 },
-  rowLabel: { flex: 1, flexShrink: 1, fontSize: 15, lineHeight: 20, fontWeight: '600' },
-  rowValue: { fontSize: 14, lineHeight: 18, fontWeight: '500', maxWidth: '42%', textAlign: 'right' },
-  empty: { alignItems: 'center', justifyContent: 'center', paddingVertical: 48, gap: 14 },
-  medal: { width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center' },
-  emptyTitle: { fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  group: { borderRadius: radius.m, overflow: 'hidden' },
+  line: { height: StyleSheet.hairlineWidth, marginLeft: space(4) },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 54, paddingHorizontal: space(4), paddingVertical: space(2), gap: space(3.5) },
+  label: { flex: 1 },
+  value: { maxWidth: '48%', textAlign: 'right' },
+  block: { paddingHorizontal: space(4), paddingVertical: space(3), gap: space(2) },
+  up: { transform: [{ rotate: '180deg' }] },
 });

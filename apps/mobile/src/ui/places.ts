@@ -1,4 +1,4 @@
-import type { PlaceType } from '@crewmap/shared/places';
+import type { PlaceIcon, PlaceType } from '@crewmap/shared/places';
 import type { IconName } from './screens-common/Icon';
 
 /** List/tile icon per place type (map pins use the PNG glyphs in assets/places). */
@@ -14,6 +14,9 @@ export const PLACE_TYPE_ICON: Record<PlaceType, IconName> = {
   restaurant: 'food',
   other: 'pin',
 };
+
+/** The icons a shared place can carry. */
+export const COLLAB_ICON_GLYPH: Record<PlaceIcon, IconName> = { home: 'home', work: 'work', school: 'school', gym: 'gym', heart: 'heart', star: 'star', food: 'food', shop: 'shop', car: 'car', tree: 'tree' };
 
 export const PLACE_COLORS = ['#5B6CFF', '#FF6B6B', '#FFC845', '#2EC4B6', '#8E44AD', '#30A46C', '#FB8C00', '#1F2937', '#D6409F', '#607089'];
 

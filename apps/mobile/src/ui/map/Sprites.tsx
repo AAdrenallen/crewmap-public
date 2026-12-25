@@ -1,11 +1,11 @@
 import { Component, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useActiveInterval } from '../useActiveInterval';
-import { Image, View } from 'react-native';
+import { Image, PixelRatio, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { DEFAULT_CAR, headingFrame, SPRITE_HEADINGS, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
 import { AVATAR_FRAMES, avatarPortrait, avatarSheet, idleSheet, parkedSheet, POSE_SHEET_FRAMES, poseSheet, rideSheet } from '../../avatar3d/baker';
 import { rideFallback } from '../../avatar3d/bakeGuard';
-import { AVATAR_HALF, cellPos, POSE_HALF, RIDE_HALF, SHEET_COLS } from '../../avatar3d/spriteFrame';
+import { AVATAR_HALF, cellPos, POSE_HALF, RIDE_COLS, RIDE_HALF, SHEET_COLS } from '../../avatar3d/spriteFrame';
 import { recordError } from '../../core/errorLog';
 import { Icon } from '../kitIcons';
 import { useTheme } from '../theme';
@@ -164,16 +164,17 @@ export const POSE_SCALE = POSE_HALF / AVATAR_HALF;
 /** Ms per sheet column while turning: a 180° turn sweeps 8 frames in ~0.3 s instead of snapping. */
 const TURN_STEP_MS = 38;
 
-/** One cell of an 8-column, 2-rows-per-band sprite sheet. */
-function Cell({ uri, heading, band = 0, bands = 1, size }: { uri: string; heading: number; band?: number; bands?: number; size: number }) {
-  const { col, row } = cellPos(heading, band);
+/** One cell of a sprite sheet (16 / cols rows per band), on whole screen pixels so the sheet is not resampled between cells. */
+function Cell({ uri, heading, band = 0, bands = 1, cols = SHEET_COLS, size: dp }: { uri: string; heading: number; band?: number; bands?: number; cols?: number; size: number }) {
+  const size = PixelRatio.roundToNearestPixel(dp);
+  const { col, row } = cellPos(heading, band, cols);
   return (
     <View style={{ width: size, height: size, overflow: 'hidden' }}>
       <Image
         source={{ uri }}
         // `scale` keeps the full-resolution sheet (Android's `resize` would downsample the whole sheet first).
         resizeMethod="scale"
-        style={{ position: 'absolute', width: size * SHEET_COLS, height: size * bands * 2, left: -col * size, top: -row * size }}
+        style={{ position: 'absolute', width: size * cols, height: (size * bands * SPRITE_HEADINGS) / cols, left: -col * size, top: -row * size }}
         fadeDuration={0}
       />
     </View>
@@ -257,7 +258,7 @@ function MapSpriteInner({
   return (
     <Animated.View style={style} accessibilityIgnoresInvertColors>
       {driving && rUri ? (
-        <Cell uri={rUri} heading={col} band={0} bands={1} size={size * RIDE_SCALE} />
+        <Cell uri={rUri} heading={col} cols={RIDE_COLS} size={size * RIDE_SCALE} />
       ) : walking && aUri ? (
         <Cell uri={aUri} heading={col} band={band} bands={AVATAR_FRAMES} size={size} />
       ) : !walking && !driving && iUri ? (
@@ -381,5 +382,5 @@ function RotatingRideSpriteInner({ avatar, car, size, spin }: { avatar: AvatarCo
       </View>
     );
   }
-  return <Cell uri={uri} heading={frame} band={0} bands={1} size={size} />;
+  return <Cell uri={uri} heading={frame} cols={RIDE_COLS} size={size} />;
 }

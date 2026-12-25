@@ -1,0 +1,66 @@
+appId: app.crewmap.preview
+name: iOS onboarding - name, permissions, avatar and ride on the 3D stage, create crew
+---
+# Run by tools/ci/ios-sim-run.sh on a fresh install (Release build: no dev links, no Metro).
+# iOS: a child of a button is not in the accessibility tree, so flows match ids of the buttons themselves. There is no
+# back key. `onb-next` exists on every step: wait for something of the step before tapping it.
+- launchApp:
+    permissions:
+      location: always
+      notifications: allow
+- extendedWaitUntil:
+    visible:
+      id: onb-name
+    timeout: 60000
+- takeScreenshot: ios-onb-1-name
+- tapOn:
+    id: onb-name
+- inputText: Maestro
+# The keyboard can cover the button: its Next key does the same.
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: onb-back
+    timeout: 15000
+- tapOn:
+    id: perm-notif
+    optional: true
+- runFlow: subflows/allow_alert.yaml
+- takeScreenshot: ios-onb-2-permissions
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-tab-hair
+    timeout: 60000
+- tapOn:
+    id: onb-shuffle
+- waitForAnimationToEnd:
+    timeout: 8000
+- takeScreenshot: ios-onb-3-look
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-car-.*
+    timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 8000
+- takeScreenshot: ios-onb-4-ride
+- tapOn:
+    id: onb-next
+- extendedWaitUntil:
+    visible:
+      id: onb-crew-name
+    timeout: 15000
+- tapOn:
+    id: onb-crew-name
+- inputText: Test Crew
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: open-search
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: ios-onb-5-map

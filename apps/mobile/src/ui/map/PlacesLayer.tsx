@@ -49,9 +49,10 @@ const S = {
 export const PlacesLayer = memo(function PlacesLayer({ onPress, darkMap }: { onPress: (p: Place) => void; darkMap: boolean }) {
   const places = useApp((s) => s.places);
   const me = useApp((s) => s.me?.deviceId);
-  const allFriends = useApp((s) => s.allFriends);
+  // One string, so a friend's new position does not rebuild and re-upload every place.
+  const owners = useApp((s) => places.map((p) => [...(s.allFriends[p.owner]?.profile.name ?? '').trim()][0]?.toUpperCase() ?? '').join('\n'));
   const shape = useMemo(() => {
-    const initials = places.map((p) => (allFriends[p.owner]?.profile.name ?? '').slice(0, 1).toUpperCase());
+    const initials = owners.split('\n');
     return {
       type: 'FeatureCollection' as const,
       features: places.map((p, i) => {
@@ -64,7 +65,7 @@ export const PlacesLayer = memo(function PlacesLayer({ onPress, darkMap }: { onP
         };
       }),
     };
-  }, [places, me, allFriends, darkMap]);
+  }, [places, me, owners, darkMap]);
   const press = useCallback(
     (e: { features: GeoJSON.Feature[] }) => {
       const id = e.features[0]?.properties?.id as string | undefined;

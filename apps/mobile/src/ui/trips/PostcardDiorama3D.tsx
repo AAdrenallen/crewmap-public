@@ -1,10 +1,10 @@
-import { memo, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Canvas, useFrame, useThree } from '@react-three/fiber/native';
 import * as THREE from 'three';
 import { DEFAULT_AVATAR, DEFAULT_CAR, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
 import { samplePostcardAt, type PostcardScene } from '@crewmap/shared/trips';
-import { buildRide } from '../../avatar3d/kit';
+import { buildRide, disposeModel } from '../../avatar3d/kit';
 import { useTheme } from '../theme';
 import { useAppActive } from '../useActiveInterval';
 
@@ -27,42 +27,42 @@ function makeProjector(bounds: PostcardScene['bounds']) {
   ];
 }
 
+/** Where the replay is. Owned outside the canvas: the canvas is torn down in the background and rebuilt on return. */
+interface Playhead {
+  at: number;
+  /** The replay this belongs to; a new scene or a tap on replay starts over. */
+  scene: PostcardScene;
+  seq: number;
+}
+
 interface CarEntry {
   id: string;
   avatar: AvatarConfig;
   car: CarConfig;
 }
 
-function disposeMaterials(root: THREE.Object3D): void {
-  root.traverse((o) => {
-    const m = (o as THREE.Mesh).material;
-    if (!m) return;
-    if (Array.isArray(m)) m.forEach((x) => x.dispose());
-    else m.dispose();
-  });
-}
-
 const RideModel = memo(function RideModel({ avatar, car }: { avatar: AvatarConfig; car: CarConfig }) {
   const [obj, setObj] = useState<THREE.Object3D | null>(null);
   useEffect(() => {
     let live = true;
-    let builtRef: THREE.Object3D | null = null;
-    void buildRide(avatar, car).then(
+    void buildRide(avatar, car, { display: true }).then(
       (built) => {
-        if (!live) {
-          disposeMaterials(built);
-          return;
-        }
-        builtRef = built;
-        setObj(built);
+        if (live) setObj(built);
+        else disposeModel(built);
       },
       () => undefined,
     );
     return () => {
       live = false;
-      if (builtRef) disposeMaterials(builtRef);
     };
   }, [avatar, car]);
+  // Freed once it is off stage (replaced or unmounted), never while it is still drawn.
+  useEffect(
+    () => () => {
+      if (obj) disposeModel(obj);
+    },
+    [obj],
+  );
   if (!obj) return null;
   return <primitive object={obj} scale={CAR_SCALE} />;
 });
@@ -71,8 +71,7 @@ function DioramaScene({
   scene,
   cars,
   playing,
-  initialProgress,
-  restartSeq,
+  playhead,
   accent,
   dark,
   onFinish,
@@ -80,8 +79,7 @@ function DioramaScene({
   scene: PostcardScene;
   cars: CarEntry[];
   playing: boolean;
-  initialProgress: number;
-  restartSeq: number;
+  playhead: RefObject<Playhead>;
   accent: string;
   dark: boolean;
   onFinish: () => void;
@@ -89,14 +87,6 @@ function DioramaScene({
   const { camera } = useThree();
   const project = useMemo(() => makeProjector(scene.bounds), [scene.bounds]);
   const carRefs = useRef<Record<string, THREE.Group | null>>({});
-  const progressRef = useRef(initialProgress);
-  const finishedRef = useRef(initialProgress >= 1);
-
-  // Reset progress when user hits replay or scene changes.
-  useEffect(() => {
-    progressRef.current = initialProgress;
-    finishedRef.current = initialProgress >= 1;
-  }, [restartSeq, scene, initialProgress]);
 
   const routeGeo = useMemo(() => {
     const pts = scene.route.map(([lng, lat]) => {
@@ -119,14 +109,12 @@ function DioramaScene({
 
   // Zero-React-rerender 60 fps playback + camera orbit.
   useFrame((_, delta) => {
-    if (playing && !finishedRef.current) {
-      progressRef.current = Math.min(1, progressRef.current + Math.min(0.1, delta) / (scene.durationMs / 1000));
-      if (progressRef.current >= 1) {
-        finishedRef.current = true;
-        onFinish();
-      }
+    const head = playhead.current;
+    if (playing && head.at < 1) {
+      head.at = Math.min(1, head.at + Math.min(0.1, delta) / (scene.durationMs / 1000));
+      if (head.at >= 1) onFinish();
     }
-    const frame = samplePostcardAt(scene, progressRef.current);
+    const frame = samplePostcardAt(scene, head.at);
     for (const c of frame.cars) {
       const g = carRefs.current[c.id];
       if (!g) continue;
@@ -213,6 +201,11 @@ export const PostcardDiorama3D = memo(function PostcardDiorama3D({
     () => (cars.length ? cars : scene.tracks.map((tr) => ({ id: tr.id, avatar: DEFAULT_AVATAR, car: DEFAULT_CAR }))),
     [cars, scene.tracks],
   );
+  const playhead = useRef<Playhead>({ at: initialProgress, scene, seq: restartSeq });
+  // Start over on replay or a new scene, not when the canvas comes back.
+  useLayoutEffect(() => {
+    if (playhead.current.scene !== scene || playhead.current.seq !== restartSeq) playhead.current = { at: initialProgress, scene, seq: restartSeq };
+  }, [scene, restartSeq, initialProgress]);
   if (!focused) return <View style={[styles.fill, { backgroundColor: th.card }]} />;
   return (
     <View style={styles.fill} testID="postcard-map" collapsable={false}>
@@ -224,8 +217,7 @@ export const PostcardDiorama3D = memo(function PostcardDiorama3D({
           scene={scene}
           cars={safeCars}
           playing={playing}
-          initialProgress={initialProgress}
-          restartSeq={restartSeq}
+          playhead={playhead}
           accent={th.accent}
           dark={th.dark}
           onFinish={onFinish}

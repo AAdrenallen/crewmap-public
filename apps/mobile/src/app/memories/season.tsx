@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown, ZoomIn } from 'react-native-reanimated';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import { AvatarStill } from '../../ui/map/Sprites';
 import { useTweenedNumber } from '../../ui/drive/useTweenedNumber';
 import { usePeople } from '../../ui/memories/memoryUi';
 import { font, palette, radius, type, useTheme } from '../../ui/theme';
+import { appear } from '../../ui/motion';
 
 const SEASONS: SeasonKey[] = ['winter', 'spring', 'summer', 'fall', 'year'];
 
@@ -28,8 +29,10 @@ export default function SeasonReview() {
   const lay = useLayoutMode();
   const th = useTheme();
   const rows = useMemories((s) => s.rows);
+  const loaded = useMemories((s) => s.loaded);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    void refreshMemories();
+    void refreshMemories().catch(() => setFailed(true));
   }, []);
   const s = useMemo(() => seasonSummary(rows.map(digestOf), season, year, memoryTz()), [rows, season, year]);
   const people = usePeople(s?.crew.map((c) => c.id) ?? []);
@@ -39,7 +42,7 @@ export default function SeasonReview() {
     return (
       <View style={{ flex: 1, backgroundColor: th.bg, paddingTop: insets.top + 8, ...pageX(lay) }}>
         <ScreenHeader title={title} />
-        <EmptyState icon="sparkle" title={t('mem.empty')} />
+        {loaded || failed ? <EmptyState icon={failed ? 'warning' : 'sparkle'} title={t(failed ? 'err.title' : 'mem.empty')} /> : <ActivityIndicator color={th.accent} style={{ marginTop: 48 }} />}
       </View>
     );
 
@@ -51,7 +54,7 @@ export default function SeasonReview() {
         <ScreenHeader title={title} />
       </View>
       <ScrollView contentContainerStyle={{ ...pageX(lay), gap: 18, paddingTop: 8, paddingBottom: insets.bottom + 40 }}>
-        <Animated.View entering={ZoomIn.springify().damping(14)} style={[styles.hero, { backgroundColor: palette.brand }]}>
+        <Animated.View entering={appear(ZoomIn.springify().damping(14))} style={[styles.hero, { backgroundColor: palette.brand }]}>
           <Text style={[type.overline, { color: 'rgba(255,255,255,0.8)' }]}>{title}</Text>
           <Big value={s.outings} label={t('mem.sum.outings')} />
           <Text style={[type.body, { color: '#fff' }]}>{t('mem.sum.group', { count: String(s.groupOutings) })}</Text>
@@ -69,14 +72,14 @@ export default function SeasonReview() {
             <SectionLabel>{t('mem.sum.crew')}</SectionLabel>
             <Card style={{ gap: 12 }}>
               {s.crew.slice(0, 6).map((c, i) => (
-                <Animated.View key={c.id} entering={FadeInDown.delay(150 + i * 70).springify().damping(16)} style={styles.crew}>
+                <Animated.View key={c.id} entering={appear(FadeInDown.delay(150 + i * 70).springify().damping(16))} style={styles.crew}>
                   {people[c.id] && <AvatarStill avatar={people[c.id]!.avatar} size={40} />}
                   <View style={{ flex: 1, gap: 4 }}>
                     <Text style={[type.body, font('semibold'), { color: th.text }]} numberOfLines={1}>
                       {people[c.id]?.name}
                     </Text>
                     <View style={[styles.bar, { backgroundColor: th.cardAlt }]}>
-                      <Animated.View entering={FadeInDown.delay(250 + i * 70)} style={[styles.barIn, { width: `${Math.max(8, (c.outings / top) * 100)}%`, backgroundColor: i === 0 ? palette.sun : th.accent }]} />
+                      <Animated.View entering={appear(FadeInDown.delay(250 + i * 70))} style={[styles.barIn, { width: `${Math.max(8, (c.outings / top) * 100)}%`, backgroundColor: i === 0 ? palette.sun : th.accent }]} />
                     </View>
                   </View>
                   <Text style={[type.headline, { color: th.text }]}>{c.outings}</Text>
@@ -127,7 +130,7 @@ function Big({ value, label }: { value: number; label: string }) {
 function Tile({ i, icon, value, label }: { i: number; icon: IconName; value: string; label: string }) {
   const th = useTheme();
   return (
-    <Animated.View entering={ZoomIn.delay(100 + i * 60).springify().damping(13)} style={styles.tileWrap}>
+    <Animated.View entering={appear(ZoomIn.delay(100 + i * 60).springify().damping(13))} style={styles.tileWrap}>
       <Card style={styles.tile}>
         <Icon name={icon} size={20} color={th.accent} />
         <Text style={[type.num, { color: th.text, textTransform: 'capitalize' }]} numberOfLines={1} adjustsFontSizeToFit>

@@ -129,6 +129,23 @@ export function createList(s: StampedStore, owner: string, id: string, name: str
   s.set(`ln/${id}`, { v: { name: name.trim().slice(0, PLACE_NAME_MAX), owner }, by: owner, at: now });
   return true;
 }
+/** The maker manages a list; once they have left the crew, anyone in it may. */
+export const canManageList = (list: { owner: string }, me: string, isMember: (id: string) => boolean): boolean => list.owner === me || !isMember(list.owner);
+
+/** Renames a list; its maker stays the same. The caller checks `canManageList`. */
+export function renameList(s: StampedStore, id: string, me: string, name: string, now: number): boolean {
+  const cur = stamped<{ name: string; owner: string }>(s, `ln/${id}`);
+  if (!cur || s.get(`lx/${id}`) || !validPlaceName(name)) return false;
+  s.set(`ln/${id}`, { v: { ...cur.v, name: name.trim().slice(0, PLACE_NAME_MAX) }, by: me, at: now });
+  return true;
+}
+/** Deletes a list and its entries, never the places. The `lx/` mark keeps it deleted when someone renamed it at the same moment. */
+export function deleteList(s: StampedStore, id: string, me: string, now: number): boolean {
+  if (!stamped(s, `ln/${id}`) || s.get(`lx/${id}`)) return false;
+  s.set(`lx/${id}`, { v: 1, by: me, at: now });
+  for (const key of [...s.keys()]) if (key === `ln/${id}` || key.startsWith(`l/${id}/`)) s.delete(key);
+  return true;
+}
 /** Any crew member who can edit the place may add/remove it (lists are crew-wide). Add and remove never conflict. */
 export function listAdd(s: StampedStore, listId: string, placeId: string, me: string, now: number): boolean {
   const p = readSharedPlace(s, placeId);
@@ -151,7 +168,7 @@ export function readLists(s: StampedStore, me: string): PlaceList[] {
     if (!key.startsWith('ln/')) continue;
     const id = key.slice(3);
     const h = stamped<{ name: string; owner: string }>(s, key);
-    if (!h) continue;
+    if (!h || s.get(`lx/${id}`)) continue;
     const placeIds = keys.filter((x) => x.startsWith(`l/${id}/`)).map((x) => x.slice(`l/${id}/`.length))
       .filter((pid) => { const p = readSharedPlace(s, pid); return !!p && canView(p.owner, p.audience, me); });
     out.push({ id, name: h.v.name, owner: h.v.owner, placeIds });

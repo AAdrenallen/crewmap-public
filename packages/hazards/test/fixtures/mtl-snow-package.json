@@ -1,0 +1,51 @@
+{
+ "success": true,
+ "result": {
+  "name": "stationnements-deneigement",
+  "license_id": "cc-by",
+  "resources": [
+   {
+    "id": "e922fc9f-a2de-4712-bc51-bc1a220ce920",
+    "name": "Stationnements (déneigement) - Saison 2025-2026",
+    "format": "CSV",
+    "datastore_active": true,
+    "last_modified": "2025-12-15T15:10:51.360035"
+   },
+   {
+    "id": "def63739-6295-4745-97e9-74755ee0bf92",
+    "name": "Stationnements (déneigement) - Saison 2025-2026",
+    "format": "GeoJSON",
+    "datastore_active": false,
+    "last_modified": "2025-12-15T18:07:43.792911"
+   },
+   {
+    "id": "3fa557d2-c3b2-49a9-8d32-081c64d20d89",
+    "name": "Stationnements (déneigement) - Saison 2024-2025",
+    "format": "CSV",
+    "datastore_active": true,
+    "last_modified": "2025-02-24T20:40:53.061868"
+   },
+   {
+    "id": "718db9a5-eb49-40ca-a4d9-1d5b71624164",
+    "name": "Stationnements (déneigement) - Saison 2024-2025",
+    "format": "GeoJSON",
+    "datastore_active": false,
+    "last_modified": "2025-02-24T20:41:15.156498"
+   },
+   {
+    "id": "ca607f13-a8a5-4fbf-a390-ffa5fa7d94d3",
+    "name": "Stationnements (déneigement) - Saison 2023-2024",
+    "format": "CSV",
+    "datastore_active": true,
+    "last_modified": "2024-01-04T15:30:13.687745"
+   },
+   {
+    "id": "c24c7249-4f74-4f37-998e-4425b90ac67c",
+    "name": "Stationnements (déneigement) - Saison 2023-2024",
+    "format": "GeoJSON",
+    "datastore_active": false,
+    "last_modified": "2024-01-04T15:30:25.332161"
+   }
+  ]
+ }
+}

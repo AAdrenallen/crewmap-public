@@ -15,6 +15,7 @@ import { MapSprite } from '../map/Sprites';
 import { useReduceMotion } from '../useReduceMotion';
 import { font, type, useTheme } from '../theme';
 import { colorAt, emojiOf, type Person } from './memoryUi';
+import { appear } from '../motion';
 
 const RATES = [1, 2] as const;
 const FRAME_MS = 50;
@@ -128,7 +129,7 @@ export function PlaybackMap({ tracks, people, timeline, height = 340 }: { tracks
               <MarkerView key={p.who} coordinate={[p.lng, p.lat]} allowOverlap anchor={{ x: 0.5, y: 0.75 }}>
                 <View style={styles.marker} pointerEvents="none">
                   {bubble && (
-                    <Animated.View key={`${bubble.t}`} entering={ZoomIn.springify().damping(12)} exiting={FadeOutUp.duration(250)} style={[styles.bubble, { backgroundColor: th.card, borderColor: colorOf[p.who] }]}>
+                    <Animated.View key={`${bubble.t}`} entering={appear(ZoomIn.springify().damping(12))} exiting={FadeOutUp.duration(250)} style={[styles.bubble, { backgroundColor: th.card, borderColor: colorOf[p.who] }]}>
                       <Text style={styles.bubbleText}>{emojiOf(bubble.ref ?? '')}</Text>
                     </Animated.View>
                   )}

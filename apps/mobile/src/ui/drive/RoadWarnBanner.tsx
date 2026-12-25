@@ -7,6 +7,7 @@ import type { RoadWarnKind } from '@crewmap/shared/navigation';
 import { formatDistance } from '@crewmap/shared/units';
 import { roadWarnings, type RoadWarnNotice } from '../../core/roadWarnings';
 import { useApp } from '../../core/store';
+import { appear } from '../motion';
 
 const SHOW_MS = 6_000;
 
@@ -48,7 +49,7 @@ export function RoadWarnBanner() {
   if (blocked || !n) return null;
   const label = t('hz.ahead', { type: t(`rwarn.${n.kind}`, { kph: n.speedKph ?? 0 }), dist: formatDistance(n.distanceM, lang()) });
   return (
-    <Animated.View entering={SlideInUp.springify().damping(18)} exiting={SlideOutUp.duration(180)} style={styles.card} testID="road-warn" accessibilityRole="alert" accessibilityLabel={label}>
+    <Animated.View entering={appear(SlideInUp.springify().damping(18))} exiting={SlideOutUp.duration(180)} style={styles.card} testID="road-warn" accessibilityRole="alert" accessibilityLabel={label}>
       <Svg width={26} height={26} viewBox="0 0 24 24">
         <Circle cx={12} cy={12} r={11} fill="#F59E0B" />
         <Path d={GLYPH[n.kind]} stroke="#111624" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" fill="none" />

@@ -72,7 +72,7 @@ function scheduleSave(): void {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      file().write(JSON.stringify(useErrorLog.getState().entries));
+      file().writeSync(JSON.stringify(useErrorLog.getState().entries));
     } catch {
       // Storage unavailable: the in-memory log still works.
     }

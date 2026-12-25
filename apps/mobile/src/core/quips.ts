@@ -14,6 +14,7 @@ import {
   type QuipMeta,
   type SavedQuip,
 } from '@crewmap/p2p';
+import { recordError } from './errorLog';
 import { kvGet, kvSet } from './db';
 
 /** Blob files (content-addressed) live in the app documents dir; the LRU index and the collection in the local kv. */
@@ -36,7 +37,7 @@ export const quipStore = new LruBlobStore(
     write: async (h, bytes) => {
       const f = fileOf(h);
       f.create({ overwrite: true });
-      f.write(toB64(bytes), { encoding: 'base64' });
+      await f.write(toB64(bytes), { encoding: 'base64' });
     },
     remove: async (h) => {
       const f = fileOf(h);
@@ -78,8 +79,19 @@ export async function blobUri(ref: QuipBlobRef, audio: boolean): Promise<string 
   if (!bytes) return null;
   const f = new File(Paths.cache, `quip-${ref.h}.m4a`);
   if (!f.exists) {
-    f.create({ overwrite: true });
-    f.write(toB64(bytes), { encoding: 'base64' });
+    // A full disk costs the sound, never the quip; no empty file may stay, it would be played next time.
+    try {
+      f.create({ overwrite: true });
+      f.writeSync(toB64(bytes), { encoding: 'base64' });
+    } catch (e) {
+      recordError('js', e);
+      try {
+        if (f.exists) f.delete();
+      } catch {
+        // the daily sweep takes it
+      }
+      return null;
+    }
   }
   return f.uri;
 }

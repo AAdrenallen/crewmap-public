@@ -452,7 +452,7 @@ export interface MediaService {
   onChange(cb: (np: NowPlaying | null) => void): () => void;
   /** False when the session is gone or the action isn't exposed: open the app instead. */
   control(action: MediaAction): boolean;
-  /** Browse playlists / folders (MediaBrowserService) and active queue items for `pkg`. */
+  /** Browse playlists / folders (MediaBrowserService) and active queue items for `pkg`. Rejects (BrowseError) when they could not be read. */
   browse(pkg?: string | null, parentId?: string | null): Promise<MediaBrowseItem[]>;
   /** Play a browsed item (`queue` id, `media` id, or `search` playlist query) or open the player (`open`). */
   playItem(pkg: string | null, kind: 'queue' | 'media' | 'search' | 'open', id: string): boolean;

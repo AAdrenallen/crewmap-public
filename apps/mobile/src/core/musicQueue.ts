@@ -52,6 +52,7 @@ import {
   type TrackWatch,
   type WatchStatus,
 } from '@crewmap/shared/music';
+import { browsePlaylists } from './browsePlaylists';
 import type { Crews } from './crews';
 import { kvGet, kvSet } from './db';
 import { recordError } from './errorLog';
@@ -716,21 +717,15 @@ export class MusicQueues {
   /**
    * Playlists of the player's app. Android: its media browser (root, then one level into folders such as
    * "Playlists" / "Recently played"). iOS: Apple Music library playlists through the Music module.
+   * Rejects when the list could not be read; an empty list means there is none.
    */
   async playlists(): Promise<MediaBrowseItem[]> {
     const pkg = platform.media.preferred();
     try {
-      const root = await platform.media.browse(pkg, null);
-      const out = root.filter((i) => i.kind === 'media' || i.kind === 'search');
-      for (const f of root.filter((i) => i.browsable).slice(0, 4)) {
-        if (out.length >= MUSIC.playlistsMax) break;
-        const kids = await platform.media.browse(pkg, f.id).catch(() => []);
-        out.push(...kids.filter((i) => !out.some((o) => o.id === i.id)));
-      }
-      return out.slice(0, MUSIC.playlistsMax);
+      return await browsePlaylists((parent) => platform.media.browse(pkg, parent));
     } catch (e) {
       recordError('js', e);
-      return [];
+      throw e;
     }
   }
 

@@ -1,0 +1,112 @@
+name: iOS simulator run
+
+# Runs the preview app (Release configuration, embedded JS) on an iPhone simulator with Maestro. Publishes nothing.
+#   smoke run:  leave `invite` empty (onboarding, screens, avatar editor, search, settings)
+#   interop:    `invite` = the code from `bash tools/device/interop/run.sh create --wipe` (docs/wip/ios-sim.md)
+# Inputs, logs and artifacts are public: throwaway crews, made-up names and public landmarks only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      invite:
+        description: One-time join code of a THROWAWAY test crew (empty = smoke run)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-simulator-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  simulator:
+    name: Run on an iPhone simulator
+    runs-on: macos-26
+    timeout-minutes: 120
+    # Job-wide: Expo regenerates the embedded app.config during xcodebuild, not only at prebuild (see ios-sidestore.yml).
+    env:
+      APP_VARIANT: preview
+      CI: 1
+      MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+      # The slim ONNX Runtime is device-only (tools/ci/build-ort-ios.sh): no slim dir = the official engine, which has
+      # an arm64 simulator slice.
+      ORT_IOS_SLIM_DIR: /nonexistent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Mapbox token present
+        run: test -n "$MAPBOX_PUBLIC_TOKEN" || { echo "secrets.MAPBOX_PUBLIC_TOKEN is empty"; exit 1; }
+
+      # Everything that ends up in the app, by content. Flow or test-script changes reuse the built app.
+      - name: Key of the app sources
+        id: key
+        run: |
+          H="$(git ls-files -s -- apps/mobile packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            tools/ci/fetch-ort-ios-pod.sh tools/ci/build-ios-sim.sh tools/voice/ort ':!apps/mobile/.maestro' | shasum -a 256 | cut -c1-24)"
+          echo "key=ios-sim-app-v1-$(xcodebuild -version | awk 'NR==1{print $2}')-$H" >> "$GITHUB_OUTPUT"
+
+      - name: Built app from an earlier run
+        id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/ios-sim-app
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Install, prebuild, pods
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          corepack enable && corepack prepare pnpm@12.23.0 --activate
+          pnpm install --frozen-lockfile
+          (cd apps/mobile && npx expo prebuild --platform ios --no-install)
+          bash tools/ci/fetch-ort-ios-pod.sh
+          (cd apps/mobile/ios && pod install)
+
+      - name: Build the Release simulator app
+        if: steps.app.outputs.cache-hit != 'true'
+        run: bash tools/ci/build-ios-sim.sh .cache/ios-sim-app
+
+      - name: Embedded config check (token + preview identity)
+        run: node tools/release/check-embedded-config.mjs "$(ls -d .cache/ios-sim-app/*.app)" --variant preview
+
+      # Saved before the tests, so a failing flow does not cost a new 20-minute build.
+      - name: Keep the built app
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ios-sim-app
+          key: ${{ steps.key.outputs.key }}
+
+      - name: Maestro
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run the app
+        env:
+          INVITE: ${{ inputs.invite }}
+        run: bash tools/ci/ios-sim-run.sh .cache/ios-sim-app .cache/ios-sim-out
+
+      - name: Screenshots, crash reports, logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator${{ inputs.invite != '' && '-interop' || '' }}
+          path: .cache/ios-sim-out
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14

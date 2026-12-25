@@ -1,5 +1,5 @@
-import { useEffect, useMemo } from 'react';
-import { FlatList, Image, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, FlatList, Image, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -14,6 +14,7 @@ import { pageX, useLayoutMode } from '../../ui/layout';
 import { AvatarStill } from '../../ui/map/Sprites';
 import { memoryDate, memoryTitle, usePeople } from '../../ui/memories/memoryUi';
 import { font, palette, radius, type, useTheme } from '../../ui/theme';
+import { appear } from '../../ui/motion';
 
 /** Trip memories (D68): group outings and notable drives, newest first, with the season review on top. */
 export default function MemoriesList() {
@@ -23,16 +24,16 @@ export default function MemoriesList() {
   const th = useTheme();
   const rows = useMemories((s) => s.rows);
   const loaded = useMemories((s) => s.loaded);
-  useEffect(() => {
-    void refreshMemories();
-  }, []);
+  const [failed, setFailed] = useState(false);
+  const load = () => void refreshMemories().then(() => setFailed(false), () => setFailed(true));
+  useEffect(load, []);
   const seasons = useMemo(() => seasonChoices(rows.map(digestOf), Date.now(), memoryTz()), [rows]);
 
   const header =
     seasons.length > 0 ? (
       <View style={styles.seasons}>
         {seasons.map((s, i) => (
-          <Animated.View key={`${s.season}${s.year}`} entering={FadeInDown.delay(i * 50).springify().damping(16)}>
+          <Animated.View key={`${s.season}${s.year}`} entering={appear(FadeInDown.delay(i * 50).springify().damping(16))}>
             <Bouncy
               testID={`mem-season-${s.season}-${s.year}`}
               accessibilityRole="button"
@@ -57,7 +58,7 @@ export default function MemoriesList() {
         keyExtractor={(r) => r.id}
         contentContainerStyle={{ ...pageX(lay), gap: 12, paddingTop: 12, paddingBottom: insets.bottom + 48, flexGrow: 1 }}
         ListHeaderComponent={header ?? undefined}
-        ListEmptyComponent={loaded ? <EmptyState testID="mem-empty" icon="sparkle" title={t('mem.empty')} /> : undefined}
+        ListEmptyComponent={loaded ? <EmptyState testID="mem-empty" icon="sparkle" title={t('mem.empty')} /> : failed ? <EmptyState testID="mem-failed" icon="warning" title={t('err.title')} action={{ label: t('common.retry'), onPress: load }} /> : <ActivityIndicator testID="mem-loading" color={th.accent} style={{ marginTop: 48 }} />}
         renderItem={({ item, index }) => <Row row={item} index={index} onPress={() => router.push({ pathname: '/memories/[id]', params: { id: item.id } })} />}
       />
     </View>
@@ -68,7 +69,7 @@ function Row({ row, index, onPress }: { row: MemoryRow; index: number; onPress: 
   const th = useTheme();
   const people = usePeople(row.members);
   return (
-    <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 40).springify().damping(16)}>
+    <Animated.View entering={appear(FadeInDown.delay(Math.min(index, 8) * 40).springify().damping(16))}>
       <Bouncy testID={`mem-row-${index}`} accessibilityRole="button" accessibilityLabel={memoryTitle(row)} onPress={onPress} style={[styles.row, { backgroundColor: th.card, borderColor: th.border }]}>
         <View style={[styles.cover, { backgroundColor: th.cardAlt }]}>
           {row.cover ? <Image source={{ uri: row.cover }} style={StyleSheet.absoluteFill} /> : <RouteThumb points={row.thumb} color={th.accent} size={72} />}
@@ -110,7 +111,7 @@ function Count({ icon, n }: { icon: 'camera' | 'sparkle'; n: number }) {
 
 const styles = StyleSheet.create({
   seasons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 4 },
-  season: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 40, borderRadius: radius.pill },
+  season: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 48, borderRadius: radius.pill },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 10, borderRadius: 20, borderWidth: StyleSheet.hairlineWidth, minHeight: 92 },
   cover: { width: 72, height: 72, borderRadius: 16, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 26 },

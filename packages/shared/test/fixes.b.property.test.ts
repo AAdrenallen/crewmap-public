@@ -1,5 +1,5 @@
 /**
- * Regression properties (chunk b): one fast-check property per past pure-logic bug fix (docs/fix-properties/b.md).
+ * Regression properties (chunk b): one fast-check property per past pure-logic bug fix (docs/BUG-PROPERTIES.md).
  * Each failed against the pre-fix source and passes now. Fixed seed.
  */
 import { readFileSync } from 'node:fs';

@@ -131,8 +131,3 @@ export function mergeLifetime(local: Lifetime, backup: Lifetime): Lifetime {
   }
   return { ...base, events: { ...base.events }, badges };
 }
-
-/** Recorded badge ids, in BADGES order. */
-export function lifetimeBadges(l: Lifetime | null | undefined): BadgeId[] {
-  return l ? BADGES.filter((b) => l.badges[b] !== undefined) : [];
-}

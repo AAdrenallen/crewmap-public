@@ -1,0 +1,23 @@
+appId: app.crewmap.preview
+---
+# ROW: the settings row. PROOF: something only its page has. The back button scrolls with the page.
+- scrollUntilVisible:
+    element:
+      id: ${ROW}
+    timeout: 20000
+- tapOn:
+    id: ${ROW}
+- scrollUntilVisible:
+    element:
+      id: ${PROOF}
+    timeout: 20000
+- takeScreenshot: ios-settings-${ROW}
+- scrollUntilVisible:
+    element:
+      id: header-back
+    direction: UP
+    timeout: 20000
+- tapOn:
+    id: header-back
+- waitForAnimationToEnd:
+    timeout: 5000

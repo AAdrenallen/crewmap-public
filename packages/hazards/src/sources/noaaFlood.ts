@@ -8,7 +8,6 @@ import type { FetchContext, Hazard, HazardSource, HttpGet } from '../types';
  * Only emits hazards when observed flood category is `minor`, `moderate`, or `major`.
  */
 export const NOAA_NWPS_URL = 'https://api.water.noaa.gov/nwps/v1/gauges';
-export const NOAA_NWPS_CREDIT = 'NOAA National Water Prediction Service';
 export const NOAA_NWPS_MIN_INTERVAL_MS = 20 * 60_000;
 
 const ACTIVE_FLOOD_CATS = new Set(['minor', 'moderate', 'major']);

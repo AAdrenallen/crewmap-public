@@ -22,6 +22,37 @@ export function sheetFits(cols: number, rows: number, cell: number, supersample:
   return w <= lim && h <= lim && big <= lim;
 }
 
+/** Seconds of running time a bake step (context, model files, snapshot) may take before it counts as hung. */
+export const BAKE_STEP_LIMIT_S = 20;
+
+/**
+ * Rejects when `p` is still pending after `limitS` one-second ticks. Ticks, not wall time: iOS freezes a backgrounded app,
+ * and the time it slept must not fail a step that is about to finish. A result that comes too late goes to `late`.
+ */
+export function withLimit<T>(p: Promise<T>, what: string, late?: (v: T) => void, limitS = BAKE_STEP_LIMIT_S): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let ticks = 0;
+    let over = false;
+    const timer = setInterval(() => {
+      if (++ticks < limitS) return;
+      over = true;
+      clearInterval(timer);
+      reject(new Error(`${what} timed out`));
+    }, 1000);
+    p.then(
+      (v) => {
+        clearInterval(timer);
+        if (over) late?.(v);
+        else resolve(v);
+      },
+      (e: unknown) => {
+        clearInterval(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      },
+    );
+  });
+}
+
 /** Consecutive bake failures after which baking stays off for the session (flat fallback badges instead). */
 export const BAKE_FAILS_MAX = 3;
 

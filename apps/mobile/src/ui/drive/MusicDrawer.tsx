@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { platform, type MediaAction, type MediaBrowseItem } from '@crewmap/platform';
+import { BrowseError, platform, type MediaAction, type MediaBrowseItem } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { MUSIC, PROVIDERS, parseSongInput, parseSongLink, pickMatch, type TrackRef } from '@crewmap/shared/music';
 import { engine } from '../../core/engine';
@@ -107,8 +107,8 @@ function MusicDrawerBody() {
       return;
     }
     setLoading(true);
-    const res = await platform.media.browse(activePkg, currentParent);
-    setItems(res);
+    // A player that refuses browsing still has its queue here.
+    setItems(await platform.media.browse(activePkg, currentParent).catch((e: unknown) => (e instanceof BrowseError ? e.items : [])));
     setLoading(false);
   }, [open, activePkg, currentParent]);
 

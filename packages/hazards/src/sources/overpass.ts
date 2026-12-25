@@ -11,7 +11,6 @@ import type { HttpGet } from '../types';
 export const OSM_OVERPASS_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'] as const;
 /** Overpass asks apps to identify themselves (User-Agent or Referer). */
 export const OSM_HEADERS = { 'User-Agent': 'CrewMap/1 (private crew navigation app; cached weekly lookups)' };
-export const OSM_ATTRIBUTION = '© OpenStreetMap contributors, ODbL';
 /** Cell size (deg). */
 export const OSM_CELL_DEG = 0.5;
 /** Re-download a cell at most this often. */

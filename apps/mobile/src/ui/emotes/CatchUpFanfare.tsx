@@ -10,6 +10,7 @@ import { engine } from '../../core/engine';
 import { useCatchUp } from '../../core/catchUp';
 import { useApp } from '../../core/store';
 import { font, type, useTheme } from '../theme';
+import { appear } from '../motion';
 
 const PIECES = 14;
 
@@ -23,7 +24,7 @@ export function CatchUpFanfare() {
   const style = useCatchUp((s) => s.style);
   const sound = useCatchUp((s) => s.sound);
   const card = cards[0];
-  const friends = useApp((s) => s.allFriends);
+  const name = useApp((s) => (card ? (s.allFriends[card.from]?.profile.name ?? '') : ''));
   const insets = useSafeAreaInsets();
   const th = useTheme();
   const toast = style === 'toast';
@@ -37,12 +38,11 @@ export function CatchUpFanfare() {
   }, [card?.from, toast]);
 
   if (!card) return null;
-  const name = friends[card.from]?.profile.name ?? '';
   const title = card.total > 1 ? t('catchUp.title', { name, count: String(card.total) }) : t('catchUp.one', { name });
   const emoji = card.presets.map((p) => EMOTE_EMOJI[p]).join(' ');
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { paddingTop: insets.top + 8 }]}>
-      <Animated.View key={card.from} entering={FadeInDown.duration(220)} exiting={FadeOutUp.duration(180)} style={styles.wrap} pointerEvents="box-none">
+      <Animated.View key={card.from} entering={appear(FadeInDown.duration(220))} exiting={FadeOutUp.duration(180)} style={styles.wrap} pointerEvents="box-none">
         {!toast && <Confetti seed={seedOf(`${card.from}-${card.latestAt}`)} emoji={card.presets.map((p) => EMOTE_EMOJI[p])} />}
         <Pressable
           testID="catchup-card"

@@ -101,14 +101,20 @@ export function mergeOverrides(
 
 /**
  * 3-tier sharing resolution: individual friend override > All Friends policy > crew policy.
- * Resolving sequentially ensures a higher tier's explicit location clears a lower tier's `tripOnly`.
+ * Resolving sequentially ensures a higher tier's explicit location clears a lower tier's `tripOnly`, except the crew's
+ * when that location is narrower than the crew's own: an All Friends "approx" plus a friend's "approx" on an exact,
+ * trips-only crew stays trips-only, as either of them alone does.
  */
 export function resolveShareChain(
   pol: SharingPolicy,
   allFriendsOv: UserOverride | null | undefined,
   friendOv: UserOverride | null | undefined,
 ): SharingPolicy {
-  return resolveShare(resolveShare(pol, allFriendsOv), friendOv);
+  const mid = resolveShare(pol, allFriendsOv);
+  const out = resolveShare(mid, friendOv);
+  const crewTiming = mid.tripOnly === true && allFriendsOv?.tripOnly === undefined && friendOv?.tripOnly === undefined;
+  if (crewTiming && LOC_RANK[out.location] < LOC_RANK[pol.location]) out.tripOnly = true;
+  return out;
 }
 
 /** Override ?? crew policy. */
@@ -119,6 +125,8 @@ export function resolveShare(pol: SharingPolicy, ov: UserOverride | null | undef
   if (ov.speed !== undefined) out.speed = ov.speed;
   if (ov.battery !== undefined) out.battery = ov.battery;
   if (ov.driveAlong !== undefined) out.driveAlong = ov.driveAlong;
+  // Drive-along sends the exact position: a "yes" from the layer below does not survive a narrower location set here.
+  else if (out.driveAlong === true && ov.location !== undefined && LOC_RANK[ov.location] < LOC_RANK[pol.location]) delete out.driveAlong;
   if (ov.stats !== undefined) out.stats = ov.stats;
   if (ov.trips !== undefined) out.trips = ov.trips;
   if (ov.statsVis) out.statsVis = { ...pol.statsVis, ...ov.statsVis };
@@ -274,9 +282,10 @@ export function presenceForView(p: Presence, v: PresenceView): Presence | null {
   return quantizePresence(coarsenForPolicy(stripped, pol) ?? { ...stripped, prec: 'p' });
 }
 
-/** Drop the optional fields a policy forbids (location precision is handled by `coarsenForPolicy`). */
+/** Drop the offline trail and the optional fields a policy forbids (location precision is handled by `coarsenForPolicy`). */
 export function stripPresence(p: Presence, pol: SharingPolicy): Presence {
   const out: Presence = { ...p };
+  delete out.trail;
   if (!pol.speed) {
     out.spd = null;
     out.hdg = null;

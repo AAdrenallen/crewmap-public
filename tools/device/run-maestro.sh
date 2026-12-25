@@ -72,6 +72,7 @@ if ! printf '%s\n' "$DEVS" | grep -qE $'\tdevice$'; then
   echo "run-maestro: FAIL no device in 'adb devices' (unauthorized/offline or unplugged):"
   printf '%s\n' "$DEVS" | sed 1d; exit 3
 fi
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 # Network precheck: relay/demo flows and map tiles fail on a bad link, which looks like an app bug.
 PING=$("$ADB" shell ping -c 3 -W 3 1.1.1.1 2>/dev/null | grep -oE '[0-9]+% packet loss|= [0-9.]+/[0-9.]+' | tr '\n' ' ')
 LOSS=$(printf '%s' "$PING" | grep -oE '^[0-9]+'); AVG=$(printf '%s' "$PING" | grep -oE '/[0-9.]+' | head -1 | tr -d '/' | cut -d. -f1)
@@ -90,7 +91,7 @@ if [ -z "${SKIP_BOOTSTRAP:-}" ] && "$ADB" shell pm list packages 2>/dev/null | g
     echo "run-maestro: app not onboarded (fresh install): running 01_onboarding first"
     # No clearState: the app is already empty, and OnePlus denies `pm clear` without the security-debugging toggle.
     sed -e '/clearState: true/d' -e '0,/- launchApp:/s//- launchApp/' "$FLOWS/01_onboarding.yaml" >"$FLOWS/.bootstrap_onboarding.yaml"
-    timeout -k 10 300 maestro test "$FLOWS/.bootstrap_onboarding.yaml" >"$OUTDIR/bootstrap.log" 2>&1 \
+    timeout -k 10 300 maestro --udid "$ANDROID_SERIAL" test "$FLOWS/.bootstrap_onboarding.yaml" >"$OUTDIR/bootstrap.log" 2>&1 \
       || { rm -f "$FLOWS/.bootstrap_onboarding.yaml"; echo "run-maestro: FAIL bootstrap 01_onboarding (see $OUTDIR/bootstrap.log)"; tail -n 5 "$OUTDIR/bootstrap.log"; exit 4; }
     rm -f "$FLOWS/.bootstrap_onboarding.yaml"
   fi
@@ -189,7 +190,7 @@ maestro_once() {
   rm -f "$WREASON"
   node "$HERE/maestro-watchdog.mjs" --out "$WREASON" --maestro-log "$OUTDIR/maestro.log" --app "${APP_ID:-app.crewmap}" &
   WPID=$!
-  timeout -k 10 "$limit" maestro test --exclude-tags destructive --format junit --output "$report" \
+  timeout -k 10 "$limit" maestro --udid "$ANDROID_SERIAL" test --exclude-tags destructive --format junit --output "$report" \
     --test-output-dir "$OUTDIR/out" "$target" "$@" >>"$OUTDIR/maestro.log" 2>&1 &
   TPID=$!
   # Poll instead of `wait`: a signal still interrupts sleep, and the watchdog's verdict is seen within a second.

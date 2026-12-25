@@ -15,7 +15,8 @@ import { addRecent, clearRecent, loadFavourites, loadRecent, removeRecent, toggl
 import { useApp } from '../core/store';
 import { useBackClose } from '../ui/useBackClose';
 import { FuelResults } from '../ui/FuelResults';
-import { isFuelQuery } from '@crewmap/hazards';
+import { isFuelQuery, nearbyKind } from '@crewmap/hazards';
+import { NearbyData } from '../ui/NearbyData';
 import { Bouncy, EmptyState, Field, IconButton, IconTile, ListItem, type IconName } from '../ui/kit';
 import { AvatarStill } from '../ui/map/Sprites';
 import { palette, type, useTheme } from '../ui/theme';
@@ -81,6 +82,8 @@ export default function Search() {
   // A GPS fix must not restart a query in flight, so the effect reads the position through a ref.
   const fixRef = useRef(fix);
   fixRef.current = fix;
+  /** Set when the query is answered by a list from open data (D158); changes only when that answer changes. */
+  const nearby = nearbyKind(q, fix);
 
   useEffect(() => {
     let alive = true;
@@ -98,7 +101,7 @@ export default function Search() {
     const s = seq.current;
     setFailed(false);
     // Generic fuel words are answered from the on-device station cache (FuelResults), not Mapbox (D64).
-    if (q.trim().length < 3 || !hasMapboxToken() || !online || isFuelQuery(q)) {
+    if (q.trim().length < 3 || !hasMapboxToken() || !online || isFuelQuery(q) || nearby) {
       s.cancel();
       setRemote([]);
       setLoading(false);
@@ -126,7 +129,7 @@ export default function Search() {
       // Drop any response still in flight for the previous query (or after unmount).
       s.cancel();
     };
-  }, [q, attempt, online]);
+  }, [q, attempt, online, nearby]);
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
   useBackClose(close);
@@ -246,8 +249,8 @@ export default function Search() {
         keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 24 }}
         ItemSeparatorComponent={renderSep}
-        ListHeaderComponent={isFuelQuery(q) ? <FuelResults onPick={(name, lat, lng) => go(name, lat, lng)} /> : undefined}
-        ListEmptyComponent={empty}
+        ListHeaderComponent={isFuelQuery(q) ? <FuelResults onPick={(name, lat, lng) => go(name, lat, lng)} /> : <NearbyData q={q} onQuery={setQ} onPick={(name, lat, lng) => go(name, lat, lng)} />}
+        ListEmptyComponent={nearby ? undefined : empty}
         ListFooterComponent={footer()}
         renderItem={({ item }) => item.header ? (
           <View style={styles.sectionRow}>

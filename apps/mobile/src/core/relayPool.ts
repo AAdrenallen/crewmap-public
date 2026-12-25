@@ -1,6 +1,6 @@
 import { SimplePool } from 'nostr-tools/pool';
 import { normalizeURL } from 'nostr-tools/utils';
-import type { RelayPool } from '@crewmap/p2p';
+import { acceptEvent, type RelayPool } from '@crewmap/p2p';
 
 /** nostr-tools pings every relay each 29 s; on React Native each ping is a full REQ round trip. */
 export const PING_EVERY_MS = 120_000;
@@ -51,6 +51,11 @@ export function onRelayDropped(cb: (url: string) => void): () => void {
   return () => dropListeners.delete(cb);
 }
 
+/** A relay found dead by a status check: same path as a dropped socket, so every crew's sentinel moves once, together. */
+export function reportRelayDown(url: string): void {
+  for (const cb of dropListeners) cb(url);
+}
+
 const pingKey = (url: string): string => {
   try {
     return normalizeURL(url);
@@ -60,7 +65,9 @@ const pingKey = (url: string): string => {
 };
 
 export function createRelayPool(): RelayPool {
-  const pool = new SimplePool({ enablePing: true, enableReconnect: true });
+  // `verifyEvent` is an option of the class under SimplePool, passed through (its type does not list it).
+  const opts = { enablePing: true, enableReconnect: true, verifyEvent: acceptEvent };
+  const pool = new SimplePool(opts as unknown as ConstructorParameters<typeof SimplePool>[0]);
   const relays = relaysOf(pool as unknown as RelayPool);
   const set = relays.set.bind(relays);
   relays.set = (url, relay) => {

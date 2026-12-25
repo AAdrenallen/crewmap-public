@@ -1,0 +1,61 @@
+appId: app.crewmap.preview
+name: iOS search - D158 BIXI and snow-removal lists from the live feeds, then a place
+---
+# The simulated position (Olympic Stadium) is in Montreal, which is what turns the two lists on. The rows come from the
+# live public feeds: `near-down` in the screenshot means the feed did not answer, not that the screen broke.
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: open-search
+    timeout: 60000
+- tapOn:
+    id: open-search
+- extendedWaitUntil:
+    visible:
+      id: search-input
+    timeout: 20000
+# The shortcuts appear once the app has a position.
+- extendedWaitUntil:
+    visible:
+      id: near-chip-bixi
+    timeout: 60000
+- takeScreenshot: ios-search-start
+- tapOn:
+    id: search-input
+- inputText: bixi
+- extendedWaitUntil:
+    visible:
+      id: near-hit-.*
+    timeout: 45000
+- takeScreenshot: ios-search-bixi
+- tapOn:
+    id: search-input
+- eraseText
+- inputText: snow removal
+- extendedWaitUntil:
+    visible:
+      id: near-credit
+      text: ".*20[0-9][0-9].*"
+    timeout: 45000
+- assertVisible:
+    id: near-hit-.*
+- takeScreenshot: ios-search-snow
+- tapOn:
+    id: search-input
+- eraseText
+- inputText: Jean-Talon Market
+- extendedWaitUntil:
+    visible:
+      id: search-hit-.*
+    timeout: 45000
+- takeScreenshot: ios-search-place
+- tapOn:
+    id: search-hit-.*
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: route-alt-0
+    timeout: 60000
+- takeScreenshot: ios-route
+- assertNotVisible:
+    id: error-boundary

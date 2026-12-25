@@ -12,14 +12,22 @@ PODFILE="$IOS_DIR/Podfile"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
+# The slim engine (tools/ci/build-ort-ios.sh, D156) when CI built or cached it for this operator list; otherwise the official one.
+SLIM="${ORT_IOS_SLIM_DIR:-$ROOT/.cache/ort-ios}"
+rm -rf "$POD_DIR"
+mkdir -p "$POD_DIR/Headers" "$TMP/pkg" "$TMP/xcf"
+if [ -d "$SLIM/onnxruntime.xcframework" ] && cmp -s "$SLIM/required_ops.config" "$ROOT/tools/voice/ort/required_ops.config"; then
+  ORT_VER="$(node -p "require('$ROOT/tools/voice/ort/required_ops.json').ort")"
+  echo "Using the slim ONNX Runtime $ORT_VER from $SLIM"
+  cp -R "$SLIM/onnxruntime.xcframework" "$TMP/xcf/"; mkdir -p "$TMP/pkg"; cp "$SLIM/LICENSE" "$TMP/pkg/LICENSE"
+else
 echo "Fetching official Microsoft.ML.OnnxRuntime $ORT_VER from api.nuget.org..."
 curl -fsSL -o "$TMP/ort.nupkg" \
   "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VER}/microsoft.ml.onnxruntime.${ORT_VER}.nupkg"
 
-rm -rf "$POD_DIR"
-mkdir -p "$POD_DIR/Headers" "$TMP/pkg" "$TMP/xcf"
 unzip -q "$TMP/ort.nupkg" "runtimes/ios/native/onnxruntime.xcframework.zip" "LICENSE" -d "$TMP/pkg"
 unzip -q "$TMP/pkg/runtimes/ios/native/onnxruntime.xcframework.zip" -d "$TMP/xcf"
+fi
 
 if [ ! -d "$TMP/xcf/onnxruntime.xcframework" ]; then
   echo "onnxruntime.xcframework missing inside NuGet archive" >&2

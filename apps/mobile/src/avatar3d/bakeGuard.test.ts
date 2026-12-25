@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CARS, DEFAULT_CAR, type CarConfig } from '@crewmap/shared/avatar';
-import { BakeBreaker, rideFallback, sheetFits } from './bakeGuard';
+import { BakeBreaker, rideFallback, sheetFits, withLimit } from './bakeGuard';
+import { cellFor, RIDE_COLS, SHEET_COLS } from './spriteFrame';
 
 describe('rideFallback', () => {
   it('keeps a ride that has not failed', () => {
@@ -22,13 +23,45 @@ describe('rideFallback', () => {
 });
 
 describe('sheetFits', () => {
-  it('fits 8-column sheets (walk 8x6@224, pose 8x16@224, ride 8x2@256) on a 4096 GPU', () => {
-    expect(sheetFits(8, 6, 224, 2, 4096, 4096)).toBe(true);
-    expect(sheetFits(8, 16, 224, 2, 4096, 4096)).toBe(true);
-    expect(sheetFits(8, 2, 256, 2, 4096, 4096)).toBe(true);
+  it('fits every sheet on a 4096 GPU at every density (walk 8x6, pose 8x16, ride 4x4, parked 8x2)', () => {
+    for (const d of [1, 2, 2.625, 3, 3.5, 4]) {
+      expect(sheetFits(SHEET_COLS, 6, cellFor('avatar', d), 2.25, 4096, 4096)).toBe(true);
+      expect(sheetFits(SHEET_COLS, 16, cellFor('pose', d), 2.25, 4096, 4096)).toBe(true);
+      expect(sheetFits(RIDE_COLS, 16 / RIDE_COLS, cellFor('ride', d), 2.25, 4096, 4096)).toBe(true);
+      expect(sheetFits(SHEET_COLS, 2, cellFor('parked', d), 2.25, 4096, 4096)).toBe(true);
+    }
   });
   it('rejects sheets exceeding a 2048 GPU limit', () => expect(sheetFits(8, 16, 224, 2, 2048, 8192)).toBe(false));
   it('rejects unknown limits', () => expect(sheetFits(1, 1, 224, 2, Number.NaN, 0)).toBe(false));
+});
+
+describe('withLimit', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  it('passes a result and an error through', async () => {
+    await expect(withLimit(Promise.resolve(7), 'x')).resolves.toBe(7);
+    await expect(withLimit(Promise.reject(new Error('boom')), 'x')).rejects.toThrow('boom');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('fails a step that never answers, so the next one in the queue runs', async () => {
+    const first = withLimit(new Promise<number>(() => undefined), 'snapshot', undefined, 3);
+    const next = first.then(() => 'ran', () => 'ran');
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(first).rejects.toThrow('snapshot timed out');
+    await expect(next).resolves.toBe('ran');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('hands a late result over to be freed', async () => {
+    let done: (v: string) => void = () => undefined;
+    const late = vi.fn();
+    const p = withLimit(new Promise<string>((r) => (done = r)), 'model', late, 2);
+    const failed = expect(p).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(2000);
+    await failed;
+    done('model');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(late).toHaveBeenCalledWith('model');
+  });
 });
 
 describe('BakeBreaker', () => {

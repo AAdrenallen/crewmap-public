@@ -21,7 +21,9 @@ import { font, radius, space, type, useTheme } from '../theme';
 export function SosBanner() {
   const mine = useSos((s) => s.mine);
   const alerts = useSos((s) => s.alerts);
-  const friends = useApp((s) => s.allFriends);
+  // Mounted over every screen: follow friends only while an alert shows.
+  const alerting = Object.keys(alerts).length > 0;
+  const friends = useApp((s) => (alerting ? s.allFriends : null));
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const th = useTheme();
@@ -43,7 +45,7 @@ export function SosBanner() {
         </View>
       )}
       {list.map(([id, a]) => {
-        const name = friends[id]?.profile.name ?? '';
+        const name = friends?.[id]?.profile.name ?? '';
         const muted = sosMuted(mutes, id, Date.now());
         const go = () =>
           a.lat !== null && a.lng !== null

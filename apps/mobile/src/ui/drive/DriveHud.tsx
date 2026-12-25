@@ -29,6 +29,7 @@ import {
   type Motion,
   type NoticeAction,
 } from './driveUx';
+import { appear } from '../motion';
 
 /** Moving / stopped with hysteresis; subscribes only to the 3 speed bands so components never re-render at 1 Hz. */
 export function useMotion(): Motion {
@@ -160,7 +161,7 @@ export function useDriveQueue(motion: Motion): {
 export function QueueChip({ count, onPress }: { count: number; onPress?: (() => void) | undefined }) {
   if (count <= 0) return null;
   return (
-    <Animated.View entering={FadeIn.duration(200)} exiting={FadeOut.duration(150)}>
+    <Animated.View entering={appear(FadeIn.duration(200))} exiting={FadeOut.duration(150)}>
       <Bouncy
         testID="drive-queue-chip"
         accessibilityLabel={t('drive.queued', { n: count })}
@@ -220,7 +221,7 @@ export function EtaPill({
       <View style={styles.pillWrap}>
         {open && (
           <Animated.View
-            entering={FadeInDown.duration(180)}
+            entering={appear(FadeInDown.duration(180))}
             exiting={FadeOutDown.duration(150)}
             style={styles.details}
             testID="trip-details"
@@ -375,7 +376,7 @@ export function FasterOffer({ motion }: { motion: Motion }) {
   if (autoSwitched && !visible) {
     const min = Math.max(1, Math.round(autoSwitched.savesS / 60));
     return (
-      <Animated.View entering={FadeInDown.duration(200)} exiting={FadeOutDown.duration(150)} style={styles.streak} testID="faster-auto-switched">
+      <Animated.View entering={appear(FadeInDown.duration(200))} exiting={FadeOutDown.duration(150)} style={styles.streak} testID="faster-auto-switched">
         <Icon name="route" size={18} color="#3DD68C" />
         <Text style={styles.streakText}>{t('nav.autoSwitched', { min })}</Text>
       </Animated.View>
@@ -385,7 +386,7 @@ export function FasterOffer({ motion }: { motion: Motion }) {
   const min = Math.max(1, Math.round(offer.savesS / 60));
   return (
     <Animated.View
-      entering={FadeInDown.duration(200)}
+      entering={appear(FadeInDown.duration(200))}
       exiting={FadeOutDown.duration(150)}
       style={styles.faster}
       testID="faster-offer"
@@ -439,7 +440,7 @@ export function TripEndCard() {
     <View style={{ alignItems: 'center', gap: 8 }}>
       {freshStreak && min !== null && (
         <Animated.View
-          entering={FadeIn.duration(300)}
+          entering={appear(FadeIn.duration(300))}
           exiting={FadeOut.duration(250)}
           pointerEvents="none"
           style={styles.streak}
@@ -450,7 +451,7 @@ export function TripEndCard() {
         </Animated.View>
       )}
       {freshRough && last?.roughSpot && (
-        <Animated.View entering={FadeIn.duration(250)} exiting={FadeOut.duration(200)}>
+        <Animated.View entering={appear(FadeIn.duration(250))} exiting={FadeOut.duration(200)}>
           <Bouncy
             testID="trip-pothole-ask"
             accessibilityRole="button"

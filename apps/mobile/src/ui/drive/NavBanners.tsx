@@ -9,6 +9,7 @@ import { lang, t } from '@crewmap/shared/i18n';
 import { useApp } from '../../core/store';
 import { ANGLE, VIEWBOX, approachProgress, glyphBounds, headPts, splitDuration, timeToTurnS } from './maneuverGeom';
 import { CELL, dividerStrokes, laneDividers, laneShape, laneStripLayout, strokeUnits } from './laneGlyphs';
+import { appear } from '../motion';
 
 const RAMPS = new Set<string>(['off ramp', 'on ramp', 'fork', 'merge']);
 const ROUNDABOUTS = new Set<string>(['roundabout', 'rotary', 'roundabout turn', 'exit roundabout', 'exit rotary']);
@@ -273,7 +274,7 @@ export function NavBanners({ p, onLayout, compact = false }: { p: ProgressState;
   const folRoad = fol ? (folType === 'arrive' ? '' : fol.banner?.primary.text || fol.step.name || fol.step.ref || '') : '';
   return (
     <View onLayout={(e) => onLayout?.(e.nativeEvent.layout)} pointerEvents="none">
-      <Animated.View key={`m${next.step.index}`} entering={promoteIn} exiting={FadeOutUp.duration(PROMOTE_MS)} style={[styles.main, styles.shadow, compact && styles.mainC]} testID="nav-main-banner">
+      <Animated.View key={`m${next.step.index}`} entering={appear(promoteIn)} exiting={FadeOutUp.duration(PROMOTE_MS)} style={[styles.main, styles.shadow, compact && styles.mainC]} testID="nav-main-banner">
         <BannerBg id="nav-main" from="#14935C" to="#0A6B41" />
         <View style={styles.topRow}>
         <View style={[styles.iconBox, compact && styles.iconBoxC]}>
@@ -304,7 +305,7 @@ export function NavBanners({ p, onLayout, compact = false }: { p: ProgressState;
       {fol && folType && (
         <Animated.View
           key={`f${fol.step.index}`}
-          entering={FadeInDown.delay(PROMOTE_MS / 2).duration(PROMOTE_MS)}
+          entering={appear(FadeInDown.delay(PROMOTE_MS / 2).duration(PROMOTE_MS))}
           style={[styles.followOuter, compact && styles.followOuterC]}
         >
         <View

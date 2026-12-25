@@ -1,35 +1,42 @@
 import { useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppState, View } from 'react-native';
 import { platform } from '@crewmap/platform';
 import { t, type Lang } from '@crewmap/shared/i18n';
-import { formatMinuteOfDay } from '@crewmap/shared/notifQueue';
 import { engine } from '../../core/engine';
 import { refreshVoices, speakTest } from '../../core/nav';
 import { useApp } from '../../core/store';
+import { deleteSupertonicVoice, downloadSupertonicVoice, supertonicOffers, supertonicUpToDate } from '../../core/supertonic';
 import { afterTransition } from '../../ui/afterTransition';
-import { Button, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
-import { pageX, useLayoutMode } from '../../ui/layout';
-import { stopRing } from '../../core/ringPhone';
-import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
-import { palette, useTheme } from '../../ui/theme';
+import { LANGS } from '../../ui/langs';
+import { ConfirmSheet } from '../../ui/ConfirmSheet';
+import { useNotice } from '../../ui/useNotice';
+import { ChoiceRow, Fold, Group, ListRow, Page, SwitchRow } from '../../ui/screens-common/Layout';
 
-const LANGS: { key: Lang; label: string }[] = [
-  { key: 'en', label: 'English' },
-  { key: 'fr', label: 'Français' },
-  { key: 'ru', label: 'Русский' },
-];
-
-export default function AudioAndLanguageSettings() {
-  const insets = useSafeAreaInsets();
-  const lay = useLayoutMode();
-  const th = useTheme();
+/** Everything the phone says (D152): how much, in which language and voice. */
+export default function VoiceSettings() {
   const s = useApp((x) => x.settings);
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
 
   const voiceLang = s.voiceLang ?? s.lang;
+  const hasCustom = voiceLang === 'en' || supertonicOffers(voiceLang);
+  const custom = hasCustom && s.enCustomVoice !== false;
   const [voiceMissing, setVoiceMissing] = useState(false);
   const [voiceNames, setVoiceNames] = useState<Partial<Record<Lang, string | null>>>({});
+  const [packReady, setPackReady] = useState(() => supertonicUpToDate());
+  const [packPct, setPackPct] = useState<number | null>(null);
+
+  const [packAsk, setPackAsk] = useState(false);
+  const { notice, show, attempt } = useNotice();
+
+  const togglePack = async () => {
+    if (packPct !== null) return;
+    if (packReady) return setPackAsk(true);
+    setPackPct(0);
+    const ok = await downloadSupertonicVoice((p) => setPackPct(Math.round(p * 100)));
+    setPackPct(null);
+    setPackReady(ok);
+    if (!ok) show(t('set.enVoicePackFailed'), 'danger');
+  };
 
   useEffect(() => {
     let live = true;
@@ -54,98 +61,69 @@ export default function AudioAndLanguageSettings() {
   }, [voiceLang]);
 
   return (
-    <KeyboardScroll
-      style={{ backgroundColor: th.bg }}
-      contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 18, paddingBottom: insets.bottom + 32 }}
-    >
-      <ScreenHeader title={t('set.sub.audio')} />
-
-      <Group title={t('set.language')}>
-        {voiceMissing && (
-          <ListRow icon="download" tint={th.accent} label={t('set.voiceInstall')} onPress={() => void platform.audio.installVoice()} />
-        )}
-        {LANGS.map((l) => (
-          <ListRow key={l.key} icon="volume" tint={th.accent} label={l.label} value={voiceNames[l.key] ?? '—'} />
-        ))}
-        <SwitchRow icon="globe" label={t('set.namesOwnVoice')} value={s.namesOwnVoice} onChange={(v) => set({ namesOwnVoice: v })} />
-        <ListRow testID="voice-test" icon="volume" tint={th.accent} label={t('set.testVoice')} onPress={() => void speakTest()} last />
+    <View style={{ flex: 1 }}>
+    <Page title={t('set.sub.audio')}>
+      <Group>
+        <ChoiceRow
+          label={t('set.driving')}
+          testIDPrefix="voice-mode-"
+          value={s.voice}
+          onChange={(v) => set({ voice: v })}
+          options={[
+            { key: 'on', label: t('nav.voiceOn') },
+            { key: 'alerts', label: t('nav.voiceAlerts') },
+            { key: 'off', label: t('nav.voiceOff') },
+          ]}
+        />
+        <SwitchRow testID="set-read-chat" label={t('set.readChatAloud')} hint={s.voice !== 'on' ? t('set.needsVoiceAll') : undefined} value={s.readChatAloud} onChange={(v) => set({ readChatAloud: v })} />
       </Group>
 
       <Group>
-        <SwitchRow icon="volume" tint={palette.pop} label={t('set.drivingSound')} value={s.drivingEmoteSound} onChange={(v) => set({ drivingEmoteSound: v })} />
-        <SwitchRow icon="popup" tint={palette.pop} label={t('set.drivingPopups')} value={s.drivingEmotePopups} onChange={(v) => set({ drivingEmotePopups: v })} />
-        <SwitchRow icon="bell" tint={palette.pop} label={t('set.allowRing')} value={s.allowRing} onChange={(v) => { set({ allowRing: v }); if (!v) stopRing(); }} />
-        <SwitchRow testID="set-crew-ping" icon="bell" tint={palette.pop} label={t('set.allowCrewPing')} value={s.allowCrewPing !== false} onChange={(v) => set({ allowCrewPing: v })} />
-        <SwitchRow testID="set-walkie" icon="wave" tint={palette.pop} label={t('wk.setEnabled')} value={s.walkieEnabled} onChange={(v) => set({ walkieEnabled: v })} />
-        {s.walkieEnabled && (
-          <SwitchRow testID="set-walkie-autoplay" icon="volume" tint={palette.pop} label={t('wk.setAutoPlay')} value={s.walkieAutoPlay} onChange={(v) => set({ walkieAutoPlay: v })} />
+        <ChoiceRow label={t('set.voiceLang')} testIDPrefix="custom-voice-lang-" value={voiceLang} onChange={(v: Lang) => set({ voiceLang: v })} options={LANGS} />
+        {hasCustom && (
+          <ChoiceRow
+            label={t('set.enVoiceStyle')}
+            testIDPrefix="custom-en-voice-"
+            value={custom ? 'custom' : 'system'}
+            onChange={(v) => set({ enCustomVoice: v === 'custom' })}
+            options={[
+              { key: 'custom', label: t('set.enVoiceCustom') },
+              { key: 'system', label: t('set.enVoiceSystem') },
+            ]}
+          />
         )}
-        <SwitchRow
-          testID="set-read-chat"
-          icon="volume"
-          tint={palette.pop}
-          label={t('set.readChatAloud')}
-          hint={s.voice !== 'on' ? t('set.needsVoiceAll') : undefined}
-          value={s.readChatAloud}
-          onChange={(v) => set({ readChatAloud: v })}
-        />
-        <SwitchRow testID="set-hide-previews" icon="lock" tint={palette.pop} label={t('set.hidePreviews')} value={s.hideChatPreviews} onChange={(v) => set({ hideChatPreviews: v })} last />
+        {custom && (
+          <ListRow
+            testID="custom-voice-pack"
+            label={t('set.enVoicePack')}
+            value={packPct !== null ? t('set.enVoicePackBusy', { pct: packPct }) : t(packReady ? 'set.enVoicePackReady' : 'set.enVoicePackDownload')}
+            onPress={() => void togglePack()}
+          />
+        )}
+        <SwitchRow testID="set-names-voice" label={t('set.namesOwnVoice')} value={s.namesOwnVoice} onChange={(v) => set({ namesOwnVoice: v })} />
+        <ListRow testID="voice-test" accent label={t('set.testVoice')} onPress={() => void speakTest()} />
       </Group>
 
-      <Group title={t('set.notifications')}>
-        <SwitchRow icon="users" tint={palette.ok} label={t('set.moments')} value={s.moments} onChange={(v) => set({ moments: v })} />
-        {s.moments && (
-          <View style={styles.inset}>
-            <Text style={[styles.inLabel, { color: th.textSoft }]}>{t('set.nearDistance')}</Text>
-            <Segmented
-              value={String(s.friendsNearM)}
-              onChange={(v) => set({ friendsNearM: Number(v) })}
-              options={['200', '500', '1000', '2000'].map((m) => ({
-                key: m,
-                label: Number(m) >= 1000 ? `${Number(m) / 1000} km` : `${m} m`,
-              }))}
-            />
-          </View>
-        )}
-        <SwitchRow testID="set-quiet-hours" icon="moon" tint={palette.ok} label={t('set.quietHours')} value={s.quietHours} onChange={(v) => set({ quietHours: v })} last={!s.quietHours} />
-        {s.quietHours && (
-          <>
-            <TimeStepRow testID="set-quiet-from" label={t('set.quietFrom')} value={s.quietStart} onChange={(v) => set({ quietStart: v })} />
-            <TimeStepRow testID="set-quiet-to" label={t('set.quietTo')} value={s.quietEnd} onChange={(v) => set({ quietEnd: v })} last />
-          </>
-        )}
+      <Group>
+        {voiceMissing && <ListRow testID="voice-install" accent label={t('set.voiceInstall')} onPress={() => void platform.audio.installVoice()} />}
+        <Fold testID="voice-installed" label={t('set.voicesOnPhone')}>
+          {LANGS.map((l) => (
+            <ListRow key={l.key} label={l.label} value={voiceNames[l.key] ?? '—'} />
+          ))}
+        </Fold>
       </Group>
-    </KeyboardScroll>
-  );
-}
-
-const STEP_MIN = 30;
-
-/** HH:MM (24 h) with -/+ in 30 min steps, wrapping at midnight (D142 quiet hours). */
-function TimeStepRow({ label, value, onChange, testID, last }: { label: string; value: number; onChange: (v: number) => void; testID: string; last?: boolean }) {
-  const th = useTheme();
-  const step = (d: number) => onChange((((value + d) % 1440) + 1440) % 1440);
-  return (
-    <ListRow
-      testID={testID}
-      icon="clock"
-      tint={palette.ok}
-      label={label}
-      last={last}
-      right={
-        <View style={styles.stepper}>
-          <Button compact kind="secondary" label="−" testID={`${testID}-minus`} onPress={() => step(-STEP_MIN)} />
-          <Text style={[styles.time, { color: th.text }]}>{formatMinuteOfDay(value)}</Text>
-          <Button compact kind="secondary" label="+" testID={`${testID}-plus`} onPress={() => step(STEP_MIN)} />
-        </View>
-      }
+    </Page>
+    <ConfirmSheet
+      visible={packAsk}
+      title={t('set.enVoicePackDelete')}
+      confirmLabel={t('places.delete')}
+      onCancel={() => setPackAsk(false)}
+      onConfirm={() => {
+        setPackAsk(false);
+        void attempt(deleteSupertonicVoice).then((ok) => ok && setPackReady(false));
+      }}
     />
+    {notice}
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  time: { fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 48, textAlign: 'center' },
-  inset: { paddingHorizontal: 14, paddingVertical: 12, gap: 8 },
-  inLabel: { fontSize: 13, fontWeight: '600' },
-});

@@ -1,0 +1,77 @@
+{
+ "success": true,
+ "result": {
+  "resource_id": "e922fc9f-a2de-4712-bc51-bc1a220ce920",
+  "total": 126,
+  "records": [
+   {
+    "_id": 1,
+    "ID_STA": "174",
+    "ARRONDISSEMENT": "Ahunstic-Cartierville",
+    "BOROUGH": "Ahunstic-Cartierville",
+    "NBR_PLA": "200",
+    "X": "294222,12",
+    "Y": "5045614,27",
+    "JURIDICTION": "Agence mobilité durable",
+    "EMPLACEMENT": "Complexe sportif Claude-Robillard no. 341 1000, avenue Émile-Journault Montréal (Québec)  H2M 2E7",
+    "LOCATION": "Complexe sportif Claude-Robillard no. 341 1000 Avenue Émile-Journault Montréal Québec  H2M 2E7",
+    "HEURES": "19:00 à 07:00",
+    "HOURS": "7:00 pm to 7:00 am",
+    "NOTE_FR": "Sauf places réservées - Restriction de 19h à 7h",
+    "NOTE_EN": "Except reserved spaces\nRestriction from 7:00 pm to 7:00 am",
+    "TYPE_PAY": "0"
+   },
+   {
+    "_id": 2,
+    "ID_STA": "175",
+    "ARRONDISSEMENT": "Ahunstic-Cartierville",
+    "BOROUGH": "Ahunstic-Cartierville",
+    "NBR_PLA": "41",
+    "X": "294247,76",
+    "Y": "5045775,93",
+    "JURIDICTION": "Agence mobilité durable",
+    "EMPLACEMENT": "Complexe sportif Claude-Robillard no. 342 1000, avenue Émile-Journault Montréal (Québec)  H2M 2E7",
+    "LOCATION": "Complexe sportif Claude-Robillard no. 342 1000 Avenue Émile-Journault Montréal Québec  H2M 2E7",
+    "HEURES": "19:00 à 07:00",
+    "HOURS": "7:00 pm to 7:00 am",
+    "NOTE_FR": "Sauf places réservées - Restriction de 19h à 7h",
+    "NOTE_EN": "Except reserved spaces\nRestriction from 7:00 pm to 7:00 am",
+    "TYPE_PAY": "0"
+   },
+   {
+    "_id": 13,
+    "ID_STA": "63",
+    "ARRONDISSEMENT": "Lachine",
+    "BOROUGH": "Lachine",
+    "NBR_PLA": "18",
+    "X": "289827,00",
+    "Y": "5032702,61",
+    "JURIDICTION": "Municipale",
+    "EMPLACEMENT": "Terrain Entre la rue Notre-Dame et le boulevard Saint-Joseph sur 32e Avenue Montréal (Québec)  H1A 3L2",
+    "LOCATION": "Lot Between Rue Notre-Dame and Boulevard Saint-Joseph on 32e Avenue Montréal Québec  H1A 3L2",
+    "HEURES": "24 heures",
+    "HOURS": "24h",
+    "NOTE_FR": null,
+    "NOTE_EN": null,
+    "TYPE_PAY": "0"
+   },
+   {
+    "_id": 14,
+    "ID_STA": "83",
+    "ARRONDISSEMENT": "Lachine",
+    "BOROUGH": "Lachine",
+    "NBR_PLA": "51",
+    "X": "290568,00",
+    "Y": "5033368,36",
+    "JURIDICTION": "Municipale",
+    "EMPLACEMENT": "Aréna Pierre Pete Morin 1925, rue Saint-Antoine Montréal (Québec)  H8S 1V5",
+    "LOCATION": "Aréna Pierre Pete Morin 1925 Rue Saint-Antoine Montréal Québec  H8S 1V5",
+    "HEURES": "24 heures",
+    "HOURS": "24h",
+    "NOTE_FR": null,
+    "NOTE_EN": null,
+    "TYPE_PAY": "0"
+   }
+  ]
+ }
+}

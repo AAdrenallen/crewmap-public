@@ -1,0 +1,263 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "id": "AQ_FCST-EGLTT-202612250000-202612242200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.65,
+     45.4833333333333
+    ]
+   },
+   "properties": {
+    "location_id": "EGLTT",
+    "publication_datetime": "2026-12-24T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHHUN-202612250000-202612242200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.65,
+     45.5166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHHUN",
+    "publication_datetime": "2026-12-24T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHTWR-202612250000-202612242200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -71.2166666666667,
+     46.8166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHTWR",
+    "publication_datetime": "2026-12-24T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FEVNT-202612250000-202612242200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.6769444444444,
+     45.4344444444445
+    ]
+   },
+   "properties": {
+    "location_id": "FEVNT",
+    "publication_datetime": "2026-12-24T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FCCOT-202612250000-202612242200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.7263889,
+     45.0263889
+    ]
+   },
+   "properties": {
+    "location_id": "FCCOT",
+    "publication_datetime": "2026-12-24T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FEVNT-202612250000-202612241100",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.6769444444444,
+     45.4344444444445
+    ]
+   },
+   "properties": {
+    "location_id": "FEVNT",
+    "publication_datetime": "2026-12-24T11:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EGLTT-202612250000-202612241100",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.65,
+     45.4833333333333
+    ]
+   },
+   "properties": {
+    "location_id": "EGLTT",
+    "publication_datetime": "2026-12-24T11:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHHUN-202612250000-202612241100",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.65,
+     45.5166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHHUN",
+    "publication_datetime": "2026-12-24T11:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHTWR-202612250000-202612241100",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -71.2166666666667,
+     46.8166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHTWR",
+    "publication_datetime": "2026-12-24T11:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FCCOT-202612250000-202612241100",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.7263889,
+     45.0263889
+    ]
+   },
+   "properties": {
+    "location_id": "FCCOT",
+    "publication_datetime": "2026-12-24T11:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EGLTT-202612250000-202612232200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.65,
+     45.4833333333333
+    ]
+   },
+   "properties": {
+    "location_id": "EGLTT",
+    "publication_datetime": "2026-12-23T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHHUN-202612250000-202612232200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -73.65,
+     45.5166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHHUN",
+    "publication_datetime": "2026-12-23T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-EHTWR-202612250000-202612232200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -71.2166666666667,
+     46.8166666666667
+    ]
+   },
+   "properties": {
+    "location_id": "EHTWR",
+    "publication_datetime": "2026-12-23T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FCCOT-202612250000-202612232200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -74.7263889,
+     45.0263889
+    ]
+   },
+   "properties": {
+    "location_id": "FCCOT",
+    "publication_datetime": "2026-12-23T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  },
+  {
+   "id": "AQ_FCST-FEVNT-202612250000-202612232200",
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -75.6769444444444,
+     45.4344444444445
+    ]
+   },
+   "properties": {
+    "location_id": "FEVNT",
+    "publication_datetime": "2026-12-23T22:00:00Z",
+    "forecast_datetime": "2026-12-25T00:00:00Z",
+    "aqhi": 2
+   }
+  }
+ ],
+ "numberMatched": 15,
+ "numberReturned": 15,
+ "timeStamp": "2026-12-24T23:49:50.248677Z"
+}

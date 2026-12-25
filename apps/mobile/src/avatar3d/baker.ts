@@ -1,24 +1,25 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, PixelRatio, Platform } from 'react-native';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as THREE from 'three';
 import { avatarKey, normalizeCar, rideKey, SPRITE_HEADINGS, type AvatarConfig, type CarConfig } from '@crewmap/shared/avatar';
-import { BakeBreaker, sheetFits } from './bakeGuard';
-import { actionPose, buildAvatar, buildParked, buildRide, pose } from './kit';
+import { BakeBreaker, sheetFits, withLimit } from './bakeGuard';
+import { actionPose, buildAvatar, buildParked, buildRide, clearParts, disposeModel, pose, type AvatarRig } from './kit';
 import {
-  AVATAR_CELL,
   AVATAR_HALF,
   AVATAR_VIEW,
   CAM_POS,
+  cellFor,
   cellPos,
-  POSE_CELL,
+  fitTop,
   POSE_HALF,
   POSE_VIEW,
-  RIDE_CELL,
+  RIDE_COLS,
   RIDE_HALF,
   RIDE_VIEW,
   SHEET_COLS,
 } from './spriteFrame';
+import { EXPOSURE, TONE_GLSL } from './shader';
 
 export { AVATAR_HALF, POSE_HALF, RIDE_HALF };
 
@@ -26,24 +27,28 @@ export { AVATAR_HALF, POSE_HALF, RIDE_HALF };
  * On-device sprite baking (spike b decision): compose the avatar (or the avatar riding their vehicle) from the GLB
  * kit, render 16 headings (× 3 walk frames for avatars) into one sheet in an offscreen GL context, snapshot to PNG,
  * cache per config. The map then shows plain images; the live 3D model is only used in the editor. Composed configs
- * are too many to pre-bake on the PC (parts × colours × rides), so baking stays on device, kept cheap: toon materials
- * (no environment/PMREM pass), meshes joined per part and material in the Blender kit, and a 1-cell portrait for
- * lists instead of decoding the full sheet.
+ * are too many to pre-bake on the PC (parts × colours × rides), so baking stays on device, kept cheap: one draw call
+ * per part, one shared shader, one GL context for all friends, and slices of a few milliseconds so the map never waits.
  *
- * Quality pipeline per cell: HDR (half-float when available) render at SUPERSAMPLE×, toon studio lighting
+ * Quality pipeline per cell: HDR (half-float when available) render at SUPERSAMPLE×, smooth studio lighting
  * (key / fill / rim + hemispheric ambient), baked soft contact shadow;
- * then a composite pass box-downsamples to `cell`, applies ACES filmic tone mapping + sRGB encoding, un-premultiplies
- * and draws a subtle dark outline around the silhouette.
+ * then a composite pass filters down to `cell` (overlapping 3×3 bilinear taps, so edges have many coverage levels),
+ * applies the studio display curve + sRGB encoding, un-premultiplies and lays a soft dark edge around the silhouette.
+ * Cells are as large as the sprite on this screen (spriteFrame.ts cellFor): no upscaling on the map.
  *
- * Every sheet uses 8 columns × 2 rows per band so no output PNG exceeds MAX_DECODE_DIM (2048 px) on either side
+ * Walk, idle and pose sheets use 8 columns × 2 rows per band, ride sheets 4 × 4, so no output PNG exceeds MAX_DECODE_DIM (2048 px) on either side
  * (RN Fresco DownsampleMode.AUTO halves bitmaps > 2048 px).
  */
 export const AVATAR_FRAMES = 3; // idle, stride A, stride B
 export const POSE_SHEET_FRAMES = 8; // 8 expressive 3D group freeze-frame poses
-const SUPERSAMPLE = 2;
+const SUPERSAMPLE = 2.25;
+const density = PixelRatio.get();
+const AVATAR_CELL = cellFor('avatar', density);
+const POSE_CELL = cellFor('pose', density);
+const RIDE_CELL = cellFor('ride', density);
+const PARKED_CELL = cellFor('parked', density);
 // expo-gl has no renderbufferStorageMultisample; antialiasing comes from the SUPERSAMPLE downsample.
 const MSAA = 0;
-const EXPOSURE = 0.8;
 
 const dir = new Directory(Paths.document, 'sprites');
 
@@ -60,7 +65,7 @@ function clampAction(action: number): number {
   return Math.min(POSE_SHEET_FRAMES - 1, Math.max(0, Math.floor(action)));
 }
 
-export const SPRITE_VERSION = 'v14';
+export const SPRITE_VERSION = 'v18';
 
 export function avatarSheetFile(cfg: AvatarConfig): File {
   return new File(dir, `a-${SPRITE_VERSION}-${hash(avatarKey(cfg))}.png`);
@@ -176,28 +181,15 @@ function shadowTexture(): THREE.DataTexture {
 }
 
 /** Soft elliptical shadow on the ground plane, parented to the model so it turns with it. */
-function contactShadow(model: THREE.Object3D, opacity: number): THREE.Mesh {
-  model.updateMatrixWorld(true);
-  // Only the chosen variants: hidden kit parts must not inflate the footprint.
-  const box = new THREE.Box3();
-  model.traverseVisible((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.geometry.computeBoundingBox();
-    if (mesh.geometry.boundingBox) box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
-  });
+function contactShadow(model: THREE.Object3D, map: THREE.Texture, opacity: number): THREE.Mesh {
+  const box = model.userData.bounds as THREE.Box3;
   const size = box.getSize(new THREE.Vector3());
   const centre = box.getCenter(new THREE.Vector3());
-  const s = model.scale.x || 1;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 1),
-    new THREE.MeshBasicMaterial({ map: shadowTexture(), transparent: true, opacity, depthWrite: false, toneMapped: false }),
-  );
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map, transparent: true, opacity, depthWrite: false, toneMapped: false }));
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(centre.x / s, 0.002 / s, centre.z / s);
-  mesh.scale.set((size.x * 1.25) / s, (size.z * 1.35) / s, 1);
+  mesh.position.set(centre.x, 0.002, centre.z);
+  mesh.scale.set(size.x * 1.25, size.z * 1.35, 1);
   mesh.renderOrder = -1;
-  model.add(mesh);
   return mesh;
 }
 
@@ -212,34 +204,29 @@ const COMPOSITE_FRAG = /* glsl */ `
 precision highp float;
 uniform sampler2D src;
 uniform vec2 texel;      // one source texel
+uniform float tap;       // tap spacing in source texels
 uniform float exposure;
 uniform float outlineWidth; // in source texels
 uniform vec4 outlineColor;  // straight alpha
 varying vec2 vUv;
 
-vec3 aces(vec3 c) {
-  // Narkowicz ACES filmic fit
-  c *= exposure;
-  return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-}
-vec3 toSRGB(vec3 c) {
-  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}
-float solid(vec2 uv) {
-  return smoothstep(0.45, 0.9, texture2D(src, uv).a);
-}
+${TONE_GLSL}
 void main() {
-  // vUv sits on a 2×2 source texel corner, so one bilinear tap is an exact box downsample (premultiplied colour).
-  vec4 c = texture2D(src, vUv);
+  // 3×3 bilinear taps with a tent weight reach a little past the pixel, like a good resampler (premultiplied colour).
+  vec4 c = vec4(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 o = vec2(float(i), float(j));
+    c += texture2D(src, vUv + o * texel * tap) * (2.0 - abs(o.x)) * (2.0 - abs(o.y));
+  }
+  c /= 16.0;
   float a = c.a;
-  vec3 col = a > 0.0 ? toSRGB(aces(c.rgb / a)) : vec3(0.0);
+  vec3 col = a > 0.0 ? studioSRGB(studioTone(c.rgb / a * exposure)) : vec3(0.0);
   float ring = 0.0;
   for (int i = 0; i < 12; i++) {
     float t = float(i) * 0.5235988;
-    ring = max(ring, solid(vUv + vec2(cos(t), sin(t)) * texel * outlineWidth));
+    ring += smoothstep(0.35, 0.95, texture2D(src, vUv + vec2(cos(t), sin(t)) * texel * outlineWidth).a);
   }
-  float body = solid(vUv);
-  float oa = clamp(ring - body, 0.0, 1.0) * outlineColor.a;
+  float oa = clamp(ring / 5.0, 0.0, 1.0) * (1.0 - smoothstep(0.35, 0.95, a)) * outlineColor.a;
   float outA = a + oa * (1.0 - a);
   vec3 outC = outA > 0.0 ? (col * a + outlineColor.rgb * oa * (1.0 - a)) / outA : vec3(0.0);
   gl_FragColor = vec4(outC, outA);
@@ -285,6 +272,193 @@ async function bake(
   }
 }
 
+/**
+ * One GL context for all bakes: opening one, compiling the shaders and uploading parts costs far more than drawing a
+ * friend's cells, so the studio stays open between bakes and closes after a quiet spell (its memory goes with it).
+ */
+class Studio {
+  readonly scene = new THREE.Scene();
+  readonly quadScene = new THREE.Scene();
+  readonly quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  readonly shadowMap = shadowTexture();
+  readonly quad: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>;
+  readonly hdr: boolean;
+  readonly limits: [number, number];
+  /** Frees the last baked model. Held until the next one is drawn, so the compiled shaders stay in use between bakes. */
+  private freeLast: (() => void) | null = null;
+  private cellRT: THREE.WebGLRenderTarget | null = null;
+  private sheet: THREE.WebGLRenderTarget | null = null;
+
+  constructor(
+    readonly gl: ExpoWebGLRenderingContext,
+    readonly renderer: THREE.WebGLRenderer,
+  ) {
+    renderer.setClearColor(0x000000, 0);
+    // Render targets bypass three's output tone mapping / colour space; the composite pass does both explicitly.
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.autoClear = false;
+    renderer.info.autoReset = false;
+    this.hdr = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
+    this.limits = [Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)), Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE))];
+    // --- composite pass (downsample + tone map + outline) into the sheet
+    this.quad = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        vertexShader: COMPOSITE_VERT,
+        fragmentShader: COMPOSITE_FRAG,
+        uniforms: {
+          src: { value: null },
+          texel: { value: new THREE.Vector2() },
+          tap: { value: SUPERSAMPLE * 0.34 },
+          exposure: { value: EXPOSURE },
+          outlineWidth: { value: 1.3 * SUPERSAMPLE },
+          outlineColor: { value: new THREE.Vector4(0.07, 0.08, 0.14, 0.42) },
+        },
+        depthTest: false,
+        depthWrite: false,
+        transparent: false,
+        blending: THREE.NoBlending,
+        toneMapped: false,
+      }),
+    );
+    this.quad.frustumCulled = false;
+    this.quadScene.add(this.quad);
+  }
+
+  /** Render targets for a sheet size, reused while the size stays the same. */
+  targets(big: number, w: number, h: number): { cellRT: THREE.WebGLRenderTarget; sheet: THREE.WebGLRenderTarget } {
+    if (this.cellRT?.width !== big) {
+      this.cellRT?.dispose();
+      this.cellRT = new THREE.WebGLRenderTarget(big, big, {
+        type: this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+        samples: MSAA,
+        depthBuffer: true,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+      });
+    }
+    if (this.sheet?.width !== w || this.sheet.height !== h) {
+      this.sheet?.dispose();
+      this.sheet = new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false });
+    }
+    const u = this.quad.material.uniforms;
+    u.src!.value = this.cellRT.texture;
+    (u.texel!.value as THREE.Vector2).set(1 / big, 1 / big);
+    return { cellRT: this.cellRT, sheet: this.sheet };
+  }
+
+  /** The last sheet, for the encode probe. */
+  get last(): THREE.WebGLRenderTarget | null {
+    return this.sheet;
+  }
+
+  keep(free: (() => void) | null): void {
+    this.freeLast?.();
+    this.freeLast = free;
+  }
+
+  dispose(): void {
+    this.keep(null);
+    for (const d of [this.cellRT, this.sheet, this.shadowMap, this.quad.geometry, this.quad.material, this.renderer]) {
+      try {
+        d?.dispose();
+      } catch {
+        // Context already gone.
+      }
+    }
+  }
+}
+
+let studio: Studio | null = null;
+let closing: ReturnType<typeof setTimeout> | null = null;
+const STUDIO_IDLE_MS = 15_000;
+
+async function openStudio(): Promise<Studio> {
+  if (closing) clearTimeout(closing);
+  closing = null;
+  if (studio) return studio;
+  const gl = (await withLimit(GLView.createContextAsync(), 'GL context', (late) => void GLView.destroyContextAsync(late).catch(() => undefined))) as ExpoWebGLRenderingContext;
+  try {
+    const renderer = new THREE.WebGLRenderer({
+      context: gl as unknown as WebGLRenderingContext,
+      canvas: { width: 1, height: 1, style: {}, addEventListener: () => undefined, removeEventListener: () => undefined, clientHeight: 1 } as unknown as HTMLCanvasElement,
+      alpha: true,
+      antialias: false,
+      premultipliedAlpha: true,
+    });
+    studio = new Studio(gl, renderer);
+  } catch (e) {
+    await withLimit(GLView.destroyContextAsync(gl), 'GL context close').catch(() => undefined);
+    throw e;
+  }
+  return studio;
+}
+
+/** Close the bake context: after a failure, when idle (queued behind running bakes) and for tests. */
+async function closeStudio(): Promise<void> {
+  const s = studio;
+  studio = null;
+  if (!s) return;
+  s.dispose();
+  try {
+    await waitForActiveIos();
+    await withLimit(GLView.destroyContextAsync(s.gl), 'GL context close');
+  } catch {
+    // Context already gone.
+  }
+}
+
+function closeStudioLater(): void {
+  if (closing) clearTimeout(closing);
+  closing = setTimeout(() => {
+    closing = null;
+    queue = queue.then(closeStudio, closeStudio).catch(() => undefined);
+  }, STUDIO_IDLE_MS);
+}
+
+/** Drop the bake context and the parsed kit now (dev benchmark: measure a cold start). */
+export async function coldStart(): Promise<void> {
+  await queue;
+  await closeStudio();
+  clearParts();
+}
+
+/** Encode the last sheet again in a given format (dev benchmark). */
+export async function encodeProbe(format: 'png' | 'webp'): Promise<{ ms: number; kb: number }> {
+  await queue;
+  const sheet = studio?.last;
+  if (!studio || !sheet) return { ms: -1, kb: 0 };
+  const framebuffer = (studio.renderer.properties.get(sheet) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
+  const t0 = Date.now();
+  const snap = await GLView.takeSnapshotAsync(studio.gl, { framebuffer, rect: { x: 0, y: 0, width: sheet.width, height: sheet.height }, format, compress: format === 'png' ? 1 : 0.92, flip: false });
+  const ms = Date.now() - t0;
+  const f = new File(String(snap.uri));
+  const kb = Math.round((f.size ?? 0) / 1024);
+  f.delete();
+  return { ms, kb };
+}
+
+/** JS time one slice of cells may take before the thread is handed back (a 90 Hz frame is 11 ms). */
+const SLICE_MS = 4;
+const nextTurn = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+/** Timings of the last bake (dev benchmark and the dev log). */
+export interface BakeStats {
+  openMs: number;
+  buildMs: number;
+  /** JS time spent issuing cells, the longest single slice, and wall time including the yields. */
+  drawMs: number;
+  sliceMs: number;
+  wallMs: number;
+  /** Waiting for the GPU, then snapshot + PNG encode. */
+  gpuMs: number;
+  encodeMs: number;
+  cells: number;
+  draws: number;
+  tris: number;
+}
+export let lastBake: BakeStats | null = null;
+
 async function bakeOnce(
   opts: BakeOpts,
   drawBand: (band: number) => void,
@@ -294,219 +468,171 @@ async function bakeOnce(
   returnFile?: File,
 ): Promise<string> {
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const t0 = Date.now();
   const { cols, rows, cell } = opts;
   const w = cols * cell;
   const h = rows * cell;
-  const big = cell * SUPERSAMPLE;
-  const gl = (await GLView.createContextAsync()) as ExpoWebGLRenderingContext;
-  const disposables: { dispose(): void }[] = [];
+  const big = Math.round(cell * SUPERSAMPLE);
+  const t0 = Date.now();
+  const s = await openStudio();
+  const { gl, renderer, scene } = s;
+  let model: THREE.Object3D | null = null;
+  let shadow: THREE.Mesh | null = null;
   try {
-    const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
-    const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
-    if (!sheetFits(cols, rows, cell, SUPERSAMPLE, maxTex, maxRb)) throw new Error(`sprite sheet ${w}x${h} exceeds GPU limits ${maxTex}/${maxRb}`);
-    const renderer = new THREE.WebGLRenderer({
-      context: gl as unknown as WebGLRenderingContext,
-      canvas: { width: w, height: h, style: {}, addEventListener: () => undefined, removeEventListener: () => undefined, clientHeight: h } as unknown as HTMLCanvasElement,
-      alpha: true,
-      antialias: false,
-      premultipliedAlpha: true,
-    });
-    disposables.push(renderer);
-    renderer.setSize(w, h, false);
-    renderer.setClearColor(0x000000, 0);
-    // Render targets bypass three's output tone mapping / colour space; the composite pass does both explicitly.
-    renderer.toneMapping = THREE.NoToneMapping;
-    const hdr = renderer.extensions.has('EXT_color_buffer_float') || renderer.extensions.has('EXT_color_buffer_half_float');
-    const cellRT = new THREE.WebGLRenderTarget(big, big, {
-      type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      samples: MSAA,
-      depthBuffer: true,
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-    });
-    const sheet = new THREE.WebGLRenderTarget(w, h, { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false });
-    disposables.push(cellRT, sheet);
-
-    // --- studio scene: fixed to the camera so every heading is lit the same way (sun from the upper left)
-    const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xe4ecff, 0x8f8578, 0.9));
-    const key = new THREE.DirectionalLight(0xfff1e0, 2.0);
-    key.position.set(-2.2, 4, 3.2);
-    const fill = new THREE.DirectionalLight(0xc9d8ff, 0.5);
-    fill.position.set(3, 1.5, 2);
-    const rim = new THREE.DirectionalLight(0xffffff, 1.2);
-    rim.position.set(0.8, 2.5, -4);
-    scene.add(key, fill, rim);
-    const model = await build();
+    if (!sheetFits(cols, rows, cell, SUPERSAMPLE, ...s.limits)) throw new Error(`sprite sheet ${w}x${h} exceeds GPU limits ${s.limits.join('/')}`);
+    const t1 = Date.now();
+    model = await withLimit(build(), 'model', disposeModel);
     await waitForActiveIos();
-    scene.add(model);
-    const shadowMesh = contactShadow(model, opts.shadow);
-    disposables.push(shadowMesh.geometry, shadowMesh.material as THREE.Material);
-    const shadowTex = (shadowMesh.material as THREE.MeshBasicMaterial).map;
-    if (shadowTex) disposables.push(shadowTex);
-    // Dispose per-bake cloned/toonified materials after snapshotting (geometries belong to the shared GLB cache).
-    const mats = new Set<THREE.Material>();
-    model.traverse((o) => {
-      const m = (o as THREE.Mesh).material;
-      if (o === shadowMesh || !m) return;
-      if (Array.isArray(m)) for (const x of m) mats.add(x);
-      else mats.add(m);
-    });
-    for (const m of mats) disposables.push(m);
+    const turn = new THREE.Group();
+    shadow = contactShadow(model, s.shadowMap, opts.shadow);
+    turn.add(model, shadow);
+    scene.add(turn);
+    const { cellRT, sheet } = s.targets(big, w, h);
     // Map-like 3/4 camera: pitched ~30°, orthographic so every heading is the same size.
     const half = opts.half;
     const cam = new THREE.OrthographicCamera(-half, half, half, -half, 0.1, 20);
     cam.position.set(...CAM_POS);
     cam.lookAt(0, opts.target, 0);
-
-    // --- composite pass (downsample + tone map + outline) into the sheet
-    const quad = new THREE.Mesh(
-      new THREE.PlaneGeometry(2, 2),
-      new THREE.ShaderMaterial({
-        vertexShader: COMPOSITE_VERT,
-        fragmentShader: COMPOSITE_FRAG,
-        uniforms: {
-          src: { value: cellRT.texture },
-          texel: { value: new THREE.Vector2(1 / big, 1 / big) },
-          exposure: { value: EXPOSURE },
-          outlineWidth: { value: 1.25 * SUPERSAMPLE },
-          outlineColor: { value: new THREE.Vector4(0.07, 0.08, 0.14, 0.5) },
-        },
-        depthTest: false,
-        depthWrite: false,
-        transparent: false,
-        blending: THREE.NoBlending,
-        toneMapped: false,
-      }),
-    );
-    disposables.push(quad.geometry, quad.material as THREE.Material);
-    quad.frustumCulled = false;
-    const quadScene = new THREE.Scene();
-    quadScene.add(quad);
-    const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-
-    renderer.autoClear = false;
+    const t2 = Date.now();
+    const perBand = SPRITE_HEADINGS / cols;
+    renderer.info.reset();
     renderer.setRenderTarget(sheet);
     renderer.setScissorTest(false);
     renderer.clear();
-    for (let r = 0; r < rows; r++) {
-      const band = Math.floor(r / 2);
-      for (let c = 0; c < cols; c++) {
-        drawBand(band);
-        const heading = opts.headings?.[c] ?? (r % 2) * cols + c;
-        model.rotation.y = (-heading / SPRITE_HEADINGS) * Math.PI * 2 + Math.PI; // heading 0 = moving north = seen from behind
-        renderer.setRenderTarget(cellRT);
-        renderer.setScissorTest(false);
-        renderer.clear();
-        renderer.render(scene, cam);
-        const x = c * cell;
-        const y = h - (r + 1) * cell;
-        // With a render target bound, three.js uses the target's own viewport/scissor.
-        sheet.viewport.set(x, y, cell, cell);
-        sheet.scissor.set(x, y, cell, cell);
-        sheet.scissorTest = true;
-        renderer.setRenderTarget(sheet);
-        renderer.render(quadScene, quadCam);
+    let drawMs = 0;
+    let sliceMs = 0;
+    let slice = Date.now();
+    let band = -1;
+    for (let i = 0; i < rows * cols; i++) {
+      const row = Math.floor(i / cols);
+      const c = i % cols;
+      const b = Math.floor(row / perBand);
+      if (b !== band) drawBand((band = b));
+      const heading = opts.headings?.[c] ?? (row % perBand) * cols + c;
+      turn.rotation.y = (-heading / SPRITE_HEADINGS) * Math.PI * 2 + Math.PI; // heading 0 = moving north = seen from behind
+      renderer.setRenderTarget(cellRT);
+      renderer.setScissorTest(false);
+      renderer.clear();
+      renderer.render(scene, cam);
+      // With a render target bound, three.js uses the target's own viewport/scissor.
+      const x = c * cell;
+      const y = h - (row + 1) * cell;
+      sheet.viewport.set(x, y, cell, cell);
+      sheet.scissor.set(x, y, cell, cell);
+      sheet.scissorTest = true;
+      renderer.setRenderTarget(sheet);
+      renderer.render(s.quadScene, s.quadCam);
+      const spent = Date.now() - slice;
+      if (spent >= SLICE_MS || i === rows * cols - 1) {
+        gl.flush();
+        drawMs += spent;
+        sliceMs = Math.max(sliceMs, spent);
+        await nextTurn();
+        await waitForActiveIos();
+        slice = Date.now();
       }
     }
+    sheet.scissorTest = false;
+    const draws = renderer.info.render.calls;
+    const tris = renderer.info.render.triangles;
+    const t3 = Date.now();
     // expo-gl queues GL calls; getError() is a synchronous round-trip that forces every queued draw to execute
-    // before we snapshot (gl.flush() alone is not enough).
-    gl.flush();
+    // before we snapshot (gl.flush() alone is not enough). The slices above left it little to wait for.
     gl.getError();
+    const t4 = Date.now();
     const framebuffer = (renderer.properties.get(sheet) as { __webglFramebuffer: WebGLFramebuffer }).__webglFramebuffer;
     const snapTo = async (rect: { x: number; y: number; width: number; height: number }, dest: File) => {
       await waitForActiveIos();
-      const snap = await GLView.takeSnapshotAsync(gl, { framebuffer, rect, format: 'png', compress: 1, flip: false });
+      const snap = await withLimit(GLView.takeSnapshotAsync(gl, { framebuffer, rect, format: 'png', compress: 1, flip: false }), 'snapshot');
       const src = new File(typeof snap.uri === 'string' ? snap.uri : String(snap.uri));
       if (dest.exists) dest.delete();
-      src.move(dest);
+      await src.move(dest);
     };
     if (out) await snapTo({ x: 0, y: 0, width: w, height: h }, out);
-    for (const s of extras ?? []) await snapTo(s.rect, s.file);
+    for (const x of extras ?? []) await snapTo(x.rect, x.file);
     const result = out ?? returnFile ?? extras?.[0]?.file;
     if (!result) throw new Error('sprite bake produced no output file');
-    if (__DEV__) console.log(`sprite bake ${result.name}: ${cols}×${rows} cells in ${Date.now() - t0} ms`);
+    lastBake = { openMs: t1 - t0, buildMs: t2 - t1, drawMs, sliceMs, wallMs: t3 - t2, gpuMs: t4 - t3, encodeMs: Date.now() - t4, cells: rows * cols, draws, tris };
+    if (__DEV__) console.log(`sprite bake ${result.name}: ${JSON.stringify(lastBake)}`);
+    closeStudioLater();
     return result.uri;
+  } catch (e) {
+    await closeStudio(); // a broken context must not poison the next friend
+    throw e;
   } finally {
-    for (const d of disposables.reverse()) {
-      try {
-        d.dispose();
-      } catch {
-        // A failed dispose must not mask the bake result or leak the context below.
-      }
-    }
-    try {
-      await waitForActiveIos();
-      await GLView.destroyContextAsync(gl);
-    } catch {
-      // Context already gone.
-    }
+    scene.clear();
+    const free = (): void => {
+      if (model) disposeModel(model);
+      shadow?.geometry.dispose();
+      (shadow?.material as THREE.Material | undefined)?.dispose();
+    };
+    if (studio === s) s.keep(free);
+    else free();
   }
 }
 
+/** Walk sheet: idle, stride A, stride B (only friends on foot need it). */
 export async function avatarSheet(cfg: AvatarConfig): Promise<string> {
   const out = avatarSheetFile(cfg);
-  const idle = idleSheetFile(cfg);
-  if (out.exists && idle.exists) return out.uri;
+  if (out.exists) return out.uri;
   return enqueue(async () => {
-    if (out.exists && idle.exists) return out.uri;
-    let rig: Awaited<ReturnType<typeof buildAvatar>> | null = null;
-    const w = SHEET_COLS * AVATAR_CELL;
-    const rows = AVATAR_FRAMES * 2;
-    const h = rows * AVATAR_CELL;
-    const pCell = cellPos(PORTRAIT_HEADING, 0);
+    if (out.exists) return out.uri;
+    let rig: AvatarRig | null = null;
     return bake(
-      { cols: SHEET_COLS, rows, cell: AVATAR_CELL, ...AVATAR_VIEW },
+      { cols: SHEET_COLS, rows: AVATAR_FRAMES * 2, cell: AVATAR_CELL, ...AVATAR_VIEW },
       (band) => rig && pose(rig, band === 0 ? 0 : band === 1 ? 1 : -1),
-      async () => {
-        rig = await buildAvatar(cfg);
-        return rig.root;
-      },
+      async () => (rig = await onFoot(cfg)).root,
       out,
-      [
-        // Idle file is band 0 (rows 0..1) from the same walk bake.
-        { file: idle, rect: { x: 0, y: h - 2 * AVATAR_CELL, width: w, height: 2 * AVATAR_CELL } },
-        // List portrait is the idle front-facing cell: one more snapshot, no second bake.
-        { file: portraitFile(cfg), rect: { x: pCell.col * AVATAR_CELL, y: h - (pCell.row + 1) * AVATAR_CELL, width: AVATAR_CELL, height: AVATAR_CELL } },
-      ],
     );
   });
 }
 
-/** Idle 16-heading sheet (band 0 of the walk bake, 1792×448 px) for stationary avatars on the map. */
+/** Idle 16-heading sheet for a standing friend: the first sprite a friend gets, so it bakes alone (16 cells). */
 export async function idleSheet(cfg: AvatarConfig): Promise<string> {
   const out = idleSheetFile(cfg);
   if (out.exists) return out.uri;
-  await avatarSheet(cfg);
-  return out.uri;
+  return enqueue(async () => {
+    if (out.exists) return out.uri;
+    const at = cellPos(PORTRAIT_HEADING, 0);
+    return bake(
+      { cols: SHEET_COLS, rows: 2, cell: AVATAR_CELL, ...AVATAR_VIEW },
+      () => undefined,
+      () => standing(cfg),
+      out,
+      // List portrait is the front-facing cell: one more snapshot, no second bake.
+      [{ file: portraitFile(cfg), rect: { x: at.col * AVATAR_CELL, y: (1 - at.row) * AVATAR_CELL, width: AVATAR_CELL, height: AVATAR_CELL } }],
+    );
+  });
 }
 
-/** Lazy 8-action expressive pose bands baked in one pass, each saved as its own 8×2 file `g-v14-<hash>-<action>.png`. */
+/** The avatar on its own feet, made to fit the cell. */
+async function onFoot(cfg: AvatarConfig): Promise<AvatarRig> {
+  const rig = await buildAvatar(cfg);
+  rig.root.scale.setScalar(fitTop(rig.root.userData.top as number));
+  return rig;
+}
+
+async function standing(cfg: AvatarConfig): Promise<THREE.Object3D> {
+  const rig = await onFoot(cfg);
+  pose(rig, 0);
+  return rig.root;
+}
+
+/** One freeze-frame pose (16 headings), baked when a crew scene first needs it. */
 export async function poseSheet(cfg: AvatarConfig, action = 0): Promise<string> {
   const act = clampAction(action);
-  const target = poseSheetFile(cfg, act);
-  if (target.exists) return target.uri;
+  const out = poseSheetFile(cfg, act);
+  if (out.exists) return out.uri;
   return enqueue(async () => {
-    if (target.exists) return target.uri;
-    let rig: Awaited<ReturnType<typeof buildAvatar>> | null = null;
-    const w = SHEET_COLS * POSE_CELL;
-    const rows = POSE_SHEET_FRAMES * 2;
-    const h = rows * POSE_CELL;
-    const extras: SnapTarget[] = Array.from({ length: POSE_SHEET_FRAMES }, (_, band) => ({
-      file: poseSheetFile(cfg, band),
-      rect: { x: 0, y: h - (band * 2 + 2) * POSE_CELL, width: w, height: 2 * POSE_CELL },
-    }));
+    if (out.exists) return out.uri;
     return bake(
-      { cols: SHEET_COLS, rows, cell: POSE_CELL, ...POSE_VIEW },
-      (band) => rig && actionPose(rig, band),
+      { cols: SHEET_COLS, rows: 2, cell: POSE_CELL, ...POSE_VIEW },
+      () => undefined,
       async () => {
-        rig = await buildAvatar(cfg);
+        const rig = await onFoot(cfg);
+        actionPose(rig, act);
         return rig.root;
       },
-      null,
-      extras,
-      target,
+      out,
     );
   });
 }
@@ -515,18 +641,14 @@ export async function poseSheet(cfg: AvatarConfig, action = 0): Promise<string> 
 export const PORTRAIT_HEADING = SPRITE_HEADINGS / 2;
 
 /**
- * One front-facing cell for lists and sheets: ~150 KB decoded instead of the walk sheet. Normally written by
- * the walk-sheet bake (the config is on the map anyway); a 1-cell bake only when that sheet already exists.
+ * One front-facing cell for lists and sheets: ~150 KB decoded instead of a sheet. Normally written by the idle bake;
+ * lists that come first bake just this cell.
  */
 export async function avatarPortrait(cfg: AvatarConfig): Promise<string> {
   const out = portraitFile(cfg);
   if (out.exists) return out.uri;
-  if (!avatarSheetFile(cfg).exists || !idleSheetFile(cfg).exists) {
-    await avatarSheet(cfg);
-    if (out.exists) return out.uri;
-  }
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: 1, rows: 1, cell: AVATAR_CELL, headings: [PORTRAIT_HEADING], ...AVATAR_VIEW }, () => undefined, async () => (await buildAvatar(cfg)).root, out),
+    out.exists ? out.uri : bake({ cols: 1, rows: 1, cell: AVATAR_CELL, headings: [PORTRAIT_HEADING], ...AVATAR_VIEW }, () => undefined, () => standing(cfg), out),
   );
 }
 
@@ -534,20 +656,20 @@ export function parkedSheetFile(car: CarConfig): File {
   return new File(dir, `k-${SPRITE_VERSION}-${hash(JSON.stringify(normalizeCar(car)))}.png`);
 }
 
-/** The empty vehicle, 16 headings (8×2 at 256 px), framed like the ride sheet (the parked car marker, D67). */
+/** The empty vehicle, 16 headings (8×2), framed like the ride sheet (the parked car marker, D67). */
 export async function parkedSheet(car: CarConfig): Promise<string> {
   const out = parkedSheetFile(car);
   if (out.exists) return out.uri;
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: SHEET_COLS, rows: 2, cell: RIDE_CELL, ...RIDE_VIEW }, () => undefined, () => buildParked(car), out),
+    out.exists ? out.uri : bake({ cols: SHEET_COLS, rows: 2, cell: PARKED_CELL, ...RIDE_VIEW }, () => undefined, () => buildParked(car), out),
   );
 }
 
-/** The avatar riding their vehicle, 16 headings (8×2 at 256 px, shown while driving). */
+/** The avatar riding their vehicle, 16 headings (4×4, shown while driving). */
 export async function rideSheet(avatar: AvatarConfig, car: CarConfig): Promise<string> {
   const out = rideSheetFile(avatar, car);
   if (out.exists) return out.uri;
   return enqueue(async () =>
-    out.exists ? out.uri : bake({ cols: SHEET_COLS, rows: 2, cell: RIDE_CELL, ...RIDE_VIEW }, () => undefined, () => buildRide(avatar, car), out),
+    out.exists ? out.uri : bake({ cols: RIDE_COLS, rows: SPRITE_HEADINGS / RIDE_COLS, cell: RIDE_CELL, ...RIDE_VIEW }, () => undefined, () => buildRide(avatar, car), out),
   );
 }

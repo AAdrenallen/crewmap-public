@@ -38,7 +38,10 @@ export interface Presence extends PeerProtocol {
   ghost?: true;
   /** With `ghost`: hidden only because I'm not on a trip (trip-only sharing). Older builds just show paused. */
   off?: 'trip';
-  /** Points queued while offline, sent with the first update after reconnecting: [lat, lng, t]. */
+  /**
+   * Points driven while offline: [lat, lng, t]. Sent by builds up to 2026-12-20, read by none; no longer sent (it
+   * carried points recorded in ghost mode or before a trip to people who may not see those).
+   */
   trail?: [number, number, number][];
   /** D134: final precise last-known fix broadcast when battery drops below 5% unplugged. */
   lowBatLastKnown?: true;
@@ -70,17 +73,22 @@ export interface SharingSettings {
  */
 export class PresencePublisher {
   private readonly tierKeys = new Map<string, { sig: string; key: Uint8Array }>();
-  /** The hidden marker last sent ('ghost' / 'trip'), so a change of reason is announced again. */
-  private ghostAnnounced: 'ghost' | 'trip' | null = null;
+  /** The hidden marker last sent, so a change of reason is announced again. Set before sending, dropped if nothing took it. */
+  private ghostAnnounced: { why: 'ghost' | 'trip' } | null = null;
   /** Members told "paused" one by one and the reason they were told, so one is re-told only when their own reason
    *  changes: a re-send when someone else's view changes would time my trips to a crewmate who never sees them. */
-  private ghostTold = new Map<string, 'ghost' | 'trip'>();
+  private readonly ghostTold = new Map<string, { why: 'ghost' | 'trip' }>();
 
   constructor(
     private readonly router: Router,
     private readonly members: () => string[],
   ) {}
 
+  /**
+   * Everything one call sends is sealed and handed to the router before the first `await`: settings changed while a
+   * slow relay is still answering (ghost on, a friend restricted) can never be followed by a position planned under
+   * the old ones.
+   */
   async publish(raw: Presence, s: SharingSettings): Promise<void> {
     const friends = this.members();
     // Alone in this crew: nobody can read it, so the radio stays off.
@@ -94,11 +102,12 @@ export class PresencePublisher {
     const afOv = s.allFriendsOverride ?? null;
     const plan = planPresence(friends, s.policy ?? DEFAULT_SHARING, s.overrides ?? {}, (id) => (s.canTier?.(id) ?? true) && !!boxPkOf(id), s.onTrip ?? true, afOv);
     const base = presenceForView(raw, plan.base);
+    const out: Promise<unknown>[] = [];
     if (base) {
       if (s.onlyHidden) return;
       this.ghostAnnounced = null;
       this.ghostTold.clear();
-      await this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...stamp })));
+      out.push(this.router.broadcast('presence', utf8(JSON.stringify({ ...base, ...stamp }))));
     } else {
       // Hidden by their own override: always plain "paused" (never trip timing), and the rest of the crew is told
       // one by one so a per-crewmate setting never hides me from everyone else.
@@ -114,51 +123,55 @@ export class PresencePublisher {
         if (!always.has(f) && applyTripOnly(resolveShareChain(pol, afOv, s.overrides?.[f]), s.onTrip ?? true).location !== 'hidden') continue;
         told.set(f, !always.has(f) && plan.offTrip ? 'trip' : 'ghost');
       }
-      const fresh = [...told].filter(([f, why]) => this.ghostTold.get(f) !== why);
-      await Promise.all(
-        fresh.map(async ([f, why]) => {
-          const pk = boxPkOf(f);
-          const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...stamp };
-          // Sealed to them when they can open it; an older build or keyless member gets it plain (it says only "paused").
-          const sealed = pk && (s.canTier?.(f) ?? true);
-          const ok = await this.router.sendTo(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg)));
-          if (ok) this.ghostTold.set(f, why);
-        }),
-      );
       for (const f of [...this.ghostTold.keys()]) if (!told.has(f)) this.ghostTold.delete(f);
+      for (const [f, why] of told) {
+        if (this.ghostTold.get(f)?.why === why) continue;
+        const mark = { why };
+        this.ghostTold.set(f, mark);
+        const pk = boxPkOf(f);
+        const msg = { ghost: true, t: raw.t, ...(why === 'trip' ? { off: 'trip' } : {}), ...stamp };
+        // Sealed to them when they can open it; an older build or keyless member gets it plain (it says only "paused").
+        const sealed = pk && (s.canTier?.(f) ?? true);
+        out.push(
+          this.router.sendToReach(f, 'presence', sealed ? sealJson(pk, msg) : utf8(JSON.stringify(msg))).then(({ reached }) => {
+            if (!reached && this.ghostTold.get(f) === mark) this.ghostTold.delete(f);
+          }),
+        );
+      }
     }
     if (!s.onlyHidden) {
       for (const tier of plan.tiers) {
         const p = presenceForView(raw, tier.view);
         if (!p) continue;
-        const key = await this.ensureTierKey(tier, boxPkOf);
+        const key = this.ensureTierKey(tier, boxPkOf, out);
         const sd = sodium();
         const nonce = sd.randombytes_buf(24);
         const box = sd.crypto_secretbox_easy(utf8(JSON.stringify({ ...p, ...stamp })), nonce, key);
-        await this.router.broadcast('presence-tier', concat(nonce, box));
+        out.push(this.router.broadcast('presence-tier', concat(nonce, box)));
       }
     }
     for (const k of [...this.tierKeys.keys()]) if (!plan.tiers.some((t) => t.key === k)) this.tierKeys.delete(k);
+    await Promise.all(out);
   }
 
   private async announceGhost(t: number, why: 'ghost' | 'trip'): Promise<void> {
-    if (this.ghostAnnounced === why) return;
-    const ok = await this.router.broadcast('presence', utf8(JSON.stringify({ ghost: true, t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() })));
-    if (ok) this.ghostAnnounced = why;
+    if (this.ghostAnnounced?.why === why) return;
+    const mark = { why };
+    this.ghostAnnounced = mark;
+    const { reached } = await this.router.broadcastReach('presence', utf8(JSON.stringify({ ghost: true, t, ...(why === 'trip' ? { off: 'trip' } : {}), ...protocolStamp() })));
+    if (!reached && this.ghostAnnounced === mark) this.ghostAnnounced = null;
   }
 
-  private async ensureTierKey(tier: PresenceTier, boxPkOf: (id: string) => Uint8Array | null): Promise<Uint8Array> {
+  private ensureTierKey(tier: PresenceTier, boxPkOf: (id: string) => Uint8Array | null, out: Promise<unknown>[]): Uint8Array {
     const sig = tier.members.join(',');
     const cur = this.tierKeys.get(tier.key);
     if (cur && cur.sig === sig) return cur.key;
     const key = sodium().randombytes_buf(32);
     this.tierKeys.set(tier.key, { sig, key });
-    await Promise.all(
-      tier.members.map((f) => {
-        const pk = boxPkOf(f);
-        return pk ? this.router.sendTo(f, 'tier-key', sealJson(pk, { k: b64(key) })) : undefined;
-      }),
-    );
+    for (const f of tier.members) {
+      const pk = boxPkOf(f);
+      if (pk) out.push(this.router.sendTo(f, 'tier-key', sealJson(pk, { k: b64(key) })));
+    }
     return key;
   }
 }
@@ -166,6 +179,8 @@ export class PresencePublisher {
 export interface FriendPresence extends Presence {
   deviceId: string;
   receivedAt: number;
+  /** Sender's clock when it was sent (absent in caches written before 2026-12-21). */
+  sentAt?: number;
   via: Incoming['via'];
   /** Receiver-side, never sent: since when this friend has been reported at about this spot (fix time)... */
   stayFrom?: number;
@@ -203,6 +218,15 @@ export function nextStay(
   return { stayFrom: Math.min(from, p.t), stayAt: finer ? fresh.stayAt : anchor };
 }
 
+/** A position with an older fix time than the pause, sent within this long after it, may be such a late tier; later it is news. */
+const LATE_TIER_MS = 30_000;
+
+interface Stamp {
+  t: number;
+  sentAt: number;
+}
+const stampOf = (t: number, m: Incoming): Stamp => ({ t: Math.min(t, m.receivedAt), sentAt: Math.min(m.sentAt, m.receivedAt) });
+
 /**
  * Receives friends' presence. Precise updates win over approximate ones of the same time; two of the same time and
  * precision (the broadcast and a tier of one fix) are merged. Still reads the pre-D52 'sender-key' /
@@ -216,7 +240,16 @@ export class PresenceBook {
   private readonly paused = new Set<string>();
   private readonly offTrip = new Set<string>();
   private readonly tierAt = new Map<string, number>();
-  private readonly ghostAt = new Map<string, number>();
+  /**
+   * Shown or paused, whatever order things arrive in. Two times count: the fix time `t` and the send time. A pause wins
+   * unless it is the older one by both (a still phone pauses with an old fix time); a position wins when it was sent
+   * later, except right after a pause with an older fix (builds before 2026-12-21 could seal a late tier after it). Both are capped at our receive
+   * time, so a sender whose clock ran ahead and was corrected is not judged by the wrong clock.
+   */
+  private readonly ghostAt = new Map<string, Stamp>();
+  /** Newest of each time over all positions accepted. */
+  private readonly shownAt = new Map<string, Stamp>();
+  private readonly tierSentAt = new Map<string, number>();
   private readonly listeners = new Set<(p: FriendPresence | { deviceId: string; ghost: true }) => void>();
   /** The newest tier update we could not open yet (its key arrives separately, possibly later on catch-up). */
   private readonly pendingTier = new Map<string, Incoming>();
@@ -251,10 +284,15 @@ export class PresenceBook {
       }
       if (p.ghost) {
         // When a crew is tripOnly (off === 'trip') but this peer has a direct presence-tier override, ignore stale/same-fix broadcast ghost.
-        if (p.off === 'trip' && (this.tierAt.get(m.sender) ?? -1) >= p.t) return;
+        // Their one publish sends the broadcast first, then the tier: a tier sent before this marker does not outlive it.
+        if (p.off === 'trip' && (this.tierAt.get(m.sender) ?? -1) >= p.t && (this.tierSentAt.get(m.sender) ?? -1) >= m.sentAt) return;
         // Out-of-order durable replay: ignore a stale ghost older than a newer visible fix or newer ghost.
-        if ((this.latest.get(m.sender)?.t ?? -1) > p.t || (this.ghostAt.get(m.sender) ?? -1) > p.t) return;
-        this.ghostAt.set(m.sender, p.t);
+        const at = stampOf(p.t, m);
+        const shown = this.shownAt.get(m.sender);
+        if (shown ? at.sentAt < shown.sentAt && at.t <= shown.t : (this.latest.get(m.sender)?.t ?? -1) > p.t) return;
+        const g = this.ghostAt.get(m.sender);
+        if (g && at.sentAt < g.sentAt) return;
+        this.ghostAt.set(m.sender, at);
         this.paused.add(m.sender);
         if (p.off === 'trip') this.offTrip.add(m.sender);
         else this.offTrip.delete(m.sender);
@@ -277,7 +315,10 @@ export class PresenceBook {
       } catch {
         continue;
       }
-      if (isTier) this.tierAt.set(m.sender, Math.max(this.tierAt.get(m.sender) ?? -1, p.t));
+      if (isTier && p.t >= (this.tierAt.get(m.sender) ?? -1)) {
+        this.tierAt.set(m.sender, p.t);
+        this.tierSentAt.set(m.sender, m.sentAt);
+      }
       this.accept(m, p);
       return;
     }
@@ -292,13 +333,17 @@ export class PresenceBook {
 
   private accept(m: Incoming, p: Presence): void {
     // Out-of-order durable replay: never resurrect a stale visible fix older than a newer ghost marker.
-    if ((this.ghostAt.get(m.sender) ?? -1) > p.t) return;
+    const at = stampOf(p.t, m);
+    const g = this.ghostAt.get(m.sender);
+    if (g && (at.sentAt < g.sentAt || (at.t < g.t && at.sentAt < g.sentAt + LATE_TIER_MS))) return;
+    const shown = this.shownAt.get(m.sender);
+    this.shownAt.set(m.sender, shown ? { t: Math.max(shown.t, at.t), sentAt: Math.max(shown.sentAt, at.sentAt) } : at);
     this.paused.delete(m.sender);
     this.offTrip.delete(m.sender);
     const prev = this.latest.get(m.sender);
     const rank = { p: 3, a: 2, c: 1 } as const;
     if (prev && (prev.t > p.t || (prev.t === p.t && rank[prev.prec] > rank[p.prec]))) return;
-    let fp: FriendPresence = { ...p, deviceId: m.sender, receivedAt: m.receivedAt, via: m.via };
+    let fp: FriendPresence = { ...p, deviceId: m.sender, receivedAt: m.receivedAt, sentAt: m.sentAt, via: m.via };
     // Same fix through the broadcast and a tier: keep the fields either one carried.
     if (prev && prev.t === p.t && prev.prec === p.prec) fp = mergePresence<FriendPresence>(fp, prev)!;
     // Same fix re-sent by a still phone: keep the latest check-in, whatever order the copies arrive in.
@@ -335,7 +380,9 @@ export class PresenceBook {
     for (const fp of entries) {
       if (!fp || typeof fp.deviceId !== 'string' || typeof fp.t !== 'number' || now - fp.t > maxAgeMs) continue;
       const prev = this.latest.get(fp.deviceId);
-      if (!prev || fp.t > prev.t) this.latest.set(fp.deviceId, fp);
+      if (prev && fp.t <= prev.t) continue;
+      this.latest.set(fp.deviceId, fp);
+      if (!this.shownAt.has(fp.deviceId)) this.shownAt.set(fp.deviceId, { t: fp.t, sentAt: Math.min(fp.sentAt ?? fp.receivedAt, fp.receivedAt) });
     }
   }
 

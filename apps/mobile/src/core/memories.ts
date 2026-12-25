@@ -109,7 +109,7 @@ export const photoStore = new LruBlobStore(
     write: async (h, bytes) => {
       const f = photoFile(h);
       f.create({ overwrite: true });
-      f.write(toB64(bytes), { encoding: 'base64' });
+      await f.write(toB64(bytes), { encoding: 'base64' });
     },
     remove: async (h) => {
       const f = photoFile(h);
@@ -568,10 +568,17 @@ export class Memories {
       uri = a.uri;
     } else uri = source.camera;
     const c = await platform.photos.compress(uri, MEMORY_LIMITS.maxEdge, MEMORY_LIMITS.maxPhotoBytes).catch(() => null);
-    if (!c) return 'unreadable';
-    const tmp = new File(c.uri);
-    const bytes = fromB64(await tmp.base64());
-    if (tmp.exists) tmp.delete();
+    const tmp = c && new File(c.uri);
+    const bytes = tmp && (await tmp.base64().then(fromB64).catch(() => null));
+    // Both are cache copies made for us (and may be one file: a photo that needed no work comes back as it was).
+    for (const f of [tmp, uri.startsWith(Paths.cache.uri) ? new File(uri) : null]) {
+      try {
+        if (f?.exists) f.delete();
+      } catch {
+        // the daily sweep takes it
+      }
+    }
+    if (!c || !bytes) return 'unreadable';
     if (bytes.length > MEMORY_LIMITS.maxPhotoBytes) return 'unreadable';
     const h = hashBytes(bytes);
     await photoStore.put(h, bytes);

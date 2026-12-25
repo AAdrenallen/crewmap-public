@@ -1,0 +1,49 @@
+appId: ${APP_ID}
+name: Interop, Android side 2 - iPhone joins, chat both ways, see its position
+tags:
+  - destructive
+---
+# Run by run.sh exchange right after create; the app still shows the code. Counterpart: ios_join.yaml.
+- scrollUntilVisible:
+    element:
+      id: header-back
+    direction: UP
+    timeout: 20000
+- tapOn:
+    id: header-back
+# The runner needs about 10 minutes with a cached app, 40 without.
+- extendedWaitUntil:
+    visible:
+      id: member-Test iPhone
+    timeout: 3600000
+- takeScreenshot: interop-android-2-member
+- tapOn:
+    id: open-chat
+- extendedWaitUntil:
+    visible: ".*hello from apple.*"
+    timeout: 300000
+- tapOn:
+    id: chat-input
+- inputText: hello from android
+- tapOn:
+    id: chat-send
+- extendedWaitUntil:
+    visible: ".*hello from android.*"
+    timeout: 20000
+- takeScreenshot: interop-android-3-chat
+- tapOn:
+    id: header-back
+- extendedWaitUntil:
+    visible:
+      id: member-Test iPhone
+    timeout: 20000
+- tapOn:
+    id: member-Test iPhone
+- scrollUntilVisible:
+    element:
+      id: friend-away
+      text: ".*(5[.,][89]|6[.,]0) km.*"
+    timeout: 120000
+- takeScreenshot: interop-android-4-position
+- assertNotVisible:
+    id: error-boundary

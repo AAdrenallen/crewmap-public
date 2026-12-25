@@ -9,7 +9,9 @@ import { platform } from '@crewmap/platform';
 import { engine } from '../../core/engine';
 import { blobUri, createQuip, deleteQuip, pickImage, renameQuip, saveReceived, useQuips, type PickedImage } from '../../core/quips';
 import { useApp } from '../../core/store';
+import { ConfirmSheet } from '../ConfirmSheet';
 import { Button, Card, SectionLabel } from '../kit';
+import { succeeded } from '../succeeded';
 import { palette, font, type, useTheme } from '../theme';
 import { useActiveInterval } from '../useActiveInterval';
 import { createHold } from './holdRecord';
@@ -31,6 +33,8 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
   const [note, setNote] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
 
+  const [toDelete, setToDelete] = useState<SavedQuip | null>(null);
+
   const savedIds = new Set(saved.map((q) => q.id));
   const unsaved = driving ? [] : received.filter((r) => !savedIds.has(r.id));
   const canCreate = !!(cap.trim() || emoji.trim() || audio || image);
@@ -49,9 +53,12 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
         const t0 = Date.now();
         setMicT0(t0);
       });
-      if (c) setAudio({ base64: c.clip, ms: c.clipMs });
+      if (c) {
+        setNote(null);
+        setAudio({ base64: c.clip, ms: c.clipMs });
+      } else if ((await platform.audio.micPermission()) !== 'granted') setNote(t('emote.noMic'));
     } catch {
-      // Microphone unavailable: nothing recorded.
+      setNote(t('emote.noMic'));
     } finally {
       setMicT0(null);
       setRecording(false);
@@ -109,6 +116,8 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
             {q.i ? <ThumbOf hash={q.i} /> : <Text style={styles.emoji}>{q.emoji ?? '\u{1F399}️'}</Text>}
             {renaming?.id === q.id ? (
               <TextInput
+                accessibilityLabel={t('quip.caption')}
+                returnKeyType="done"
                 style={[...input, { flex: 1 }]}
                 value={renaming.text}
                 maxLength={QUIP_LIMITS.maxCaption}
@@ -130,15 +139,27 @@ export function QuipSection({ friendId, friendName, disabled }: { friendId: stri
             <Button kind="primary" compact testID="quip-send" disabled={disabled} label={t('quip.toFriend', { name: friendName })} onPress={() => void send(friendId, q)} />
             <Button kind="secondary" compact testID="quip-send-crew" label={t('quip.toCrew')} onPress={() => void send('crew', q)} />
             <Button kind="ghost" compact label={t('quip.rename')} onPress={() => setRenaming({ id: q.id, text: q.cap ?? '' })} />
-            <Button kind="danger" compact label={t('quip.delete')} onPress={() => void deleteQuip(q.id)} />
+            <Button kind="danger" compact label={t('quip.delete')} testID="quip-delete" onPress={() => setToDelete(q)} />
           </View>
         </Card>
       ))}
-      {note && <Text style={[type.caption, { color: palette.danger }]}>{note}</Text>}
+      {note && <Text testID="quip-note" accessibilityLiveRegion="polite" style={[type.caption, { color: palette.danger }]}>{note}</Text>}
+      <ConfirmSheet
+        visible={toDelete !== null}
+        title={t('quip.deleteQ')}
+        message={toDelete?.cap}
+        confirmLabel={t('quip.delete')}
+        onCancel={() => setToDelete(null)}
+        onConfirm={() => {
+          const q = toDelete;
+          setToDelete(null);
+          if (q) void succeeded(() => deleteQuip(q.id)).then((ok) => setNote(ok ? null : t('err.title')));
+        }}
+      />
       {composing ? (
         <Card style={{ gap: 10 }}>
-          <TextInput testID="quip-caption" style={input} value={cap} maxLength={QUIP_LIMITS.maxCaption} placeholder={t('quip.caption')} placeholderTextColor={th.textSoft} onChangeText={setCap} />
-          <TextInput testID="quip-emoji" style={input} value={emoji} maxLength={8} placeholder={t('quip.emoji')} placeholderTextColor={th.textSoft} onChangeText={setEmoji} />
+          <TextInput testID="quip-caption" style={input} value={cap} accessibilityLabel={t('quip.caption')} maxLength={QUIP_LIMITS.maxCaption} placeholder={t('quip.caption')} placeholderTextColor={th.textSoft} onChangeText={setCap} />
+          <TextInput testID="quip-emoji" style={input} value={emoji} accessibilityLabel={t('quip.emoji')} maxLength={8} placeholder={t('quip.emoji')} placeholderTextColor={th.textSoft} onChangeText={setEmoji} />
           <View style={styles.actions}>
             <Button kind="secondary" compact testID="quip-image" label={image ? `${t('quip.image')} ✓` : t('quip.image')} onPress={() => void pick().catch(() => undefined)} />
             <Pressable

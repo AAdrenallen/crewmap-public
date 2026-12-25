@@ -24,6 +24,7 @@ import { pageX, useLayoutMode } from '../ui/layout';
 import { advance, back, celebrateMs, isInviteLink, progress, STAGE_STEPS, STEPS, type Step } from '../ui/onboarding/steps';
 import { elevation, font, palette, radius, space, type, useTheme } from '../ui/theme';
 import { useReduceMotion } from '../ui/useReduceMotion';
+import { appear } from '../ui/motion';
 
 type Screen = Step | 'done';
 
@@ -103,7 +104,7 @@ function PermCard({ icon, label, state, onAllow, testID, required }: { icon: Ico
   const th = useTheme();
   const granted = state === 'granted';
   return (
-    <Card style={[styles.perm, granted && { backgroundColor: th.dark ? 'rgba(61,214,140,0.08)' : 'rgba(34,160,107,0.06)' }]} flat>
+    <Card style={[styles.perm, granted && { backgroundColor: th.dark ? 'rgba(61,214,140,0.08)' : 'rgba(34,160,107,0.06)' }]}>
       <IconTile icon={granted ? 'check' : icon} color={granted ? th.ok : th.accent} size={44} />
       <View style={{ flex: 1 }}>
         <View style={styles.permHead}>
@@ -128,7 +129,7 @@ function PermCard({ icon, label, state, onAllow, testID, required }: { icon: Ico
 function StepView({ id, dir, children, style }: { id: string; dir: 1 | -1; children: ReactNode; style?: object }) {
   const enter = (dir > 0 ? FadeInRight : FadeInLeft).springify().damping(20).stiffness(180).reduceMotion(ReduceMotion.System);
   return (
-    <Animated.View key={id} entering={enter} style={style}>
+    <Animated.View key={id} entering={appear(enter)} style={style}>
       {children}
     </Animated.View>
   );
@@ -150,11 +151,11 @@ function Done({ name, onContinue }: { name: string; onContinue: () => void }) {
         {dots.map((c, i) => (
           <BurstDot key={i} color={c} angle={(i / dots.length) * Math.PI * 2} burst={burst} />
         ))}
-        <Animated.View entering={ZoomIn.springify().damping(12).reduceMotion(ReduceMotion.System)}>
+        <Animated.View entering={appear(ZoomIn.springify().damping(12).reduceMotion(ReduceMotion.System))}>
           <Mark size={120} />
         </Animated.View>
       </View>
-      <Animated.Text entering={FadeInUp.delay(160).springify().damping(18).reduceMotion(ReduceMotion.System)} style={[type.hero, { color: th.text, textAlign: 'center', marginTop: space(8), paddingHorizontal: space(6) }]} numberOfLines={2}>
+      <Animated.Text entering={appear(FadeInUp.delay(160).springify().damping(18).reduceMotion(ReduceMotion.System))} style={[type.hero, { color: th.text, textAlign: 'center', marginTop: space(8), paddingHorizontal: space(6) }]} numberOfLines={2}>
         {t('onb.youreIn', { name })}
       </Animated.Text>
     </Pressable>
@@ -187,6 +188,9 @@ export default function Onboarding() {
   const [busy, setBusy] = useState<'create' | 'join' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [perms, setPerms] = useState({ fg: 'undetermined' as PermissionState, bg: 'undetermined' as PermissionState, motion: 'undetermined' as PermissionState, notif: 'undetermined' as PermissionState, battery: false });
+  /** Android can report "denied" before this install ever asked (its record of asking comes back from a backup). */
+  const [asked, setAsked] = useState<readonly string[]>([]);
+  const shown = (key: string, s: PermissionState): PermissionState => (s === 'denied' && !asked.includes(key) ? 'undetermined' : s);
 
   const go = useCallback((to: Screen, d: 1 | -1) => {
     dir.current = d;
@@ -296,7 +300,7 @@ export default function Onboarding() {
       go('done', 1);
       setTimeout(enterMap, hold);
     } catch (e) {
-      setError(mode === 'join' ? inviteErrorMessage(e) : (e as Error).message);
+      setError(mode === 'join' ? inviteErrorMessage(e) : t('err.title'));
       go('crew', 1);
     } finally {
       setBusy(null);
@@ -312,8 +316,9 @@ export default function Onboarding() {
   };
 
   /** Denied once: ask again; still not granted (never ask again) → the app's system settings. */
-  const ask = async (state: PermissionState, request: () => Promise<PermissionState>) => {
+  const ask = async (key: string, state: PermissionState, request: () => Promise<PermissionState>) => {
     const r = await request();
+    setAsked((a) => (a.includes(key) ? a : [...a, key]));
     if (state === 'denied' && r !== 'granted') await Linking.openSettings().catch(() => undefined);
     await refresh();
   };
@@ -338,7 +343,7 @@ export default function Onboarding() {
           <TopBar step={step} onBack={goBack} />
         </View>
         <View style={[page, { flex: 1, maxWidth: wide ? undefined : COL_MAX, flexDirection: wide ? 'row' : 'column', gap: space(4) }]}>
-          <Animated.View entering={FadeIn.duration(260).reduceMotion(ReduceMotion.System)} style={[{ borderRadius: radius.xl, backgroundColor: th.card }, elevation.low]}>
+          <Animated.View entering={appear(FadeIn.duration(260).reduceMotion(ReduceMotion.System))} style={[{ borderRadius: radius.xl, backgroundColor: th.card }, elevation.low]}>
             {/* One stage for both steps (kept mounted): the camera eases from the character to the ride. */}
             <AvatarStage testID="onb-stage" avatar={avatar} car={car} ride={ride} focus={part} width={stageW} height={stageH} rounded>
               {!ride && (
@@ -402,14 +407,14 @@ export default function Onboarding() {
         {step === 'name' && (
           <View style={styles.hero}>
             <View style={styles.heroTop}>
-              <Animated.View entering={ZoomIn.springify().damping(14).reduceMotion(ReduceMotion.System)}>
+              <Animated.View entering={appear(ZoomIn.springify().damping(14).reduceMotion(ReduceMotion.System))}>
                 <Mark size={lay.landscape ? 84 : 120} />
               </Animated.View>
-              <Animated.Text entering={FadeInUp.delay(120).springify().damping(18).reduceMotion(ReduceMotion.System)} style={[type.hero, { color: th.text, fontSize: 44, lineHeight: 52 }]}>
+              <Animated.Text entering={appear(FadeInUp.delay(120).springify().damping(18).reduceMotion(ReduceMotion.System))} style={[type.hero, { color: th.text, fontSize: 44, lineHeight: 52 }]}>
                 {t('appName')}
               </Animated.Text>
             </View>
-            <Animated.View entering={FadeInDown.delay(220).springify().damping(18).reduceMotion(ReduceMotion.System)} style={{ gap: space(4) }}>
+            <Animated.View entering={appear(FadeInDown.delay(220).springify().damping(18).reduceMotion(ReduceMotion.System))} style={{ gap: space(4) }}>
               <Field testID="onb-name" label={t('onb.name')} icon="person" value={name} onChangeText={setName} autoFocus maxLength={24} returnKeyType="next" onSubmitEditing={next} />
               <Button testID="onb-next" label={t('onb.next')} disabled={name.trim().length < 1} onPress={next} />
             </Animated.View>
@@ -421,20 +426,20 @@ export default function Onboarding() {
             <Text accessibilityRole="header" style={[type.title, { color: th.text, marginBottom: space(1) }]}>
               {t('onb.perms')}
             </Text>
-            <PermCard testID="perm-fg" icon="pin" label={t('onb.location')} required state={perms.fg} onAllow={() => void ask(perms.fg, () => platform.location.requestForeground())} />
+            <PermCard testID="perm-fg" icon="pin" label={t('onb.location')} required state={shown('fg', perms.fg)} onAllow={() => void ask('fg', perms.fg, () => platform.location.requestForeground())} />
             <PermCard
               testID="perm-bg"
               icon="locate"
               label={t('onb.locationAlways')}
              
-              state={perms.fg === 'denied' ? 'denied' : perms.fg !== 'granted' ? 'undetermined' : perms.bg}
+              state={perms.fg !== 'granted' ? shown('fg', perms.fg) : shown('bg', perms.bg)}
               onAllow={async () => {
                 if (perms.fg !== 'granted') await platform.location.requestForeground();
-                await ask(perms.bg, () => platform.location.requestBackground());
+                await ask('bg', perms.bg, () => platform.location.requestBackground());
               }}
             />
-            <PermCard testID="perm-motion" icon="motion" label={t('onb.motion')} state={perms.motion} onAllow={() => void ask(perms.motion, () => platform.motion.request())} />
-            <PermCard testID="perm-notif" icon="bell" label={t('onb.notifications')} state={perms.notif} onAllow={() => void ask(perms.notif, requestNotifications)} />
+            <PermCard testID="perm-motion" icon="motion" label={t('onb.motion')} state={shown('motion', perms.motion)} onAllow={() => void ask('motion', perms.motion, () => platform.motion.request())} />
+            <PermCard testID="perm-notif" icon="bell" label={t('onb.notifications')} state={shown('notif', perms.notif)} onAllow={() => void ask('notif', perms.notif, requestNotifications)} />
             {platform.os === 'android' && (
               <>
                 <PermCard
@@ -529,7 +534,7 @@ export default function Onboarding() {
               <CheckInOptIn />
             </Card>
             {error && (
-              <Animated.View entering={FadeIn.duration(200)} style={[styles.error, { backgroundColor: `${th.danger}1A` }]}>
+              <Animated.View entering={appear(FadeIn.duration(200))} style={[styles.error, { backgroundColor: `${th.danger}1A` }]}>
                 <Icon name="alert" size={18} color={th.danger} />
                 <Text style={[type.body, font('semibold'), { color: th.danger, flex: 1 }]}>{error}</Text>
               </Animated.View>

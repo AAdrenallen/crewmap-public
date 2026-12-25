@@ -153,7 +153,7 @@ export default function RootLayout() {
   useEffect(() => {
     if (!ready) return;
     void SplashScreen.hideAsync();
-    const inOnboarding = segments[0] === 'onboarding' || segments[0] === 'join' || segments[0] === 'scan';
+    const inOnboarding = segments[0] === 'onboarding' || segments[0] === 'join' || segments[0] === 'scan' || ((__DEV__ || process.env.EXPO_PUBLIC_KIT_BENCH === '1') && routeKey === 'dev/bench');
     if (!onboarded && !inOnboarding) router.replace('/onboarding');
     else if (onboarded) {
       void engine.run().catch((e: unknown) => {
@@ -224,10 +224,12 @@ export default function RootLayout() {
           <Stack.Screen name="onboarding" options={{ animation: 'fade' }} />
           <Stack.Screen name="friend/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.55, 0.95], sheetGrabberVisible: true }} />
           <Stack.Screen name="emote/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.7, 1], sheetGrabberVisible: true }} />
-          <Stack.Screen name="hazard/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.35], sheetGrabberVisible: true }} />
+          <Stack.Screen name="hazard/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.35, 0.8], sheetGrabberVisible: true }} />
           <Stack.Screen name="poi/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.6, 0.92], sheetGrabberVisible: true }} />
-          <Stack.Screen name="place/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.42], sheetGrabberVisible: true }} />
+          <Stack.Screen name="place/[id]" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.42, 0.9], sheetGrabberVisible: true }} />
           <Stack.Screen name="parked" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.5, 0.8], sheetGrabberVisible: true }} />
+          <Stack.Screen name="menu" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.48, 0.92], sheetGrabberVisible: true }} />
+          <Stack.Screen name="layers" options={{ presentation: 'formSheet', sheetAllowedDetents: [0.52, 0.92], sheetGrabberVisible: true }} />
           <Stack.Screen name="search" options={{ animation: 'fade_from_bottom' }} />
           <Stack.Screen name="route" options={{ animation: 'fade' }} />
           <Stack.Screen name="scan" options={{ animation: 'slide_from_bottom' }} />

@@ -1,6 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import { parseAttachment, type ChatPersistence, type ChatStatus, type CircleOp, type StoredChat } from '@crewmap/p2p';
-import { simplifyToCount, type Trip } from '@crewmap/shared/driving';
+import { compactPoints, simplifyToCount, type Trip } from '@crewmap/shared/driving';
 import { decodePolyline, encodePolyline, type LatLng } from '@crewmap/shared/geo';
 import type { RouteTrace, TimedTrace } from '@crewmap/shared/navigation';
 import type { Place } from '@crewmap/shared/places';
@@ -198,7 +198,7 @@ export async function saveTrip(t: Trip): Promise<void> {
     `INSERT OR REPLACE INTO trips (id, started_at, ended_at, distance_m, duration_s, top_kph, avg_kph, score, passenger, events, points, poly)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     t.id, t.startedAt, t.endedAt, t.distanceM, t.durationS, t.topSpeedKph, t.avgSpeedKph, t.score, t.passenger ? 1 : 0,
-    JSON.stringify(t.events), JSON.stringify(t.points), encodePolyline(simplifyToCount(t.points), 5),
+    JSON.stringify(t.events), JSON.stringify(compactPoints(t.points)), encodePolyline(simplifyToCount(t.points), 5),
   );
 }
 
@@ -369,6 +369,82 @@ async function foldBeforePurge(cutoff: number, now: number, tzOffsetMin: number)
 }
 
 /**
+ * Cache rows of `kv` to drop. Wiki answers carry their own time and `routeFull:<od>:<period>[:exclusions]` is a bare
+ * time. `routeVias:<od>[:exclusions]` has none: it is only written within a week of a `routeFull` of the same trip, so
+ * it goes with the last of them.
+ */
+export function staleKvKeys(rows: readonly { key: string; value: string }[], cutoff: number): string[] {
+  const od = (key: string): string => {
+    const [kind, trip, ...rest] = key.split(':');
+    return [trip, ...(kind === 'routeFull' ? rest.slice(1) : rest)].join(':');
+  };
+  const out: string[] = [];
+  const live = new Set<string>();
+  for (const r of rows) {
+    if (r.key.startsWith('routeVias:')) continue;
+    let ts: unknown = null;
+    try {
+      const v = JSON.parse(r.value) as { t?: unknown; at?: unknown; savedAt?: unknown } | number | null;
+      ts = typeof v === 'number' ? v : (v?.t ?? v?.at ?? v?.savedAt);
+    } catch {
+      // leave unparseable entries untouched
+    }
+    if (typeof ts === 'number' && ts < cutoff) out.push(r.key);
+    else if (r.key.startsWith('routeFull:')) live.add(od(r.key));
+  }
+  for (const r of rows) if (r.key.startsWith('routeVias:') && !live.has(od(r.key))) out.push(r.key);
+  return out;
+}
+
+/** Per-crew kv rows: last positions of its members, sync stamp, invites and join codes. */
+const CREW_KV = ['presenceCache:', 'lastOnline:', 'invites:', 'joinCodes:'];
+
+/** Forget one crew's rows, by its own keys only: other crews may be saving their log at this moment. */
+export async function deleteCrewKv(circleId: string): Promise<void> {
+  await the().runAsync('DELETE FROM kv WHERE key IN (?, ?, ?, ?)', ...CREW_KV.map((p) => p + circleId));
+}
+
+/**
+ * The same rows of every crew no longer on this phone. Only inside a transaction: `saveCircleOps` empties a crew's
+ * log before writing it again, and a crew caught in between would look gone.
+ */
+async function dropOrphanCrewKv(): Promise<number> {
+  let n = 0;
+  for (const prefix of CREW_KV)
+    n += (
+      await the().runAsync(
+        "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND key <> 'lastOnline:mailbox' AND substr(key, ?) NOT IN (SELECT circle_id FROM circle_ops)",
+        prefix.length, prefix, prefix.length + 1,
+      )
+    ).changes;
+  return n;
+}
+
+/**
+ * Give space back to the phone only when it is worth rewriting the file: 4 MB free and a quarter of the database.
+ * VACUUM builds the new file in memory (expo-sqlite is compiled with SQLITE_TEMP_STORE=2 on both systems, and Android
+ * has no temp folder SQLite could use instead), so a database with much more than this in it is left as it is.
+ */
+const COMPACT = { minFreeBytes: 4 * 1024 * 1024, minFreeShare: 0.25, maxLiveBytes: 48 * 1024 * 1024 };
+
+/**
+ * SQLite reuses the pages a purge frees but never shrinks its file. Rewrites it when much is free (a shorter
+ * retention, a deleted year of drives). Queued behind transactions; a busy or full disk just skips it.
+ */
+export async function compactDb(maxLiveBytes = COMPACT.maxLiveBytes): Promise<boolean> {
+  const run = txQueue.then(async () => {
+    const pragma = async (name: string) => Object.values((await the().getFirstAsync<Record<string, number>>(`PRAGMA ${name}`)) ?? {})[0] ?? 0;
+    const [free, total, size] = [await pragma('freelist_count'), await pragma('page_count'), await pragma('page_size')];
+    if (free * size < COMPACT.minFreeBytes || free < total * COMPACT.minFreeShare || (total - free) * size > maxLiveBytes) return false;
+    await the().execAsync('VACUUM; PRAGMA wal_checkpoint(TRUNCATE);');
+    return true;
+  });
+  const safe = run.catch(() => false);
+  txQueue = safe;
+  return safe;
+}
+
+/**
  * Retention purge (X2): drop raw history, trips, walks, visits, geocache & bench older than retention in one
  * transaction. Totals and earned badges are folded into `lifetime` first (D144); the raw rows still go.
  */
@@ -392,22 +468,12 @@ export async function purgeOlderThan(days: number, now: number, tzOffsetMin = -n
     const geo = (await the().runAsync('DELETE FROM geocache WHERE t < ?', geoCutoff)).changes;
     const bench = (await the().runAsync('DELETE FROM bench WHERE t < ?', benchCutoff)).changes;
     // Prune stale wiki.* and routeVias:*/routeFull:* KV cache entries (> 30 d) so kv stays bounded.
-    const kvCutoff = now - 30 * 86_400_000;
     const kvRows = await the().getAllAsync<{ key: string; value: string }>(
       "SELECT key, value FROM kv WHERE key LIKE 'wiki.%' OR key LIKE 'routeVias:%' OR key LIKE 'routeFull:%'",
     );
     let kvPruned = 0;
-    for (const r of kvRows) {
-      try {
-        const parsed = JSON.parse(r.value) as { t?: unknown; at?: unknown; savedAt?: unknown } | null;
-        const ts = typeof parsed?.t === 'number' ? parsed.t : typeof parsed?.at === 'number' ? parsed.at : typeof parsed?.savedAt === 'number' ? parsed.savedAt : null;
-        if (ts !== null && ts < kvCutoff) {
-          kvPruned += (await the().runAsync('DELETE FROM kv WHERE key = ?', r.key)).changes;
-        }
-      } catch {
-        // leave unparseable entries untouched
-      }
-    }
+    for (const key of staleKvKeys(kvRows, now - 30 * 86_400_000)) kvPruned += (await the().runAsync('DELETE FROM kv WHERE key = ?', key)).changes;
+    kvPruned += await dropOrphanCrewKv();
     totalDeleted = history + trips + walks + traces + visits + chat + mTracks + mEvents + geo + bench + kvPruned;
   });
   if (totalDeleted > 0) {

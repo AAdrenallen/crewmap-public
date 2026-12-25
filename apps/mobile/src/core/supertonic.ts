@@ -2,28 +2,16 @@ import { AppState, NativeModules } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { InferenceSession, Tensor } from 'onnxruntime-react-native';
 import { platform } from '@crewmap/platform';
-import { frenchRoadPhonetics } from '@crewmap/shared/voiceClip';
+import { LATEST_VOICE_PACK, packText, saysName, VOICE_PACKS, type PackLang, type VoicePack } from '@crewmap/shared/voicePack';
 import { useApp } from './store';
 
 /**
- * On-device Supertonic-3 FP16 weight-only TTS engine for arbitrary English words/street names
- * not covered by the 79 pre-rendered clips (191 MB total vs 319 MB in Govori; 0.99914 corr vs FP32).
+ * On-device Supertonic-3 voice for any sentence, street names included, in the languages the installed pack is good at
+ * (`VOICE_PACKS`, D156). English also has pre-rendered clips; everything else falls back to the system voice.
  *
- * - Lazy-loaded only on first uncached English utterance.
- * - Synthesized phrases are cached on disk (`voice/cache/<hash>.wav`, LRU 80 files) for 0 ms replay.
- * - ONNX sessions auto-release after 90 s idle (0 MB RAM when parked/idle).
+ * - Lazy-loaded on the first phrase that needs it; phrases are cached on disk (`voice/cache/<hash>.wav`, 80 files).
+ * - ONNX sessions stay loaded while navigating and are released 45 s after.
  */
-export const SUPERTONIC_FILES = [
-  'duration_predictor.onnx',
-  'text_encoder.onnx',
-  'vector_estimator.onnx',
-  'vocoder.onnx',
-  'tts.json',
-  'unicode_indexer.json',
-  'friend_voice.json',
-] as const;
-
-export const SUPERTONIC_PACK_URL = 'https://github.com/AAdrenallen/crewmap-public/releases/download/voice-supertonic-fp16';
 const IDLE_RELEASE_MS = 45_000;
 const MAX_CACHE_FILES = 80;
 /** Supertonic's official mobile default: 5 flow-matching ODE steps (1.74x faster than 10 steps, full clarity). */
@@ -31,42 +19,25 @@ const TOTAL_STEPS = 5;
 /** Slightly relaxed pacing so final syllables (especially road names) never sound clipped. */
 const SPEED = 0.96;
 
-const SUPERTONIC_MIN_BYTES: Record<(typeof SUPERTONIC_FILES)[number], number> = {
-  'duration_predictor.onnx': 500_000,
-  'text_encoder.onnx': 1_000_000,
-  'vector_estimator.onnx': 5_000_000,
-  'vocoder.onnx': 5_000_000,
-  'tts.json': 200,
-  'unicode_indexer.json': 1_000,
-  'friend_voice.json': 1_000,
-};
+const packDir = (p: VoicePack): Directory => new Directory(Paths.document, 'voice', p.dir);
 
-function candidateModelDirs(): Directory[] {
-  return [new Directory(Paths.document, 'voice', 'supertonic')];
-}
-
-function hasAllFiles(dir: Directory): boolean {
+function packComplete(p: VoicePack): boolean {
+  const dir = packDir(p);
   if (!dir.exists) return false;
-  for (const name of SUPERTONIC_FILES) {
+  for (const { name, minBytes } of p.files) {
     const f = new File(dir, name);
-    if (!f.exists || (f.size ?? 0) < SUPERTONIC_MIN_BYTES[name]) return false;
+    if (!f.exists || (f.size ?? 0) < minBytes) return false;
   }
   return true;
 }
 
-function activeModelDir(): Directory | null {
+/** Newest complete pack on this phone. */
+function installedPack(): VoicePack | null {
   try {
-    for (const d of candidateModelDirs()) {
-      if (hasAllFiles(d)) return d;
-    }
-    return null;
+    return [...VOICE_PACKS].reverse().find(packComplete) ?? null;
   } catch {
     return null;
   }
-}
-
-function modelDir(): Directory {
-  return new Directory(Paths.document, 'voice', 'supertonic');
 }
 
 function cacheDir(): Directory {
@@ -87,19 +58,36 @@ function ortNativeReady(): boolean {
   }
 }
 
-let modelAvailableCache: boolean | null = null;
+let packCache: VoicePack | null | undefined;
 let synthChain: Promise<string | null> = Promise.resolve(null);
 
-/** True when all 7 FP16/INT8 Supertonic files are on device AND the native ORT module is ready. */
-export function supertonicAvailable(): boolean {
-  if (!ortNativeReady()) return false;
-  if (modelAvailableCache === null) modelAvailableCache = activeModelDir() !== null;
-  return modelAvailableCache;
+function activePack(): VoicePack | null {
+  if (!ortNativeReady()) return null;
+  if (packCache === undefined) packCache = installedPack();
+  return packCache;
+}
+
+/** True when a pack that is good at `lang` is on this phone and the native runtime is linked. */
+export function supertonicSpeaks(lang: PackLang): boolean {
+  return activePack()?.langs.includes(lang) ?? false;
+}
+
+/** The pack offered for download speaks `lang`. */
+export function supertonicOffers(lang: PackLang): boolean {
+  return LATEST_VOICE_PACK.langs.includes(lang);
+}
+
+/** The newest pack is installed (an older one keeps speaking until the new one is complete). */
+export function supertonicUpToDate(): boolean {
+  return activePack() === LATEST_VOICE_PACK;
 }
 
 interface LoadedEngine {
+  pack: VoicePack;
   ort: typeof import('onnxruntime-react-native');
   dp: InferenceSession;
+  /** Second pair of the text models, for lines with a street name (`nameEncoder` packs). */
+  names: { dp: InferenceSession; te: InferenceSession } | null;
   te: InferenceSession;
   ve: InferenceSession;
   vo: InferenceSession;
@@ -112,6 +100,8 @@ interface LoadedEngine {
   styleDp: Tensor;
 }
 
+/** Speed test only (dev/voice): other execution providers than the app's. */
+let benchProviders: string[] | null = null;
 let enginePromise: Promise<LoadedEngine> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let bgSubInstalled = false;
@@ -159,7 +149,7 @@ export async function releaseSupertonic(): Promise<void> {
   if (!p) return;
   try {
     const e = await p;
-    await Promise.allSettled([e.dp.release(), e.te.release(), e.ve.release(), e.vo.release()]);
+    await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
   } catch {
     // ignore release errors
   }
@@ -169,7 +159,9 @@ async function loadEngine(): Promise<LoadedEngine> {
   touchIdle();
   if (enginePromise) return enginePromise;
   enginePromise = (async () => {
-    const dir = activeModelDir() ?? modelDir();
+    const pack = activePack();
+    if (!pack) throw new Error('no voice pack');
+    const dir = packDir(pack);
     const ort = await import('onnxruntime-react-native');
     const cfgs = JSON.parse(await new File(dir, 'tts.json').text()) as {
       ae: { sample_rate: number; base_chunk_size: number };
@@ -192,9 +184,9 @@ async function loadEngine(): Promise<LoadedEngine> {
     const styleTtl = new ort.Tensor('float32', Float32Array.from(flatNumbers(styleJson.style_ttl.data)), styleJson.style_ttl.dims);
     const styleDp = new ort.Tensor('float32', Float32Array.from(flatNumbers(styleJson.style_dp.data)), styleJson.style_dp.dims);
     // Mobile SoC tuning: 4 intra-op threads + sequential mode avoids big.LITTLE core thrashing;
-    // prefer CoreML (iOS) / XNNPACK ARM-NEON (Android) with automatic CPU fallback.
+    // CoreML (iOS) with CPU fallback; Android's slim engine is CPU only (D156).
     const opts = {
-      executionProviders: platform.os === 'ios' ? ['coreml', 'cpu'] : ['xnnpack', 'cpu'],
+      executionProviders: benchProviders ?? (platform.os === 'ios' ? ['coreml', 'cpu'] : ['cpu']),
       intraOpNumThreads: 4,
       interOpNumThreads: 1,
       executionMode: 'sequential' as const,
@@ -204,11 +196,19 @@ async function loadEngine(): Promise<LoadedEngine> {
     // Create sessions sequentially instead of Promise.all to avoid a ~120 MB peak RAM spike on 3-4 GB phones.
     const dp = await ort.InferenceSession.create(pathOf('duration_predictor.onnx'), opts);
     const te = await ort.InferenceSession.create(pathOf('text_encoder.onnx'), opts);
+    const names = pack.nameEncoder
+      ? {
+          dp: await ort.InferenceSession.create(pathOf('duration_predictor_names.onnx'), opts),
+          te: await ort.InferenceSession.create(pathOf('text_encoder_names.onnx'), opts),
+        }
+      : null;
     const ve = await ort.InferenceSession.create(pathOf('vector_estimator.onnx'), opts);
     const vo = await ort.InferenceSession.create(pathOf('vocoder.onnx'), opts);
     return {
+      pack,
       ort,
       dp,
+      names,
       te,
       ve,
       vo,
@@ -225,19 +225,6 @@ async function loadEngine(): Promise<LoadedEngine> {
     enginePromise = null;
   });
   return enginePromise;
-}
-
-function preprocessEn(raw: string): string {
-  let text = frenchRoadPhonetics(raw).normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-  text = text
-    .replace(/[–‑—]/g, '-')
-    .replace(/[_[\]|/#→←]/g, ' ')
-    .replace(/[“”]/g, '"')
-    .replace(/[‘’´`]/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (text && !/[.!?;:,'")\]}…]$/.test(text)) text += '.';
-  return `<en>${text}</en>`;
 }
 
 function hashText(s: string): string {
@@ -310,24 +297,24 @@ function pruneCache(): void {
 }
 
 /**
- * Synthesizes any English utterance on-device using the Australian Supertonic-3 FP16 model
- * and returns a `file://` WAV URI ready for `platform.audio.playClip`. Cached on disk by phrase hash.
+ * Says `rawText` in this voice and returns a `file://` WAV ready for `platform.audio.playClip`, or null when the
+ * installed pack does not speak `lang` (the caller uses the system voice). `names`: road and place names the text may hold.
  */
-export async function synthesizeSupertonicEn(rawText: string): Promise<string | null> {
-  if (!supertonicAvailable()) return null;
-  const proc = preprocessEn(rawText);
-  if (proc.length <= 9) return null;
-  const run = synthChain.then(() => runSynthesizeEn(proc), () => runSynthesizeEn(proc));
+export async function synthesizeSupertonic(rawText: string, lang: PackLang, names: readonly string[] = []): Promise<string | null> {
+  const pack = activePack();
+  if (!pack?.langs.includes(lang)) return null;
+  const proc = packText(rawText, lang, pack.text);
+  if (!proc) return null;
+  const named = pack.nameEncoder === true && saysName(rawText, names);
+  const run = synthChain.then(() => synthesizeCached(pack, proc, named), () => synthesizeCached(pack, proc, named));
   synthChain = run.catch(() => null);
   return run;
 }
 
-async function runSynthesizeEn(proc: string): Promise<string | null> {
-  if (!supertonicAvailable()) return null;
+async function synthesizeCached(pack: VoicePack, proc: string, named: boolean): Promise<string | null> {
   const cDir = cacheDir();
   if (!cDir.exists) cDir.create({ intermediates: true, idempotent: true });
-  const key = `v2_${hashText(proc)}_${proc.length}`;
-  const cached = new File(cDir, `${key}.wav`);
+  const cached = new File(cDir, `${pack.id}_${hashText(proc)}_${proc.length}${named ? 'n' : ''}.wav`);
   if (cached.exists && (cached.size ?? 0) > 1024) return cached.uri;
 
   // Battery guard: below 15% and unplugged, skip live neural synthesis (caller falls back to 0%-CPU pre-rendered clips).
@@ -335,7 +322,16 @@ async function runSynthesizeEn(proc: string): Promise<string | null> {
   if (bat && !bat.charging && bat.level !== null && bat.level <= 15) return null;
 
   const e = await loadEngine();
+  if (e.pack !== pack) return null; // replaced or deleted while this phrase waited
   touchIdle();
+  await cached.write(encodeWav16(await runModel(e, proc, named), e.sampleRate));
+  pruneCache();
+  touchIdle();
+  return cached.uri;
+}
+
+async function runModel(e: LoadedEngine, proc: string, named: boolean): Promise<Float32Array> {
+  const { dp, te } = (named && e.names) || e;
   const chars = [...proc];
   const ids = new BigInt64Array(chars.length);
   const maskData = new Float32Array(chars.length).fill(1.0);
@@ -346,10 +342,10 @@ async function runSynthesizeEn(proc: string): Promise<string | null> {
   const textIds = new e.ort.Tensor('int64', ids, [1, chars.length]);
   const textMask = new e.ort.Tensor('float32', maskData, [1, 1, chars.length]);
 
-  const dpOut = await e.dp.run({ text_ids: textIds, style_dp: e.styleDp, text_mask: textMask });
-  const dur = Number((dpOut[e.dp.outputNames[0]!]!.data as Float32Array)[0]) / SPEED;
-  const encOut = await e.te.run({ text_ids: textIds, style_ttl: e.styleTtl, text_mask: textMask });
-  const textEmb = encOut[e.te.outputNames[0]!]!;
+  const dpOut = await dp.run({ text_ids: textIds, style_dp: e.styleDp, text_mask: textMask });
+  const dur = Number((dpOut[dp.outputNames[0]!]!.data as Float32Array)[0]) / SPEED;
+  const encOut = await te.run({ text_ids: textIds, style_ttl: e.styleTtl, text_mask: textMask });
+  const textEmb = encOut[te.outputNames[0]!]!;
 
   const chunkSize = e.baseChunkSize * e.chunkCompressFactor;
   // Add 220 ms tail buffer so flow-matching ODE never truncates the final phoneme of street names.
@@ -383,86 +379,98 @@ async function runSynthesizeEn(proc: string): Promise<string | null> {
     xt = vecOut[e.ve.outputNames[0]!]!;
   }
   const vocOut = await e.vo.run({ latent: xt });
-  const rawAudio = vocOut[e.vo.outputNames[0]!]!.data as Float32Array;
-  const wavBytes = encodeWav16(rawAudio, e.sampleRate);
-  cached.write(wavBytes);
-  pruneCache();
-  touchIdle();
-  return cached.uri;
+  return vocOut[e.vo.outputNames[0]!]!.data as Float32Array;
 }
 
-/** Downloads all 7 FP16/INT8 Supertonic files into `voice/supertonic/` with size/JSON validation, retry, and progress (0..1). */
-export async function downloadSupertonicVoice(
-  onProgress?: (pct: number) => void,
-  baseUrl = SUPERTONIC_PACK_URL,
-): Promise<boolean> {
-  // Never waste ~191 MB downloading if this binary does not link the native ONNX Runtime module.
-  if (!ortNativeReady()) return false;
-  const dir = modelDir();
-  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  try {
-    for (let i = 0; i < SUPERTONIC_FILES.length; i++) {
-      const name = SUPERTONIC_FILES[i]!;
-      const minBytes = SUPERTONIC_MIN_BYTES[name];
-      const dest = new File(dir, name);
-      if (dest.exists && (dest.size ?? 0) >= minBytes) {
-        let valid = true;
-        if (name.endsWith('.json')) {
-          try {
-            JSON.parse(await dest.text());
-          } catch {
-            valid = false;
-            try {
-              dest.delete();
-            } catch {
-              // ignore
-            }
-          }
-        }
-        if (valid) {
-          onProgress?.((i + 1) / SUPERTONIC_FILES.length);
-          continue;
-        }
-      }
-      let ok = false;
-      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
-        try {
-          if (dest.exists) dest.delete();
-          await File.downloadFileAsync(`${baseUrl}/${name}`, dest, { idempotent: true });
-          if (dest.exists && (dest.size ?? 0) >= minBytes) {
-            if (name.endsWith('.json')) JSON.parse(await dest.text());
-            ok = true;
-          } else if (dest.exists) {
-            dest.delete();
-          }
-        } catch {
-          try {
-            if (dest.exists) dest.delete();
-          } catch {
-            // ignore cleanup error
-          }
-        }
-      }
-      if (!ok) return false;
-      onProgress?.((i + 1) / SUPERTONIC_FILES.length);
+/** One file, tried twice; resumes a pack by skipping files that are already right. */
+async function fetchPackFile(dir: Directory, baseUrl: string, f: VoicePack['files'][number]): Promise<boolean> {
+  const dest = new File(dir, f.name);
+  const right = async (): Promise<boolean> => {
+    if (!dest.exists || (dest.size ?? 0) < f.minBytes) return false;
+    if (f.md5) return dest.md5 === f.md5;
+    if (f.name.endsWith('.json')) JSON.parse(await dest.text());
+    return true;
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      if (await right()) return true;
+    } catch {
+      // broken JSON: fetch it again
     }
-    modelAvailableCache = null;
-    return supertonicAvailable();
+    if (attempt === 2) break;
+    try {
+      if (dest.exists) dest.delete();
+      await File.downloadFileAsync(`${baseUrl}/${f.name}`, dest, { idempotent: true });
+    } catch {
+      // checked by the next round
+    }
+  }
+  try {
+    if (dest.exists) dest.delete();
   } catch {
-    modelAvailableCache = null;
+    // ignore cleanup error
+  }
+  return false;
+}
+
+/** Downloads the newest pack beside any older one, then removes the older one. Progress 0..1. */
+export async function downloadSupertonicVoice(onProgress?: (pct: number) => void, baseUrl = LATEST_VOICE_PACK.url): Promise<boolean> {
+  // Never download if this binary does not link the native ONNX Runtime module.
+  if (!ortNativeReady()) return false;
+  const pack = LATEST_VOICE_PACK;
+  const dir = packDir(pack);
+  try {
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    for (let i = 0; i < pack.files.length; i++) {
+      if (!(await fetchPackFile(dir, baseUrl, pack.files[i]!))) return false;
+      onProgress?.((i + 1) / pack.files.length);
+    }
+    await releaseSupertonic();
+    for (const old of VOICE_PACKS) if (old !== pack && packDir(old).exists) packDir(old).delete();
+    return true;
+  } catch {
     return false;
+  } finally {
+    packCache = undefined;
   }
 }
 
-/** Deletes downloaded FP16 models and phrase cache to reclaim ~191 MB storage. */
+/** Deletes every installed pack and the phrase cache. */
 export async function deleteSupertonicVoice(): Promise<void> {
-  modelAvailableCache = false;
+  packCache = null;
   await releaseSupertonic();
-  for (const d of [modelDir(), cacheDir()]) {
+  for (const d of [...VOICE_PACKS.map(packDir), cacheDir()]) {
     try {
       if (d.exists) d.delete();
     } catch {
       // ignore
     }
+  }
+  packCache = undefined;
+}
+
+/** Speed test (dev/voice route only): fresh load, then each line without the cache. Times in ms, audio in s. */
+export async function benchSupertonic(lines: readonly { lang: PackLang; text: string }[], report: (r: Record<string, unknown>) => void, providers: string[] | null): Promise<void> {
+  const pack = activePack();
+  if (!pack) return report({ error: ortNativeReady() ? 'no pack installed' : 'runtime not linked' });
+  await releaseSupertonic();
+  benchProviders = providers;
+  try {
+    let t = Date.now();
+    const e = await loadEngine();
+    report({ what: 'load', pack: pack.id, providers: providers ?? 'app', ms: Date.now() - t });
+    for (const l of lines) {
+      const proc = packText(l.text, l.lang, pack.text);
+      t = Date.now();
+      const samples = await runModel(e, proc, l.text.length > 20);
+      const ms = Date.now() - t;
+      const audio = samples.length / e.sampleRate;
+      report({ what: 'phrase', lang: l.lang, chars: l.text.length, ms, audio: Math.round(audio * 100) / 100, rtf: Math.round(ms / audio) / 1000 });
+    }
+  } catch (err) {
+    report({ error: String(err).slice(0, 300) });
+  } finally {
+    benchProviders = null;
+    await releaseSupertonic();
   }
 }

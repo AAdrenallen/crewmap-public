@@ -15,7 +15,7 @@ import { feedExpiry, type FetchContext, type Hazard, type HazardSource, type Htt
  * cycle, only by the chore peer, and failures back off exponentially (15 min → 24 h). Cells are persisted on the
  * device (snapshot/restore) and the result is shared with the circle, so most phones never call Overpass.
  */
-export { OSM_OVERPASS_ENDPOINTS, OSM_HEADERS, OSM_ATTRIBUTION, OSM_CELL_DEG, OSM_REFRESH_MS, OSM_MAX_CACHE_AGE_MS, OSM_MAX_CELLS_PER_FETCH, OSM_MAX_CELLS, OSM_BACKOFF_MIN_MS, OSM_BACKOFF_MAX_MS, osmCells, type OsmCell } from './overpass';
+export { OSM_OVERPASS_ENDPOINTS, OSM_HEADERS, OSM_CELL_DEG, OSM_REFRESH_MS, OSM_MAX_CACHE_AGE_MS, OSM_MAX_CELLS_PER_FETCH, OSM_MAX_CELLS, OSM_BACKOFF_MIN_MS, OSM_BACKOFF_MAX_MS, osmCells, type OsmCell } from './overpass';
 
 const ENFORCEMENT_KINDS = ['maxspeed', 'traffic_signals', 'average_speed', 'mindistance', 'red_light_camera'] as const;
 

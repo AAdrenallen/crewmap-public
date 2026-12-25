@@ -5,16 +5,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
 import type { BBox } from '@crewmap/shared/geo';
 import { boundsToBox, OFFLINE_MAPS, usedBytes, type OfflineRegion } from '@crewmap/shared/offline';
+import { engine } from '../../core/engine';
 import { onMapboxLoadingError } from '../../core/errorLog';
 import { getLastCenter } from '../../core/lastCenter';
 import { addRegion, checkRegion, deleteRegion, downloadNow, loadOffline, offlineRefusal, renameRegion, setOfflinePolicy, useOffline } from '../../core/offlineMaps';
 import { useApp } from '../../core/store';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
-import { Button, Field, KeyboardScroll, ScreenHeader, Segmented, Toast } from '../../ui/kit';
+import { Button, Field, KeyboardScroll, ScreenHeader, Toast } from '../../ui/kit';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { MapMoodLayers, useMapAppearance } from '../../ui/map/CrewMapView';
-import { Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
-import { palette, type, useTheme } from '../../ui/theme';
+import { ChoiceRow, Group, ListRow, SwitchRow } from '../../ui/screens-common/Layout';
+import { type, useTheme } from '../../ui/theme';
 
 const mb = (b: number) => Math.max(1, Math.round(b / 1e6));
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -29,6 +30,8 @@ export default function OfflineMaps() {
   const regions = useOffline((s) => s.regions);
   const policy = useOffline((s) => s.policy);
   const running = useOffline((s) => s.running);
+  const keepRouteMaps = useApp((s) => s.settings.keepRouteMaps);
+  const [wipeAsk, setWipeAsk] = useState(false);
   const [box, setBox] = useState<BBox | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -103,7 +106,6 @@ export default function OfflineMaps() {
                   setOpen(open === r.id ? null : r.id);
                   setDraft(r.name);
                 }}
-                last={i === regions.length - 1 && open !== r.id}
               />
               {open === r.id && (
                 <View style={styles.edit}>
@@ -124,15 +126,31 @@ export default function OfflineMaps() {
       )}
 
       <Group>
-        <SwitchRow testID="offline-charging" icon="bolt" tint={palette.brand} label={t('offline.chargingOnly')} value={policy.chargingOnly} onChange={(v) => void setOfflinePolicy({ chargingOnly: v })} last />
+        <SwitchRow testID="set-keep-route-maps" label={t('set.keepRouteMaps')} value={keepRouteMaps} onChange={(v) => void engine.saveSettings({ keepRouteMaps: v })} />
+        <SwitchRow testID="offline-charging" label={t('offline.chargingOnly')} value={policy.chargingOnly} onChange={(v) => void setOfflinePolicy({ chargingOnly: v })} />
+        <ChoiceRow
+          label={t('offline.limit')}
+          testIDPrefix="offline-cap-"
+          options={OFFLINE_MAPS.storageOptionsMB.map((v) => ({ key: String(v), label: v >= 1000 ? `${v / 1000} GB` : `${v} MB` }))}
+          value={String(policy.storageMB)}
+          onChange={(v) => void setOfflinePolicy({ storageMB: Number(v) })}
+        />
+        {regions.length > 0 && <ListRow testID="set-delete-saved-maps" danger label={t('set.deleteSavedMaps', { n: regions.length })} onPress={() => setWipeAsk(true)} />}
       </Group>
-      <Segmented
-        testIDPrefix="offline-cap-"
-        options={OFFLINE_MAPS.storageOptionsMB.map((v) => ({ key: String(v), label: v >= 1000 ? `${v / 1000} GB` : `${v} MB` }))}
-        value={String(policy.storageMB)}
-        onChange={(v) => void setOfflinePolicy({ storageMB: Number(v) })}
-      />
 
+      <ConfirmSheet
+        visible={wipeAsk}
+        title={t('set.deleteSavedMaps', { n: regions.length })}
+        confirmLabel={t('offline.delete')}
+        onConfirm={() => {
+          setWipeAsk(false);
+          // One by one, not wipeOfflinePacks(): that one is for account deletion and does not save the emptied list.
+          void (async () => {
+            for (const r of regions) await deleteRegion(r.id);
+          })();
+        }}
+        onCancel={() => setWipeAsk(false)}
+      />
       <ConfirmSheet
         visible={!!confirm}
         title={t('offline.deleteQ', { name: confirm?.name ?? '' })}

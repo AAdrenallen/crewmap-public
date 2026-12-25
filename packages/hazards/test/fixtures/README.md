@@ -20,3 +20,9 @@
 - `osm-pois-montreal.json` — **recorded** 2026-11-27 from overpass-api.de (`amenity=charging_station` in a downtown
   Montréal bbox; the fuel path is exercised with an inline element), © OpenStreetMap contributors, ODbL 1.0.
 - `waze-shape-changed.json` — **synthetic**: a Waze body whose `alerts` is an object, to test the shape-change fallback.
+- `mtl-snow-package.json`, `mtl-snow-lots.json` — **recorded** 2026-12-24 from the Ville de Montréal CKAN API (package trimmed to
+  6 resources and the fields used; 4 of 126 lots), CC-BY 4.0.
+- `aqhi-forecast.json` — **recorded** 2026-12-24 from `api.weather.gc.ca` (one hour, 5 cities, `links` removed), Environment and
+  Climate Change Canada.
+- `bixi-station-information.json`, `bixi-station-status.json` — **recorded** 2026-12-24 from the BIXI Montréal GBFS 2.2 feed
+  (4 stations around Berri-UQAM), source BIXI.

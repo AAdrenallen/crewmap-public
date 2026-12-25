@@ -1,6 +1,6 @@
 import { useCoarseFix } from '../../ui/useCoarseFix';
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, View } from 'react-native';
+import { Linking, Pressable, ScrollView, View } from 'react-native';
 import { WIKI_LICENCE } from '@crewmap/hazards';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { haversineM } from '@crewmap/shared/geo';
@@ -11,8 +11,9 @@ import { etaTo } from '../../core/mapbox';
 import { useWikiSummary } from '../../core/placeInfo';
 import { useApp } from '../../core/store';
 import { computeTripInsight, type DoorToDoorInsight } from '../../core/tripInsights';
+import { goBack } from '../../ui/goBack';
 import { useBackClose } from '../../ui/useBackClose';
-import { Button, Card, H, SectionLabel, T } from '../../ui/kit';
+import { Button, Card, EmptyState, H, SectionLabel, T } from '../../ui/kit';
 import { sharedInfo } from '../../core/placeCollab';
 import { PlaceShareChips } from '../../ui/PlaceShareChips';
 import { placeDisplayColor, PLACE_TYPE_ICON } from '../../ui/places';
@@ -52,13 +53,18 @@ export default function PlaceSheet() {
       live = false;
     };
   }, [p?.id, p?.lat, p?.lng, hasFix, places]);
-  if (!p) return null;
+  if (!p)
+    return (
+      <View style={{ flex: 1, backgroundColor: th.bg }}>
+        <EmptyState testID="place-gone" icon="pin" title={t('common.gone')} action={{ label: t('common.close'), onPress: () => goBack(router) }} />
+      </View>
+    );
   const collab = myId ? sharedInfo(engine.crews.collabStores(), p.id)[0]?.place : undefined;
   const canEditShared = !mine && !!collab;
   const lastBy = collab ? (collab.lastEditor === myId ? t('places.you') : allFriends[collab.lastEditor]?.profile.name ?? '') : '';
   const meta = [t(`placeType.${p.type}`), !mine ? owner : null, fix ? formatDistance(haversineM(fix, p), lang()) : null, etaS !== null ? formatMinutes(etaS) : null].filter(Boolean).join(' · ');
   return (
-    <View style={{ flex: 1, backgroundColor: th.bg, padding: 16 }}>
+    <ScrollView nestedScrollEnabled style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <IconTile name={PLACE_TYPE_ICON[p.type]} color={placeDisplayColor(p.color, th.dark)} size={46} />
@@ -112,6 +118,6 @@ export default function PlaceSheet() {
           </Card>
         </Pressable>
       )}
-    </View>
+    </ScrollView>
   );
 }

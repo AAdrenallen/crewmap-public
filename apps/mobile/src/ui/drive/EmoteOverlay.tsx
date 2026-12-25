@@ -21,6 +21,7 @@ import { Icon } from '../kitIcons';
 import { AvatarStill } from '../map/Sprites';
 import { ChatHeads } from './ChatHeads';
 import { useReduceMotion } from '../useReduceMotion';
+import { appear } from '../motion';
 
 const CHIP = { w: 196, h: 34 };
 
@@ -61,10 +62,10 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
   const emotes = useApp((s) => s.emotes);
   const driving = useApp((s) => s.driving || s.nav?.active === true);
   const drivingPopups = useApp((s) => s.settings.drivingEmotePopups);
-  const friends = useApp((s) => s.friends);
   const muteAll = useApp((s) => s.rideMutes.all);
   const screen = useWindowDimensions();
   const current = emotes[0];
+  const friend = useApp((s) => (current ? s.friends[current.from] : undefined));
   const progress = useSharedValue(0);
   const reduceMotion = useReduceMotion();
   const count = current?.count ?? 1;
@@ -92,7 +93,6 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
 
   if (driving && !drivingPopups) return null;
   if (!current || !plan) return muteAll && driving ? <MutedAllBadge occupied={occupied} /> : null;
-  const friend = friends[current.from];
   const name = friend?.profile.name ?? '';
   const label = current.msg.preset === 'custom' ? (current.msg.label ?? t('emote.custom')) : t(`emote.${current.msg.preset}`);
   const quip = current.quip;
@@ -127,7 +127,7 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
       ) : (
         <Animated.View
           key={current.id}
-          entering={reduceMotion ? FadeIn.duration(160) : ZoomIn.springify().damping(14)}
+          entering={appear(reduceMotion ? FadeIn.duration(160) : ZoomIn.springify().damping(14))}
           exiting={FadeOut.duration(200)}
           style={[styles.chip, holidayChip, { left: chip.x, top: chip.y, maxWidth: CHIP.w }]}
           testID="emote-popup"
@@ -148,7 +148,7 @@ export function EmoteOverlay({ occupied, routePoints: _routePoints }: { occupied
               {driving ? name : p === 'snowball' && count >= 3 ? `${name}${name ? ' · ' : ''}${t('emote.blizzard')}` : `${name}${name ? ' · ' : ''}${label}${by}`}
             </Text>
             {count > 1 && (
-              <Animated.Text key={count} entering={reduceMotion ? undefined : ZoomIn.springify().damping(9)} style={[styles.count, p === 'snowball' && { color: '#7DD3FC' }, !driving && count >= 5 && styles.countBig]}>
+              <Animated.Text key={count} entering={appear(reduceMotion ? undefined : ZoomIn.springify().damping(9))} style={[styles.count, p === 'snowball' && { color: '#7DD3FC' }, !driving && count >= 5 && styles.countBig]}>
                 ×{count}
               </Animated.Text>
             )}

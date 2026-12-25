@@ -15,7 +15,6 @@ import { feedExpiry, type FetchContext, type Hazard, type HazardSource, type Haz
 export const MTL_DATASTORE = 'https://donnees.montreal.ca/api/3/action/datastore_search';
 export const MTL_PERMITS_RESOURCE = 'cc41b532-f12d-40fb-9f55-eb58c9a2b12b';
 export const MTL_IMPACTS_RESOURCE = 'a2bc8014-488c-495d-941b-e7ae1999d1bd';
-export const MTL_ATTRIBUTION = 'Ville de Montréal, CC-BY 4.0';
 /** Island of Montréal; skip the fetch when the circle's area doesn't touch it. */
 export const MTL_BBOX: BBox = { south: 45.40, west: -73.98, north: 45.71, east: -73.47 };
 /** Rows per page (≈ 1 900 rows exist; the API caps a page at 32 000). */

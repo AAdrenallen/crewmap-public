@@ -19,6 +19,7 @@ import { EmoteArt } from '../../ui/emotes/EmoteArt';
 import { QuipSection } from '../../ui/emotes/QuipSection';
 import { createHold } from '../../ui/emotes/holdRecord';
 import { useNow } from '../../ui/friend/useNow';
+import { useNotice } from '../../ui/useNotice';
 import { useActiveInterval, useAppActive } from '../../ui/useActiveInterval';
 import { font, palette, type, useTheme } from '../../ui/theme';
 import { ScreenHeader } from '../../ui/screens-common/Layout';
@@ -130,6 +131,7 @@ export default function EmotePicker() {
   const [failed, setFailed] = useState<EmoteMessage | null>(null);
   const [busy, setBusy] = useState(false);
   const [burst, setBurst] = useState<number>(1);
+  const { notice, show } = useNotice('top');
   const now = useNow(60_000);
   const pulse = useSharedValue(1);
   const press = useSharedValue(1);
@@ -242,8 +244,9 @@ export default function EmotePicker() {
         setMicT0(t0);
       });
       if (clip) await deliverCustom({ preset: 'custom', ...clip });
+      else if ((await platform.audio.micPermission()) !== 'granted') show(t('emote.noMic'), 'danger');
     } catch {
-      // Microphone unavailable: nothing recorded.
+      show(t('emote.noMic'), 'danger');
     } finally {
       setMicT0(null);
       setRecording(false);
@@ -357,7 +360,8 @@ export default function EmotePicker() {
               key={n}
               testID={`emote-burst-${n}`}
               accessibilityRole="radio"
-              accessibilityState={{ selected: burst === n }}
+              accessibilityState={{ checked: burst === n }}
+              accessibilityLabel={`×${n}`}
               onPress={() => setBurst(n)}
               style={[styles.burst, { backgroundColor: burst === n ? th.text : th.cardAlt }]}
             >
@@ -445,6 +449,7 @@ export default function EmotePicker() {
         <SidePopBubble key={item.key} item={item} screenH={height} onDone={removeSidePop} />
       ))}
     </View>
+    {notice}
     </View>
   );
 }
@@ -469,14 +474,14 @@ function MuteChip({ on, label, onPress, testID }: { on: boolean; label: string; 
 
 const styles = StyleSheet.create({
   mutes: { flexDirection: 'row', gap: 8 },
-  muteChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: 17, flexShrink: 1 },
+  muteChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 44, borderRadius: 22, flexShrink: 1 },
   row: { gap: 10, paddingRight: 16 },
   chip: { width: CHIP_W, minHeight: 96, borderRadius: 26, borderWidth: 1, padding: 10, gap: 6, alignItems: 'center', justifyContent: 'center' },
   chipOrb: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   chipEmoji: { fontSize: 24, lineHeight: 28 },
   chipLabel: { fontSize: 12.5, fontWeight: '700', textAlign: 'center' },
   bursts: { flexDirection: 'row', gap: 8 },
-  burst: { minWidth: 48, minHeight: 34, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
+  burst: { minWidth: 48, minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 16, columnGap: '1.5%' },
   // Soft Life360-style circular bubble medallions instead of blocky rectangles.
   cell: { minHeight: 94, alignItems: 'center', justifyContent: 'flex-start', padding: 2, gap: 6 },

@@ -5,6 +5,7 @@
 # Env: APP_ID (default app.crewmap), ADB (default adb), ANDROID_SERIAL (adb's own device selector).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+source "$ROOT/tools/device/target-guard.sh" || exit 3
 APP_ID="${APP_ID:-app.crewmap}"
 ADB="${ADB:-adb}"
 OUT="$ROOT/.cache/test-errors.txt"

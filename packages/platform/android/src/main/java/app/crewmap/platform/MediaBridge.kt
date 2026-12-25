@@ -343,12 +343,14 @@ internal class MediaBridge(private val ctx: Context) {
         done(items + out)
       }
     }
-    val timeout = Runnable { finish(emptyList()) }
+    // Tells "could not be read" from "has none" (platform/src/media/android.ts).
+    val failed = listOf(mapOf<String, Any?>("id" to "", "title" to "", "kind" to "failed", "browsable" to false))
+    val timeout = Runnable { finish(failed) }
     main.postDelayed(timeout, 1800L)
 
     val conn = object : MediaBrowser.ConnectionCallback() {
       override fun onConnected() {
-        val b = browser ?: return finish(emptyList())
+        val b = browser ?: return finish(failed)
         val targetParent = parentId ?: runCatching { b.root }.getOrNull()
         if (targetParent.isNullOrEmpty()) return finish(emptyList())
         b.subscribe(
@@ -374,7 +376,7 @@ internal class MediaBridge(private val ctx: Context) {
 
             override fun onError(pid: String) {
               main.removeCallbacks(timeout)
-              finish(emptyList())
+              finish(failed)
             }
           },
         )
@@ -382,22 +384,22 @@ internal class MediaBridge(private val ctx: Context) {
 
       override fun onConnectionFailed() {
         main.removeCallbacks(timeout)
-        finish(emptyList())
+        finish(failed)
       }
 
       override fun onConnectionSuspended() {
         main.removeCallbacks(timeout)
-        finish(emptyList())
+        finish(failed)
       }
     }
     browser = runCatching { MediaBrowser(ctx, ComponentName(svc.packageName, svc.name), conn, null) }.getOrNull()
     if (browser == null) {
       main.removeCallbacks(timeout)
-      finish(emptyList())
+      finish(failed)
     } else {
       runCatching { browser.connect() }.onFailure {
         main.removeCallbacks(timeout)
-        finish(emptyList())
+        finish(failed)
       }
     }
   }

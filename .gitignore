@@ -22,3 +22,6 @@ tools/blender/out/
 tools/voice/recordings/
 .claude/worktrees/
 a100 work/
+
+# Python
+__pycache__/

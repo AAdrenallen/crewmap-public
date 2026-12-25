@@ -47,5 +47,5 @@ export function SyncChip({ style }: { style?: StyleProp<ViewStyle> }) {
 }
 
 const styles = StyleSheet.create({
-  chip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 26, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
+  chip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 3, minHeight: 26, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth },
 });

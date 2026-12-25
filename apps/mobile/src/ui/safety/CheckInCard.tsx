@@ -6,6 +6,7 @@ import { formatClock } from '@crewmap/shared/units';
 import { answerCheckIn, answerWatchHome, extendWatchHome, useCheckIn } from '../../core/checkIn';
 import { Icon } from '../kit';
 import { font, radius, space, type, useTheme } from '../theme';
+import { appear } from '../motion';
 
 /**
  * Safety check-in ask (D66): one big "I'm OK" over whatever screen is open. Root-mounted, box-none around the card
@@ -21,7 +22,7 @@ export function CheckInCard() {
   if (!ask) return null;
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.wrap, { paddingTop: insets.top + space(3), paddingLeft: Math.max(space(3), insets.left), paddingRight: Math.max(space(3), insets.right) }]}>
-      <Animated.View entering={FadeInDown.duration(220)} exiting={FadeOutUp.duration(180)} style={[styles.card, { backgroundColor: th.card, borderColor: th.danger }]}>
+      <Animated.View entering={appear(FadeInDown.duration(220))} exiting={FadeOutUp.duration(180)} style={[styles.card, { backgroundColor: th.card, borderColor: th.danger }]}>
         <View style={styles.head}>
           <Icon name="shield" size={22} color={th.danger} />
           <Text accessibilityRole="header" style={[type.title, { color: th.text, flex: 1 }]}>

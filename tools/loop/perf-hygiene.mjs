@@ -51,7 +51,7 @@ export function scanFile(rel, text) {
       issues.push(`${rel}:${i + 1}: kv table columns are (key, value), not (k, v)`);
   });
   // 5. Three.js buildRide/buildAvatar clone materials that must be disposed on unmount.
-  if (/^apps\/mobile\/src\/(ui|app)\//.test(rel) && /\bbuild(Ride|Avatar)\s*\(/.test(text) && !/\bdispose\b/.test(text)) {
+  if (/^apps\/mobile\/src\/(ui|app)\//.test(rel) && /\bbuild(Ride|Avatar)\s*\(/.test(text) && !/\bdispose(Model)?\b/.test(text)) {
     issues.push(`${rel}: calls buildRide/buildAvatar without disposing cloned Three.js materials on unmount`);
   }
   // 6. Calling another setState inside a React state updater (concurrent-render / StrictMode bug).

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pageX, useLayoutMode } from '../../ui/layout';
 import { Modal, Pressable, RefreshControl, ScrollView, SectionList, Share, StyleSheet, Text, View } from 'react-native';
+import { afterModal, MODAL_ORIENTATIONS } from '../../ui/afterModal';
 import { afterTransition } from '../../ui/afterTransition';
 import Animated, { cancelAnimation, FadeInDown, useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
@@ -13,10 +14,12 @@ import { useApp } from '../../core/store';
 import { Bouncy, Button, Card, Chip, IconButton, Toast } from '../../ui/kit';
 import { dateLocale, Glyph, RouteThumb, scoreColor } from '../../ui/charts';
 import { useTheme } from '../../ui/theme';
+import { useNotice } from '../../ui/useNotice';
 import { useAppActive } from '../../ui/useActiveInterval';
 import { EmptyState } from '../../ui/screens-common/Layout';
 import { ScreenHeader } from '../../ui/kit';
 import { Icon } from '../../ui/kitIcons';
+import { appear } from '../../ui/motion';
 
 const UNDO_MS = 5000;
 /** Drives per page; older ones load with "Show more" (nothing is ever dropped). */
@@ -67,26 +70,36 @@ export default function Trips() {
   /** Bumped per filter load: an older load or "Show more" that resolves late is dropped. */
   const gen = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { notice, show, attempt } = useNotice();
   const [filter, setFilter] = useState<TripFilter>(NO_FILTER);
   const [menu, setMenu] = useState<db.TripListItem | null>(null);
+  const [more, setMore] = useState(false);
   const [undo, setUndo] = useState<db.DeletedTrip | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tripStartedAt = useApp((s) => s.tripStartedAt);
 
+  const rows = useRef(0);
+  rows.current = trips?.length ?? 0;
+
   // First page + totals for the current filter, all in SQL (a long history never loads at once).
   const load = useCallback(async () => {
+    const my = ++gen.current;
     try {
-      const my = ++gen.current;
       const where = tripWhere(filter, Date.now());
       const [page, tot, all] = await Promise.all([db.tripList({ where, limit: PAGE }), db.tripTotals(where), db.tripTotals(tripWhere(NO_FILTER, 0))]);
       if (my !== gen.current) return;
       setTrips(page);
       setTotals(tot);
       setAnyTrips(all.count > 0);
+      setFailed(false);
     } catch {
+      if (my !== gen.current) return;
+      setFailed(true);
+      if (rows.current > 0) show(t('err.title'), 'danger');
       setTrips((p) => p ?? []);
     }
-  }, [filter]);
+  }, [filter, show]);
   useEffect(() => afterTransition(() => void load()), [load, tripStartedAt]);
   const loadMore = async () => {
     if (!trips || loadingMore) return;
@@ -124,7 +137,7 @@ export default function Trips() {
   const remove = async (item: db.TripListItem) => {
     setMenu(null);
     const d = await db.deleteTrip(item.id).catch(() => null);
-    if (!d) return;
+    if (!d) return show(t('err.title'), 'danger');
     setTrips((p) => (p ? p.filter((x) => x.id !== item.id) : p));
     setTotals((x) => ({ count: Math.max(0, x.count - 1), distanceM: Math.max(0, x.distanceM - item.distanceM) }));
     if (undoTimer.current) clearTimeout(undoTimer.current);
@@ -136,18 +149,22 @@ export default function Trips() {
     if (!d) return;
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setUndo(null);
-    await db.restoreTrip(d).catch(() => undefined);
+    await attempt(() => db.restoreTrip(d));
     await load();
   };
   const exportGpx = async (item: db.TripListItem) => {
     setMenu(null);
     const tr = await db.loadTrip(item.id).catch(() => null);
-    if (!tr) return;
+    if (!tr) return show(t('err.title'), 'danger');
     const name = `${new Date(tr.startedAt).toLocaleDateString(dateLocale(l))} ${formatClock(tr.startedAt)}`;
-    await Share.share({ title: `${name}.gpx`, message: tripToGpx(tr, name) }).catch(() => undefined);
+    await new Promise<void>((r) => afterModal(r)); // the menu it was tapped in is still closing
+    await Share.share({ title: `${name}.gpx`, message: tripToGpx(tr, name) }).catch(() => show(t('mem.shareFailed'), 'danger'));
   };
 
   const chip = (label: string, active: boolean, onPress: () => void, id: string) => <Chip key={id} testID={`trips-f-${id}`} label={label} active={active} onPress={onPress} />;
+
+  /** Role and score filters stay open while one is on, so the list never looks short for no visible reason. */
+  const narrowed = filter.role !== 'all' || filter.band !== null;
 
   const header = (
     <View style={{ gap: 12, paddingBottom: 6 }}>
@@ -161,13 +178,17 @@ export default function Trips() {
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {(['week', 'month', 'all'] as const).map((p) => chip(t(`trips.${p}`), filter.month === null && filter.period === p, () => setFilter({ ...filter, period: p, month: null }), p))}
         {chip(t('trips.date'), filter.month !== null, () => setFilter({ ...filter, month: filter.month === null ? monthStart(Date.now()) : null }), 'date')}
-        <View style={{ width: 8 }} />
-        {(['all', 'driver', 'passenger'] as const).map((r) =>
-          chip(r === 'all' ? t('trips.roleAll') : t(`trips.${r}`), filter.role === r, () => setFilter({ ...filter, role: r }), `r-${r}`),
-        )}
-        <View style={{ width: 8 }} />
-        {BANDS.map((b) => chip(t(`band.${b}`), filter.band === b, () => setFilter({ ...filter, band: filter.band === b ? null : b }), `b-${b}`))}
+        <Chip testID="trips-filter" icon="sliders" label={t('trips.filter')} active={narrowed} onPress={() => setMore((v) => !v)} />
       </ScrollView>
+      {(more || narrowed) && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {(['all', 'driver', 'passenger'] as const).map((r) =>
+            chip(r === 'all' ? t('trips.roleAll') : t(`trips.${r}`), filter.role === r, () => setFilter({ ...filter, role: r }), `r-${r}`),
+          )}
+          <View style={{ width: 8 }} />
+          {BANDS.map((b) => chip(t(`band.${b}`), filter.band === b, () => setFilter({ ...filter, band: filter.band === b ? null : b }), `b-${b}`))}
+        </ScrollView>
+      )}
       {filter.month !== null && (
         <View style={styles.monthRow}>
           <IconButton testID="trips-month-prev" icon="chevronLeft" tone="plain" label={t('trips.prevMonth')} onPress={() => setFilter({ ...filter, month: monthStart(filter.month!, -1) })} />
@@ -187,7 +208,7 @@ export default function Trips() {
   return (
     <View style={{ flex: 1, backgroundColor: th.bg, paddingTop: insets.top + 8 }}>
       <View style={{ ...pageX(lay) }}>
-        <ScreenHeader title={t('trips.title')} right={<IconButton testID="trips-memories" icon="sparkle" tone="plain" label={t('mem.title')} onPress={() => router.push('/memories')} />} />
+        <ScreenHeader title={t('trips.title')} right={<IconButton testID="trips-memories" icon="heart" tone="plain" label={t('mem.title')} onPress={() => router.push('/memories')} />} />
       </View>
       {trips === null ? (
         <Skeleton />
@@ -202,7 +223,7 @@ export default function Trips() {
           }} />}
           contentContainerStyle={{ ...pageX(lay), gap: 10, paddingTop: 16, paddingBottom: insets.bottom + 96, flexGrow: 1 }}
           ListHeaderComponent={anyTrips ? header : undefined}
-          ListEmptyComponent={<EmptyState icon="car" title={anyTrips ? t('trips.noMatch') : t('trips.empty')} />}
+          ListEmptyComponent={failed ? <EmptyState testID="trips-failed" icon="warning" title={t('err.title')} action={{ label: t('common.retry'), onPress: () => void load() }} /> : <EmptyState icon="car" title={anyTrips ? t('trips.noMatch') : t('trips.empty')} />}
           ListFooterComponent={
             trips.length < totals.count ? (
               <Button testID="trips-more" kind="secondary" label={t('trips.more')} disabled={loadingMore} onPress={() => void loadMore()} />
@@ -211,17 +232,17 @@ export default function Trips() {
           renderSectionHeader={({ section }) => (
             <View style={styles.day}>
               <Text style={[styles.dayText, { color: th.textSoft }]}>{new Date(section.t).toLocaleDateString(dateLocale(l), { weekday: 'long', day: 'numeric', month: 'long' })}</Text>
-              <Text style={[styles.dayText, { color: th.textSoft }]}>{formatKm(section.distanceM / 1000, l)}</Text>
+              <Text style={[styles.dayText, { color: th.textSoft, textTransform: 'none' }]}>{formatKm(section.distanceM / 1000, l)}</Text>
             </View>
           )}
           renderItem={({ item, index }) => {
             const col = item.score === null ? th.textSoft : scoreColor(item.score);
             const evs = Object.values(item.events).reduce<number>((a, b) => a + (b ?? 0), 0);
             return (
-              <Animated.View entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(260)}>
+              <Animated.View entering={appear(FadeInDown.delay(Math.min(index, 8) * 35).duration(260))}>
                 <Bouncy
                   testID={`trip-row-${index}`}
-                  accessibilityLabel={`${formatKm(item.distanceM / 1000, l)}`}
+                  accessibilityLabel={[formatClock(item.startedAt), formatKm(item.distanceM / 1000, l), formatMinutes(item.durationS), item.passenger ? t('trips.passenger') : item.score !== null ? `${t('trip.score')} ${item.score}` : null].filter(Boolean).join(', ')}
                   onPress={() => router.push({ pathname: '/trips/[id]', params: { id: item.id } })}
                   onLongPress={() => setMenu(item)}
                   style={[styles.row, { backgroundColor: th.card, borderColor: th.border }]}
@@ -253,7 +274,7 @@ export default function Trips() {
           }}
         />
       )}
-      <Modal transparent visible={menu !== null} animationType="fade" onRequestClose={() => setMenu(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} transparent visible={menu !== null} animationType="fade" onRequestClose={() => setMenu(null)}>
         <Pressable style={styles.scrim} onPress={() => setMenu(null)} accessibilityLabel={t('common.close')}>
           <View style={[styles.menu, { backgroundColor: th.card, borderColor: th.border, marginBottom: insets.bottom + 16 }]}>
             <Bouncy testID="trip-menu-export" accessibilityRole="button" style={styles.menuRow} onPress={() => menu && void exportGpx(menu)}>
@@ -268,6 +289,7 @@ export default function Trips() {
         </Pressable>
       </Modal>
       {undo && <Toast testID="trip-undo" message={`${t('trips.deleted')} · ${t('trips.undo')}`} onPress={() => void restore()} style={{ position: 'absolute', alignSelf: 'center', bottom: insets.bottom + 24 }} />}
+      {notice}
     </View>
   );
 }

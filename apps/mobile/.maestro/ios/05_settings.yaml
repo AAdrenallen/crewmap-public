@@ -1,0 +1,61 @@
+appId: app.crewmap.preview
+name: iOS settings - every section opens, then the app's own error log
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: open-menu
+    timeout: 60000
+- tapOn:
+    id: open-menu
+- scrollUntilVisible:
+    element:
+      id: open-settings
+    timeout: 20000
+- tapOn:
+    id: open-settings
+- extendedWaitUntil:
+    visible:
+      id: set-ghost
+    timeout: 20000
+- takeScreenshot: ios-settings
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sos, PROOF: set-silent-sos }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-notifications, PROOF: set-quiet-hours }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-driving, PROOF: set-hazards }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-audio, PROOF: set-read-chat }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-map, PROOF: set-map-layers }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-appearance, PROOF: set-avatar }
+- runFlow:
+    file: subflows/settings_page.yaml
+    env: { ROW: set-sub-privacy, PROOF: set-backup }
+- scrollUntilVisible:
+    element:
+      id: set-sub-advanced
+    timeout: 20000
+- tapOn:
+    id: set-sub-advanced
+- scrollUntilVisible:
+    element:
+      id: set-diagnostics
+    timeout: 20000
+- tapOn:
+    id: set-diagnostics
+- extendedWaitUntil:
+    visible:
+      id: diag-share
+    timeout: 20000
+- takeScreenshot: ios-diagnostics
+- assertNotVisible:
+    id: error-boundary

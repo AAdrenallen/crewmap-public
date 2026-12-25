@@ -50,6 +50,7 @@ import { isMuted } from './friendPrefs';
 import { notify } from './notify';
 import { bubbleAlert } from './alertBubble';
 import { Pois } from './pois';
+import { OpenData } from './openData';
 import { wiki } from './placeInfo';
 import { useApp } from './store';
 import { roadWeather } from './roadWeather';
@@ -176,6 +177,7 @@ export class Hazards {
   private lastWaze = 0;
   private readonly osm = new OsmCameraSource(http, undefined, () => countRequest('overpass'));
   readonly pois: Pois;
+  readonly openData = new OpenData(http);
   private readonly anon = new AnonHazardStore();
   private readonly anonLimit = new AnonRateLimit();
   private anonSub: { close(): void } | null = null;
@@ -243,6 +245,7 @@ export class Hazards {
     await this.ledger.load();
     this.osm.restore(await kvGet<OsmSnapshot | null>('osmCameras', null), Date.now());
     await this.pois.start();
+    await this.openData.start();
     await roadWeather.start();
     this.applyConfigFromDoc();
     const router = this.net.router;
@@ -560,6 +563,7 @@ export class Hazards {
     // Road-weather alerts for the route being navigated (D70): this phone only, it alone has the route.
     if (s.nav?.active && s.online) await roadWeather.refresh(s.nav.route, now);
     if (s.nav?.active && s.online && s.settings.weatherRoute) await routeWeather.refresh(s.nav.route, s.nav.progress?.alongM ?? 0, now);
+    if (s.nav?.active && s.online && s.settings.weatherRoute) void this.openData.refreshAir(now);
     this.syncAnonSubscription(selfActive);
     let choreRan = false;
     // Official feeds: preferred on charging+Wi-Fi chore peer; cellular fallback only when selfActive (never drain stationary phones on battery).
@@ -659,7 +663,7 @@ export class Hazards {
     // On intercity routes (> 1°×1.5°), keep POIs visible around the driver/viewport instead of wiping them out.
     const poiBox = poiArea(osmArea) ? osmArea : poiArea(this.viewport) ? this.viewport : s.fix ? bboxOf([s.fix], 30_000) : null;
     const pois = poiBox ? this.pois.within(poiBox, now) : [];
-    const health = [...this.service.health(), ...this.pois.health(), ...roadWeather.health(), wiki.health()];
+    const health = [...this.service.health(), ...this.pois.health(), ...roadWeather.health(), wiki.health(), ...this.openData.health()];
     const hSig = merged.map((h) => `${h.id}:${h.type}:${h.latestReportAt}:${h.confirmations}:${h.memberIds.length}:${Math.round(h.fade * 20)}:${h.level}:${h.endsAt ?? ''}`).join('|');
     const sSig = health.map((x) => `${x.source}:${x.status}:${x.lastOkAt ?? ''}:${x.lastHttpStatus ?? ''}:${x.lastError ?? ''}`).join('|');
     const pSig = pois.map((p) => `${p.id}:${p.at}:${p.prices?.regular?.c10 ?? ''}:${p.prices?.premium?.c10 ?? ''}:${p.prices?.diesel?.c10 ?? ''}`).join('|');

@@ -26,7 +26,7 @@ import { laneMarkingsFor } from './laneMarkings';
 import { roadWarnings } from './roadWarnings';
 import { ghostStart, ghostStop, ghostTick } from './ghost';
 import { EN_VOICE_CLIP_IDS, EN_VOICE_CLIPS } from './voiceEnAssets';
-import { supertonicAvailable, synthesizeSupertonicEn } from './supertonic';
+import { supertonicSpeaks, synthesizeSupertonic } from './supertonic';
 import { cleanupTemporaryRegions } from './offlineMaps';
 
 const voiceUriCache = new Map<number, Promise<string>>();
@@ -120,7 +120,8 @@ export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'tes
   const fallback: SpeechLang = fix && !inQuebec(fix.lat, fix.lng) ? 'en' : 'fr';
   const segs = buildUtteranceSegments(text, names, voice, fallback, s.namesOwnVoice, missingVoices);
   const useCustomEn = voice === 'en' && s.enCustomVoice !== false;
-  const onDeviceReady = useCustomEn && supertonicAvailable();
+  // The pack may also speak French and Russian; it does so only where it scored well enough (D156).
+  const onDeviceReady = s.enCustomVoice !== false && supertonicSpeaks(voice);
   const rawExactClipId = useCustomEn
     ? (selectVoiceClipId({ lang: voice, text, hasDynamicNames: false, availableIds: EN_VOICE_CLIP_IDS }) as EnVoiceClipId | null)
     : null;
@@ -139,12 +140,12 @@ export function say(text: string, kind: 'guidance' | 'alert' | 'advisory' | 'tes
           // fall through
         }
       }
-      // Tier 2: On-device Supertonic-3 FP16 synthesis for ANY unsaved English words (street names, chat, alerts).
+      // Tier 2: the downloaded voice pack, for any words (street names, chat, alerts) in the languages it is good at.
       // Bounded to 4 s so a slow/stalled ONNX run never drops a guidance instruction; falls through to Tier 3 / OS TTS.
-      if (useCustomEn && supertonicAvailable()) {
+      if (onDeviceReady) {
         try {
           const uri = await Promise.race([
-            synthesizeSupertonicEn(text),
+            synthesizeSupertonic(text, voice, names),
             new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000)),
           ]);
           if (uri) {

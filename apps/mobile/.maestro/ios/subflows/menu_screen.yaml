@@ -1,0 +1,26 @@
+appId: app.crewmap.preview
+---
+# ITEM: the entry in the menu sheet. BACK: the back button of the screen it opens.
+- extendedWaitUntil:
+    visible:
+      id: open-menu
+    timeout: 20000
+- tapOn:
+    id: open-menu
+- extendedWaitUntil:
+    visible:
+      id: ${ITEM}
+    timeout: 20000
+- tapOn:
+    id: ${ITEM}
+- extendedWaitUntil:
+    visible:
+      id: ${BACK}
+    timeout: 20000
+- waitForAnimationToEnd:
+    timeout: 5000
+- takeScreenshot: ios-${ITEM}
+- assertNotVisible:
+    id: error-boundary
+- tapOn:
+    id: ${BACK}

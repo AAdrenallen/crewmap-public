@@ -1,4 +1,5 @@
 import * as Y from 'yjs';
+import { concat } from './crypto/sodium';
 import type { Router } from './router';
 
 export interface DocPersistence {
@@ -11,8 +12,58 @@ export interface DocPersistence {
 
 export const REMOTE = 'remote';
 const COMPACT_EVERY = 200;
-/** Relays commonly cap events around 64 KB; leave room for base64 + envelope overhead. */
-export const MAX_UPDATE_BYTES = 40_000;
+/** Relays commonly cap events at 64 KB, and a payload is base64 twice on the wire (envelope, then event): x 1.78 + ~700 B. */
+export const MAX_UPDATE_BYTES = 34_000;
+
+const varUint = (n: number): number[] => {
+  const out: number[] = [];
+  for (; n > 127; n = Math.floor(n / 128)) out.push((n % 128) | 128);
+  out.push(n);
+  return out;
+};
+
+/**
+ * Splits a Yjs (v1) update into valid updates of at most `max` bytes, which together equal it in any order (Yjs holds a
+ * part until the structs it depends on arrive, so older builds apply them too). A single value larger than `max` cannot
+ * be split and goes alone.
+ */
+export function splitUpdate(update: Uint8Array, max = MAX_UPDATE_BYTES): Uint8Array[] {
+  if (update.length <= max) return [update];
+  const { structs, ds } = Y.decodeUpdate(update);
+  const out: Uint8Array[] = [];
+  // One part = runs of consecutive structs, one run per client. 24 B covers the counts and ids of a run header.
+  let runs: { client: number; clock: number; parts: Uint8Array[] }[] = [];
+  let size = 0;
+  const flush = () => {
+    if (!runs.length) return;
+    out.push(concat(new Uint8Array(varUint(runs.length)), ...runs.flatMap((r) => [new Uint8Array([...varUint(r.parts.length), ...varUint(r.client), ...varUint(r.clock)]), ...r.parts]), new Uint8Array([0])));
+    runs = [];
+    size = 0;
+  };
+  for (const s of structs) {
+    const enc = new Y.UpdateEncoderV1();
+    s.write(enc, 0);
+    const bytes = enc.toUint8Array();
+    if (size && size + bytes.length + 24 > max) flush();
+    let run = runs[runs.length - 1];
+    if (run?.client !== s.id.client) {
+      run = { client: s.id.client, clock: s.id.clock, parts: [] };
+      runs.push(run);
+      size += 24;
+    }
+    run.parts.push(bytes);
+    size += bytes.length;
+  }
+  flush();
+  // Deletions: updates with no structs, a bounded number of ranges each (a range is at most 16 B, a client header 12 B).
+  const perPart = Math.max(1, Math.floor((max - 24) / 16));
+  for (const [client, items] of ds.clients)
+    for (let i = 0; i < items.length; i += perPart) {
+      const part = items.slice(i, i + perPart);
+      out.push(new Uint8Array([0, 1, ...varUint(client), ...varUint(part.length), ...part.flatMap((d) => [...varUint(d.clock), ...varUint(d.len)])]));
+    }
+  return out;
+}
 
 /**
  * Keeps one Y.Doc per circle in sync over the router: local edits broadcast as durable 'sync-update' events (offline
@@ -38,14 +89,11 @@ export class CircleSync {
     const onUpdate = (update: Uint8Array, origin: unknown) => {
       void this.persist.append(update).then(() => this.maybeCompact());
       if (origin === REMOTE) return;
-      if (update.length > MAX_UPDATE_BYTES) {
-        // Too big for one relay event: peers will fetch it as a diff during the next state-vector exchange.
-        this.stats.oversized++;
-        void this.announce();
-        return;
+      if (update.length > MAX_UPDATE_BYTES) this.stats.oversized++;
+      for (const part of splitUpdate(update)) {
+        this.stats.sent++;
+        void this.router.broadcast('sync-update', part);
       }
-      this.stats.sent++;
-      void this.router.broadcast('sync-update', update);
     };
     this.doc.on('update', onUpdate);
     this.offUpdate = () => this.doc.off('update', onUpdate);
@@ -54,15 +102,27 @@ export class CircleSync {
       this.router.on('sync-diff', (m) => this.apply(m.payload)),
       this.router.on('sync-sv', (m) => {
         const diff = Y.encodeStateAsUpdate(this.doc, m.payload);
-        // An empty diff encodes to 2 bytes; skip oversized diffs that relays would reject (>64 KB).
-        if (diff.length > 2 && diff.length <= MAX_UPDATE_BYTES) {
+        // An empty diff encodes to 2 bytes.
+        if (diff.length > 2) {
           this.stats.diffsSent++;
-          void this.router.sendTo(m.sender, 'sync-diff', diff);
+          void this.sendDiff(m.sender, diff);
         }
       }),
     );
     await this.announce();
   }
+
+  /** One relay event per part, one after the other: a large document never becomes one burst relays would refuse. */
+  private async sendDiff(to: string, diff: Uint8Array): Promise<void> {
+    if (diff.length > MAX_UPDATE_BYTES) {
+      // Asked again while the first answer is still going out: it covers this one (they ask again if parts got lost).
+      if (this.sending.has(to)) return;
+      this.sending.add(to);
+    }
+    for (const part of splitUpdate(diff)) await this.router.sendTo(to, 'sync-diff', part).catch(() => '');
+    this.sending.delete(to);
+  }
+  private readonly sending = new Set<string>();
 
   /** Broadcast our state vector so peers send what we're missing (on start, reconnect, wake). */
   async announce(): Promise<void> {

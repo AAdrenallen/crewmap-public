@@ -2,7 +2,7 @@
  * Avatar + car configuration (F8). Part ids match the Blender pipeline (tools/blender/parts.py); the sprite atlas is
  * keyed by these ids. Stored as JSON in the circle doc (profiles) and composed into sprites per heading.
  */
-import { hairStyles, normalizeCarStyle, normalizeStyle, withHair, type AvatarStyle, type CarStyle } from './avatarStyle';
+import { EYE_FUN, EYE_NATURAL, EYE_SPECIALS, hairStyles, normalizeCarStyle, normalizeStyle, withEye, withHair, type AvatarStyle, type CarStyle } from './avatarStyle';
 
 export * from './avatarStyle';
 
@@ -127,7 +127,7 @@ export function headingFrame(headingDeg: number | null, mapBearingDeg = 0): numb
 export function randomAvatar(rnd: () => number = Math.random): AvatarConfig {
   const pick = <T,>(a: readonly T[]) => a[Math.floor(rnd() * a.length)]!;
   const chosenHair = pick(hairStyles());
-  return withHair(
+  const look = withHair(
     {
       body: pick(AVATAR_PARTS.body),
       skin: pick(AVATAR_PARTS.skin),
@@ -150,4 +150,7 @@ export function randomAvatar(rnd: () => number = Math.random): AvatarConfig {
     },
     chosenHair,
   );
+  // Mostly natural eyes, now and then a fun one (drawn last: earlier picks keep their order).
+  const roll = rnd();
+  return withEye(look, 'both', roll < 0.75 ? { c: pick(EYE_NATURAL) } : roll < 0.9 ? { c: pick(EYE_FUN) } : pick(EYE_SPECIALS));
 }

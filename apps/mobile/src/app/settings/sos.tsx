@@ -2,17 +2,15 @@ import { useEffect, useState } from 'react';
 import { AppState, Platform, Text, View } from 'react-native';
 import { cleanPhone } from '@crewmap/p2p';
 import { platform } from '@crewmap/platform';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@crewmap/shared/i18n';
 import { CHECK_IN, sosIncludes, WATCH_HOME, type SosRecipientPrefs } from '@crewmap/shared/safety';
 import { formatClock } from '@crewmap/shared/units';
 import { cancelWatchHome, startWatchHome, useCheckIn } from '../../core/checkIn';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
-import { Field, KeyboardScroll, ScreenHeader, Segmented } from '../../ui/kit';
-import { pageX, useLayoutMode } from '../../ui/layout';
-import { Group, SwitchRow } from '../../ui/screens-common/Layout';
-import { palette, useTheme } from '../../ui/theme';
+import { Field, Segmented } from '../../ui/kit';
+import { Block, ChoiceRow, Fold, Group, Page, SwitchRow } from '../../ui/screens-common/Layout';
+import { type, useTheme } from '../../ui/theme';
 
 /**
  * SOS settings (D77): who gets my SOS (per crew, per person; default everyone) and the opt-in crash countdown. Receiving
@@ -20,8 +18,6 @@ import { palette, useTheme } from '../../ui/theme';
  */
 export default function SosSettings() {
   const th = useTheme();
-  const lay = useLayoutMode();
-  const insets = useSafeAreaInsets();
   const s = useApp((x) => x.settings);
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
   const crews = useApp((x) => x.crews);
@@ -40,89 +36,76 @@ export default function SosSettings() {
   const access = useReceiveAccess();
   const watchUntil = useCheckIn((x) => x.watchUntil);
   return (
-    <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ ...pageX(lay), paddingTop: insets.top + 8, gap: 12, paddingBottom: insets.bottom + 30 }}>
-      <ScreenHeader title={t('sosSet.title')} />
+    <Page title={t('sosSet.title')}>
+      <Group>
+        <SwitchRow testID="set-silent-sos" label={t('sosSet.silent')} value={!!s.silentSos} onChange={(v) => set({ silentSos: v })} />
+        <SwitchRow testID="set-crash-alert" label={t('sosSet.crash')} value={!!s.crashCrewAlert} onChange={setCrash} />
+        <SwitchRow testID="set-checkin-toggle" label={t('checkIn.title')} value={s.checkInWaitMin > 0} onChange={(v) => set({ checkInWaitMin: v ? CHECK_IN.defaultWaitMin : 0 })} />
+        {s.checkInWaitMin > 0 && (
+          <ChoiceRow
+            label={t('checkIn.wait')}
+            testIDPrefix="checkin-wait-"
+            value={String(s.checkInWaitMin)}
+            onChange={(v) => set({ checkInWaitMin: Number(v) })}
+            options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
+          />
+        )}
+      </Group>
+      {crews.length > 0 && (
+        <Group title={t('sosSet.to')}>
+          {crews.map((c) => {
+            const people = c.memberIds.filter((m) => m !== me);
+            const on = people.filter((m) => sosIncludes(prefs, c.id, m)).length;
+            return (
+              <View key={c.id}>
+                <SwitchRow testID={`sos-crew-${c.name}`} label={c.name} value={prefs.crews?.[c.id] !== false} onChange={(v) => setCrew(c.id, v)} />
+                {people.length > 0 && (
+                  <Fold testID={`sos-people-${c.name}`} label={t('set.people')} value={`${on}/${people.length}`}>
+                    {people.map((m) => (
+                      <SwitchRow key={m} testID={`sos-person-${m.slice(0, 8)}`} label={friends[m]?.profile.name ?? m.slice(0, 8)} value={sosIncludes(prefs, c.id, m)} onChange={(v) => setPerson(m, v)} />
+                    ))}
+                  </Fold>
+                )}
+              </View>
+            );
+          })}
+        </Group>
+      )}
       {access && (
         <Group title={t('sosSet.receive')}>
           <SwitchRow
             testID="set-sos-dnd"
-            icon="bellOff"
-            tint={palette.warn}
             label={t('sosSet.dnd')}
             value={access.dnd}
             onChange={() => {
               set({ sosDndAsked: true });
               platform.sosAlert.requestDndAccess();
             }}
-            last={access.fullScreen === null}
           />
-          {access.fullScreen !== null && (
-            <SwitchRow testID="set-sos-fullscreen" icon="shield" tint={palette.warn} label={t('sosSet.fullScreen')} value={access.fullScreen} onChange={() => platform.sosAlert.requestFullScreen()} last />
-          )}
+          {access.fullScreen !== null && <SwitchRow testID="set-sos-fullscreen" label={t('sosSet.fullScreen')} value={access.fullScreen} onChange={() => platform.sosAlert.requestFullScreen()} />}
         </Group>
       )}
-      <Group>
-        <SwitchRow testID="set-silent-sos" icon="bellOff" tint={palette.warn} label={t('sosSet.silent')} value={!!s.silentSos} onChange={(v) => set({ silentSos: v })} />
-        <SwitchRow testID="set-crash-alert" icon="shield" tint={palette.warn} label={t('sosSet.crash')} value={!!s.crashCrewAlert} onChange={setCrash} />
-        <SwitchRow
-          testID="set-checkin-toggle"
-          icon="clock"
-          tint={th.accent}
-          label={t('checkIn.title')}
-          value={s.checkInWaitMin > 0}
-          onChange={(v) => set({ checkInWaitMin: v ? CHECK_IN.defaultWaitMin : 0 })}
-          last={s.checkInWaitMin <= 0}
-        />
-        {s.checkInWaitMin > 0 && (
-          <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 8 }}>
-            <Text style={{ fontSize: 13, fontWeight: '600', color: th.textSoft }}>{t('checkIn.wait')}</Text>
-            <Segmented
-              testIDPrefix="checkin-wait-"
-              value={String(s.checkInWaitMin)}
-              onChange={(v) => set({ checkInWaitMin: Number(v) })}
-              options={CHECK_IN.waitChoicesMin.map((m) => ({ key: String(m), label: t('checkIn.min', { n: m }) }))}
-            />
-          </View>
-        )}
-      </Group>
       <Group title={t('watch.title')}>
         {watchUntil !== null ? (
-          <View style={{ paddingHorizontal: 14, paddingVertical: 12, gap: 8 }}>
-            <Text testID="watch-active" style={{ fontSize: 15, fontWeight: '600', color: th.text }}>{t('watch.until', { time: formatClock(watchUntil) })}</Text>
+          <Block>
+            <Text testID="watch-active" style={[type.headline, { color: th.text }]}>{t('watch.until', { time: formatClock(watchUntil) })}</Text>
             <Segmented testIDPrefix="watch-cancel-" value="" onChange={cancelWatchHome} options={[{ key: 'x', label: t('watch.cancel') }]} />
-          </View>
+          </Block>
         ) : !engine.net.checkInConfigured() ? (
-          <Text style={{ padding: 14, fontSize: 14, color: th.textSoft }}>{t('watch.needCrew')}</Text>
+          <Block>
+            <Text style={[type.small, { color: th.textSoft }]}>{t('watch.needCrew')}</Text>
+          </Block>
         ) : (
-          <View style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
-            <Segmented
-              testIDPrefix="watch-start-"
-              value=""
-              onChange={(v) => startWatchHome(Number(v))}
-              options={WATCH_HOME.choicesMin.slice(0, 4).map((m) => ({ key: String(m), label: t('watch.min', { n: m }) }))}
-            />
-          </View>
+          <ChoiceRow
+            testIDPrefix="watch-start-"
+            value=""
+            onChange={(v) => startWatchHome(Number(v))}
+            options={WATCH_HOME.choicesMin.slice(0, 4).map((m) => ({ key: String(m), label: t('watch.min', { n: m }) }))}
+          />
         )}
       </Group>
       <SmsFallbackGroup enabled={!!s.smsFallback} phone={s.emergencyPhone ?? ''} save={set} />
-      {crews.map((c) => (
-        <Group key={c.id} title={t('sosSet.to')}>
-          <SwitchRow testID={`sos-crew-${c.name}`} icon="users" tint={th.accent} label={c.name} value={prefs.crews?.[c.id] !== false} onChange={(v) => setCrew(c.id, v)} />
-          {c.memberIds
-            .filter((m) => m !== me)
-            .map((m, i, all) => (
-              <SwitchRow
-                key={m}
-                testID={`sos-person-${m.slice(0, 8)}`}
-                label={friends[m]?.profile.name ?? m.slice(0, 8)}
-                value={sosIncludes(prefs, c.id, m)}
-                onChange={(v) => setPerson(m, v)}
-                last={i === all.length - 1}
-              />
-            ))}
-        </Group>
-      ))}
-    </KeyboardScroll>
+    </Page>
   );
 }
 
@@ -137,9 +120,9 @@ function SmsFallbackGroup({ enabled, phone, save }: { enabled: boolean; phone: s
   const clean = cleanPhone(num);
   return (
     <Group title={t('outbox.smsTitle')}>
-      <SwitchRow testID="set-sms-fallback" icon="send" tint={palette.warn} label={t('outbox.smsToggle')} value={enabled} onChange={(v) => save({ smsFallback: v })} last={!enabled} />
+      <SwitchRow testID="set-sms-fallback" label={t('outbox.smsToggle')} value={enabled} onChange={(v) => save({ smsFallback: v })} />
       {enabled && (
-        <View style={{ padding: 12, gap: 8 }}>
+        <Block>
           <Field
             testID="set-sms-phone"
             label={t('outbox.smsPhone')}
@@ -157,8 +140,8 @@ function SmsFallbackGroup({ enabled, phone, save }: { enabled: boolean; phone: s
               save({ emergencyPhone: '' });
             }}
           />
-          <Text style={{ color: th.textSoft, fontSize: 13 }}>{t('outbox.smsPlain')}</Text>
-        </View>
+          <Text style={[type.caption, { color: th.textSoft }]}>{t('outbox.smsPlain')}</Text>
+        </Block>
       )}
     </Group>
   );

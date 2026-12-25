@@ -15,6 +15,7 @@ import { RouteThumb } from '../charts';
 import { AvatarStill } from '../map/Sprites';
 import { font, type, useTheme } from '../theme';
 import { usePeople } from './memoryUi';
+import { appear } from '../motion';
 
 /**
  * The one recap card after a group outing (D68): shown once, never while driving or guiding, never over the catch-up
@@ -49,7 +50,7 @@ function Card({ row }: { row: MemoryRow }) {
   const title = names.length === 1 ? t('mem.card.one', { name: names[0]! }) : t('mem.card.many', { count: String(names.length) });
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { paddingTop: insets.top + 8, alignItems: 'center', paddingHorizontal: 16 }]}>
-      <Animated.View entering={ZoomIn.springify().damping(14)} exiting={FadeOutUp.duration(180)} style={{ width: '100%', maxWidth: 480 }}>
+      <Animated.View entering={appear(ZoomIn.springify().damping(14))} exiting={FadeOutUp.duration(180)} style={{ width: '100%', maxWidth: 480 }}>
         <Pressable
           testID="mem-recap-card"
           accessibilityRole="button"

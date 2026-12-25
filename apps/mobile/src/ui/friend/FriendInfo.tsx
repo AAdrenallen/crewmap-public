@@ -154,11 +154,12 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
             {where}
           </Line>
         )}
-        <Line icon="clock" testID="friend-updated">
-          {t(`friend.ago.${ago.unit}`, { n: ago.n })}
-        </Line>
-        {p.bat !== null && (
-          <View style={styles.line}>
+        <View style={styles.line}>
+          <Icon name="clock" size={18} color={th.textSoft} />
+          <Text testID="friend-updated" style={[type.body, { color: th.text, flex: 1 }]}>
+            {t(`friend.ago.${ago.unit}`, { n: ago.n })}
+          </Text>
+          {p.bat !== null && <>
             <BatteryIcon pct={p.bat} charging={p.chg} size={16} color={p.lowBatLastKnown && !p.chg ? th.danger : th.textSoft} />
             <Text style={[type.body, { color: p.lowBatLastKnown && !p.chg ? th.danger : th.text }]}>
               {t('map.battery', { pct: p.bat })}
@@ -168,11 +169,16 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
                 · {t('friend.lastKnownLowBat')}
               </Text>
             )}
-          </View>
+          </>}
+        </View>
+        {weekKm !== null && (
+          <Line icon="road" testID="friend-week">
+            {t('friend.weekKm', { km: formatKm(weekKm, lang()) })}
+          </Line>
         )}
       </Card>
 
-      {(timeline.length > 0 || weekKm !== null) && (<>
+      {timeline.length > 0 && (<>
       <SectionLabel>{t('friend.today')}</SectionLabel>
       <Card style={{ gap: 12 }}>
         {timeline.map((e) => (
@@ -184,11 +190,6 @@ export function FriendInfo({ id, f }: { id: string; f: FriendView }) {
             <Text style={[type.caption, font('medium'), { color: th.textSoft }]}>{formatClock(e.t)}</Text>
           </View>
         ))}
-        {weekKm !== null && (
-          <Text style={[type.caption, font('medium'), { color: th.textSoft }]}>
-            {t('friend.weekKm', { km: formatKm(weekKm, lang()) })}
-          </Text>
-        )}
       </Card>
       </>)}
     </>

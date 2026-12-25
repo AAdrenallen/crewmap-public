@@ -6,6 +6,7 @@ import { CLUSTER, centroid } from '@crewmap/shared/crewCluster';
 import { pickGroupPose } from '@crewmap/shared/groupPoses';
 import { t } from '@crewmap/shared/i18n';
 import { useApp } from '../../core/store';
+import { afterModal, MODAL_ORIENTATIONS } from '../afterModal';
 import { LiveRow } from '../home/FriendCard';
 import { Icon } from '../kitIcons';
 import { font, radius, type, useTheme } from '../theme';
@@ -199,7 +200,7 @@ export function ClusterSheet({
   const me = useApp((s) => s.me);
   if (ids === null) return null;
   return (
-    <Modal visible transparent animationType="slide" statusBarTranslucent supportedOrientations={['portrait', 'landscape']} onRequestClose={onClose}>
+    <Modal visible transparent animationType="slide" statusBarTranslucent supportedOrientations={MODAL_ORIENTATIONS} onRequestClose={onClose}>
       <Pressable accessibilityRole="button" accessibilityLabel={t('common.cancel')} style={styles.scrim} onPress={onClose} />
       <View style={styles.sheetWrap} pointerEvents="box-none">
         <View accessibilityViewIsModal style={[styles.sheet, { backgroundColor: th.card }]}>
@@ -213,7 +214,7 @@ export function ClusterSheet({
                   testID={`cluster-row-${item}`}
                   onPress={() => {
                     onClose();
-                    onOpenSelf?.();
+                    afterModal(() => onOpenSelf?.());
                   }}
                   style={[styles.selfRow, { borderBottomColor: th.separator }]}
                 >

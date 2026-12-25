@@ -11,7 +11,9 @@ import { formatClock, formatDistance, formatMinutes } from '@crewmap/shared/unit
 import { engine } from '../core/engine';
 import { useCompanionLive, useDriveAlong } from '../core/companions';
 import { useApp } from '../core/store';
-import { Button, Card, Icon, Row, ScreenHeader, SectionLabel, Segmented, Toggle } from '../ui/kit';
+import { useNotice } from '../ui/useNotice';
+import { succeeded } from '../ui/succeeded';
+import { Button, Card, EmptyState, Icon, Row, ScreenHeader, SectionLabel, Segmented, Toggle } from '../ui/kit';
 import { ConvoyStage, type CrewParticipant } from '../ui/drive/ConvoyStage';
 import { patchConvoyPrefs, useConvoyPrefs } from '../core/convoyPrefs';
 import { useLayoutMode, pageX } from '../ui/layout';
@@ -33,6 +35,7 @@ export default function DriveAlongScreen() {
   const lay = useLayoutMode();
   const p = useLocalSearchParams<{ crew?: string; name?: string; lat?: string; lng?: string; with?: string }>();
   const session = useDriveAlong((s) => s.session);
+  const { notice, show } = useNotice();
   const invites = useDriveAlong((s) => s.invites);
   const live = useCompanionLive((s) => s.live);
   const friends = useApp((s) => s.allFriends);
@@ -268,6 +271,7 @@ export default function DriveAlongScreen() {
   }, [session]);
 
   return (
+    <View style={{ flex: 1, backgroundColor: th.bg }}>
     <ScrollView
       scrollEnabled={!draggingMii}
       style={{ flex: 1, backgroundColor: th.bg }}
@@ -392,7 +396,7 @@ export default function DriveAlongScreen() {
           {ui.leave && (
             <Button testID="gd-leave" kind="ghost" label={t('da.leave')} onPress={() => void engine.companions.leaveDriveAlong()} />
           )}
-          {!!session.dest && <Button testID="cv-regroup" kind="secondary" icon="pin" label={t('rg.start')} onPress={() => void engine.regroups.begin({ name: session.dest!.name, lat: session.dest!.lat, lng: session.dest!.lng }, convoyCrewId)} />}
+          {!!session.dest && <Button testID="cv-regroup" kind="secondary" icon="pin" label={t('rg.start')} onPress={() => void succeeded(() => engine.regroups.begin({ name: session.dest!.name, lat: session.dest!.lat, lng: session.dest!.lng }, convoyCrewId)).then((ok) => show(ok ? t('rg.title', { place: session.dest?.name ?? t('rg.spot') }) : t('meet.offline'), ok ? 'neutral' : 'danger'))} />}
           <Button testID="da-stop" kind="danger" label={ui.stop === 'end' ? t('gd.end') : t('da.leave')} onPress={() => void engine.companions.stopDriveAlong()} />
         </>
       )}
@@ -412,7 +416,8 @@ export default function DriveAlongScreen() {
           {step === 'pick' ? (
             <>
               <SectionLabel>{session ? t('gd.addMore') : t('da.friends')}</SectionLabel>
-              <Card style={{ paddingVertical: 0 }}>
+              {eligibleFriends.length === 0 && <EmptyState testID="da-nobody" icon="users" title={t('lb.empty')} action={{ label: t('crew.addFriend'), onPress: () => router.push('/invite') }} />}
+              <Card style={{ paddingVertical: 0, display: eligibleFriends.length === 0 ? 'none' : 'flex' }}>
                 {eligibleFriends.map((f) => {
                   const id = f.profile.deviceId;
                   const reason = why(id);
@@ -540,6 +545,8 @@ export default function DriveAlongScreen() {
         </>
       )}
     </ScrollView>
+    {notice}
+    </View>
   );
 }
 

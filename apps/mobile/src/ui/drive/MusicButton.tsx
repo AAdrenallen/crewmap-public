@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-nat
 import { type MediaOpenResult } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
 import { useTheme } from '../theme';
+import { useNowPlaying } from './MusicCard';
 import { MusicIcon } from './MusicIcons';
 import { useMusicUi } from './musicState';
 
@@ -13,16 +14,20 @@ export interface MusicButtonProps {
   onResult?: (r: MediaOpenResult) => void;
   style?: StyleProp<ViewStyle>;
   testID?: string;
+  /** The music card is showing its title (stopped), so it already opens the drawer. */
+  besideCard?: boolean;
 }
 
 /** Toggles the comfortable in-app slide-in music player & playlist drawer (never splits the screen 50/50!). */
-export function MusicButton({ size = 64, style, testID = 'music-split' }: MusicButtonProps) {
+export function MusicButton({ size = 64, style, testID = 'music-split', besideCard }: MusicButtonProps) {
   const th = useTheme();
   const drawerOpen = useMusicUi((st) => st.drawerOpen);
   const cardMode = useMusicUi((st) => st.cardMode);
   const toggleDrawer = useMusicUi((st) => st.toggleDrawer);
   const restoreCard = useMusicUi((st) => st.restoreCard);
-  if (cardMode === 'hidden') return null;
+  const playing = !!useNowPlaying();
+  // The full card opens the drawer too: one music control at a time (D152).
+  if (cardMode === 'hidden' || (besideCard && playing && cardMode === 'full' && !drawerOpen)) return null;
   return (
     <Pressable
       testID={testID}

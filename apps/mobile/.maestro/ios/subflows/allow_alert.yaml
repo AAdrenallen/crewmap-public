@@ -1,0 +1,12 @@
+appId: app.crewmap.preview
+---
+# The system's notification question. Maestro answers it by itself when it can; the app's own chips also read "Allow".
+- waitForAnimationToEnd:
+    timeout: 3000
+- runFlow:
+    when:
+      visible: "Don.t Allow"
+    commands:
+      - tapOn:
+          text: Allow
+          rightOf: "Don.t Allow"

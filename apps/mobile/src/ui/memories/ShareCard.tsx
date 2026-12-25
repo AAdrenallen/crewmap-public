@@ -33,7 +33,7 @@ export const ShareCard = forwardRef<ShareCardHandle, { title: string; date: stri
             try {
               const f = new File(Paths.cache, `crewmap-recap-${Date.now()}.png`);
               f.create({ overwrite: true });
-              f.write(b64, { encoding: 'base64' });
+              f.writeSync(b64, { encoding: 'base64' });
               resolve(f.uri);
             } catch {
               resolve(null);

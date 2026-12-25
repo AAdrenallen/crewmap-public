@@ -60,6 +60,7 @@ import { friendContext, hudPlan } from '../ui/drive/driveUx';
 import { Bouncy, ControlGroup, Icon, IconButton, Toast } from '../ui/kit';
 import { useLayoutMode } from '../ui/layout';
 import { SyncChip } from '../ui/shell/SyncChip';
+import { AvatarStill } from '../ui/map/Sprites';
 import { SilentSosIcon } from '../ui/safety/SosButton';
 import { useAppActive } from '../ui/useActiveInterval';
 import { elevation, radius, type, useTheme } from '../ui/theme';
@@ -111,7 +112,7 @@ const NavFooterSlot = memo(function NavFooterSlot({
 });
 
 /** Routes presented as form sheets over the home map (_layout.tsx): the map stays visible behind them. */
-const MAP_SHEETS = new Set(['friend', 'emote', 'hazard', 'poi', 'place', 'parked']);
+const MAP_SHEETS = new Set(['friend', 'emote', 'hazard', 'poi', 'place', 'parked', 'menu', 'layers']);
 
 export default function Home() {
   const router = useRouter();
@@ -142,7 +143,7 @@ export default function Home() {
     if (!driving) useMusicUi.getState().restoreCard();
   }, [driving]);
   const ghost = useApp((s) => s.settings.ghost);
-  const exploreMap = useApp((s) => s.settings.exploreMap);
+  const myAvatar = useApp((s) => s.me?.avatar);
   const mapboxKeyTrouble = useApp((s) => s.mapboxKeyTrouble);
   const pickup = useDriveAlong((s) => s.pickup);
   const [troubleDismissed, setTroubleDismissed] = useState<'invalid' | 'quota' | null>(null);
@@ -300,6 +301,9 @@ export default function Home() {
     return t('notif.friendsNear', { a: name(moment.a), b: name(moment.b), dist: `${moment.distanceM} m` });
   })();
 
+  /** The crew in view, as the Crew screen would have offered. */
+  const inviteToCrew = () => router.push({ pathname: '/invite', params: { crew: useApp.getState().circle?.id } });
+
   return (
     <View style={{ flex: 1 }}>
       <CrewMapView
@@ -350,6 +354,7 @@ export default function Home() {
                   <Text style={[type.body, { color: th.textSoft, flex: 1 }]}>{t('map.search')}</Text>
                   {ghost && (
                     <View
+                      testID="map-ghost"
                       accessibilityLabel={t('map.ghost')}
                       style={[styles.ghost, { backgroundColor: th.accentSoft }]}
                     >
@@ -367,30 +372,32 @@ export default function Home() {
                   />
                 )}
                 {!driving && (
-                  <IconButton
-                    testID="open-settings"
-                    icon="settings"
-                    label={t('set.title')}
-                    size={54}
-                    onPress={() => router.push('/settings')}
-                  />
+                  <Bouncy
+                    testID="open-menu"
+                    accessibilityLabel={t('menu.title')}
+                    scaleTo={0.9}
+                    onPress={() => router.push('/menu')}
+                    style={[styles.menu, { backgroundColor: th.glass, borderColor: th.separator }, elevation.mid]}
+                  >
+                    {myAvatar ? <AvatarStill avatar={myAvatar} size={46} /> : <Icon name="person" size={24} color={th.accent} />}
+                  </Bouncy>
                 )}
               </View>
             )
           }
         />
-        <View style={styles.syncRow}>
-          <SyncChip />
+        <View style={[styles.syncRow, !driving && !wide && styles.besideWordmark]}>
           <SilentSosIcon />
+          {!driving && <CrewFilterMenu />}
+          <SyncChip />
           {driving && (queue.chip || notice.deferred > 0) && (
             <QueueChip count={(queue.chip?.count ?? 0) + notice.deferred} />
           )}
         </View>
-        {!driving && <CrewFilterMenu />}
         <FreeDriveBar motion={motion} />
         <FollowBanner />
         {pickup && (
-          <View style={[styles.troubleBanner, { backgroundColor: pickup.sent ? th.ok : th.accent }]} testID="pickup-approach-banner">
+          <View style={[styles.troubleBanner, !driving && !wide && styles.besideControls, { backgroundColor: pickup.sent ? th.ok : th.accent }]} testID="pickup-approach-banner">
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push(`/friend/${encodeURIComponent(pickup.id)}`)}
@@ -416,7 +423,7 @@ export default function Home() {
           </View>
         )}
         {mapboxKeyTrouble && troubleDismissed !== mapboxKeyTrouble && (
-          <View style={[styles.troubleBanner, { backgroundColor: th.danger }]} testID="mapbox-key-trouble-banner">
+          <View style={[styles.troubleBanner, !driving && !wide && styles.besideControls, { backgroundColor: th.danger }]} testID="mapbox-key-trouble-banner">
             <Pressable
               accessibilityRole="button"
               onPress={() => router.push('/settings/mapbox-key' as never)}
@@ -452,31 +459,7 @@ export default function Home() {
                 badge: crewUnread,
                 onPress: () => router.push('/crew'),
               },
-              {
-                testID: 'open-stats',
-                icon: 'trophy',
-                label: t('stats.title'),
-                onPress: () => router.push('/stats'),
-              },
-              {
-                testID: 'open-trips',
-                icon: 'car',
-                label: t('trips.title'),
-                onPress: () => router.push('/trips'),
-              },
-              {
-                testID: 'open-places',
-                icon: 'pin',
-                label: t('places.title'),
-                onPress: () => router.push('/places'),
-              },
-              {
-                testID: 'explore-toggle',
-                icon: 'globe',
-                label: t('set.exploreMap'),
-                active: exploreMap,
-                onPress: () => void engine.saveSettings({ exploreMap: !exploreMap }),
-              },
+              { testID: 'open-layers', icon: 'layers', label: t('layers.title'), onPress: () => router.push('/layers') },
             ]}
           />
         </View>
@@ -538,7 +521,7 @@ export default function Home() {
             style={[styles.report, { bottom: insets.bottom + (wide ? 12 : 20), right: lay.gutterR }]}
             onLayout={onLayout.report}
           >
-            <ReportBar size={plan.primaryDp} music={<MusicButton size={plan.primaryDp} />} />
+            <ReportBar size={plan.primaryDp} music={<MusicButton size={plan.primaryDp} besideCard={plan.secondary} />} />
           </View>
           {navActive && (
             <View
@@ -577,7 +560,7 @@ export default function Home() {
           <View pointerEvents="box-none" style={[styles.roadWarn, { top: chromeBottom + 6, left: lay.gutterL + 60, right: lay.gutterR + 124 }]}>
             <RoadWarnBanner />
           </View>
-          <WeatherCorner style={{ top: (layout.top ? layout.top.y + layout.top.height : insets.top + 64) + 4, right: lay.gutterR }} />
+          <WeatherCorner style={{ top: chromeBottom + (wide ? 4 : 30), right: lay.gutterR }} />
           <CompanionOverlay top={layout.top ? layout.top.y + layout.top.height : insets.top + 64} />
         </>
       ) : showSheet ? (
@@ -589,7 +572,7 @@ export default function Home() {
           wide={wide}
           panelW={lay.panelW}
           onFocus={focusFriend}
-          onInvite={() => router.push('/crew')}
+          onInvite={inviteToCrew}
           onOpen={(f) => openFriend(f.profile.deviceId)}
         />
       ) : (
@@ -606,7 +589,7 @@ export default function Home() {
               ids={deckIds}
               renderCard={renderDeckCard}
               onFocus={focusFriend}
-              onInvite={() => router.push('/crew')}
+              onInvite={inviteToCrew}
             />
           )}
           <FriendActions
@@ -747,7 +730,7 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   top: { position: 'absolute', left: 0, right: 0 },
-  syncRow: { flexDirection: 'row', marginHorizontal: 14, marginTop: 6 },
+  syncRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 6 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 14 },
   search: {
     flex: 1,
@@ -759,6 +742,7 @@ const styles = StyleSheet.create({
     gap: 12,
     borderWidth: StyleSheet.hairlineWidth,
   },
+  menu: { width: 54, height: 54, borderRadius: 27, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   ghost: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   side: { position: 'absolute', right: 14 },
   recenter: { position: 'absolute', right: 14 },
@@ -779,6 +763,10 @@ const styles = StyleSheet.create({
   },
   endBtn: { borderRadius: radius.m, paddingHorizontal: 18, minHeight: 48, justifyContent: 'center' },
   moment: { position: 'absolute', left: 14, maxWidth: '76%' },
+  /** The Mapbox wordmark sits at the right end of this row. */
+  besideWordmark: { marginRight: 126 },
+  /** Leaves the two map buttons on the right uncovered. */
+  besideControls: { marginRight: 78 },
   troubleBanner: {
     marginHorizontal: 14,
     marginTop: 6,

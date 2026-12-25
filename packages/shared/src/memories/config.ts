@@ -48,4 +48,3 @@ export const MEMORY = {
 
 /** Reactions a crewmate can leave on a memory or a photo. */
 export const MEMORY_REACTIONS = ['❤️', '😂', '🔥', '😮', '🙌', '🥹'] as const;
-export type MemoryReaction = (typeof MEMORY_REACTIONS)[number];

@@ -1,4 +1,4 @@
-import { AVATAR_PARTS, TRIM_STYLES, hairOf, hairStyles, withHair, type AvatarConfig, type AvatarPartKey, type CarModel, type TrimItem } from '@crewmap/shared/avatar';
+import { AVATAR_PARTS, EYE_FX, TRIM_STYLES, hairOf, hairStyles, withHair, type AvatarConfig, type AvatarPartKey, type CarModel, type EyeFxId, type EyePaint, type TrimItem } from '@crewmap/shared/avatar';
 import type { IconName } from '../kitIcons';
 
 /**
@@ -16,11 +16,13 @@ export interface PartGroup {
   trim?: TrimItem;
   /** Lens colour with a clear option (glasses). */
   lens?: true;
+  /** Eye colours (D157). */
+  eyes?: true;
 }
 
 export const PART_GROUPS: readonly PartGroup[] = [
   { tab: 'hair', style: 'hair', color: 'hairColor', trim: 'hair' },
-  { tab: 'face', style: 'face' },
+  { tab: 'face', style: 'face', eyes: true },
   { tab: 'body', style: 'body', color: 'skin' },
   { tab: 'top', style: 'top', color: 'topColor', trim: 'top' },
   { tab: 'bottom', style: 'bottom', color: 'bottomColor', trim: 'bottom' },
@@ -39,7 +41,7 @@ export function hasTrim(cfg: AvatarConfig, item: TrimItem): boolean {
   return TRIM_STYLES[item].includes(item === 'hair' ? hairOf(cfg) : String(cfg[item]));
 }
 
-/** Whether the chosen glasses have lenses (pixel shades are solid blocks in the frame colour; tested against avatar.glb). */
+/** Whether the chosen glasses have lenses (pixel shades are solid blocks in the frame colour; tested against the kit). */
 export const hasLens = (cfg: AvatarConfig): boolean => cfg.glasses !== 'none' && cfg.glasses !== 'pixel';
 
 export function partOptions(key: AvatarPartKey): readonly string[] {
@@ -61,6 +63,27 @@ export function withPart(cfg: AvatarConfig, key: AvatarPartKey, value: string): 
 /** Part ids are camelCase words: `hightops` -> `Hightops`, `bucketHat` -> `Bucket Hat`. */
 export function optionLabel(v: string): string {
   return v.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase());
+}
+
+/** Flat stand-ins for the shader's eye effects, from the pupil outwards. */
+const EYE_STOPS: Record<Exclude<EyeFxId, 'none' | 'neon' | 'halo'>, string[]> = {
+  rainbow: ['#FFFFFF'],
+  rgb: ['#FFFFFF'],
+  galaxy: ['#E07BEA', '#7A35D8', '#2A1C9C'],
+  fire: ['#FFD54A', '#FF7A1A', '#C81E12'],
+  ocean: ['#8CF5E0', '#1E9BD0', '#17349E'],
+};
+export function eyeStops({ c, fx }: EyePaint): string[] {
+  if (!fx || fx === 'none' || !EYE_FX.includes(fx)) return [c, c];
+  if (fx === 'neon') return ['#FFFFFF', c, c];
+  if (fx === 'halo') return ['#E0A030', '#E0A030', c, c];
+  return EYE_STOPS[fx];
+}
+
+/** Sector colours of the two irises that go round the pupil. */
+export function eyeSlices({ fx }: EyePaint): string[] {
+  if (fx === 'rgb') return ['#FF3131', '#2BE04A', '#2F6BFF'];
+  return fx === 'rainbow' ? ['#FF3B30', '#FF9500', '#FFE033', '#34D058', '#19C9E8', '#2F6BFF', '#9B4DF0', '#FF4FC3'] : [];
 }
 
 /** Whether a `#RRGGBB` swatch needs a dark check mark. */

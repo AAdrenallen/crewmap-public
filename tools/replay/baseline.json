@@ -1,13 +1,13 @@
 {
   "note": "MODELLED (tools/replay sim, fixed seeds, pooled), not measured on a phone. Written by `pnpm sim:ratchet -- --update`; only ever replaced by a run with nothing worse.",
-  "commit": "D136 replay cursors (worktree-agent-aabba450675a53774)",
+  "commit": "",
   "seeds": 3,
   "rows": {
     "drive-p2p": {
-      "totalKBPerH": 1729.79,
-      "inKBPerH": 1474.377,
+      "totalKBPerH": 1570.423,
+      "inKBPerH": 1312.714,
       "outKBPerH": 243.988,
-      "dupKBPerH": 1017.533,
+      "dupKBPerH": 857.5,
       "keepaliveKBPerH": 11.426,
       "emotes30": 1,
       "emotes30#n": 90,
@@ -29,10 +29,10 @@
       "syncBroadcast60#n": 110
     },
     "drive-outage": {
-      "totalKBPerH": 1627.916,
-      "inKBPerH": 1387.233,
+      "totalKBPerH": 1507.853,
+      "inKBPerH": 1264.845,
       "outKBPerH": 229.257,
-      "dupKBPerH": 932.4,
+      "dupKBPerH": 811.6,
       "keepaliveKBPerH": 11.426,
       "emotes30": 1,
       "emotes30#n": 90,
@@ -104,10 +104,10 @@
       "syncBroadcast60#n": 110
     },
     "drive-closed-nopush": {
-      "totalKBPerH": 1534.704,
-      "inKBPerH": 1248.642,
+      "totalKBPerH": 1373.776,
+      "inKBPerH": 1085.381,
       "outKBPerH": 274.637,
-      "dupKBPerH": 791.467,
+      "dupKBPerH": 630.667,
       "keepaliveKBPerH": 11.426,
       "emotes30": 0.0667,
       "emotes30#n": 90,
@@ -129,10 +129,10 @@
       "syncBroadcast60#n": 110
     },
     "drive-sentinel": {
-      "totalKBPerH": 1070.185,
-      "inKBPerH": 833.777,
+      "totalKBPerH": 872.42,
+      "inKBPerH": 633.559,
       "outKBPerH": 222.983,
-      "dupKBPerH": 439.033,
+      "dupKBPerH": 241.667,
       "keepaliveKBPerH": 13.425,
       "emotes30": 1,
       "emotes30#n": 90,
@@ -229,10 +229,10 @@
       "syncBroadcast60#n": 268
     },
     "idle-sentinel": {
-      "totalKBPerH": 163.442,
-      "inKBPerH": 82.251,
+      "totalKBPerH": 150.368,
+      "inKBPerH": 69.284,
       "outKBPerH": 74.252,
-      "dupKBPerH": 47.967,
+      "dupKBPerH": 34.967,
       "keepaliveKBPerH": 6.922,
       "emotes30": 0.9929,
       "emotes30#n": 700,
@@ -254,11 +254,11 @@
       "syncBroadcast60#n": 1984
     },
     "car-off": {
-      "totalKBPerH": 5732.612,
-      "dupKBPerH": 2176.3,
+      "totalKBPerH": 4199.269,
+      "dupKBPerH": 624.167,
       "keepaliveKBPerH": 22.852,
-      "mobileKBPerH": 5732.612,
-      "mobileMaxKBPerH": 5746.794,
+      "mobileKBPerH": 4199.269,
+      "mobileMaxKBPerH": 4231.723,
       "sockets": 3,
       "keepalivesPerH": 90,
       "radioWakesPerH": 1,
