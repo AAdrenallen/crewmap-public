@@ -65,8 +65,8 @@ export default function HazardSheet() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: th.bg }}>
-      <ScrollView nestedScrollEnabled contentContainerStyle={styles.scroll}>
+    <>
+      <ScrollView nestedScrollEnabled style={{ backgroundColor: th.bg }} contentContainerStyle={styles.scroll}>
       <Card style={{ gap: 12 }}>
         <View style={styles.head}>
           <Image source={HAZARD_ICON[h.type]} style={{ width: 44, height: 55 }} resizeMode="contain" />
@@ -104,7 +104,7 @@ export default function HazardSheet() {
       </Card>
       </ScrollView>
       {voted ? <Toast testID="hazard-undo" style={styles.toast} icon="check" message={`${t('hz.voted')} · ${t('hz.undo')}`} onPress={undoVote} /> : null}
-    </View>
+    </>
   );
 }
 

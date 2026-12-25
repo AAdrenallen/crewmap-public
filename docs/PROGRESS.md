@@ -1270,3 +1270,14 @@ Read-only review of the 54 commits since 2026-12-12 (three reviewers + direct ch
 - `.github/workflows/ios-simulator.yml` runs the preview app on an iPhone simulator with Maestro and fails on a crash or a render error. With a join code it plays the iPhone side of a two-phone test; `tools/device/interop/run.sh` plays the Android side on an emulator. Commands: `docs/wip/ios-sim.md`; static checks: `tools/test/ios-sim.test.mjs`.
 - Unverified on a simulator: every iOS flow (onboarding, screens, avatar editor with eye colours, search lists, settings) and the ad hoc signed Release simulator build.
 - Unverified on an emulator with a simulator: joining by code, chat both ways and positions between Android and iOS.
+
+## Status 2026-12-25 — release pass: nav banner, phone trip bar, arrival card, iOS simulator
+- iOS simulator (run 51725596802): all five flows passed (onboarding, screens, avatar editor with eye colours, search with the new lists, settings). Two map sprite bakes timed out creating a GL context; a timed-out bake now gets one more try.
+- The lane strip had stayed at its first-guess width (120 dp). It now fills the banner without changing its height.
+- On phones, the "Ghost PB available" chip had collapsed the trip bar into a tall block. Chips now have their own line.
+- The arrival card could show impossible averages (teleports, stale fixes, fixes milliseconds apart). Tests cover them.
+- The voice engine module crashed at teardown if it had never loaded its library (patched).
+- Android emulator: flows 01-05 and 08 passed; 06, 07, 09, 10 have no clean pass (app "not responding" and lost system services on a loaded PC).
+- Unverified on a phone: the trip bar and lane strip at 360 dp width and in landscape.
+- Unverified on a phone: whether closing the map can freeze the app (two emulator freeze reports waited in Mapbox `MapView.onDestroy`).
+- Unverified on a phone: maneuver driving end to end after the arrival-card changes.

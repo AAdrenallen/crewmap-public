@@ -255,7 +255,7 @@ export default function EmotePicker() {
 
   if (!friend) {
     return (
-      <View style={{ flex: 1, backgroundColor: th.bg }}>
+      <View style={{ flexGrow: 1, backgroundColor: th.bg }}>
         <EmptyState testID="emote-gone" icon="person" title={t('friend.gone')} action={{ label: t('common.close'), onPress: () => goBack(router) }} />
       </View>
     );
@@ -268,10 +268,10 @@ export default function EmotePicker() {
   const cols = Math.max(4, Math.min(8, Math.floor((width - 32) / 86)));
   const cellW = `${100 / cols - 1.5}%` as const;
   return (
-    <View style={{ flex: 1, backgroundColor: th.bg }}>
+    <>
     <ScrollView
       testID="emote-scroll"
-      style={{ flex: 1, backgroundColor: th.bg }}
+      style={{ backgroundColor: th.bg }}
       contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 14 }}
       nestedScrollEnabled
       showsVerticalScrollIndicator={false}
@@ -450,7 +450,7 @@ export default function EmotePicker() {
       ))}
     </View>
     {notice}
-    </View>
+    </>
   );
 }
 

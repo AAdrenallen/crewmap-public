@@ -55,7 +55,7 @@ export default function PlaceSheet() {
   }, [p?.id, p?.lat, p?.lng, hasFix, places]);
   if (!p)
     return (
-      <View style={{ flex: 1, backgroundColor: th.bg }}>
+      <View style={{ flexGrow: 1, backgroundColor: th.bg }}>
         <EmptyState testID="place-gone" icon="pin" title={t('common.gone')} action={{ label: t('common.close'), onPress: () => goBack(router) }} />
       </View>
     );
@@ -64,7 +64,7 @@ export default function PlaceSheet() {
   const lastBy = collab ? (collab.lastEditor === myId ? t('places.you') : allFriends[collab.lastEditor]?.profile.name ?? '') : '';
   const meta = [t(`placeType.${p.type}`), !mine ? owner : null, fix ? formatDistance(haversineM(fix, p), lang()) : null, etaS !== null ? formatMinutes(etaS) : null].filter(Boolean).join(' · ');
   return (
-    <ScrollView nestedScrollEnabled style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
+    <ScrollView nestedScrollEnabled style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingBottom: 32 }}>
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <IconTile name={PLACE_TYPE_ICON[p.type]} color={placeDisplayColor(p.color, th.dark)} size={46} />

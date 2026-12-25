@@ -13,13 +13,13 @@ branch with the row as its task.
 - Later: "make sure everything works perfectly Android & iOS & between the two then push to preview when all your work is done" and "you already emulated some mac/ios features last time": publishing the preview at the end is approved (public snapshot, preview APK, iOS SideStore IPA). Not approved: voice pack release. ML1/ML4 untouched.
 
 ## State
-All agent branches are merged on `main` (D157-D161, iOS simulator workflow, interop scripts) and pushed; public snapshot published once (b01c0f2; publish again after later fixes).
+All agent branches are merged on `main` and pushed (4623d66); public snapshot published from it.
 | Area | State | Next |
 |---|---|---|
-| Android emulator flows | running the whole suite from a clean install (`.cache/upgrade/full.log`) | fix what fails |
-| iOS simulator | run 51719101201 on crewmap-public (`ios-simulator.yml`) | read result and screenshots, fix |
+| Android emulator flows | 01-05 and 08 passed; 06, 07, 09, 10 no clean pass on a loaded PC | rerun: `bash tools/device/run-maestro.sh --quick 06 07` |
+| iOS simulator | run 51725596802: all flows passed; run 51817931176 on 4623d66 | read its result |
 | Android <-> iOS exchange | not run; `docs/wip/ios-sim.md` | after the smoke run is green (`create --wipe` erases the emulator app) |
-| Preview build | not built | publish snapshot, prebuild preview, assembleRelease (arm64), check-page-size, check-embedded-config, publish-preview.sh, ios-sidestore.yml |
+| Preview build | snapshot 4623d66 published; `android/` is now the PREVIEW prebuild | assembleRelease, check-page-size, check-embedded-config, smoke test, publish-preview.sh, ios-sidestore.yml |
 | Voice requantisation (cloud) | branch `claude/voice-requant-2`, session `cse_012ihhYncLD5oUGWGTufpo7N`; still running, test set unopened | read its results file, then run the bar in `docs/wip/voice-cloud.md`; `claude/voice-requant` is an earlier attempt |
 | Voice street-name retraining (cloud) | not started; inputs in private pre-release `voice-lab-20261224` | after requantisation |
 

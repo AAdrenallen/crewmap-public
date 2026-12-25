@@ -82,13 +82,19 @@ name: Interop, iPhone side - join the Android crew by code, chat both ways, see 
     timeout: 20000
 - tapOn:
     id: member-Test Android
+# The sheet must have its content as soon as it opens.
+- extendedWaitUntil:
+    visible:
+      id: friend-emote
+    timeout: 30000
+- takeScreenshot: interop-ios-4-sheet
 # Olympic Stadium to Notre-Dame Basilica, straight line: 5.9 km. The exact number needs the Android position.
 - scrollUntilVisible:
     element:
       id: friend-away
       text: ".*(5[.,][89]|6[.,]0) km.*"
     timeout: 120000
-- takeScreenshot: interop-ios-4-position
+- takeScreenshot: interop-ios-5-position
 - assertNotVisible:
     id: error-boundary
 # Stay online while the Android side reads this phone's position.

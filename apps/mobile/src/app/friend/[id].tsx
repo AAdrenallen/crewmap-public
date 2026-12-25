@@ -132,7 +132,7 @@ export default function FriendSheet() {
 
   if (!f || !me) {
     return (
-      <View style={{ flex: 1, backgroundColor: th.bg }}>
+      <View style={{ flexGrow: 1, backgroundColor: th.bg }}>
         <EmptyState
           testID="friend-gone"
           icon="person"
@@ -212,12 +212,15 @@ export default function FriendSheet() {
     { key: 'drive', testID: 'friend-drive-along', icon: 'car', label: t('gd.title'), onPress: () => router.push(inDriveAlong ? '/drive-along' : { pathname: '/search', params: { with: id } }) },
   ];
 
+  // The ScrollView must be the screen's first view: an iOS form sheet sizes only that, and a flex:1 wrapper renders blank there.
   return (
-    <View
-      style={{ flex: 1, backgroundColor: th.bg }}
-      onTouchStart={compact ? () => setTouch((n) => n + 1) : undefined}
-    >
-      <ScrollView nestedScrollEnabled contentContainerStyle={{ padding: 20, paddingTop: 28, gap: 16 }}>
+    <>
+      <ScrollView
+        nestedScrollEnabled
+        style={{ backgroundColor: th.bg }}
+        onTouchStart={compact ? () => setTouch((n) => n + 1) : undefined}
+        contentContainerStyle={{ padding: 20, paddingTop: 28, gap: 16 }}
+      >
         <CheckInAlertBanner friendId={id} name={f.profile.name} />
         <View style={styles.head}>
           <View>
@@ -400,7 +403,7 @@ export default function FriendSheet() {
           style={styles.toast}
         />
       )}
-    </View>
+    </>
   );
 }
 

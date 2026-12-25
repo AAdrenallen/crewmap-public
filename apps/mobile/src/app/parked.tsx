@@ -32,10 +32,10 @@ export default function ParkedSheet() {
   const { notice, attempt } = useNotice('top');
   const [leaving, setLeaving] = useState(false);
   useEffect(() => setNote(spot?.note ?? ''), [spot?.tripId]);
-  if (!spot && leaving) return <View style={{ flex: 1, backgroundColor: th.bg }} />;
+  if (!spot && leaving) return <View style={{ flexGrow: 1, backgroundColor: th.bg }} />;
   if (!spot) {
     return (
-      <View style={{ flex: 1, backgroundColor: th.bg, justifyContent: 'center', padding: 24, gap: 16 }}>
+      <View style={{ flexGrow: 1, backgroundColor: th.bg, justifyContent: 'center', padding: 24, gap: 16 }}>
         <H>{t('park.title')}</H>
         <Button label={t('common.close')} onPress={close} />
       </View>
@@ -50,8 +50,8 @@ export default function ParkedSheet() {
     return note.trim() !== spot.note ? noteParked(note) : Promise.resolve();
   };
   return (
-    <View style={{ flex: 1, backgroundColor: th.bg }}>
-    <ScrollView style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+    <>
+    <ScrollView style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <IconTile name="car" color={th.accent} size={46} />
@@ -126,6 +126,6 @@ export default function ParkedSheet() {
       }}
     />
     {notice}
-    </View>
+    </>
   );
 }

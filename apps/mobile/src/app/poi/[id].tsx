@@ -95,7 +95,7 @@ export default function PoiSheet() {
   const hasAnyPrice = !!(p.prices && Object.keys(p.prices).length > 0);
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: th.bg }} contentContainerStyle={styles.root}>
+    <ScrollView style={{ backgroundColor: th.bg }} contentContainerStyle={styles.root}>
       <Card style={{ gap: 14 }}>
         <View style={styles.head}>
           <View style={[styles.iconBadge, { backgroundColor: p.kind === 'fuel' ? `${palette.warn}22` : th.accentSoft }]}>
