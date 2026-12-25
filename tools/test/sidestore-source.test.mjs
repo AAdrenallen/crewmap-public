@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSideStoreSource } from '../release/generate-sidestore-source.mjs';
+import { buildSideStoreSource, keepOtherApps } from '../release/generate-sidestore-source.mjs';
 
 test('buildSideStoreSource emits valid SideStore v2 metadata', () => {
   const src = buildSideStoreSource({
@@ -19,4 +19,20 @@ test('buildSideStoreSource emits valid SideStore v2 metadata', () => {
   assert.equal(src.apps[0].versions[0].minOSVersion, '16.0');
   assert.equal(src.apps[0].versions[0].size, 48_000_000);
   assert.ok(src.apps[0].appPermissions.privacy.NSLocationAlwaysAndWhenInUseUsageDescription);
+});
+
+test('keepOtherApps keeps other apps in the live feed and never changes the CrewMap entry', () => {
+  const mine = buildSideStoreSource({
+    version: '1.0.1', buildVersion: '43', bundleIdentifier: 'app.crewmap.preview', downloadURL: 'https://x/c.ipa',
+    sourceURL: 'https://x/s.json', iconURL: 'https://x/i.png', size: 1, date: '2026-12-25T00:00:00Z',
+  });
+  const live = {
+    ...mine,
+    apps: [{ bundleIdentifier: 'app.crewmap.preview', name: 'old CrewMap' }, { bundleIdentifier: 'app.govori', name: 'Govori' }],
+  };
+  const out = keepOtherApps(mine, live);
+  assert.deepEqual(out.apps.map((a) => a.bundleIdentifier), ['app.crewmap.preview', 'app.govori']);
+  assert.equal(out.apps[0].versions[0].buildVersion, '43');
+  assert.equal(out.apps[1].name, 'Govori');
+  assert.deepEqual(keepOtherApps(mine, null), mine);
 });
