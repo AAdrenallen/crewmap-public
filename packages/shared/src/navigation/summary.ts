@@ -48,6 +48,8 @@ export const NAV_SUMMARY = {
   creepMaxM: 60,
   /** A sample gap longer than this does not count as moving time. */
   maxGapS: 30,
+  /** A faster leg between two fixes is a GPS jump, not driving: it adds no distance, speed or moving time. */
+  maxJumpKph: 300,
   /** No saved place within this distance of the destination: offer "add place". */
   placeNearM: 250,
   /** Manual end: summary only after driving at least this far. */
@@ -131,9 +133,15 @@ export function shouldSummarize(drivenM: number, arrived: boolean): boolean {
   return arrived || drivenM > NAV_SUMMARY.minDrivenM;
 }
 
-export function navPathLengthM(samples: readonly LatLng[]): number {
+export function navPathLengthM(samples: readonly (LatLng & { t: number })[], maxJumpKph: number = NAV_SUMMARY.maxJumpKph): number {
   let d = 0;
-  for (let i = 1; i < samples.length; i++) d += haversineM(samples[i - 1]!, samples[i]!);
+  for (let i = 1; i < samples.length; i++) {
+    const a = samples[i - 1]!;
+    const b = samples[i]!;
+    const m = haversineM(a, b);
+    // Two fixes in the same second are judged over one second.
+    if ((m / Math.max(1, (b.t - a.t) / 1000)) * 3.6 <= maxJumpKph) d += m;
+  }
   return d;
 }
 
@@ -246,12 +254,18 @@ export function buildNavSummary(input: NavSummaryInput, cfg = NAV_SUMMARY): NavS
   const { samples, startedAt, endedAt, destination } = input;
   const distanceM = navPathLengthM(samples);
   let movingS = 0;
+  // Distance of the timed legs only: a gap adds distance but no time, which would inflate the average.
+  let movingM = 0;
   let top = 0;
   for (let k = 1; k < samples.length; k++) {
     const v = speedKphOf(samples[k]!, samples[k - 1]);
+    if (v > cfg.maxJumpKph) continue;
     top = Math.max(top, v);
     const dt = (samples[k]!.t - samples[k - 1]!.t) / 1000;
-    if (v >= cfg.stopKph && dt > 0 && dt <= cfg.maxGapS) movingS += dt;
+    if (v >= cfg.stopKph && dt > 0 && dt <= cfg.maxGapS) {
+      movingS += dt;
+      movingM += haversineM(samples[k - 1]!, samples[k]!);
+    }
   }
   if (samples[0]) top = Math.max(top, speedKphOf(samples[0], undefined));
   const durationS = Math.max(0, (endedAt - startedAt) / 1000);
@@ -270,7 +284,7 @@ export function buildNavSummary(input: NavSummaryInput, cfg = NAV_SUMMARY): NavS
     durationS: Math.round(durationS),
     movingS: Math.round(movingS),
     topSpeedKph: Math.round(top),
-    avgSpeedKph: movingS > 0 ? Math.round((distanceM / movingS) * 3.6) : 0,
+    avgSpeedKph: movingS > 0 ? Math.round((movingM / movingS) * 3.6) : 0,
     expectedS: Math.round(input.expectedS),
     actualS: Math.round(actualS),
     deltaS: Math.round(actualS - input.expectedS),

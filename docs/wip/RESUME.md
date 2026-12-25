@@ -10,33 +10,22 @@ branch with the row as its task.
 - Opus subagents where useful. Model training and quantisation run in Claude cloud sessions, not on their PC.
 - 3D: eye colours including fun and RGB ones, on the newest D150 models only. Rosy cheeks are fine; cheek protrusions are not.
 - They approved ("do what's best"): push `main` to the private repo and upload the training inputs there.
-- Not approved: publishing releases to friends, the public repo, voice pack release. ML1/ML4 untouched.
+- Later: "make sure everything works perfectly Android & iOS & between the two then push to preview when all your work is done" and "you already emulated some mac/ios features last time": publishing the preview at the end is approved (public snapshot, preview APK, iOS SideStore IPA). Not approved: voice pack release. ML1/ML4 untouched.
 
-## Work in flight
-| Area | Branch `worktree-agent-…` | Agent id | State | Next |
-|---|---|---|---|---|
-| Eye colours, weak 3D parts | `ab08a6c2efa5be3e4` | ab08a6c2efa5be3e4 | kit packed, was rendering final sheets; wip commit | finish sheets in `docs/wip/models/eyes-*.jpg`, verify, land |
-| Battery, performance, storage | `a75eb89b1296a371b` | a75eb89b1296a371b | 4 fixes committed + wip | finish, verify, report, land |
-| UI/UX, abandoned features | `ac0ff1f387addb79e` | ac0ff1f387addb79e | 55 files in wip commit | finish, verify, report, land |
-| Free data (snow parking, BIXI, air, D158) | `afcbc33e7efa43a07` | afcbc33e7efa43a07 | committed (51134bd) | report, review, land |
-| Voice requantisation (cloud) | `claude/voice-requant` on origin | session `cse_012ihhYncLD5oUGWGTufpo7N` | restarted 2026-12-24 21:20 with the original prompt; run 1 scripts kept on local `keep/voice-requant-run1` (a566cfb) | score candidates on dev, then the unseen final set once |
-| Voice street-name retraining (cloud) | not started | | inputs: private pre-release `voice-lab-20261224` | start after the requantisation run; measure CPU seconds per step first |
+## State
+All agent branches are merged on `main` (D157-D161, iOS simulator workflow, interop scripts) and pushed; public snapshot published once (b01c0f2; publish again after later fixes).
+| Area | State | Next |
+|---|---|---|
+| Android emulator flows | running the whole suite from a clean install (`.cache/upgrade/full.log`) | fix what fails |
+| iOS simulator | run 51719101201 on crewmap-public (`ios-simulator.yml`) | read result and screenshots, fix |
+| Android <-> iOS exchange | not run; `docs/wip/ios-sim.md` | after the smoke run is green (`create --wipe` erases the emulator app) |
+| Preview build | not built | publish snapshot, prebuild preview, assembleRelease (arm64), check-page-size, check-embedded-config, publish-preview.sh, ios-sidestore.yml |
+| Voice requantisation (cloud) | `claude/voice-requant`, session `cse_012ihhYncLD5oUGWGTufpo7N` | check result; scripts of run 1 on local `keep/voice-requant-run1` |
+| Voice street-name retraining (cloud) | not started; inputs in private pre-release `voice-lab-20261224` | after requantisation |
 
-Land a branch with `bash tools/agent/land.sh worktree-agent-<id>`, one at a time, `pnpm verify` after each.
-
-## Lead's own open items
-- `main` is pushed only when `pnpm verify` passes; tests time out while this PC is loaded.
-- Emulator (C: SDK, AVD `Pixel_10_Pro_Fold`): F1b, F1d, F1e passed. Flows 05-10 timed out on a loaded PC: rerun them.
-  Start it with `-no-window`; it used about 7 cores, so stop it when done. `android/` is the dev variant: prebuild for
-  preview before any preview build (old release APK: `.cache/apk-backup/preview-release-2026-12-21.apk`).
-- After the next native build: `node tools/release/check-page-size.mjs <apk>` (16 KB pages fix).
-- Phone checks: the phone was not connected; everything phone-only stays unverified.
-- Final report: spec Section 7, then ask about ML1/ML4 and a new preview for friends.
-
-## Added 2026-12-24 evening (owner)
-"Make sure everything works perfectly Android & iOS & between the two then push to preview when all your work is done."
-This approves publishing the preview at the end (public snapshot, preview APK, iOS SideStore IPA). Order:
-1. Land D160 (battery) and D159 (UI); D157 and D158 are on `main`.
-2. Android: native build, 16 KB check, emulator flows and the UI checks in `docs/wip/ux.md`.
-3. iOS and Android <-> iOS: compatibility review of today's changes, CI iOS build.
-4. Publish: `bash tools/publish-public.sh`, preview APK (`tools/release/publish-preview.sh`), iOS IPA workflow.
+## Lead notes
+- Emulator: C: SDK, AVD `Pixel_10_Pro_Fold`, `-port 5554 -no-window -no-snapshot -cores 4`; set `ANDROID_SERIAL=emulator-5554` in every command; a smart TV keeps attaching to adb, `adb disconnect` it.
+- The owner's miner keeps the CPU near 100%: leave it running. Expect timeouts and "not responding" dialogs on the emulator.
+- `android/` is the dev variant until the preview prebuild (old release APK: `.cache/apk-backup/preview-release-2026-12-21.apk`).
+- Friends run the preview built from a99145f.
+- Final report: spec Section 7; D159 behaviour changes (five new confirmations, place-list permissions, missing-friend stats page); old snow-parking list; BIXI licence question; what no real phone has tested. Ask about ML1/ML4.

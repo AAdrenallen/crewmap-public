@@ -10,3 +10,5 @@ appId: app.crewmap.preview
       - tapOn:
           text: Allow
           rightOf: "Don.t Allow"
+          # Maestro may already have answered it between the check and the tap.
+          optional: true

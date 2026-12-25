@@ -23,9 +23,11 @@ name: Driving chat head — tap opens chat, top edge hides for the ride; road wa
     timeout: 20000
 - back
 # Drag it to the top edge: hidden for the rest of the ride.
+# From the head itself: where it sits depends on the screen.
 - swipe:
-    start: 96%, 32%
-    end: 96%, 3%
+    from:
+      id: emote-popup
+    direction: UP
     duration: 700
 - extendedWaitUntil:
     notVisible:
