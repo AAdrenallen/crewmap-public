@@ -527,10 +527,11 @@ export function directionsUrl(req: DirectionsRequest, accessToken: string): stri
     annotations: 'maxspeed,congestion,congestion_numeric,distance,duration,speed',
     language: req.language ?? 'en',
   });
+  const normDeg = (d: number) => ((Math.round(d) % 360) + 360) % 360;
   if (req.bearings) {
-    p.set('bearings', req.bearings.map((b) => (b ? `${Math.round(b.deg)},${Math.round(b.range)}` : '')).join(';'));
+    p.set('bearings', req.bearings.map((b) => (b ? `${normDeg(b.deg)},${Math.round(b.range)}` : '')).join(';'));
   } else if (req.bearing !== null && req.bearing !== undefined) {
-    p.set('bearings', [`${Math.round(req.bearing)},45`, ...req.coordinates.slice(1).map(() => '')].join(';'));
+    p.set('bearings', [`${normDeg(req.bearing)},45`, ...req.coordinates.slice(1).map(() => '')].join(';'));
   }
   if (req.radiuses?.some((r) => r !== null)) p.set('radiuses', req.radiuses.map((r) => (r === null ? 'unlimited' : String(r))).join(';'));
   if (req.silentVias && req.coordinates.length > 2) p.set('waypoints', `0;${req.coordinates.length - 1}`);

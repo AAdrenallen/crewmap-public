@@ -28,7 +28,12 @@ export type LightPreset = 'dawn' | 'day' | 'dusk' | 'night';
 /** Mapbox Standard `lightPreset` for now, with 30-min dawn/dusk windows around sunrise/sunset. */
 export function lightPreset(t: number, lat: number, lng: number): LightPreset {
   const s = sunTimes(t, lat, lng);
-  if (!s) return Math.abs(lat) > 66 && new Date(t).getUTCMonth() % 11 < 3 ? 'night' : 'day';
+  if (!s) {
+    if (Math.abs(lat) <= 66) return 'day';
+    const m = new Date(t).getUTCMonth();
+    const northWinter = m === 11 || m <= 1;
+    return (lat > 0 ? northWinter : !northWinter) ? 'night' : 'day';
+  }
   const w = 30 * 60_000;
   if (Math.abs(t - s.sunrise) <= w) return 'dawn';
   if (Math.abs(t - s.sunset) <= w) return 'dusk';

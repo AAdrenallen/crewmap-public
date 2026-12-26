@@ -1,5 +1,8 @@
 name: Android builds
 
+permissions:
+  contents: read
+
 # Separate from CI because a React Native native build takes ~60–90 min on a private-repo runner
 # (2 vCPU / 7 GB RAM / 14 GB disk) and private repos get 2,000 free Actions minutes per month.
 # Manual (Actions tab → Run workflow) or on a release tag only: automatic per-push builds used most of the monthly

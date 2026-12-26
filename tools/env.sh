@@ -16,6 +16,7 @@ if [ -d "$TROOT/.tools/node" ]; then
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
   export GRADLE_USER_HOME="$WROOT/.cache/gradle"
   export npm_config_cache="$ROOT/.cache/npm"
+  export pnpm_config_store_dir="$WTROOT/.cache/pnpm-store"
   export PNPM_HOME="$TROOT/.tools/pnpm"
   export COREPACK_HOME="$ROOT/.cache/corepack"
   # scrcpy (screen/audio capture) uses our adb via $ADB; its bundled adb is removed to avoid a second adb server.

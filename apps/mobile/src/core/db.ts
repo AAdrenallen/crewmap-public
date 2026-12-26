@@ -103,7 +103,13 @@ function the(): SQLite.SQLiteDatabase {
 
 export async function kvGet<T>(key: string, fallback: T): Promise<T> {
   const r = await the().getFirstAsync<{ value: string }>('SELECT value FROM kv WHERE key = ?', key);
-  return r ? (JSON.parse(r.value) as T) : fallback;
+  if (!r) return fallback;
+  try {
+    return JSON.parse(r.value) as T;
+  } catch (e) {
+    if (__DEV__) console.warn(`kvGet corrupt JSON for "${key}"`, e);
+    return fallback;
+  }
 }
 
 export async function kvSet(key: string, value: unknown): Promise<void> {
@@ -584,8 +590,13 @@ export async function benchAppend(kind: string, t: number, json: unknown): Promi
 /** Account + data deletion (X2): wipe every table. Keys are removed separately from secure storage. */
 export async function wipeAll(): Promise<void> {
   const tables = ['kv', 'circle_ops', 'ydoc', 'trips', 'walks', 'visits', 'history', 'places', 'outbox', 'hazards', 'geocache', 'bench', 'route_traces', 'chat', 'mem_tracks', 'mem_events', 'memories', 'delay_outbox', 'lifetime'];
-  await tx(async () => {
-    for (const t of tables) await the().execAsync(`DELETE FROM ${t};`);
+  const run = txQueue.then(async () => {
+    const d = the();
+    await d.withTransactionAsync(async () => {
+      for (const t of tables) await d.execAsync(`DELETE FROM ${t};`);
+    });
+    await d.execAsync('VACUUM;');
   });
-  await the().execAsync('VACUUM;');
+  txQueue = run.catch(() => undefined);
+  await run;
 }

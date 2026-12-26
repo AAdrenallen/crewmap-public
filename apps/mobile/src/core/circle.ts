@@ -4,6 +4,13 @@ import {
   acceptJoinRequest,
   CircleAdmin,
   needsRekey,
+  keepsBoxKeys,
+  noteJoinAsk,
+  pinBoxKeys,
+  type BoxPins,
+  opHash,
+  outranks,
+  type JoinAsks,
   reissueLost,
   createInvite,
   decodeInvite,
@@ -69,6 +76,18 @@ export async function deleteIdentity(): Promise<void> {
 type StoredInvite = StoredInviteV1 & { boxPk?: string; boxSk?: string };
 export const invitesKey = (circleId: string) => `invites:${circleId}`;
 const codesKey = (circleId: string) => `joinCodes:${circleId}`;
+const pinsKey = (circleId: string) => `boxPins:${circleId}`;
+
+/** Crews this phone asked to join (packages/p2p JoinAsks): only those may arrive through the mailbox. */
+const JOIN_ASKS = 'joinAsks.v1';
+export const joinAsks = (): Promise<JoinAsks> => kvGet<JoinAsks>(JOIN_ASKS, {});
+export async function rememberJoinAsk(circleId: string, g?: string): Promise<void> {
+  await kvSet(JOIN_ASKS, noteJoinAsk(await joinAsks(), circleId, Date.now(), g));
+}
+async function forgetJoinAsk(circleId: string): Promise<void> {
+  const { [circleId]: _, ...rest } = await joinAsks();
+  await kvSet(JOIN_ASKS, rest);
+}
 
 /** Relays a short code is published on and looked up from: the joiner has no hints yet, so always include the public set. */
 export const codeRelays = (relays: string[]): string[] => [...new Set([...relays, ...DEFAULT_PUBLIC_RELAYS])];
@@ -105,6 +124,8 @@ export class CircleManager {
   /** Listened invites by id: one object per invite, so "spent" seen in the log reaches the listener (D137). */
   private readonly pendings = new Map<string, PendingInvite>();
   private readonly revokedInvites = new Set<string>();
+  /** Box keys seen in this crew (p2p BoxPins): a log that changes one is refused. */
+  private pins: BoxPins = {};
   private readonly listeners = new Set<(st: CircleState | null) => void>();
   /** D137 progress of a running join, for the Diagnostics log and the join screen. */
   onJoinPhase: ((p: JoinPhase) => void) | null = null;
@@ -143,6 +164,8 @@ export class CircleManager {
   async load(circleId: string): Promise<void> {
     this.ops = await loadCircleOps(circleId);
     this.state = this.ops.length ? replay(this.ops, this.me) : null;
+    this.pins = await kvGet<BoxPins>(pinsKey(circleId), {});
+    if (this.state) this.pins = pinBoxKeys(this.pins, this.state);
     this.emit();
   }
 
@@ -328,12 +351,15 @@ export class CircleManager {
   }
 
   /** Joiner side: send the request (retried every 15 s) and wait up to 10 min for any inviter's reply (D137 progress). */
-  async join(link: string, myName: string, adopted?: () => CircleState | null): Promise<void> {
+  async join(link: string, myName: string, adopted?: () => CircleState | null, have: () => CircleOp[] = () => []): Promise<void> {
     const token = decodeInvite(link);
     if (token.e < Date.now()) throw new Error('invite expired');
     const relays = [...new Set([...(token.r.length ? token.r : []), ...this.relays()])];
     const st = await runJoin({ pool: this.pool, relays, token, me: this.me, name: myName, onPhase: (p) => this.onJoinPhase?.(p), adopted });
-    this.ops = st.ops;
+    // Already in this crew: the reply merges into our log instead of replacing it.
+    const mine = have();
+    const merged = mine.length ? absorbLog(mine, st.ops, this.me) : st.ops;
+    this.ops = Array.isArray(merged) ? merged : mine;
     await this.commit();
   }
 
@@ -341,7 +367,8 @@ export class CircleManager {
     if (!this.state || !this.isAdmin) throw new Error('not an admin');
     this.ops = [...this.ops, ...new CircleAdmin(this.me).remove(this.state, deviceId, Date.now())];
     await this.commit();
-    await this.propagate();
+    // The whole log: a phone on a forked branch cannot use a tail.
+    await this.propagate(true);
   }
 
   /** Leaving admin or inviter removes itself (every build accepts an admin removing itself), so keys rotate for the rest. */
@@ -364,7 +391,7 @@ export class CircleManager {
     if (!on && m.scope !== 'invite') return;
     this.ops = [...this.ops, ...new CircleAdmin(this.me).setRole(st, deviceId, on ? 'admin' : 'member', Date.now(), on ? 'invite' : undefined)];
     await this.commit();
-    await this.propagate();
+    await this.propagate(!on);
     if (on) {
       const live = (await kvGet<StoredInvite[]>(invitesKey(st.circleId), [])).filter((i) => !i.used && i.expiresAt > Date.now() && i.boxSk);
       await this.shareInvites(live.map(toPending), deviceId);
@@ -383,7 +410,9 @@ export class CircleManager {
   async rotateIfStale(): Promise<void> {
     if (!this.state || this.state.ownerId !== this.me.deviceId) return;
     const lastEpoch = [...this.ops].reverse().find((o) => o.body.type === 'epoch');
-    if (lastEpoch && Date.now() - lastEpoch.at < 7 * 86_400_000 && !needsRekey(this.ops)) return;
+    const ageMs = lastEpoch ? Date.now() - lastEpoch.at : Infinity;
+    const futureDated = lastEpoch ? lastEpoch.at > Date.now() + 86_400_000 : false;
+    if (lastEpoch && !futureDated && ageMs < 7 * 86_400_000 && !needsRekey(this.ops) && !this.state.lockedOut) return;
     this.ops = [...this.ops, ...new CircleAdmin(this.me).rotate(this.state, Date.now())];
     await this.commit();
     await this.propagate();
@@ -399,7 +428,9 @@ export class CircleManager {
       await deleteCircleData(id);
       await kvSet(invitesKey(id), []);
       await kvSet(codesKey(id), []);
+      await kvSet(pinsKey(id), {});
     }
+    this.pins = {};
     this.emit();
   }
 
@@ -434,11 +465,21 @@ export class CircleManager {
     );
   }
 
+  private readonly logReqAt = new Map<string, number>();
+  private lastOutrankPushAt = 0;
+
   async answerLogRequest(from: string, fromSeq: number): Promise<void> {
     if (!this.state || !this.canInvite) return;
     const m = this.state.members.get(from);
     if (!m) return;
-    await this.mail()?.sendLog(m, this.state.circleId, this.ops.slice(Math.max(0, fromSeq)), Date.now());
+    const now = Date.now();
+    if (now - (this.logReqAt.get(from) ?? 0) < 60_000) return;
+    this.logReqAt.set(from, now);
+    if (this.logReqAt.size > 64) {
+      const oldest = this.logReqAt.keys().next().value;
+      if (oldest !== undefined) this.logReqAt.delete(oldest);
+    }
+    await this.mail()?.sendLog(m, this.state.circleId, this.ops.slice(Math.max(0, fromSeq)), now);
   }
 
   absorb(received: CircleOp[]): Promise<void> {
@@ -456,24 +497,67 @@ export class CircleManager {
         }
         return;
       }
-      if (!r) return;
+      if (Array.isArray(r) && this.state) {
+        const next = replay(r);
+        if (next.sanctions! <= this.state.sanctions! && !keepsBoxKeys(this.pins, next)) return;
+      }
+      if (!r) {
+        // A losing branch came in: send ours back, so a phone that took it (say, a removed admin's fork) returns.
+        if (this.canInvite && outranks(this.ops, received) && Date.now() - this.lastOutrankPushAt >= 60_000) {
+          this.lastOutrankPushAt = Date.now();
+          await this.propagate(true);
+        }
+        return;
+      }
       const again = reissueLost(this.ops, r, this.me, Date.now());
       this.ops = [...r, ...again];
       await this.commit();
       if (again.length) await this.propagate(true);
-      if (needsRekey(this.ops)) await this.rotateIfStale();
+      if (needsRekey(this.ops) || this.state?.lockedOut) await this.rotateIfStale();
     });
+  }
+
+  /** An admin who was removed or demoted knows the invites they made or were given: void every one this phone holds. */
+  private async voidInvites(circleId: string): Promise<void> {
+    // Stop answering at once, before the reads below.
+    for (const id of [...this.inviteSubs.keys()]) {
+      this.revokedInvites.add(id);
+      this.unlisten(id);
+    }
+    const codes = await kvGet<PublishedCode[]>(codesKey(circleId), []);
+    const invites = await kvGet<StoredInvite[]>(invitesKey(circleId), []);
+    for (const i of invites) {
+      this.revokedInvites.add(i.inviteId);
+      this.unlisten(i.inviteId);
+    }
+    await kvSet(invitesKey(circleId), []);
+    await kvSet(codesKey(circleId), []);
+    for (const c of codes) void retractJoinCode(this.pool, codeRelays(this.relays()), c).catch(() => undefined);
   }
 
   private async commit(): Promise<void> {
     const st = replay(this.ops, this.me);
     if (!st.members.has(this.me.deviceId)) {
-      // We were removed.
+      // Removed: a stale log that still lists us must not bring the crew back. Only missing from the branch that won a
+      // fork: the admin who re-admits us mails the log, so keep accepting it.
+      if (st.removed.has(this.me.deviceId)) await forgetJoinAsk(st.circleId);
+      else await rememberJoinAsk(st.circleId, opHash(st.ops[0]!));
       await this.forget();
       return;
     }
+    // Sanctions are compared with the log this phone held, so the first removal after an update counts too. Before the save: a crash
+    // in between voids again next time.
+    const sanctioned = this.state?.circleId === st.circleId && st.sanctions! > this.state.sanctions!;
+    // Set before any await: a second admin action signed against the old state would corrupt the log.
     this.state = st;
-    await saveCircleOps(st.circleId, this.ops);
+    const opsSnap = this.ops;
+    const pinsSnap = pinBoxKeys(this.pins, st, sanctioned);
+    this.pins = pinsSnap;
+    if (sanctioned) await this.voidInvites(st.circleId);
+    if (this.state !== st) return;
+    await kvSet(pinsKey(st.circleId), pinsSnap);
+    if (this.state !== st) return;
+    await saveCircleOps(st.circleId, opsSnap);
     // D137: an invite another inviter already answered is spent here too; a demoted inviter stops listening.
     const answered = st.ops.flatMap((o) => (o.body.type === 'add' && o.body.inviteId && this.pendings.get(o.body.inviteId)?.used === false ? [o.body.inviteId] : []));
     if (answered.length) await this.markUsed(st.circleId, answered);

@@ -113,6 +113,18 @@ export function smsFallbackFix(lat: number, lng: number): void {
   if (smsWhat && sms.armed) smsWhat = { ...smsWhat, lat, lng };
 }
 
+/** Clear pending SMS/outbox timers and in-memory state (account deletion). */
+export function resetDelayOutbox(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  sms.disarm();
+  smsWhat = null;
+  pendingSmsUri = null;
+  box.clear?.();
+  crews = null;
+  started = false;
+}
+
 /** SOS stopped / check-in answered. */
 export function disarmSmsFallback(): void {
   sms.disarm();

@@ -24,5 +24,6 @@ export function tripFuelCost(distanceM: number, l100: number, c10: number | null
 /** Each person's share in cents-rounded dollars (rounded up so the driver is never short). */
 export function splitCost(dollars: number, people: number): number {
   const n = Math.min(FUEL_COST.maxSplit, Math.max(1, Math.floor(people)));
-  return Math.ceil((dollars * 100) / n) / 100;
+  const cents = Math.round(dollars * 100);
+  return Math.ceil(cents / n) / 100;
 }

@@ -12,8 +12,8 @@ export type ApiKind = 'directions' | 'matrix' | 'mapMatching' | 'search' | 'geoc
 
 export const API_BUDGET = {
   /** Units per local day (matrix: elements). `routingEngine` is the optional self-hosted router: free, never capped. */
-  softCap: { directions: 150, matrix: 300, mapMatching: 150, search: 100, geocode: 100, routingEngine: Infinity, overpass: Infinity, regie: Infinity, mtmd: Infinity, ocm: Infinity, eccc: Infinity, cbsa: Infinity, wiki: Infinity, weather: Infinity, civic: Infinity, hydro: Infinity, bixi: Infinity } as Record<ApiKind, number>,
-  hardCap: { directions: 300, matrix: 600, mapMatching: 300, search: 200, geocode: 200, routingEngine: Infinity, overpass: Infinity, regie: Infinity, mtmd: Infinity, ocm: Infinity, eccc: Infinity, cbsa: Infinity, wiki: Infinity, weather: Infinity, civic: Infinity, hydro: Infinity, bixi: Infinity } as Record<ApiKind, number>,
+  softCap: { directions: 150, matrix: 300, mapMatching: 150, search: 100, geocode: 100, routingEngine: Infinity, overpass: Infinity, regie: Infinity, mtmd: Infinity, ocm: Infinity, eccc: Infinity, nws: Infinity, cbsa: Infinity, wiki: Infinity, weather: Infinity, civic: Infinity, hydro: Infinity, bixi: Infinity } satisfies Record<ApiKind, number>,
+  hardCap: { directions: 300, matrix: 600, mapMatching: 300, search: 200, geocode: 200, routingEngine: Infinity, overpass: Infinity, regie: Infinity, mtmd: Infinity, ocm: Infinity, eccc: Infinity, nws: Infinity, cbsa: Infinity, wiki: Infinity, weather: Infinity, civic: Infinity, hydro: Infinity, bixi: Infinity } satisfies Record<ApiKind, number>,
   /** Days of history kept (Diagnostics). */
   keepDays: 14,
 };

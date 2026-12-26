@@ -124,7 +124,10 @@ module.exports = function withOrtGradle9Fix(config) {
       for (const mmPath of mmCandidates) {
         if (!fs.existsSync(mmPath)) continue;
         const cur = fs.readFileSync(mmPath, 'utf8');
-        if (!cur.includes('getTurboModule:')) fs.writeFileSync(mmPath, ORT_IOS_PATCHED_MM, 'utf8');
+        if (!cur.includes('getTurboModule:')) {
+          fs.rmSync(mmPath);
+          fs.writeFileSync(mmPath, ORT_IOS_PATCHED_MM, 'utf8');
+        }
       }
       return c;
     },

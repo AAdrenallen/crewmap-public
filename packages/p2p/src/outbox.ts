@@ -241,6 +241,11 @@ export class DelayOutbox {
     return m;
   }
 
+  /** Clears in-memory rows without touching persistent store (caller wipes SQLite). */
+  clear(): void {
+    this.rows.clear();
+  }
+
   /** Oldest unsent row of these kinds (SMS fallback). */
   oldest(kinds: readonly string[]): OutboxRow | null {
     let o: OutboxRow | null = null;
@@ -248,12 +253,27 @@ export class DelayOutbox {
     return o;
   }
 
+  private pendingAll = false;
+
   /**
-   * Sends due rows (`all`: every row, the online transition) through `send`. Concurrent calls share one pass.
+   * Sends due rows (`all`: every row, the online transition) through `send`. Concurrent calls share one pass;
+   * if `all=true` arrives mid-pass, a follow-up full pass runs immediately after.
    * Returns how many were delivered.
    */
   flush(now: number, send: (r: OutboxRow) => Promise<boolean>, all = false): Promise<number> {
-    this.flushing ??= this.pass(now, send, all).finally(() => {
+    if (this.flushing) {
+      if (all) this.pendingAll = true;
+      return this.flushing;
+    }
+    const run = async (): Promise<number> => {
+      let total = await this.pass(now, send, all);
+      while (this.pendingAll) {
+        this.pendingAll = false;
+        total += await this.pass(now, send, true);
+      }
+      return total;
+    };
+    this.flushing = run().finally(() => {
       this.flushing = null;
     });
     return this.flushing;

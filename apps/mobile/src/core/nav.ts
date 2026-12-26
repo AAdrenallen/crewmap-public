@@ -238,8 +238,9 @@ export class Navigator {
     /** The destination is this crewmate's position (D140); `on` = Live (route follows them). */
     friend?: { id: string; on: boolean } | null,
   ): Promise<RouteCandidate[]> {
-    this.navGen++;
+    const gen = ++this.navGen;
     await refreshVoices();
+    if (gen !== this.navGen) return [];
     const want = useApp.getState().settings.voiceLang ?? useApp.getState().settings.lang;
     // Offer the system voice download once, while still parked at route preview.
     if (missingVoices.has(want) && !(await db.kvGet<boolean>(`voiceAsked:${want}`, false))) {

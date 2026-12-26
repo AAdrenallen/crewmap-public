@@ -220,7 +220,7 @@ export function recommend(cands: RouteCandidate[], input: RecommendInput, cfg: C
     const habit = n >= 2 ? 0 : Math.min(rc.habitCap, habitOf(r, input.learned, cfg));
     const share = fastShare(r);
     const typical = r.typicalDurationS;
-    const over = typical !== undefined && typical > r.durationS * 0.5 ? r.durationS - typical : 0;
+    const over = typical !== undefined && typical > 0 ? r.durationS - typical : 0;
     const overUsualMin = typical !== undefined && over >= Math.max(rc.overUsualMinS, rc.overUsualFrac * typical) ? Math.round(over / 60) : 0;
     const expectedS = predicted * factor;
     const risk = ETA_BIAS.riskK[period] * bias.sigmaS * factor;

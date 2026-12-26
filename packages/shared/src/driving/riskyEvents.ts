@@ -161,7 +161,10 @@ export class RiskyEventDetector {
     const hp = pPrev ? this.headingOf(pPrev, p) : p.heading;
     if (hq === null || hp === null) return [];
     const dt = (p.t - q.t) / 1000;
-    if (dt > this.th.corneringWindowS * 2.5) return [];
+    if (dt > this.th.corneringWindowS * 2.5) {
+      this.cornerSince = null;
+      return [];
+    }
     const yawRate = Math.abs(angleDiffDeg(hq, hp)) * (Math.PI / 180) / dt;
     const v = (p.speed + q.speed) / 2;
     const lateral = v * yawRate;
@@ -183,6 +186,11 @@ export class RiskyEventDetector {
     const s = this.th.speeding;
     const over = p.limitKph === null ? -Infinity : p.speed * MPS_TO_KPH - p.limitKph;
     if (over >= s.minorKph && p.limitKph !== null) {
+      if (this.speeding && (p.t - this.speeding.lastOver) / 1000 > s.graceS) {
+        const closed = this.closeSpeeding();
+        this.speeding = { start: p.t, lastOver: p.t, maxOver: over, at: p, limit: p.limitKph };
+        return closed;
+      }
       if (!this.speeding) this.speeding = { start: p.t, lastOver: p.t, maxOver: over, at: p, limit: p.limitKph };
       else {
         this.speeding.lastOver = p.t;

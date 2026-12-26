@@ -4,13 +4,26 @@ tags:
   - destructive
 ---
 # Run by run.sh exchange right after create; the app still shows the code. Counterpart: ios_join.yaml.
-- scrollUntilVisible:
-    element:
-      id: header-back
-    direction: UP
-    timeout: 20000
-- tapOn:
-    id: header-back
+# Still on the invite screen after create; on the map if the app was restarted since.
+- runFlow:
+    when:
+      notVisible:
+        id: open-crew
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: header-back
+          direction: UP
+          timeout: 20000
+      - tapOn:
+          id: header-back
+- runFlow:
+    when:
+      visible:
+        id: open-crew
+    commands:
+      - tapOn:
+          id: open-crew
 # The runner needs about 10 minutes with a cached app, 40 without.
 - extendedWaitUntil:
     visible:
@@ -39,6 +52,12 @@ tags:
     timeout: 20000
 - tapOn:
     id: member-Test iPhone
+# The distance needs a fix from both phones: scrolling before it arrives runs past its row.
+- extendedWaitUntil:
+    visible:
+      id: friend-away
+    timeout: 90000
+    optional: true
 - scrollUntilVisible:
     element:
       id: friend-away

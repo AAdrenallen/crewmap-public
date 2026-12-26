@@ -107,7 +107,7 @@ export function displayEtaS(b: EtaBase | undefined, me: LatLng, friend: LatLng, 
   if (navEtaToMe !== undefined) return Math.max(0, Math.round((navEtaToMe - now) / 1000));
   if (!b || b.etaS == null) return null;
   if (b.straightM < 1) return b.etaS;
-  const factor = b.etaS / b.straightM;
+  const factor = Math.min(0.5, Math.max(0.02, b.etaS / b.straightM));
   return Math.max(0, Math.round(b.etaS + (haversineM(me, friend) - b.straightM) * factor));
 }
 

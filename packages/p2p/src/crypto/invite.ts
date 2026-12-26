@@ -1,4 +1,4 @@
-import { CircleAdmin, canonical, replay, type CircleOp, type CircleState } from './circle';
+import { CircleAdmin, canonical, replay, type CircleOp, opHash, type CircleState } from './circle';
 import { openFrom, sealTo } from './envelope';
 import type { DeviceIdentity, PublicIdentity } from './identity';
 import { verifyPublicIdentity } from './identity';
@@ -23,7 +23,12 @@ export interface InviteToken {
   e: number;
   /** relay hints */
   r: string[];
+  /** Hash of the crew's first op (D162): another log under the same id is not this crew. Absent in older invites. */
+  g?: string;
 }
+
+/** Longest invite or code the app offers (7 days), plus a day of clock difference. */
+const SHARE_MAX_MS = 8 * 86_400_000;
 
 export interface PendingInvite {
   inviteId: string;
@@ -66,6 +71,7 @@ export function createInvite(
     s: b64(issuer.signPk),
     e: now + ttlMs,
     r: relays,
+    g: opHash(st.ops[0]!),
   };
   return { token, pending: { inviteId, secret, expiresAt: now + ttlMs, used: false, boxPk: box.publicKey, boxSk: box.privateKey } };
 }
@@ -78,6 +84,8 @@ export interface InviteShare {
   boxPk: string;
   boxSk: string;
   expiresAt: number;
+  /** Admin sanctions the sharer's log held (D162): a share from before one is void. Absent from older builds. */
+  n?: number;
   /** Sharing device (must be owner/admin when received) and its signature over the rest. */
   by: string;
   sig: string;
@@ -87,7 +95,7 @@ const SHARE_DOMAIN = 'crewmap/invite-share/v1';
 
 export function signInviteShare(st: CircleState, me: DeviceIdentity, p: PendingInvite): InviteShare | null {
   if (!p.boxPk || !p.boxSk) return null;
-  const unsigned = { circleId: st.circleId, inviteId: p.inviteId, secret: b64(p.secret), boxPk: b64(p.boxPk), boxSk: b64(p.boxSk), expiresAt: p.expiresAt, by: me.deviceId };
+  const unsigned = { circleId: st.circleId, inviteId: p.inviteId, secret: b64(p.secret), boxPk: b64(p.boxPk), boxSk: b64(p.boxSk), expiresAt: p.expiresAt, n: st.sanctions, by: me.deviceId };
   const sig = b64(sodium().crypto_sign_detached(utf8(SHARE_DOMAIN + canonical(unsigned)), me.signSk));
   return { ...unsigned, sig };
 }
@@ -99,7 +107,7 @@ export function signInviteShare(st: CircleState, me: DeviceIdentity, p: PendingI
 export function openInviteShare(st: CircleState, self: string, share: InviteShare, now: number): PendingInvite | null {
   const s = sodium();
   try {
-    if (share.circleId !== st.circleId || share.expiresAt < now || share.by === self) return null;
+    if (share.circleId !== st.circleId || share.expiresAt < now || share.expiresAt > now + SHARE_MAX_MS || share.by === self || (share.n ?? 0) < st.sanctions!) return null;
     const meRole = st.members.get(self)?.role;
     if (meRole !== 'owner' && meRole !== 'admin') return null;
     const sender = st.members.get(share.by);
@@ -241,9 +249,9 @@ export function completeJoin(me: DeviceIdentity, token: InviteToken, reply: Uint
     throw new InviteError('not a reply');
   }
   const st = replay(parsed, me);
-  if (st.circleId !== token.c) throw new InviteError('reply is for another circle');
+  if (st.circleId !== token.c || (token.g && opHash(st.ops[0]!) !== token.g)) throw new InviteError('reply is for another circle');
   const issuer = st.members.get(token.o);
   if (!issuer || issuer.signPk !== token.s) throw new InviteError('issuer mismatch');
-  if (!st.members.has(me.deviceId) || !st.epochKeys.has(st.epoch)) throw new InviteError('not added');
+  if (!st.members.has(me.deviceId) || !st.epochKeys.has(st.epoch) || st.lockedOut) throw new InviteError('not added');
   return st;
 }

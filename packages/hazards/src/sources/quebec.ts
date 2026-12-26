@@ -56,23 +56,39 @@ export function qcUrl(layer: QcLayer, b: BBox): string {
   return `${QC_WFS}?service=wfs&version=2.0.0&request=getfeature&typename=${layer}&srsname=EPSG:4326&outputformat=geojson&bbox=${encodeURIComponent(bbox)}`;
 }
 
+function validTuple(x: unknown): [number, number] | null {
+  if (!Array.isArray(x) || x.length < 2) return null;
+  const lng = x[0];
+  const lat = x[1];
+  if (typeof lng !== 'number' || typeof lat !== 'number' || !Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  return [lng, lat];
+}
+
 function firstPoint(geom: z.infer<typeof Geometry>): [number, number] | null {
   const c = geom.coordinates as unknown;
-  if (geom.type === 'Point') return c as [number, number];
-  if (geom.type === 'LineString') {
-    const l = c as [number, number][];
-    return l[Math.floor(l.length / 2)] ?? null;
+  if (geom.type === 'Point') return validTuple(c);
+  if (geom.type === 'LineString' && Array.isArray(c)) {
+    const mid = validTuple(c[Math.floor(c.length / 2)]);
+    return mid ?? c.map(validTuple).find((t): t is [number, number] => t !== null) ?? null;
   }
-  if (geom.type === 'MultiLineString') {
-    const l = (c as [number, number][][])[0] ?? [];
-    return l[Math.floor(l.length / 2)] ?? null;
+  if (geom.type === 'MultiLineString' && Array.isArray(c) && Array.isArray(c[0])) {
+    const l = c[0];
+    const mid = validTuple(l[Math.floor(l.length / 2)]);
+    return mid ?? l.map(validTuple).find((t): t is [number, number] => t !== null) ?? null;
   }
   return null;
 }
 
 function lineOf(geom: z.infer<typeof Geometry>): [number, number][] | undefined {
-  if (geom.type === 'LineString') return geom.coordinates as [number, number][];
-  if (geom.type === 'MultiLineString') return (geom.coordinates as [number, number][][]).flat();
+  if (geom.type === 'LineString' && Array.isArray(geom.coordinates)) {
+    const out = geom.coordinates.map(validTuple).filter((t): t is [number, number] => t !== null);
+    return out.length >= 2 ? out : undefined;
+  }
+  if (geom.type === 'MultiLineString' && Array.isArray(geom.coordinates)) {
+    const out = geom.coordinates.flatMap((seg) => (Array.isArray(seg) ? seg.map(validTuple).filter((t): t is [number, number] => t !== null) : []));
+    return out.length >= 2 ? out : undefined;
+  }
   return undefined;
 }
 
@@ -258,7 +274,10 @@ export class QuebecSource implements HazardSource {
         }
         try {
           const res = await this.http(qcUrl(layer, snapped));
-          if (res.status !== 200) return { ok: false, hazards: [] as Hazard[] };
+          if (res.status !== 200) {
+            this.tracker.fail(ctx.now, res.status === 403 || res.status === 429 ? 'blocked' : 'degraded', `${layer}: HTTP ${res.status}`, res.status);
+            return { ok: false, hazards: [] as Hazard[] };
+          }
           const fc = FC.safeParse(await res.json());
           if (!fc.success) {
             this.tracker.fail(ctx.now, 'shapeChanged', `${layer}: not a FeatureCollection`);

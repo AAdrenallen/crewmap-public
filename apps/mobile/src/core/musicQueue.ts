@@ -370,6 +370,7 @@ export class MusicQueues {
   endHosting(): void {
     const h = useMusic.getState().host;
     if (!h) return;
+    this.gen++;
     const op: MusicOp = { v: 1, op: 'end', s: h.s, t: Date.now() };
     for (const id of new Set([...h.invited, ...h.guests])) void this.send(id, op);
     this.stopWatching();

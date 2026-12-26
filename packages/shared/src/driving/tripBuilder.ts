@@ -100,6 +100,8 @@ export class DrivingPipeline {
             this.emitEvents(this.events.onPoint(p));
             this.listener.onPoint?.(p);
           }
+          while (ii < imu.length) this.events.onImu(imu[ii++]!);
+          while (ti < touches.length) this.events.onInteraction(touches[ti++]!);
           break;
         }
         case 'point':

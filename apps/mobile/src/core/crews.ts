@@ -1,8 +1,10 @@
 import { platform } from '@crewmap/platform';
 import { driverTag, mergeEntries, type RoadEntries } from '@crewmap/shared/insight';
 import {
+  applyTripOnly,
   chatAllowed,
   checkInAllowed,
+  replay,
   isAllFriendsCrew,
   mergeOverrides,
   planRideCards,
@@ -46,6 +48,7 @@ import {
   recordCodeAttempt,
   resolveJoinCode,
   decodeInvite,
+  askedToJoin,
   type CodeLockout,
   sealSos,
   sosRecipients,
@@ -61,7 +64,7 @@ import { haversineM } from '@crewmap/shared/geo';
 import { restrictAgg, type AggSet, type Period } from '@crewmap/shared/stats';
 import { displayEtaS, planEtaRefresh, type EtaBase, type EtaFriendInput, type EtaView } from '@crewmap/shared/etaRefresh';
 import { applyPlaceSharing, editSharedPlace, placeFields, readSharedPlace, unsharePlace, type StampedStore, arrivalCrews, placeFromWire, type ArrivalSubscription, type CrewPlaceTarget, type Place } from '@crewmap/shared/places';
-import { CircleManager, codeRelays, invitesKey } from './circle';
+import { CircleManager, codeRelays, invitesKey, joinAsks, rememberJoinAsk } from './circle';
 import { keepUnchanged } from './friendViews';
 import { noteJoinPhase } from './joinProgress';
 import { chatDb, deleteCrewKv, kvGet, kvSet } from './db';
@@ -73,6 +76,7 @@ import { Network, type LinkState } from './network';
 import { syncPulseWidget } from './pulseWidget';
 import { useAsks, withOnceShares } from './asksStore';
 import { useApp, type AppFriendAggs, type CrewInfo, type FriendView, type Profile } from './store';
+import { onTripNow } from './tripGate';
 
 const STORAGE_KEY = 'crews.v2';
 /** Received leaderboard aggregates, by sender (D57). */
@@ -242,20 +246,27 @@ export class Crews {
   }
 
   private async adoptFromMailbox(ops: Parameters<CircleManager['loadFromOps']>[0]): Promise<void> {
-    const c = this.makeCrew();
-    const ok = await c.circle.loadFromOps(ops);
-    if (!ok || !c.circle.state) return;
-    const id = c.circle.state.circleId;
+    if (!askedToJoin(await joinAsks(), ops, Date.now())) return;
+    let id: string;
+    try {
+      id = replay(ops, this.me).circleId;
+    } catch {
+      return;
+    }
     const existing = this.crews.get(id);
     if (existing) {
       await existing.circle.absorb(ops);
       return;
     }
     // A crew I left keeps mailing its log to its member list, which may still hold me.
-    if ((await kvGet<string[]>(LEFT_CREWS, [])).includes(id)) {
-      await c.circle.forget();
+    if ((await kvGet<string[]>(LEFT_CREWS, [])).includes(id)) return;
+    if (this.crews.get(id)) {
+      await this.crews.get(id)!.circle.absorb(ops);
       return;
     }
+    const c = this.makeCrew();
+    const ok = await c.circle.loadFromOps(ops);
+    if (!ok || !c.circle.state) return;
     this.adopt(c);
     await this.save();
     if (this.running) await this.startCrew(c);
@@ -547,16 +558,19 @@ export class Crews {
     try {
       const c = this.makeCrew();
       c.circle.onJoinPhase = noteJoinPhase;
-      const target = decodeInvite(link).c;
+      const { c: target, g } = decodeInvite(link);
       await kvSet(LEFT_CREWS, (await kvGet<string[]>(LEFT_CREWS, [])).filter((x) => x !== target));
+      await rememberJoinAsk(target, g);
       // D137: the inviter also mails the log; if the mailbox adopted the crew first, the join is done.
       await c.circle.join(link, myName, () => {
         const st = this.crews.get(target)?.circle.state;
         return st && st.members.has(this.me.deviceId) ? st : null;
-      });
+      }, () => this.crews.get(target)?.circle.ops ?? []);
       const id = c.circle.state!.circleId;
       const existing = this.crews.get(id);
       if (existing) {
+        // The running crew holds its own copy of the log: hand it what the reply added.
+        await existing.circle.absorb(c.circle.ops);
         if (opts.checkIn !== undefined) await this.setPolicy(id, { checkIn: opts.checkIn });
         return id;
       }
@@ -610,14 +624,15 @@ export class Crews {
     await this.crews.get(id)?.circle.rename(name);
   }
 
-  /** True if every non-self member of `id` is allowed to see my location (crew policy + All Friends + overrides). */
+  /** True if every non-self member of `id` is allowed to see my exact location right now (crew + All Friends + overrides + tripOnly + Ghost). */
   private crewSharesLocation(id: string): boolean {
-    if (this.policy(id).location === 'hidden') return false;
-    if (this.allFriendsOv?.location !== 'hidden') return true;
+    if (useApp.getState().settings.ghost) return false;
+    const onTrip = onTripNow();
+    if (applyTripOnly(this.policy(id), onTrip).location !== 'exact') return false;
     const st = this.crews.get(id)?.circle.state;
     if (!st) return false;
     const others = [...st.members.keys()].filter((m) => m !== this.me.deviceId);
-    return others.length > 0 && others.every((m) => this.effective(id, m).location !== 'hidden');
+    return others.length > 0 && others.every((m) => applyTripOnly(this.effective(id, m), onTrip).location === 'exact');
   }
 
   /** Crew road knowledge (D81): writes my entries into every crew that shares location; hidden keeps them local. */
@@ -895,8 +910,8 @@ export class Crews {
       .filter((c): c is Crew => {
         const id = c?.circle.state?.circleId ?? '';
         const effOv = to ? this.effectiveOverride(to) : null;
-        // A friend set to Hidden (via individual override or All Friends) gets no arrival / departure / driving-home either.
-        if (to && kind === 'arrival' && effOv?.location === 'hidden') return false;
+        // A friend hidden by crew policy, All Friends, override, or off-trip tripOnly gets no arrival / departure / driving-home.
+        if (to && kind === 'arrival' && (effOv?.location === 'hidden' || applyTripOnly(this.effective(id, to), onTripNow()).location === 'hidden')) return false;
         if (to && kind === 'check-in' && !checkInAllowed(this.effective(id, to), this.overrides[to], this.allFriendsOv)) return false;
         if (!to && (kind === 'hazards' || kind === 'pois') && !this.crewSharesLocation(id)) return false;
         return !!c && !!c.net.router && (!to || c.net.has(to)) && kindAllowed(kind, to ? this.effective(id, to) : this.policy(id));
@@ -1126,7 +1141,9 @@ export class Crews {
     reports: {
       get: (id) => this.firstOf((c) => c.net.doc.reports.get(id)),
       set: (id, r) => {
-        for (const [cid, c] of this.crews) if (r.by !== this.me.deviceId || this.crewSharesLocation(cid)) c.net.doc.reports.set(id, r);
+        const myVote = r.votes?.[this.me.deviceId] !== undefined;
+        const involvesMe = r.by === this.me.deviceId || myVote;
+        for (const [cid, c] of this.crews) if (!involvesMe || this.crewSharesLocation(cid)) c.net.doc.reports.set(id, r);
       },
     },
     allReports: () => {

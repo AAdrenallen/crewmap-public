@@ -65,11 +65,15 @@ async function voiceMode(): Promise<void> {
 function speakOne(text: string, lang: SpeechLang): Promise<void> {
   return new Promise((resolve) => {
     let done = false;
+    let safety: ReturnType<typeof setTimeout> | null = null;
     const finish = () => {
       if (done) return;
       done = true;
+      if (safety) clearTimeout(safety);
+      safety = null;
       resolve();
     };
+    safety = setTimeout(finish, Math.max(10_000, text.length * 150));
     Speech.speak(text, {
       language: LOCALES[lang],
       onDone: finish,

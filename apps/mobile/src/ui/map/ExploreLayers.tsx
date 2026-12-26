@@ -94,7 +94,7 @@ export const ExploreLayers = memo(function ExploreLayers({ viewport, zoom }: { v
   if (!shape) return null;
   return (
     <ShapeSource id="explore-unexplored" shape={shape}>
-      <FillLayer id="explore-cover" slot="middle" belowLayerID="explore-major" minZoomLevel={MIN_ZOOM} style={COVER} />
+      <FillLayer id="explore-cover" slot="middle" minZoomLevel={MIN_ZOOM} style={COVER} />
     </ShapeSource>
   );
 });

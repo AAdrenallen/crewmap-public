@@ -534,7 +534,7 @@ export class Memories {
     const m = await this.resolve(from, p.mid, p.w);
     if (!m.photos.some((x) => x.h === p.h && x.from === from)) return;
     m.photos = m.photos.filter((x) => !(x.h === p.h && x.from === from));
-    await photoStore.delete(p.h);
+    if (!(await this.photoUsedElsewhere(p.h, m.id))) await photoStore.delete(p.h);
     await save(m);
     await refreshMemories();
   }
@@ -599,7 +599,7 @@ export class Memories {
     if (!m) return;
     const mine = m.photos.find((p) => p.h === h)?.from === this.me();
     m.photos = m.photos.filter((p) => p.h !== h);
-    await photoStore.delete(h);
+    if (!(await this.photoUsedElsewhere(h, m.id))) await photoStore.delete(h);
     await save(m);
     await refreshMemories();
     if (mine) await this.channel?.unsharePhoto(membersOf(m, this.me()), { mid: m.id, window: [m.outing.start, m.outing.end] }, h);

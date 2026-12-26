@@ -74,8 +74,13 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 | ML2 | After concurrent changes by three admins, some out of reach, all phones agree; every removal and admission stands | p2p/crypto/circle mergeLogs + reissueLost | 60 histories up to 4 rounds x 3 actions (1,200 in a one-off sweep) | property-tested, broken before |
 | ML3 | Whoever left on their own is shut out by the owner's next key change, made as soon as the owner's phone sees it | p2p/crypto/circle needsRekey | example | tested, broken before (up to 7 days) |
 | ML5 | A one-time invite answered by two inviters admits one person | p2p/crypto/circle reissueLost | example | tested |
-| ML1 | No admin can take the owner's role away | p2p/crypto/circle replay | `it.fails` | **broken** (owner decision) |
-| ML4 | A removed admin cannot undo the removal | p2p/crypto/circle mergeLogs | `it.fails` | **broken** (owner decision) |
+| ML1 | No admin can take the owner's role or keys away, or another admin's | p2p/crypto/circle replay | examples | tested, broken before |
+| ML4 | A removed or demoted admin cannot undo it by forking the log, however early | p2p/crypto/circle mergeLogs | examples, every arrival order of 3 branches | tested, broken before |
+| ML7 | Only the first op creates a crew; another first op under its id is ignored | p2p/crypto/circle replay, mergeLogs | examples | tested, broken before |
+| ML8 | An epoch key sealed wrong to the owner does not cut them off from the crew | p2p/crypto/circle replay, needsRekey | example | tested, broken before |
+| ML10 | A forked re-admission cannot swap a crewmate's box key on a phone that has the real one | p2p/crypto/circle mergeLogs, replay | example | tested, broken before |
+| ML11 | Removing or demoting an admin voids pending invites, and their old shares stay refused | app core/circle, p2p/crypto/invite | example | tested, broken before |
+| ML9 | A mailed crew is adopted only after this phone asked to join it | p2p/mailbox, app core/crews | example (helpers; the wiring has no test) | tested, broken before |
 | PB3 | A pause counts after an app restart; heartbeats of a parked friend end a pause whose end was missed | p2p/presence | example | tested |
 | ML6 | The owner repeats a removal whose signer lost their role in the same fork; the invite of a removed person stays used | p2p/crypto/circle reissueLost | example | tested |
 | PL1 | Whichever of a fix's two relays goes silent, and whenever, a streaming friend's fixes are held within one stall (7.5 s) | p2p/transport/presenceLive | 300 outage histories of 1,300 s | property-tested |
@@ -89,12 +94,12 @@ Test files: `packages/hazards/src/merge.invariants.property.test.ts`, `packages/
 
 ### Counterexamples of the second pass
 
-- **ML1** (open): an admin signs `add` for the owner's own device with role `member`. Every phone then reads the owner as a
-  plain member: the owner can sign nothing, and the admin can remove them. Needs a modified app run by someone the owner
-  made admin or inviter. Fixing it changes what `replay` accepts, so phones on older builds would keep a different crew.
-- **ML4** (open): two changes to the same log position are settled by the lower hash. A removed admin signs a rename at the
-  position of their removal and retries names until its hash is lower (about two tries): every phone drops the removal.
-  Since D151 the owner's phone removes them again when it sees this; a modified app can repeat it.
+- **ML1** (fixed, D162): an admin signed `add` for the owner's own device with role `member`; every phone then read the owner
+  as a plain member. A re-add can also swap someone's box key, since the device id covers only the signing key.
+- **ML4** (fixed, D162): forks were settled by the lower hash alone, which a removed admin reaches in about two tries.
+- **ML7** (fixed, D162): a `create` op anywhere in the log made its signer the owner, member or not.
+- **ML9** (fixed, D162): anyone who had ever been in a crew with you could mail your phone a new crew listing you; it
+  joined and shared your location under the default policy.
 - **ML2** (fixed): the owner removes X while an inviter admits Y. Half the time the inviter's branch won and X stayed,
   still receiving everyone's position, with nothing shown.
 - **Leaving** (fixed, app wiring, no test): a member who left stays on the crew's member list. Every start of an admin's app

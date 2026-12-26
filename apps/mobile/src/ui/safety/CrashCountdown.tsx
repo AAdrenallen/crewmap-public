@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { t } from '@crewmap/shared/i18n';
 import { crashOk, useSos } from '../../core/sos';
@@ -10,6 +10,9 @@ export function CrashCountdown() {
   const endsAt = useSos((s) => s.crashEndsAt);
   const th = useTheme();
   const [now, setNow] = useState(Date.now());
+  useLayoutEffect(() => {
+    if (endsAt !== null) setNow(Date.now());
+  }, [endsAt]);
   useActiveInterval(() => setNow(Date.now()), 250, endsAt !== null);
   if (endsAt === null) return null;
   const left = Math.max(0, Math.ceil((endsAt - now) / 1000));

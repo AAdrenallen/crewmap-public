@@ -43,9 +43,9 @@ export default function MemoryScreen() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [photoAsk, setPhotoAsk] = useState(false);
+  const [pendingRemoveH, setPendingRemoveH] = useState<string | null>(null);
   /** Deleting: the memory goes before the screen does, which must not read as "gone". */
   const [leaving, setLeaving] = useState(false);
-  useEffect(() => setPhotoAsk(false), [viewer]);
   const [toast, setToast] = useState<string | null>(null);
   const [busy, setBusy] = useState<'photo' | 'share' | null>(null);
   const card = useRef<ShareCardHandle>(null);
@@ -286,7 +286,12 @@ export default function MemoryScreen() {
                   icon="trash"
                   tone="danger"
                   label={t('mem.photo.remove')}
-                  onPress={() => setPhotoAsk(true)}
+                  onPress={() => {
+                    const h = viewing.h;
+                    setViewer(null);
+                    setPendingRemoveH(h);
+                    setTimeout(() => setPhotoAsk(true), 250);
+                  }}
                 />
               )}
             </View>
@@ -299,21 +304,25 @@ export default function MemoryScreen() {
               </Text>
               <Reactions dark items={reactionSummary(mem.reacts, viewing.h, me)} onToggle={(e) => void engine.memories.react(mem.id, viewing.h, e)} testPrefix="mem-photo-react" />
             </View>
-            <ConfirmSheet
-              visible={photoAsk}
-              title={t('mem.photo.removeQ')}
-              confirmLabel={t('mem.photo.remove')}
-              onCancel={() => setPhotoAsk(false)}
-              onConfirm={() => {
-                const h = viewing.h;
-                setPhotoAsk(false);
-                setViewer(null);
-                void succeeded(() => engine.memories.removePhoto(mem.id, h)).then((ok) => ok || setToast(t('err.title')));
-              }}
-            />
           </View>
         )}
       </Modal>
+      <ConfirmSheet
+        visible={photoAsk && !!pendingRemoveH}
+        title={t('mem.photo.removeQ')}
+        confirmLabel={t('mem.photo.remove')}
+        onCancel={() => {
+          setPhotoAsk(false);
+          setPendingRemoveH(null);
+        }}
+        onConfirm={() => {
+          const h = pendingRemoveH;
+          setPhotoAsk(false);
+          setPendingRemoveH(null);
+          if (!h) return;
+          void succeeded(() => engine.memories.removePhoto(mem.id, h)).then((ok) => ok || setToast(t('err.title')));
+        }}
+      />
       <ConfirmSheet
         visible={confirm}
         title={t('mem.deleteQ')}

@@ -405,8 +405,8 @@ const styles = StyleSheet.create({
   reportGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, width: 272, justifyContent: 'flex-end' },
   reportBtn: { width: 84, height: 84, borderRadius: 22, alignItems: 'center', justifyContent: 'center', gap: 4, overflow: 'hidden' },
   reportLabel: { color: '#fff', fontSize: 11, fontWeight: '700', letterSpacing: 0.2, paddingHorizontal: 4 },
-  still: { backgroundColor: 'rgba(17,22,36,0.96)', borderRadius: 24, padding: 18, gap: 12, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  stillQ: { color: '#fff', fontSize: 21, fontWeight: '800' },
-  stillBtn: { width: 130, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  still: { maxWidth: '100%', backgroundColor: 'rgba(17,22,36,0.96)', borderRadius: 24, padding: 14, gap: 12, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
+  stillQ: { color: '#fff', fontSize: 21, fontWeight: '800', textAlign: 'center' },
+  stillBtn: { flex: 1, minWidth: 68, maxWidth: 130, height: 64, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   stillBtnText: { color: '#fff', fontSize: 21, fontWeight: '800' },
 });

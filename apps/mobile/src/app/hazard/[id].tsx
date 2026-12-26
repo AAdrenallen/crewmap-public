@@ -109,7 +109,7 @@ export default function HazardSheet() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, padding: 16 },
+  root: { flexGrow: 1, padding: 16 },
   scroll: { padding: 16, paddingBottom: 32 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

@@ -79,7 +79,9 @@ export class WebRtcLinks implements DirectLinks {
   }
 
   handleSignal(peer: string, signal: unknown): void {
+    if (!signal || typeof signal !== 'object') return;
     const s = signal as Signal;
+    if (typeof s.type !== 'string') return;
     // Serialise signalling per peer so out-of-order offer/answer/ICE never race.
     const prev = this.sigChain.get(peer) ?? Promise.resolve();
     const next = prev
@@ -120,6 +122,7 @@ export class WebRtcLinks implements DirectLinks {
       const p = this.peers.get(peer);
       if (!p || p.pc.signalingState !== 'have-local-offer') return;
       await p.pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: s.sdp }));
+      if (this.peers.get(peer) !== p) return;
       await this.flushIce(peer);
     } else if (s.type === 'ice') {
       const p = this.peers.get(peer);
@@ -177,13 +180,16 @@ export class WebRtcLinks implements DirectLinks {
     const p: Peer = { pc, dc: null, open: false, timer: null, idleTimer: null, discTimer: null, pendingIce: [] };
     this.peers.set(peer, p);
     pc.addEventListener('icecandidate', (e) => {
+      if (this.peers.get(peer) !== p) return;
       const c = (e as { candidate: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null } | null }).candidate;
       if (c) this.sig(peer, { type: 'ice', candidate: { candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex } } satisfies Signal);
     });
     pc.addEventListener('datachannel', (e) => {
+      if (this.peers.get(peer) !== p) return;
       this.wireChannel(peer, p, (e as unknown as { channel: NonNullable<Peer['dc']> }).channel);
     });
     pc.addEventListener('connectionstatechange', () => {
+      if (this.peers.get(peer) !== p) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.drop(peer, p);
       } else if (pc.connectionState === 'disconnected') {
@@ -200,14 +206,25 @@ export class WebRtcLinks implements DirectLinks {
   }
 
   private wireChannel(peer: string, p: Peer, dc: NonNullable<Peer['dc']>): void {
+    if (p.dc && p.dc !== dc) {
+      try {
+        p.dc.close();
+      } catch {
+        // ignore
+      }
+    }
     p.dc = dc;
     dc.addEventListener('open', () => {
+      if (this.peers.get(peer) !== p) return;
       p.open = true;
       if (p.timer) clearTimeout(p.timer);
       this.touchIdle(peer, p);
     });
-    dc.addEventListener('close', () => this.drop(peer, p));
+    dc.addEventListener('close', () => {
+      if (p.dc === dc) this.drop(peer, p);
+    });
     dc.addEventListener('message', (e) => {
+      if (this.peers.get(peer) !== p) return;
       const data = (e as unknown as { data: string }).data;
       if (typeof data === 'string') {
         try {

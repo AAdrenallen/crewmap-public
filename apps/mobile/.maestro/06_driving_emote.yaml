@@ -11,10 +11,12 @@ name: F3c — driving recipient — chat head (no popup spam), swipe down hides 
 - assertVisible:
     id: nav-main-banner
 - takeScreenshot: F3c-driving-emote
-# The head stays until handled: drag it (it starts at the right edge, ~1/3 down) to the bottom edge to hide it once.
+# The head stays until handled: drag it to the bottom edge to hide it once.
+# From the head itself: where it sits depends on the screen.
 - swipe:
-    start: 96%, 32%
-    end: 96%, 97%
+    from:
+      id: emote-popup
+    direction: DOWN
     duration: 700
 - extendedWaitUntil:
     notVisible:

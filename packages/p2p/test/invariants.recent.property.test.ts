@@ -1,11 +1,11 @@
 import fc from 'fast-check';
 import { beforeAll, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
-import { CircleAdmin, mergeLogs, needsRekey, opHash, reissueLost, replay, signOp, type CircleOp } from '../src/crypto/circle';
+import { CircleAdmin, mergeLogs, keepsBoxKeys, needsRekey, opHash, outranks, pinBoxKeys, reissueLost, replay, signOp, type CircleOp } from '../src/crypto/circle';
 import { open } from '../src/crypto/envelope';
 import { generateIdentity, publicIdentity, type DeviceIdentity } from '../src/crypto/identity';
-import { fromUtf8, unb64, utf8 } from '../src/crypto/sodium';
-import { absorbLog } from '../src/mailbox';
+import { b64, fromUtf8, sodium, unb64, utf8 } from '../src/crypto/sodium';
+import { absorbLog, askedToJoin, JOIN_ASK_MS, noteJoinAsk } from '../src/mailbox';
 import { PresenceBook, PresencePublisher, type Presence, type SharingSettings } from '../src/presence';
 import { Router } from '../src/router';
 import { applyTripOnly, coarsenForPolicy, DEFAULT_SHARING, driveAlongAllowed, planPresence, presenceForView, resolveShareChain, viewKey, type LocationShare, type SharingPolicy, type UserOverride } from '../src/sharing';
@@ -13,6 +13,7 @@ import { CircleSync, MAX_UPDATE_BYTES, MemoryPersistence, splitUpdate } from '..
 import type { NostrEvent, RelayPool } from '../src/transport/types';
 import { ViewerDemand, WATCH_TTL_MS } from '../src/demand';
 import { TestNet, tick } from './net';
+import * as e1213 from './eras/e1213/circle';
 
 /** Invariants of the code added 2026-12-20/21 (docs/INVARIANTS.md). `exhaustive` tests enumerate every case of the model. */
 const SEED = 20261221;
@@ -376,14 +377,77 @@ describe('SY document sync', () => {
 });
 
 describe('ML membership log', () => {
-  // Counterexamples kept on purpose (docs/INVARIANTS.md ML1, ML4): replay and the fork rule are the wire contract
-  // (docs/P2P-COMPAT.md: a new build accepts exactly what older builds accept), so the owner decides.
-  it.fails('ML1 no admin can take the owner\'s role away by re-adding them as a member', () => {
+  /** An op signed by hand, as a modified app would. */
+  const forge = (ops: CircleOp[], by: DeviceIdentity, body: CircleOp['body']): CircleOp[] => {
+    const last = ops[ops.length - 1]!;
+    return [...ops, signOp({ circleId: last.circleId, seq: last.seq + 1, prev: opHash(last), at: T0, by: by.deviceId, body }, by)];
+  };
+  /** Forks `base` with a rename whose hash is below `beat`, so today's hash rule would pick it. */
+  const lowFork = (base: CircleOp[], by: DeviceIdentity, beat: CircleOp): CircleOp[] => {
+    for (let i = 0; i < 2000; i++) {
+      const next = forge(base, by, { type: 'rename', name: `n${i}` });
+      if (opHash(next[base.length]!) < opHash(beat)) return next;
+    }
+    throw new Error('no low hash');
+  };
+
+  it('ML1 no admin can take the owner\'s role away by re-adding them as a member', () => {
     const { ids, log } = crew(3, 1);
     const [owner, evil] = ids as [DeviceIdentity, DeviceIdentity];
     const st = replay(log, evil);
     const attack = [...log, signOp({ circleId: st.circleId, seq: st.seq + 1, prev: st.head, at: T0, by: evil.deviceId, body: { type: 'add', member: publicIdentity(owner), name: 'x', role: 'member' } }, evil)];
     expect(replay(attack, owner).members.get(owner.deviceId)!.role).toBe('owner');
+    expect(() => replay(forge(attack, evil, { type: 'remove', deviceId: owner.deviceId }), owner)).toThrow(/cannot remove the owner/);
+  });
+
+  it('ML1 a re-add changes no role or key, of the owner or of another admin', () => {
+    const { ids, log } = crew(3, 2);
+    const [owner, evil, other] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const before = replay(log, owner).members.get(other.deviceId)!;
+    const swapped = { ...publicIdentity(other), boxPk: publicIdentity(evil).boxPk };
+    const after = replay(forge(log, evil, { type: 'add', member: swapped, name: 'x', role: 'member' }), owner).members.get(other.deviceId)!;
+    expect([after.role, after.boxPk, after.name]).toEqual(['admin', before.boxPk, before.name]);
+    expect(() => replay(forge(log, evil, { type: 'add', member: publicIdentity(generateIdentity()), name: 'x', role: 'owner' as 'member' }), owner)).toThrow(/bad role/);
+  });
+
+  it('ML7 only the first op may create the crew', () => {
+    const { ids, log } = crew(3, 1);
+    const stranger = generateIdentity();
+    const takeover = forge(log, stranger, { type: 'create', name: 'x', owner: publicIdentity(stranger), ownerName: 'x' });
+    expect(() => replay(takeover, ids[0]!)).toThrow(/create only starts a log/);
+    // Another first op under the same id (ground to sort first) is another crew.
+    const circleId = log[0]!.circleId;
+    for (let i = 0; i < 2000; i++) {
+      const other = [signOp({ circleId, seq: 0, prev: '', at: T0 + i, by: stranger.deviceId, body: { type: 'create', name: 'x', owner: publicIdentity(stranger), ownerName: 'x' } }, stranger)];
+      if (opHash(other[0]!) < opHash(log[0]!)) return expect(mergeLogs(log, other, ids[0]!)).toBe(log);
+    }
+    throw new Error('no low hash');
+  });
+
+  it('ML8 an epoch sealed wrong to the owner does not cut them off: they rotate and everyone reads again', () => {
+    const { ids, log } = crew(3, 1);
+    const [owner, evil, member] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const good = new CircleAdmin(evil).rotate(replay(log, evil), T0)[0]!.body as Extract<CircleOp['body'], { type: 'epoch' }>;
+    const bad = forge(log, evil, { ...good, sealed: { ...good.sealed, [owner.deviceId]: good.sealed[member.deviceId]! } });
+    expect(replay(bad, owner).lockedOut).toBe(true);
+    const fixed = [...bad, ...new CircleAdmin(owner).rotate(replay(bad, owner), T0)];
+    const [mine, theirs] = [replay(fixed, owner), replay(fixed, member)];
+    expect([mine.lockedOut, mine.epochKeys.get(mine.epoch)]).toEqual([false, theirs.epochKeys.get(theirs.epoch)]);
+    const short = { ...good.sealed, [owner.deviceId]: b64(sodium().crypto_box_seal(new Uint8Array(5), unb64(publicIdentity(owner).boxPk))) };
+    expect(replay(forge(log, evil, { ...good, sealed: short }), owner).lockedOut).toBe(true);
+    expect(needsRekey(forge(forge(log, evil, { type: 'add', member: publicIdentity(owner), name: 'x', role: 'member' }), evil, good))).toBe(true);
+  });
+
+  it('ML9 a mailed crew is adopted only after this phone asked to join it', () => {
+    const { log } = crew(2);
+    const id = log[0]!.circleId;
+    expect(askedToJoin({}, log, T0)).toBe(false);
+    const asks = noteJoinAsk({ old: { at: T0 - JOIN_ASK_MS } }, id, T0, opHash(log[0]!));
+    expect([askedToJoin(asks, log, T0 + 86_400_000), askedToJoin(asks, crew(2).log, T0), askedToJoin(asks, log, T0 + JOIN_ASK_MS), 'old' in asks]).toEqual([true, false, false, false]);
+    // Another crew forged under the same id.
+    const x = generateIdentity();
+    const forged = signOp({ circleId: id, seq: 0, prev: '', at: T0, by: x.deviceId, body: { type: 'create', name: 'x', owner: publicIdentity(x), ownerName: 'x' } }, x);
+    expect(askedToJoin(asks, [forged], T0)).toBe(false);
   });
 
   it('ML2 concurrent admin changes: after everyone synced, all phones agree and every removal and admission stands', () => {
@@ -481,7 +545,7 @@ describe('ML membership log', () => {
     expect(replay(rotated, leaver).epochKeys.has(replay(rotated, owner).epoch)).toBe(false);
   });
 
-  it.fails('ML4 a removed admin cannot undo the removal by forking the log', () => {
+  it('ML4 a removed admin cannot undo the removal by forking the log', () => {
     const { ids, log } = crew(3, 1);
     const [owner, evil] = ids as [DeviceIdentity, DeviceIdentity];
     const removed = [...log, ...new CircleAdmin(owner).remove(replay(log, owner), evil.deviceId, T0)];
@@ -492,6 +556,82 @@ describe('ML membership log', () => {
       if (opHash(op) < opHash(removed[log.length]!)) fork = [...log, op];
     }
     expect(replay(mergeLogs(removed, fork, owner), owner).members.has(evil.deviceId)).toBe(false);
+  });
+
+  it('ML4 also when the fork starts before the removal, at another admin\'s change; likewise a demotion', () => {
+    const { ids, log } = crew(3, 2);
+    const [owner, evil, other] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const renamed = [...log, ...new CircleAdmin(other).rename(replay(log, other), 'honest', T0)];
+    const own = new CircleAdmin(owner);
+    for (const sanction of [own.remove(replay(renamed, owner), evil.deviceId, T0), own.setRole(replay(renamed, owner), evil.deviceId, 'member', T0)]) {
+      const ours = [...renamed, ...sanction];
+      const fork = lowFork(log, evil, ours[log.length]!);
+      expect(mergeLogs(ours, fork, owner)).toBe(ours);
+      // A phone that took the fork first comes back.
+      expect(mergeLogs(fork, ours, other)).toBe(ours);
+      expect(outranks(ours, fork)).toBe(true);
+      expect(outranks(ours, fork.slice(log.length))).toBe(true);
+      expect([outranks(fork, ours), outranks(ours, ours.slice(0, 3))]).toEqual([false, false]);
+    }
+  });
+
+  it('ML10 a removed admin cannot swap a crewmate\'s box key by forking before their admission', () => {
+    const { ids, log } = crew(3, 1);
+    const [owner, evil, m] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const at = log.findIndex((o) => o.body.type === 'add' && o.body.member.deviceId === m.deviceId);
+    const swapped = { ...publicIdentity(m), boxPk: publicIdentity(evil).boxPk };
+    const base = log.slice(0, at);
+    let fork: CircleOp[] = [];
+    for (let i = 0; i < 2000 && !fork.length; i++) {
+      const next = forge(base, evil, { type: 'add', member: swapped, name: `x${i}`, role: 'member' });
+      if (opHash(next[at]!) < opHash(log[at]!)) fork = next;
+    }
+    expect(fork.length).toBeGreaterThan(0);
+    expect(mergeLogs(log, fork, owner)).toBe(log);
+    expect(() => replay(fork, m)).toThrow(/not my box key/);
+  });
+
+  it('ML10 a key seen once stays pinned, also when a fork drops the member and then re-adds them', () => {
+    const { ids, log } = crew(3, 1);
+    const [, evil, m] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const at = log.findIndex((o) => o.body.type === 'add' && o.body.member.deviceId === m.deviceId);
+    const pins = pinBoxKeys({}, replay(log));
+    const swapped = { ...publicIdentity(m), boxPk: publicIdentity(evil).boxPk };
+    const forged = replay(forge(log.slice(0, at), evil, { type: 'add', member: swapped, name: 'x', role: 'member' }));
+    expect([keepsBoxKeys(pins, replay(log)), keepsBoxKeys(pins, forged), keepsBoxKeys(pinBoxKeys(pins, forged), forged)]).toEqual([true, false, false]);
+    expect(keepsBoxKeys(pinBoxKeys(pins, forged, true), forged)).toBe(true);
+  });
+
+  it('ML4 an admission lost to an owner sanction is not signed again', () => {
+    const { ids, log } = crew(3, 2);
+    const [owner, evil, other] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const ours = [...log, ...new CircleAdmin(other).add(replay(log, other), publicIdentity(generateIdentity()), 'n', T0)];
+    const won = [...log, ...new CircleAdmin(owner).remove(replay(log, owner), evil.deviceId, T0)];
+    expect(mergeLogs(ours, won, other)).toBe(won);
+    expect(reissueLost(ours, won, other, T0)).toEqual([]);
+  });
+
+  it('ML4 three branches end the same in every arrival order', () => {
+    const { ids, log } = crew(3, 2);
+    const [owner, evil, other] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    const removed = [...log, ...new CircleAdmin(owner).remove(replay(log, owner), evil.deviceId, T0)];
+    const fork = lowFork(log, evil, removed[log.length]!);
+    const third = lowFork(log, other, removed[log.length]!);
+    const branches = [removed, fork, third];
+    for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
+      const end = order.slice(1).reduce((mine, i) => mergeLogs(mine, branches[i]!), branches[order[0]!]!);
+      expect(end).toBe(removed);
+    }
+  });
+
+  it('without an owner sanction, forks still resolve as the published iOS build resolves them', () => {
+    const { ids, log } = crew(3, 2);
+    const [owner, a, b] = ids as [DeviceIdentity, DeviceIdentity, DeviceIdentity];
+    for (let i = 0; i < 20; i++) {
+      const x = [...log, ...new CircleAdmin(a).rename(replay(log, a), `a${i}`, T0)];
+      const y = [...log, ...new CircleAdmin(b).rename(replay(log, b), `b${i}`, T0)];
+      expect(mergeLogs(x, y, owner)).toBe(e1213.mergeLogs(x, y, owner));
+    }
   });
 });
 

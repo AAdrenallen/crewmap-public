@@ -82,6 +82,22 @@ async function tick(): Promise<void> {
   timer = null;
   await send(session.tick(Date.now(), await battery()));
   if (!session.active) useSos.setState({ mine: null });
+  else if (!timer) schedule();
+}
+
+/** Clear active SOS timers and state (account deletion / reset). */
+export function resetSos(): void {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (expireTimer) clearInterval(expireTimer);
+  expireTimer = null;
+  if (crashTimer) clearTimeout(crashTimer);
+  crashTimer = null;
+  crash.cancel(Date.now());
+  session.cancel(Date.now());
+  receiving = false;
+  disarmSmsFallback();
+  useSos.setState({ mine: null, alerts: {}, crashEndsAt: null });
 }
 
 /** Hold confirmed on the SOS button (D73, D109). False if refused (already active, or over the hourly limit). */

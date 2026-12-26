@@ -6,16 +6,20 @@ const { withStringsXml, withInfoPlist, AndroidConfig } = require('expo/config-pl
 
 module.exports = function withMapboxToken(config) {
   const token = config.extra?.mapboxPublicToken ?? '';
-  if (!token) return config;
   config = withStringsXml(config, (cfg) => {
-    cfg.modResults = AndroidConfig.Strings.setStringItem(
-      [{ $: { name: 'mapbox_access_token', translatable: 'false' }, _: token }],
-      cfg.modResults,
-    );
+    if (token) {
+      cfg.modResults = AndroidConfig.Strings.setStringItem(
+        [{ $: { name: 'mapbox_access_token', translatable: 'false' }, _: token }],
+        cfg.modResults,
+      );
+    } else if (cfg.modResults.resources?.string) {
+      cfg.modResults.resources.string = cfg.modResults.resources.string.filter((s) => s.$?.name !== 'mapbox_access_token');
+    }
     return cfg;
   });
   return withInfoPlist(config, (cfg) => {
-    cfg.modResults.MBXAccessToken = token;
+    if (token) cfg.modResults.MBXAccessToken = token;
+    else delete cfg.modResults.MBXAccessToken;
     return cfg;
   });
 };

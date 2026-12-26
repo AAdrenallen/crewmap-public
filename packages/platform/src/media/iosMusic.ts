@@ -66,14 +66,32 @@ export const appleMusic: AppleMusicPlayer | null = mod
 /** Last known Music now-playing (the module is main-thread async; `current()` must stay synchronous). */
 let last: NowPlaying | null = null;
 let refreshing = false;
+let refreshGen = 0;
+
+const listeners = new Set<(np: NowPlaying | null) => void>();
+let nativeSub: { remove(): void } | null = null;
+
+function sameNow(a: NowPlaying | null, b: NowPlaying | null): boolean {
+  return (
+    a?.title === b?.title &&
+    a?.artist === b?.artist &&
+    a?.playing === b?.playing &&
+    a?.durationMs === b?.durationMs
+  );
+}
 
 function refresh(): void {
   if (!mod || refreshing) return;
   refreshing = true;
+  const gen = refreshGen;
   void mod
     .nowPlaying()
     .then((e) => {
-      last = toNow(e);
+      if (gen !== refreshGen) return;
+      const next = toNow(e);
+      if (sameNow(next, last)) return;
+      last = next;
+      for (const cb of [...listeners]) cb(last);
     })
     .catch(() => undefined)
     .finally(() => {
@@ -89,11 +107,22 @@ export function appleNow(): NowPlaying | null {
 
 export function appleOnChange(cb: (np: NowPlaying | null) => void): () => void {
   if (!mod) return () => undefined;
-  const sub = mod.addListener('onMusic', (e) => {
-    last = e.none ? null : toNow(e);
-    cb(last);
-  });
-  return () => sub.remove();
+  const listener = (np: NowPlaying | null) => cb(np);
+  listeners.add(listener);
+  if (!nativeSub) {
+    nativeSub = mod.addListener('onMusic', (e) => {
+      refreshGen++;
+      last = e.none ? null : toNow(e);
+      for (const fn of [...listeners]) fn(last);
+    });
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && nativeSub) {
+      nativeSub.remove();
+      nativeSub = null;
+    }
+  };
 }
 
 export function appleControl(action: MediaAction): boolean {

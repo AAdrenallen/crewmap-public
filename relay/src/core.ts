@@ -66,13 +66,15 @@ export class MemoryStore implements EventStore {
     this.events.set(ev.id, { ev, exp: expiresAt });
   }
   query(filters: Filter[], now: number): Ev[] {
+    const rawLimit = Math.min(...filters.map((f) => (typeof f.limit === 'number' && Number.isFinite(f.limit) ? Math.floor(f.limit) : 500)));
+    const limit = Math.max(0, Math.min(rawLimit, 500));
+    if (limit === 0) return [];
     const out: Ev[] = [];
     for (const { ev, exp } of this.events.values()) {
       if (exp !== null && exp <= now) continue;
       if (filters.some((f) => matches(ev, f))) out.push(ev);
     }
     out.sort((a, b) => b.created_at - a.created_at);
-    const limit = Math.min(...filters.map((f) => f.limit ?? 500));
     return out.slice(0, limit);
   }
   purgeExpired(now: number): number {
@@ -183,12 +185,31 @@ export class RelayCore {
   }
 
   private onReq(conn: string, send: (m: RelayOut) => void, id: string, filters: Filter[]): void {
+    if (typeof id !== 'string' || id.length === 0 || id.length > 128) return;
+    const valid = filters
+      .slice(0, 16)
+      .filter((f): f is Filter => !!f && typeof f === 'object' && !Array.isArray(f))
+      .filter((f) => {
+        if (f.ids !== undefined && (!Array.isArray(f.ids) || f.ids.length > 256 || f.ids.some((x) => typeof x !== 'string'))) return false;
+        if (f.authors !== undefined && (!Array.isArray(f.authors) || f.authors.length > 256 || f.authors.some((x) => typeof x !== 'string'))) return false;
+        if (f.kinds !== undefined && (!Array.isArray(f.kinds) || f.kinds.length > 32 || f.kinds.some((x) => typeof x !== 'number'))) return false;
+        for (const key of Object.keys(f)) {
+          if (!key.startsWith('#')) continue;
+          const v = (f as Record<string, unknown>)[key];
+          if (!Array.isArray(v) || v.length > 256 || v.some((x) => typeof x !== 'string')) return false;
+        }
+        return true;
+      });
+    if (valid.length === 0) {
+      send(['EOSE', id]);
+      return;
+    }
     const k = `${conn}:${id}`;
-    this.subs.set(k, { conn, id, filters });
+    this.subs.set(k, { conn, id, filters: valid });
     let set = this.connSubs.get(conn);
     if (!set) this.connSubs.set(conn, (set = new Set()));
     set.add(k);
-    for (const ev of this.store.query(filters, this.nowS())) {
+    for (const ev of this.store.query(valid, this.nowS())) {
       this.stats.delivered++;
       send(['EVENT', id, ev]);
     }

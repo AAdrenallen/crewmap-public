@@ -48,17 +48,24 @@ jobs:
         working-directory: apps/mobile
         run: npx expo prebuild --platform ios --no-install
 
-      - name: Slim ONNX Runtime for iOS (cached by its operator list)
+      - name: Restore slim ONNX Runtime for iOS
         id: ort-ios
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .cache/ort-ios
-          key: ort-ios-${{ hashFiles('tools/voice/ort/required_ops.config', 'tools/voice/ort/required_ops.json', 'tools/ci/build-ort-ios.sh') }}
+          key: ort-ios-${{ runner.os }}-${{ hashFiles('tools/voice/ort/required_ops.config', 'tools/voice/ort/required_ops.json', 'tools/ci/build-ort-ios.sh') }}
 
       - name: Build it when it is not cached (the official engine is used if this fails)
         if: steps.ort-ios.outputs.cache-hit != 'true'
         continue-on-error: true
         run: bash tools/ci/build-ort-ios.sh .cache/ort-ios
+
+      - name: Save slim ONNX Runtime cache only when built
+        if: steps.ort-ios.outputs.cache-hit != 'true' && hashFiles('.cache/ort-ios/**/onnxruntime.xcframework/**') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ort-ios
+          key: ${{ steps.ort-ios.outputs.cache-primary-key }}
 
       - name: Prepare the onnxruntime-c iOS pod
         run: bash tools/ci/fetch-ort-ios-pod.sh
@@ -96,13 +103,8 @@ jobs:
 
       - name: Generate SideStore source feed
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           REPO="${{ github.repository }}"
-          # Other apps in the live feed (Govori) stay: take what is published now and keep every app but this one.
-          rm -f live-sidestore.json
-          gh release download ios-preview -R "$REPO" -p sidestore.json -O live-sidestore.json || echo "no live feed yet"
           node tools/release/generate-sidestore-source.mjs \
             --ipa apps/mobile/ios/out/CrewMap-iOS.ipa \
             --sha256-file apps/mobile/ios/out/CrewMap-iOS.ipa.sha256 \
@@ -112,7 +114,6 @@ jobs:
             --download-url "https://github.com/$REPO/releases/download/ios-preview/CrewMap-iOS.ipa" \
             --source-url "https://github.com/$REPO/releases/download/ios-preview/sidestore.json" \
             --icon-url "https://raw.githubusercontent.com/$REPO/main/apps/mobile/assets/icon.png" \
-            --existing live-sidestore.json \
             --out apps/mobile/ios/out/sidestore.json
 
       - name: Upload SideStore IPA + source JSON to ios-preview release

@@ -46,6 +46,10 @@ export interface CircleState {
   seq: number;
   head: string;
   ops: CircleOp[];
+  /** Times the owner removed or demoted an admin. A log with more of them wins a fork (mergeLogs). */
+  sanctions?: number;
+  /** The newest epoch key sealed to this device could not be opened (a modified app sealed it wrong). */
+  lockedOut?: boolean;
 }
 
 /** Deterministic JSON (sorted keys) so signatures and hashes are stable across devices. */
@@ -102,11 +106,15 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
     seq: -1,
     head: '',
     ops: [],
+    sanctions: 0,
+    lockedOut: false,
   };
   for (const op of ops) {
     if (op.circleId !== st.circleId) throw new CircleError('circle id mismatch');
     if (op.seq !== st.seq + 1) throw new CircleError(`bad seq ${op.seq}`);
     if (op.prev !== st.head) throw new CircleError(`broken chain at ${op.seq}`);
+    // A later "create" is signed by whoever it names, so it would hand the crew to anyone holding the log.
+    if ((op.body.type === 'create') !== (op.seq === 0)) throw new CircleError('create only starts a log');
     // Resolve signer key: for create it's the embedded owner; otherwise a current member.
     let signerPk: Uint8Array;
     if (op.body.type === 'create') {
@@ -131,7 +139,13 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
       case 'add':
         if (!verifyPublicIdentity(b.member)) throw new CircleError('bad member identity');
         if (st.removed.has(b.member.deviceId)) throw new CircleError('removed device cannot be re-added');
+        if (b.role !== 'admin' && b.role !== 'member') throw new CircleError('add: bad role');
         if (b.role === 'admin' && op.by !== st.ownerId) throw new CircleError('only the owner can add admins');
+        // Someone already in the crew keeps their role, name and keys: a re-add could demote the owner or an admin,
+        // or swap the box key (the device id only covers the signing key). No build emits one; it stays in the chain.
+        if (st.members.has(b.member.deviceId)) break;
+        // The device id does not cover the box key, but I know mine: a log that gives me another one is forged.
+        if (self && b.member.deviceId === self.deviceId && b.member.boxPk !== b64(self.boxPk)) throw new CircleError('add: not my box key');
         st.members.set(b.member.deviceId, { ...b.member, name: b.name, role: b.role, joinedAt: op.at });
         break;
       case 'remove': {
@@ -141,6 +155,7 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
         if (target.role === 'admin' && op.by !== st.ownerId && op.by !== b.deviceId) {
           throw new CircleError('only the owner can remove admins');
         }
+        if (target.role === 'admin' && op.by === st.ownerId) st.sanctions!++;
         st.members.delete(b.deviceId);
         st.removed.add(b.deviceId);
         break;
@@ -150,6 +165,7 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
         if (!st.members.has(b.deviceId) || b.deviceId === st.ownerId) throw new CircleError('role: bad target');
         {
           const m = st.members.get(b.deviceId)!;
+          if (m.role === 'admin' && b.role !== 'admin') st.sanctions!++;
           m.role = b.role;
           // D137: additive field; older builds ignore it and see a plain admin.
           if (b.role === 'admin' && b.scope === 'invite') m.scope = 'invite';
@@ -167,7 +183,17 @@ export function replay(ops: CircleOp[], self?: DeviceIdentity): CircleState {
         if (ids.length !== mem.length || ids.some((id, i) => id !== mem[i])) throw new CircleError('epoch sealed set ≠ members');
         st.epoch = b.epoch;
         if (self && b.sealed[self.deviceId]) {
-          st.epochKeys.set(b.epoch, s.crypto_box_seal_open(unb64(b.sealed[self.deviceId]!), self.boxPk, self.boxSk));
+          try {
+            const key = s.crypto_box_seal_open(unb64(b.sealed[self.deviceId]!), self.boxPk, self.boxSk);
+            if (key.length !== 32) throw new CircleError('bad epoch key');
+            st.epochKeys.set(b.epoch, key);
+            st.lockedOut = false;
+          } catch {
+            // Refusing the log here would cut this phone (the owner too) off from the crew for good. A random key reads
+            // and reveals nothing until the owner rotates.
+            st.epochKeys.set(b.epoch, s.crypto_aead_xchacha20poly1305_ietf_keygen());
+            st.lockedOut = true;
+          }
         }
         break;
       }
@@ -254,9 +280,12 @@ export class CircleAdmin {
 }
 
 /**
- * Merge an incoming log with ours. Logs are linear; the longer valid log that extends ours wins. If two admins
- * appended concurrently (fork at the same seq), the branch whose first divergent op has the lower hash wins —
- * every device picks the same one, and the losing admin re-issues its change.
+ * Merge an incoming log with ours. Logs are linear; the longer valid log that extends ours wins. On a fork, the branch
+ * in which the owner removed or demoted more admins wins, so a sanctioned admin cannot undo it by forking, however
+ * early. Otherwise (two admins appended concurrently) a branch that gives a crewmate another box key than ours is
+ * refused (only a forged re-admission does that), and else the branch whose first divergent op has the lower hash wins.
+ * Every device picks the same one, and the losing admin re-issues its change. A log with another first op is another
+ * crew under our id and is ignored.
  */
 export function mergeLogs(ours: CircleOp[], theirs: CircleOp[], self?: DeviceIdentity): CircleOp[] {
   let i = 0;
@@ -266,12 +295,52 @@ export function mergeLogs(ours: CircleOp[], theirs: CircleOp[], self?: DeviceIde
     replay(theirs, self);
     return theirs;
   }
-  replay(theirs, self);
+  const b = replay(theirs, self);
+  if (i === 0) return ours;
+  const a = replay(ours);
+  if (b.sanctions !== a.sanctions) return b.sanctions! > a.sanctions! ? theirs : ours;
+  if ([...b.members.values()].some((m) => (a.members.get(m.deviceId)?.boxPk ?? m.boxPk) !== m.boxPk)) return ours;
   return opHash(theirs[i]!) < opHash(ours[i]!) ? theirs : ours;
+}
+
+/** Our log beat a received fork on sanctions: whoever sent it is still on the losing branch and needs ours. */
+export function outranks(ours: CircleOp[], received: CircleOp[]): boolean {
+  try {
+    // `received` may be a tail: complete it with our own start, as absorbLog does.
+    const theirs = [...ours.slice(0, received[0]!.seq), ...received];
+    if (theirs.every((o, i) => ours[i] && opHash(o) === opHash(ours[i]!))) return false;
+    const a = replay(ours);
+    const b = replay(theirs);
+    return a.circleId === b.circleId && a.sanctions! > b.sanctions!;
+  } catch {
+    return false;
+  }
+}
+
+/** Box keys by device id, as first seen in this crew. A device never changes its box key, and the id does not cover it. */
+export type BoxPins = Record<string, string>;
+export function keepsBoxKeys(pins: BoxPins, st: CircleState): boolean {
+  return [...st.members.values()].every((m) => (pins[m.deviceId] ?? m.boxPk) === m.boxPk);
+}
+/** The pins after adopting `st`; `replace` when the owner's sanction overrules what was seen first. */
+export function pinBoxKeys(pins: BoxPins, st: CircleState, replace = false): BoxPins {
+  const now = Object.fromEntries([...st.members.values()].map((m) => [m.deviceId, m.boxPk]));
+  return replace ? { ...pins, ...now } : { ...now, ...pins };
 }
 
 /** Someone left on their own (an admin signs only the removal, never the key change): they still hold the current key. */
 export function needsRekey(ops: readonly CircleOp[]): boolean {
+  // A re-add (see replay) comes with an epoch a modified app sealed: rotate unless the owner has done so since.
+  const owner = ops[0]?.by;
+  const seen = new Set([owner]);
+  let tampered = false;
+  for (const { by, body } of ops) {
+    if (body.type === 'add') {
+      if (seen.has(body.member.deviceId)) tampered = true;
+      seen.add(body.member.deviceId);
+    } else if (body.type === 'epoch' && by === owner) tampered = false;
+  }
+  if (tampered) return true;
   const last = [...ops].reverse().find((o) => o.body.type === 'epoch' || o.body.type === 'remove');
   return last?.body.type === 'remove';
 }
@@ -295,6 +364,9 @@ export function reissueLost(ours: CircleOp[], merged: CircleOp[], me: DeviceIden
   const had = replay(ours, me).members;
   const spent = new Set(merged.flatMap((o) => (o.body.type === 'add' && o.body.inviteId ? [o.body.inviteId] : [])));
   const renamed = merged.slice(i).some((o) => o.body.type === 'rename');
+  // Lost to an owner's sanction: an admission I made may be the sanctioned admin's (through a shared invite), so it is
+  // not signed again. Someone honest admitted in that window is invited again.
+  const overruled = st.sanctions! > replay(ours).sanctions!;
   const out: CircleOp[] = [];
   for (const { body: b } of lost) {
     const my = st.members.get(me.deviceId)?.role;
@@ -310,7 +382,7 @@ export function reissueLost(ours: CircleOp[], merged: CircleOp[], me: DeviceIden
         ops = admin.add(st, add.member, add.name, now, 'member', add.inviteId && !spent.has(add.inviteId) ? add.inviteId : undefined);
         ops = [...ops, ...admin.remove(replay([...st.ops, ...ops], me), b.deviceId, now)];
       }
-    } else if (b.type === 'add' && !st.members.has(b.member.deviceId) && !st.removed.has(b.member.deviceId) && had.has(b.member.deviceId) && !(b.inviteId && spent.has(b.inviteId)) && (b.role === 'member' || my === 'owner')) ops = admin.add(st, b.member, b.name, now, b.role, b.inviteId);
+    } else if (b.type === 'add' && !overruled && !st.members.has(b.member.deviceId) && !st.removed.has(b.member.deviceId) && had.has(b.member.deviceId) && !(b.inviteId && spent.has(b.inviteId)) && (b.role === 'member' || my === 'owner')) ops = admin.add(st, b.member, b.name, now, b.role, b.inviteId);
     else if (b.type === 'role' && my === 'owner' && target && target.role !== 'owner' && (target.role !== b.role || target.scope !== b.scope)) ops = admin.setRole(st, b.deviceId, b.role, now, b.scope);
     else if (b.type === 'rename' && !renamed && b.name !== st.name) ops = admin.rename(st, b.name, now);
     if (!ops.length) continue;

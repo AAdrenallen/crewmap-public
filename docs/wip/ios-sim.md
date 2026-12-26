@@ -8,7 +8,7 @@
 - Interop `tools/device/interop/`: the iPhone joins a throwaway Android crew by code, one chat message each way, each
   side reads the other's distance.
 - Checked here: YAML and shell syntax, every flow id against the app source, matching names, texts and distance on both
-  sides (`tools/test/ios-sim.test.mjs`). **Nothing has run on a simulator or emulator yet.**
+  sides (`tools/test/ios-sim.test.mjs`). Both runs have passed on the simulator (2026-12-25, `docs/PROGRESS.md`).
 
 ## Next (lead)
 Expect the first runs to need selector fixes. Those do not rebuild the app: the build is cached by its sources.

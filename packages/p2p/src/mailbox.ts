@@ -1,4 +1,4 @@
-import { canonical, mergeLogs, replay, type CircleOp } from './crypto/circle';
+import { canonical, mergeLogs, opHash, replay, type CircleOp } from './crypto/circle';
 import { openFrom, sealTo } from './crypto/envelope';
 import type { DeviceIdentity } from './crypto/identity';
 import type { InviteShare } from './crypto/invite';
@@ -118,6 +118,9 @@ export class Mailbox {
       this.onLogRequest(m.circleId, m.from, m.fromSeq);
       return;
     }
+    if (!Array.isArray(m.ops) || !Number.isInteger(m.parts) || m.parts < 1 || m.parts > 64 || !Number.isInteger(m.part) || m.part < 0 || m.part >= m.parts) {
+      return;
+    }
     let p = this.partial.get(m.batch);
     if (!p) {
       if (this.partial.size >= 16) {
@@ -126,6 +129,7 @@ export class Mailbox {
       }
       p = { parts: m.parts, got: new Map<number, CircleOp[]>() };
     }
+    if (p.parts !== m.parts) return;
     p.got.set(m.part, m.ops);
     this.partial.set(m.batch, p);
     if (p.got.size < p.parts) return;
@@ -133,6 +137,23 @@ export class Mailbox {
     const ops = [...p.got.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, o]) => o);
     this.onLog(m.circleId, ops);
   }
+}
+
+/** Join attempts by crew id. A mailed log may only bring in a crew this phone asked to join (`g`: its first op). */
+export type JoinAsks = Record<string, { at: number; g?: string }>;
+/** A little over the mailbox's 30 days, so a reply that was missed can still arrive. */
+export const JOIN_ASK_MS = 35 * 86_400_000;
+
+/** Records a join attempt and drops expired ones. */
+export function noteJoinAsk(asks: JoinAsks, circleId: string, now: number, g?: string): JoinAsks {
+  return { ...Object.fromEntries(Object.entries(asks).filter(([, a]) => now - a.at < JOIN_ASK_MS)), [circleId]: { at: now, g } };
+}
+
+/** Anyone who knows my box key can mail me a crew that lists me; joining it would share my location with them. */
+export function askedToJoin(asks: JoinAsks, ops: readonly CircleOp[], now: number): boolean {
+  const first = ops[0];
+  const ask = first && asks[first.circleId];
+  return !!ask && now - ask.at < JOIN_ASK_MS && (!ask.g || opHash(first) === ask.g);
 }
 
 /**

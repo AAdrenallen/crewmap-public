@@ -22,6 +22,11 @@ function parseVisibSm(v: unknown): number | null {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
   if (typeof v === 'string') {
     const clean = v.replace('+', '').trim();
+    const frac = /^(\d+)\s+(\d+)\/(\d+)$/.exec(clean) ?? /^()(\d+)\/(\d+)$/.exec(clean);
+    if (frac) {
+      const den = Number(frac[3]);
+      if (den > 0) return (frac[1] ? Number(frac[1]) : 0) + Number(frac[2]) / den;
+    }
     const n = Number(clean);
     if (Number.isFinite(n)) return n;
   }
@@ -57,7 +62,7 @@ export function parseAwcMetars(body: unknown, now: number): Hazard[] {
     if (/FZRA|FZDZ|PL|IC/.test(wx)) {
       subtype = 'freezing_rain';
       desc = `Freezing precipitation (${wx.trim()})`;
-    } else if (visib !== null && visib > 0 && visib < 1.5) {
+    } else if (visib !== null && visib >= 0 && visib < 1.5) {
       subtype = 'dense_fog';
       desc = `Low visibility (${visib} mi)`;
     } else if (gustKt >= 40) {

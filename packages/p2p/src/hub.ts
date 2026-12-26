@@ -424,8 +424,10 @@ export class GroupHub {
       if (old !== null) this.beats.delete(old);
     }
     const list = (x: unknown) => (Array.isArray(x) ? x.filter(isStr).slice(0, HUB.maxGroup) : null);
+    const maxScore = HUB.wifiBonus + HUB.chargingBonus + 100;
+    const rawScore = typeof b.s === 'number' && Number.isInteger(b.s) && b.s >= HUB.minBatteryPct && b.s <= maxScore ? b.s : null;
     this.beats.set(sender, {
-      score: typeof b.s === 'number' && Number.isFinite(b.s) ? b.s : null,
+      score: rawScore,
       hub: isStr(b.h) ? b.h : null,
       followers: list(b.f) ?? [],
       pi: b.pi === 1 || b.pi === true,
@@ -526,8 +528,10 @@ export class GroupHub {
       this.stats.rejected++;
       return;
     }
-    if (f.up) void this.onUplink(sender, f.t, f.env);
-    else this.h.deliverDown(f.evId, f.env, f.historic);
+    if (f.up) {
+      if (!this.usable || this.roleNow !== 'hub') return;
+      void this.onUplink(sender, f.t, f.env);
+    } else this.h.deliverDown(f.evId, f.env, f.historic);
   }
 
   private async onUplink(sender: string, t: UplinkTicket, env: Uint8Array): Promise<void> {

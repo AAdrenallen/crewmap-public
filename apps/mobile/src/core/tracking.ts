@@ -495,10 +495,12 @@ export class Tracking {
   }
 
   private async applyProfile(p: SamplingProfile, force = false): Promise<void> {
+    if (!this.running) return;
     if (p === this.profile && !force) return;
     const prev = this.profile;
     this.profile = p;
     await this.startLocation(p);
+    if (!this.running || this.profile !== p) return;
     if (force || TICK_MS[p] !== TICK_MS[prev] || !this.tickTimer) {
       if (this.tickTimer) {
       clearInterval(this.tickTimer);
@@ -531,6 +533,7 @@ export class Tracking {
 
   /** The OS location request for `p` (or none in minimal heartbeat mode); a refusal leaves it pending for a retry. */
   private async startLocation(p: SamplingProfile): Promise<void> {
+    if (!this.running) return;
     this.starting = true;
     this.lastStartAt = Date.now();
     try {
@@ -1221,8 +1224,13 @@ export class Tracking {
     const geoKey = cellKey(Math.round(stay.lat * 50) / 50, Math.round(stay.lng * 50) / 50);
     let city = await db.geocacheGet(geoKey);
     if (city === undefined && hasMapboxToken()) {
-      city = await reverseCity(stay).catch(() => null);
-      await db.geocachePut(geoKey, city ?? null, Date.now());
+      const looked = await reverseCity(stay).catch(() => undefined);
+      if (looked !== undefined) {
+        city = looked;
+        await db.geocachePut(geoKey, city, Date.now());
+      } else {
+        city = null;
+      }
     }
     await db.saveVisit({ t: stay.t, placeKey: key, city: city ?? null, lat: stay.lat, lng: stay.lng });
   }

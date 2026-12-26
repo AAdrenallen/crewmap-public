@@ -52,13 +52,15 @@ export class SqliteStore implements EventStore {
 
   query(filters: Filter[], now: number): Ev[] {
     if (filters.length === 0) return [];
-    const since = Math.min(...filters.map((f) => f.since ?? 0));
-    const limit = Math.min(...filters.map((f) => f.limit ?? 500));
+    const rawLimit = Math.min(...filters.map((f) => (typeof f.limit === 'number' && Number.isFinite(f.limit) ? Math.floor(f.limit) : 500)));
+    const limit = Math.max(0, Math.min(rawLimit, 500));
+    if (limit === 0) return [];
+    const since = Math.min(...filters.map((f) => (typeof f.since === 'number' && Number.isFinite(f.since) ? f.since : 0)));
     // Fast indexed path when every filter constrains `#t` (all CrewMap subscriptions).
-    const allHaveT = filters.every((f) => Array.isArray(f['#t']) && f['#t'].length > 0);
+    const allHaveT = filters.every((f) => Array.isArray(f['#t']) && f['#t'].length > 0 && f['#t'].length <= 256);
+    const vals = allHaveT ? [...new Set(filters.flatMap((f) => f['#t']!))] : [];
     let rows: { json: string }[];
-    if (allHaveT) {
-      const vals = [...new Set(filters.flatMap((f) => f['#t']!))];
+    if (allHaveT && vals.length <= 512) {
       const ph = vals.map(() => '?').join(',');
       rows = this.db
         .prepare(
@@ -73,8 +75,10 @@ export class SqliteStore implements EventStore {
     const out: Ev[] = [];
     for (const r of rows) {
       const ev = JSON.parse(r.json) as Ev;
-      if (filters.some((f) => matches(ev, f))) out.push(ev);
-      if (out.length >= limit) break;
+      if (filters.some((f) => matches(ev, f))) {
+        out.push(ev);
+        if (out.length >= limit) break;
+      }
     }
     return out;
   }

@@ -10,20 +10,23 @@ let headless: ((reason: string) => Promise<void>) | null = null;
 // Periodic catch-up (WorkManager, ≥ 15 min) for phones that aren't sharing and have no push distributor.
 const PERIODIC_TIMEOUT_MS = 20_000;
 
+async function runHeadlessCapped(reason: string): Promise<void> {
+  if (!headless) return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  await Promise.race([
+    headless(reason).catch(() => undefined),
+    new Promise<void>((r) => {
+      timer = setTimeout(r, PERIODIC_TIMEOUT_MS);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
 TaskManager.defineTask(PERIODIC_SYNC_TASK, async () => {
   try {
     // Hard 20 s cap so WorkManager's SystemJobService NEVER holds a multi-minute LONG PARTIAL_WAKE_LOCK.
-    if (headless) {
-      let timer: ReturnType<typeof setTimeout> | null = null;
-      await Promise.race([
-        headless('periodic'),
-        new Promise<void>((r) => {
-          timer = setTimeout(r, PERIODIC_TIMEOUT_MS);
-        }),
-      ]).finally(() => {
-        if (timer) clearTimeout(timer);
-      });
-    }
+    await runHeadlessCapped('periodic');
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     // Return Success on periodic tick errors so WorkManager doesn't retry-loop immediately; next 15 m window retries.
@@ -33,7 +36,7 @@ TaskManager.defineTask(PERIODIC_SYNC_TASK, async () => {
 
 // Headless JS task started by CrewmapPushService / BootReceiver.
 AppRegistry.registerHeadlessTask('CrewmapSync', () => async (data: { reason?: string }) => {
-  if (headless) await headless(data?.reason ?? 'push');
+  await runHeadlessCapped(data?.reason ?? 'push').catch(() => undefined);
 });
 
 export const androidWake: WakeChannel = {

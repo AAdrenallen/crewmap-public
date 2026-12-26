@@ -85,7 +85,7 @@ export function parseCbsaCsv(text: string): BorderWait[] | null {
   for (const l of lines.slice(1)) {
     const c = l.split(';;').map((x) => x.trim());
     const office = c[0] ?? '';
-    const port = BORDER_PORTS[office];
+    const port = Object.prototype.hasOwnProperty.call(BORDER_PORTS, office) ? BORDER_PORTS[office] : undefined;
     const at = parseCbsaTime(c[2] ?? '');
     if (!port || at === null) continue;
     out.push({ office, lat: port.lat, lng: port.lng, toCanadaMin: parseWait(c[5] ?? ''), toUsMin: parseWait(c[6] ?? ''), at });

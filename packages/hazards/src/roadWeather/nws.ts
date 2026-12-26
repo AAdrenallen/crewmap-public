@@ -164,7 +164,7 @@ export class NwsAlertSource {
       const byKey = new Map<string, WeatherAlert>();
       let anyOk = false;
       let lastStatus = 200;
-      await Promise.all(
+      await Promise.allSettled(
         samplePts.map(async (pt) => {
           this.onRequest?.();
           const res = await this.http(nwsPointUrl(pt.lat, pt.lng), {

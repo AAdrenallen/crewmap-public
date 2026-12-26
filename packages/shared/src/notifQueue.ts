@@ -54,9 +54,8 @@ export type HeldDelivery<D> =
  * Held scheduled notifications whose time is still ahead are returned in `reschedule`, not summarised.
  */
 export function deliverHeld<D>(queue: readonly HeldNotif<D>[], now: number): HeldDelivery<D> {
-  const live = queue.filter((q) => now - q.heldAt < NOTIF_QUEUE.ttlMs);
-  const reschedule = live.filter((q) => q.at !== undefined && q.at > now);
-  const due = live.filter((q) => !(q.at !== undefined && q.at > now));
+  const reschedule = queue.filter((q) => q.at !== undefined && q.at > now);
+  const due = queue.filter((q) => !(q.at !== undefined && q.at > now) && now - q.heldAt < NOTIF_QUEUE.ttlMs);
   if (!due.length) return { kind: 'none', reschedule };
   if (due.length === 1) return { kind: 'one', item: due[0]!, reschedule };
   const newest = [...due].reverse();

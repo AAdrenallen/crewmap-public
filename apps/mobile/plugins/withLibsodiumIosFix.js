@@ -48,6 +48,7 @@ module.exports = function withLibsodiumIosFix(config) {
       const mmPath = path.join(path.dirname(pkg), 'ios', 'Libsodium.mm');
       const cur = fs.readFileSync(mmPath, 'utf8');
       if (!cur.includes('getTurboModule:')) {
+        fs.rmSync(mmPath);
         fs.writeFileSync(mmPath, PATCHED_MM);
       }
       return cfg;

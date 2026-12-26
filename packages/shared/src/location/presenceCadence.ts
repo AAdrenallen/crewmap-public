@@ -88,9 +88,9 @@ export const STAY_SHOWN = { minMs: 10 * 60_000, maxAgeMs: 12 * 3600_000 } as con
  * old (phone off, app closed) that "since" would no longer be honest. Idle phones update rarely by design (the
  * OS wakes them when they leave), so a still friend reads "at home since 14:02" rather than only "3 h ago".
  */
-export function staySince(p: { t: number; spd: number | null; stayFrom?: number }, now: number): number | null {
+export function staySince(p: { t: number; spd: number | null; stayFrom?: number; seen?: number; receivedAt?: number }, now: number): number | null {
   if (p.stayFrom === undefined || (p.spd !== null && p.spd >= 1)) return null;
-  if (now - p.stayFrom < STAY_SHOWN.minMs || now - p.t > STAY_SHOWN.maxAgeMs) return null;
+  if (now - p.stayFrom < STAY_SHOWN.minMs || now - presenceFreshAt(p) > STAY_SHOWN.maxAgeMs) return null;
   return p.stayFrom;
 }
 
@@ -181,13 +181,15 @@ export function carriedBy(me: IdlePeer, others: readonly (IdlePeer & { freshAt: 
   const c = IDLE_CADENCE;
   if (me.acc > c.togetherAccM || me.bat === null) return null;
   const score = (p: IdlePeer) => (p.chg ? 1000 : 0) + (p.bat ?? 0);
+  const beats = (a: IdlePeer, b: IdlePeer) => {
+    const lead = score(a) - score(b);
+    return lead > c.electMarginPct || (Math.abs(lead) <= c.electMarginPct && a.id < b.id);
+  };
   let best: (typeof others)[number] | null = null;
   for (const o of others) {
     if (!o.still || o.bat === null || o.acc > c.togetherAccM || now - o.freshAt > c.togetherFreshMs) continue;
     if (haversineM(me, o) > c.togetherM) continue;
-    const lead = score(o) - score(me);
-    const wins = lead > c.electMarginPct || (Math.abs(lead) <= c.electMarginPct && o.id < me.id);
-    if (wins && (!best || score(o) > score(best))) best = o;
+    if (beats(o, me) && (!best || beats(o, best))) best = o;
   }
   return best?.id ?? null;
 }

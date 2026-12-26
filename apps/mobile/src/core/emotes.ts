@@ -187,11 +187,13 @@ export class Emotes {
         },
       ),
       r.on('arrival', (m) => {
-        const a = JSON.parse(fromUtf8(m.payload)) as {
-          placeId?: string;
-          placeName: string;
-          kind: 'arrive' | 'leave' | 'drivingHome';
-        };
+        let a: { placeId?: string; placeName: string; kind: 'arrive' | 'leave' | 'drivingHome' };
+        try {
+          a = JSON.parse(fromUtf8(m.payload)) as typeof a;
+        } catch {
+          return;
+        }
+        if (!a || typeof a.kind !== 'string' || typeof a.placeName !== 'string') return;
         const name = this.net.doc.profile(m.sender)?.name ?? '';
         const title =
           a.kind === 'arrive'
@@ -224,7 +226,9 @@ export class Emotes {
     this.offs = [];
     if (this.flushTimer) clearTimeout(this.flushTimer);
     if (this.quietTimer) clearTimeout(this.quietTimer);
-    this.flushTimer = this.quietTimer = null;
+    if (this.seenSave) clearTimeout(this.seenSave);
+    if (this.finaleTimer) clearTimeout(this.finaleTimer);
+    this.flushTimer = this.quietTimer = this.seenSave = this.finaleTimer = null;
     this.cardGroups = [];
   }
 

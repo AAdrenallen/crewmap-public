@@ -91,7 +91,8 @@ function decodePolyline(str, precision) {
 }
 
 const NUM_PAIR = /(-?\d{1,3}\.\d{3,})["'\s]*[,;\s]\s*["']?(-?\d{1,3}\.\d{3,})/g;
-const POLY_FIELD = /"(?:geometry|polyline|poly|overview_polyline|points)"\s*:\s*"((?:[^"\\]|\\.){12,})"/g;
+const LAT_LNG_KV = /["']?lat(?:itude)?["']?\s*[:=]\s*(-?\d{1,3}\.\d{3,})[^\n]{0,40}["']?(?:lng|lon|longitude)["']?\s*[:=]\s*(-?\d{1,3}\.\d{3,})/gi;
+const POLY_FIELD = /["'](?:geometry|polyline|poly|overview_polyline|points|encoded|shape)["']\s*:\s*["']((?:[^"'\\]|\\.){12,})["']/g;
 
 function scanText(name, text) {
   const findings = [];
@@ -103,6 +104,9 @@ function scanText(name, text) {
       const a = Number(m[1]);
       const b = Number(m[2]);
       if (nearPrivate(a, b) || nearPrivate(b, a)) findings.push(`${name}:${i + 1}: coordinate near a private place`);
+    }
+    for (const m of line.matchAll(LAT_LNG_KV)) {
+      if (nearPrivate(Number(m[1]), Number(m[2]))) findings.push(`${name}:${i + 1}: coordinate near a private place`);
     }
   });
   if (places.length) {
@@ -129,7 +133,7 @@ function git(args) {
 const mode = process.argv[2];
 let files = [];
 if (mode === '--staged') {
-  files = git(['diff', '--cached', '--name-only', '--diff-filter=ACMR']).split('\n').filter(Boolean).map((f) => ({ name: f, read: () => git(['show', `:${f}`]) }));
+  files = git(['-c', 'core.quotepath=false', 'diff', '--cached', '--name-only', '--diff-filter=ACMR']).split('\n').filter(Boolean).map((f) => ({ name: f, read: () => git(['show', `:${f}`]) }));
 } else if (mode === '--tree') {
   const dir = path.resolve(process.argv[3] ?? '.');
   const walk = (d) =>
@@ -140,7 +144,7 @@ if (mode === '--staged') {
     });
   files = walk(dir);
 } else {
-  files = git(['ls-files']).split('\n').filter(Boolean).map((f) => ({ name: f, read: () => fs.readFileSync(path.join(ROOT, f), 'utf8') }));
+  files = git(['-c', 'core.quotepath=false', 'ls-files']).split('\n').filter(Boolean).map((f) => ({ name: f, read: () => fs.readFileSync(path.join(ROOT, f), 'utf8') }));
 }
 
 const all = [];

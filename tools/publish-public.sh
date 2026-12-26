@@ -21,7 +21,8 @@ if ! git diff --quiet || ! git diff --cached --quiet; then echo "Refusing: commi
 rm -rf "$SNAP" && mkdir -p "$SNAP"
 git archive HEAD | tar -x -C "$SNAP"
 # Never publish local-only material even if it were tracked by mistake.
-rm -rf "$SNAP/.secrets" "$SNAP/.env" "$SNAP"/*.keystore "$SNAP"/**/*.jks 2>/dev/null || true
+rm -rf "$SNAP/.secrets" "$SNAP/.env" 2>/dev/null || true
+find "$SNAP" -type f \( -name '.env' -o \( -name '.env.*' ! -name '.env.example' \) -o -name '*.jks' -o \( -name '*.keystore' ! -path "$SNAP/apps/mobile/plugins/debug.keystore" \) \) -delete 2>/dev/null || true
 
 node tools/privacy/check.mjs --tree "$SNAP"
 

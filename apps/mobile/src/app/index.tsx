@@ -122,6 +122,8 @@ export default function Home() {
   const th = useTheme();
   const map = useRef<CrewMapHandle>(null);
   const { focusLat, focusLng, pinFor, pinNote } = useLocalSearchParams<{ focusLat?: string; focusLng?: string; pinFor?: string; pinNote?: string }>();
+  const pinRef = useRef({ pinFor, pinNote });
+  pinRef.current = { pinFor, pinNote };
   useEffect(() => {
     if (!focusLat || !focusLng || !finite(Number(focusLat)) || !finite(Number(focusLng))) return;
     const task = setTimeout(() => map.current?.flyTo(Number(focusLat), Number(focusLng), 15), 400);
@@ -316,9 +318,10 @@ export default function Home() {
         onHazardPress={(h) => router.push({ pathname: '/hazard/[id]', params: { id: h.id } })}
         onPlacePress={(p) => router.push({ pathname: '/place/[id]', params: { id: p.id } })}
         onLongPress={(lat, lng) => {
-          // Answering "where do you want me?" with a dropped pin (D47): the long-press is the answer.
-          if (pinFor) {
-            void engine.asks.answerWhere(pinFor, { name: t('ask.pinName'), lat, lng }, pinNote ?? '');
+          // Answering "where do you want me?" with a dropped pin (D47): read latest params via ref because CrewMapView is memoized.
+          const { pinFor: pf, pinNote: pn } = pinRef.current;
+          if (pf) {
+            void engine.asks.answerWhere(pf, { name: t('ask.pinName'), lat, lng }, pn ?? '');
             router.setParams({ pinFor: '', pinNote: '' });
             return;
           }

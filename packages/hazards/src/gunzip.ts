@@ -53,14 +53,19 @@ export function isGzip(bytes: Uint8Array): boolean {
   return bytes.length >= 18 && bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 8;
 }
 
+const MAX_GUNZIP_BYTES = 32 * 1024 * 1024;
+const INIT_GUNZIP_BYTES = 256 * 1024;
+
 /** Synchronous pure-JS gunzip (RFC 1952 + RFC 1951). */
 export function gunzipBytes(src: Uint8Array): Uint8Array {
   if (!isGzip(src)) return src;
   const flg = src[3]!;
   let pos = 10;
   if (flg & 4) {
+    if (pos + 2 > src.length) throw new Error('truncated gzip extra header');
     const xlen = src[pos]! | (src[pos + 1]! << 8);
     pos += 2 + xlen;
+    if (pos > src.length) throw new Error('truncated gzip extra field');
   }
   if (flg & 8) {
     while (pos < src.length && src[pos] !== 0) pos++;
@@ -71,15 +76,18 @@ export function gunzipBytes(src: Uint8Array): Uint8Array {
     pos++;
   }
   if (flg & 2) pos += 2;
+  if (pos > src.length - 8) throw new Error('truncated gzip header');
 
   const isize = (src[src.length - 4]! | (src[src.length - 3]! << 8) | (src[src.length - 2]! << 16) | (src[src.length - 1]! << 24)) >>> 0;
-  let out = new Uint8Array(Math.min(Math.max(isize || 65536, 4096), 32 * 1024 * 1024));
+  let out = new Uint8Array(Math.min(Math.max(isize || 65536, 4096), INIT_GUNZIP_BYTES));
   let outLen = 0;
   const ensure = (more: number) => {
-    if (outLen + more <= out.length) return;
+    const needed = outLen + more;
+    if (needed > MAX_GUNZIP_BYTES) throw new Error('gzip output exceeds safety cap');
+    if (needed <= out.length) return;
     let next = out.length * 2;
-    while (next < outLen + more) next *= 2;
-    const grown = new Uint8Array(next);
+    while (next < needed) next *= 2;
+    const grown = new Uint8Array(Math.min(next, MAX_GUNZIP_BYTES));
     grown.set(out.subarray(0, outLen));
     out = grown;
   };
@@ -170,8 +178,10 @@ export function gunzipBytes(src: Uint8Array): Uint8Array {
         out[outLen++] = sym;
       } else {
         const li = sym - 257;
+        if (li < 0 || li >= LEN_BASE.length) throw new Error('invalid deflate length symbol');
         const length = LEN_BASE[li]! + bits(LEN_EXTRA[li]!);
         const di = decodeSym(distTree);
+        if (di < 0 || di >= DIST_BASE.length) throw new Error('invalid deflate distance symbol');
         const dist = DIST_BASE[di]! + bits(DIST_EXTRA[di]!);
         if (dist > outLen) throw new Error('invalid deflate back-reference');
         ensure(length);

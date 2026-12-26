@@ -27,3 +27,5 @@ Contract tests: `packages/p2p/test/crossVersion.test.ts` (frozen era code in `pa
 | Place list delete mark `lx/` (D159) | new key | ignored; the list itself is gone | — | previewInterop (shared) |
 
 Rules: never add a role value, op type or envelope byte an older `replay`/`open` would throw on; gate new message kinds by capability or make them parse as a no-op on older readers; a new build's `replay` must accept exactly what older builds accept (otherwise logs fork by build).
+
+Exceptions (D162, security): a new build refuses a `create` after the first op, an `add` with another role, and ignores a re-add of a member; no build emits any of these. On a fork after an owner removed or demoted an admin, new builds pick the sanctioning branch while older builds still pick by hash.

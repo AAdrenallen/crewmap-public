@@ -41,14 +41,20 @@ import { startWazeNotices } from './wazeNotice';
 import { useApp, type Profile, type Settings } from './store';
 import { Tracking } from './tracking';
 import { startCheckInReceiver, updateCheckInWait, useCheckIn } from './checkIn';
-import { startSosReceiver, useSos } from './sos';
-import { startDelayOutbox } from './outbox';
+import { resetSos, startSosReceiver, useSos } from './sos';
+import { resetDelayOutbox, startDelayOutbox } from './outbox';
+import { deleteSupertonicVoice } from './supertonic';
+import { useParking } from './parking';
+import { useMemories } from './memories';
+import { useQuips } from './quips';
+import { useCompanionLive } from './companions';
+import { useWalkie } from './walkie';
 import { loadLastCenter } from './lastCenter';
 import { clearMapboxToken, loadMapboxToken } from './mapbox';
 import { resetExplore } from './explore';
 import { startOfflineMaps, wipeOfflinePacks } from './offlineMaps';
 import { loadApiBudget } from './apiBudget';
-import { isCopilotPassenger } from './copilotGate';
+import { isCopilotPassenger, useCopilot } from './copilotGate';
 import { pullCollabEdits } from './placeCollab';
 import { resetSongLog, startSongLog } from './postcard';
 
@@ -93,11 +99,19 @@ class Engine {
   private lastStillBgSyncAt = 0;
   private radioTimer: ReturnType<typeof setTimeout> | null = null;
   private radioOffs: (() => void)[] = [];
+  private bootAppSub: { remove(): void } | null = null;
+  private runPromise: Promise<void> | null = null;
+  private syncChain: Promise<void> = Promise.resolve();
   /** full: every relay + direct links; sentinel: one socket per transport mode; closed: nothing (no live process). */
   private radioMode: 'full' | 'sentinel' | 'closed' = 'full';
 
   boot(): Promise<void> {
-    this.booted ??= this.doBoot();
+    if (!this.booted) {
+      this.booted = this.doBoot().catch((e) => {
+        this.booted = null;
+        throw e;
+      });
+    }
     return this.booted;
   }
 
@@ -200,7 +214,8 @@ class Engine {
     // Start the device mailbox while active (even with 0 crews) so an iPhone/Android added by an admin auto-adopts its crew;
     // pause it when backgrounded before onboarding completes so no idle relay sockets stay open.
     if (AppState.currentState === 'active') void this.crews.startMailbox().catch(() => undefined);
-    AppState.addEventListener('change', (st) => {
+    this.bootAppSub?.remove();
+    this.bootAppSub = AppState.addEventListener('change', (st) => {
       if (this.running) return;
       if (st === 'active') void this.crews.startMailbox().catch(() => undefined);
       else this.crews.stopMailbox();
@@ -209,7 +224,15 @@ class Engine {
   }
 
   /** Bring everything online (after onboarding, or at launch if already onboarded). */
-  async run(): Promise<void> {
+  run(): Promise<void> {
+    if (this.runPromise) return this.runPromise;
+    this.runPromise = this.doRun().finally(() => {
+      this.runPromise = null;
+    });
+    return this.runPromise;
+  }
+
+  private async doRun(): Promise<void> {
     await this.boot();
     if (this.running || this.crews.count === 0) return;
     this.running = true;
@@ -328,7 +351,7 @@ class Engine {
       this.radioUntil = 0;
     }
     if (!idle) {
-      this.windowClose = false;
+      if (!inWindow || active) this.windowClose = false;
       if (this.radioMode !== 'full') void this.reopenRadio();
       return;
     }
@@ -544,7 +567,13 @@ class Engine {
   }
 
   /** Runs headlessly after a push ping / periodic WorkManager job / boot: catch up, ack, notify. */
-  private async headlessSync(reason: string): Promise<void> {
+  private headlessSync(reason: string): Promise<void> {
+    const next = this.syncChain.then(() => this.doHeadlessSync(reason), () => this.doHeadlessSync(reason));
+    this.syncChain = next.catch(() => undefined);
+    return next;
+  }
+
+  private async doHeadlessSync(reason: string): Promise<void> {
     await this.boot();
     if (this.crews.count === 0) return;
     // Boot, or movement reported while the process was dead (D129): bring sharing back, not just a sync.
@@ -753,22 +782,60 @@ class Engine {
 
   async importBackup(file: File, recoveryKey: string): Promise<void> {
     const raw = unb64(await file.text());
+    if (raw.length < 24 + 16) throw new Error('invalid backup file');
     const plain = sodium().crypto_secretbox_open_easy(raw.subarray(24), raw.subarray(0, 24), unb64(recoveryKey.trim()));
-    const data = JSON.parse(fromUtf8(plain)) as { places: Place[]; trips: (Parameters<typeof db.saveTrip>[0] | null)[]; walks: Parameters<typeof db.saveWalk>[0][]; settings: Settings; lifetime?: unknown };
+    const data = JSON.parse(fromUtf8(plain)) as {
+      v?: unknown;
+      profile?: Partial<Profile> | null;
+      places?: Place[];
+      trips?: (Parameters<typeof db.saveTrip>[0] | null)[];
+      walks?: Parameters<typeof db.saveWalk>[0][];
+      visits?: Parameters<typeof db.saveVisit>[0][];
+      settings?: Settings;
+      lifetime?: unknown;
+    };
+    if (data.v !== 1 || !Array.isArray(data.places) || !Array.isArray(data.trips) || !Array.isArray(data.walks)) {
+      throw new Error('unsupported backup format');
+    }
+    if (data.profile && typeof data.profile.name === 'string') {
+      const cur = useApp.getState().me;
+      if (cur || (data.profile.avatar && data.profile.car)) {
+        const merged: Profile = {
+          ...(cur ?? { deviceId: this.me.deviceId, name: data.profile.name, avatar: data.profile.avatar!, car: data.profile.car! }),
+          ...data.profile,
+          deviceId: this.me.deviceId,
+        };
+        await this.saveProfile(merged);
+      }
+    }
     for (const p of data.places) await this.savePlace(normalizePlace(p as RawPlace, this.crews.ids));
     // Lifetime totals (D144): keep the one covering more; rows that ended before it are already counted in it.
     const life = mergeLifetime(await db.lifetime(), parseLifetime(data.lifetime));
     await db.putLifetime(life);
     for (const t of data.trips) if (t && t.endedAt >= life.before) await db.saveTrip(t);
-    for (const w of data.walks) if (w.endedAt >= life.before) await db.saveWalk(w);
+    for (const w of data.walks) if (w && w.endedAt >= life.before) await db.saveWalk(w);
+    if (Array.isArray(data.visits)) {
+      const existing = await db.visits();
+      const seen = new Set(existing.map((v) => `${v.t}:${v.placeKey}`));
+      for (const v of data.visits) {
+        if (!v || !Number.isFinite(v.t) || typeof v.placeKey !== 'string') continue;
+        if (!Number.isFinite(v.lat) || !Number.isFinite(v.lng)) continue;
+        const k = `${v.t}:${v.placeKey}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        await db.saveVisit(v);
+      }
+    }
     // Backups from before D52 carry the global sharing keys: sharing is per crew now, so they are dropped.
-    await this.saveSettings(splitLegacySharing(data.settings).settings);
+    if (data.settings) await this.saveSettings(splitLegacySharing(data.settings).settings);
   }
 
   // --- account deletion (X2) ----------------------------------------------------------------------------------------
 
   async deleteAccount(): Promise<void> {
     for (const id of this.crews.ids) await this.crews.leave(id).catch(() => undefined);
+    this.bootAppSub?.remove();
+    this.bootAppSub = null;
     for (const o of this.radioOffs) o();
     this.radioOffs = [];
     if (this.radioTimer) clearTimeout(this.radioTimer);
@@ -776,6 +843,8 @@ class Engine {
     if (this.windowTimer) clearTimeout(this.windowTimer);
     this.windowTimer = null;
     this.radioUntil = 0;
+    resetSos();
+    resetDelayOutbox();
     await this.tracking.stop().catch(() => undefined);
     if (useApp.getState().nav?.active) this.nav.end();
     else ghostStop();
@@ -799,11 +868,21 @@ class Engine {
     this.regroups.stop();
     this.musicQueues.stop();
     this.memories.stop();
+    this.places = [];
     useAsks.setState({ entries: [] });
+    useCheckIn.setState({ ask: null, alerts: {}, watchUntil: null, watchAsk: null });
+    useParking.setState({ state: { spot: null, noticed: false }, walk: null });
+    useMemories.setState({ rows: [], loaded: false, rev: 0, card: null });
+    useQuips.setState({ saved: [], received: [] });
+    useDriveAlong.setState({ session: null, invites: [], etaIn: {}, routes: {} });
+    useCompanionLive.setState({ live: {}, convoy: null });
+    useCopilot.setState({ role: null, peer: null, peerName: '', sid: null, sync: null, syncAt: 0, prompt: null, notice: null, stop: null });
+    useWalkie.setState({ recording: false, notice: null });
     this.meetups.reset();
     this.regroups.reset();
     this.musicQueues.reset();
     resetSongLog();
+    await deleteSupertonicVoice().catch(() => undefined);
     await db.wipeAll();
     resetExplore();
     await wipeOfflinePacks().catch(() => undefined);
@@ -836,6 +915,10 @@ class Engine {
       emoteDigest: {},
       chatUnread: {},
       nav: null,
+      navSummary: null,
+      lastTripEnd: null,
+      fix: null,
+      moments: [],
       mapboxKeyTrouble: null,
       customMapboxKey: false,
     });

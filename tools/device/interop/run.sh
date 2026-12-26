@@ -39,9 +39,14 @@ main() {
       else a shell monkey -p "$APP_ID" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; fi
       place
       flow android_create || { echo "interop: FAIL create" >&2; exit 1; }
-      maestro --udid "$ANDROID_SERIAL" hierarchy >"$OUT/hierarchy.txt" 2>/dev/null
-      local code
-      code="$(node "$ROOT/tools/device/interop/read-code.mjs" "$OUT/hierarchy.txt")" ||
+      local code="" try
+      # A dump now and then misses the code card although it is on screen.
+      for try in 1 2 3; do
+        maestro --udid "$ANDROID_SERIAL" hierarchy >"$OUT/hierarchy.txt" 2>/dev/null
+        code="$(node "$ROOT/tools/device/interop/read-code.mjs" "$OUT/hierarchy.txt")" && break
+        sleep 5
+      done
+      [ -n "$code" ] ||
         { echo "interop: could not read the code; it is in the screenshot under $OUT/android_create" >&2; exit 1; }
       echo "join code: $code"
       echo "next, in two shells:"

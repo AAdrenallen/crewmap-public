@@ -138,21 +138,40 @@ function touchIdle(): void {
   }, IDLE_RELEASE_MS);
 }
 
-/** Release ONNX sessions and free ~200 MB RAM when idle or disabled. */
+/** Release ONNX sessions and free ~200 MB RAM when idle or disabled. Serialized with active synthesis. */
 export async function releaseSupertonic(): Promise<void> {
   if (idleTimer) {
     clearTimeout(idleTimer);
     idleTimer = null;
   }
-  const p = enginePromise;
-  enginePromise = null;
-  if (!p) return;
-  try {
-    const e = await p;
-    await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
-  } catch {
-    // ignore release errors
-  }
+  const run = synthChain.then(
+    async (): Promise<string | null> => {
+      const p = enginePromise;
+      enginePromise = null;
+      if (!p) return null;
+      try {
+        const e = await p;
+        await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
+      } catch {
+        // ignore release errors
+      }
+      return null;
+    },
+    async (): Promise<string | null> => {
+      const p = enginePromise;
+      enginePromise = null;
+      if (!p) return null;
+      try {
+        const e = await p;
+        await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
+      } catch {
+        // ignore release errors
+      }
+      return null;
+    },
+  );
+  synthChain = run.catch(() => null);
+  await run;
 }
 
 async function loadEngine(): Promise<LoadedEngine> {
@@ -324,7 +343,16 @@ async function synthesizeCached(pack: VoicePack, proc: string, named: boolean): 
   const e = await loadEngine();
   if (e.pack !== pack) return null; // replaced or deleted while this phrase waited
   touchIdle();
-  await cached.write(encodeWav16(await runModel(e, proc, named), e.sampleRate));
+  try {
+    await cached.write(encodeWav16(await runModel(e, proc, named), e.sampleRate));
+  } catch (err) {
+    try {
+      if (cached.exists) cached.delete();
+    } catch {
+      // ignore cleanup errors
+    }
+    throw err;
+  }
   pruneCache();
   touchIdle();
   return cached.uri;

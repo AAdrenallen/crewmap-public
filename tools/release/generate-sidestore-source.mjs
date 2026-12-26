@@ -4,8 +4,8 @@
 //   node tools/release/generate-sidestore-source.mjs \
 //     --ipa CrewMap-iOS.ipa --version 1.0.0 --build 1 --bundle-id app.crewmap.preview \
 //     --download-url https://.../CrewMap-iOS.ipa --source-url https://.../sidestore.json \
-//     --icon-url https://.../icon.png [--existing live-sidestore.json] --out sidestore.json
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+//     --icon-url https://.../icon.png --out sidestore.json
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function buildSideStoreSource(opts) {
@@ -51,36 +51,26 @@ export function buildSideStoreSource(opts) {
             localizedDescription: versionDescription,
             downloadURL,
             size,
-            minOSVersion: '16.0',
+            minOSVersion: '16.4',
             ...(sha256 ? { sha256 } : {}),
           },
         ],
         appPermissions: {
-          entitlements: [
-            'com.apple.developer.associated-domains',
-          ],
+          entitlements: [],
           privacy: {
             NSLocationWhenInUseUsageDescription: 'Share live location with your circle and provide turn-by-turn navigation.',
             NSLocationAlwaysAndWhenInUseUsageDescription: 'Detect drives and keep background location updates accurate with minimal battery draw.',
             NSMotionUsageDescription: 'Detect driving starts, stops, and road bumps locally.',
             NSMicrophoneUsageDescription: 'Record short voice emotes and convoy walkie-horn clips.',
             NSCameraUsageDescription: 'Scan a friend QR invite code to join a circle.',
+            NSPhotoLibraryAddUsageDescription: 'Save trip and outing recap cards to your photos.',
+            NSLocalNetworkUsageDescription: 'Connect directly to nearby crewmates on the same Wi-Fi.',
+            NSAppleMusicUsageDescription: 'Browse and control Apple Music playback while driving.',
           },
         },
       },
     ],
   };
-}
-
-/**
- * The same feed also carries other apps (Govori ships its entry from its own repo's workflow). Keep every app in the
- * feed that is live now except the one being rebuilt, so a CrewMap build never drops them.
- */
-export function keepOtherApps(source, existing) {
-  const others = (Array.isArray(existing?.apps) ? existing.apps : []).filter(
-    (a) => a?.bundleIdentifier && !source.apps.some((mine) => mine.bundleIdentifier === a.bundleIdentifier),
-  );
-  return others.length ? { ...source, apps: [...source.apps, ...others] } : source;
 }
 
 function arg(name, fallback = '') {
@@ -105,15 +95,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   }
   const size = statSync(ipa).size;
   const sha256 = shaFile ? readFileSync(shaFile, 'utf8').trim().split(/\s+/)[0] : undefined;
-  let json = buildSideStoreSource({ version, buildVersion, bundleIdentifier, downloadURL, sourceURL, iconURL, size, sha256 });
-  const existingFile = arg('existing');
-  if (existingFile && existsSync(existingFile)) {
-    try {
-      json = keepOtherApps(json, JSON.parse(readFileSync(existingFile, 'utf8')));
-    } catch {
-      console.warn(`${existingFile} is not valid JSON: writing the CrewMap-only feed`);
-    }
-  }
+  const json = buildSideStoreSource({ version, buildVersion, bundleIdentifier, downloadURL, sourceURL, iconURL, size, sha256 });
   writeFileSync(out, `${JSON.stringify(json, null, 2)}\n`);
   console.log(`sidestore source written: ${out} (${size} bytes, ${bundleIdentifier} v${version}+${buildVersion})`);
 }

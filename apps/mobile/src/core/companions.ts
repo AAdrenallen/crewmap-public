@@ -325,7 +325,9 @@ export class Companions {
         }
         if (s.driving !== prev.driving) this.parkedSince = s.driving ? null : Date.now();
         if (s.allFriends !== prev.allFriends) this.checkBatteries();
-        if (s.nav?.active !== prev.nav?.active && !s.nav?.active) void this.endEtaShares('arrived');
+        if (s.nav?.active !== prev.nav?.active && !s.nav?.active) {
+          void this.endEtaShares(s.navSummary?.arrived ? 'arrived' : 'cancelled');
+        }
         if (s.nav?.active !== prev.nav?.active) this.onNavToggle(!!s.nav?.active);
         if (s.nav?.progress !== prev.nav?.progress) void this.nearTick();
         if (s.nav?.active && prev.nav?.active && s.nav.route.id !== prev.nav.route.id) this.onRouteChanged();

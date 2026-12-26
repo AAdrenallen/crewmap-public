@@ -125,8 +125,8 @@ export class HazardService {
     this.quebecAt = now;
     const ctx: FetchContext = { bbox, now, reason: fast ? 'driving' : 'chore' };
     const [qc, mtl, bc, awc, wf, fl, osm] = await Promise.all([
-      this.d.quebec.fetch(ctx),
-      this.d.montreal ? this.d.montreal.fetch(ctx) : Promise.resolve([]),
+      this.d.quebec.fetch(ctx).catch(() => []),
+      this.d.montreal ? this.d.montreal.fetch(ctx).catch(() => []) : Promise.resolve([]),
       this.d.drivebc ? this.d.drivebc.fetch(ctx).catch(() => []) : Promise.resolve([]),
       this.d.awc ? this.d.awc.fetch(ctx).catch(() => []) : Promise.resolve([]),
       this.d.wildfire ? this.d.wildfire.fetch(ctx).catch(() => []) : Promise.resolve([]),
