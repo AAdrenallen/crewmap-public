@@ -4,8 +4,8 @@
 //   node tools/release/generate-sidestore-source.mjs \
 //     --ipa CrewMap-iOS.ipa --version 1.0.0 --build 1 --bundle-id app.crewmap.preview \
 //     --download-url https://.../CrewMap-iOS.ipa --source-url https://.../sidestore.json \
-//     --icon-url https://.../icon.png --out sidestore.json
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+//     --icon-url https://.../icon.png [--existing live-sidestore.json] --out sidestore.json
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export function buildSideStoreSource(opts) {
@@ -73,6 +73,17 @@ export function buildSideStoreSource(opts) {
   };
 }
 
+/**
+ * The same feed also carries other apps (Govori ships its entry from its own repo's workflow). Keep every app in the
+ * feed that is live now except the one being rebuilt, so a CrewMap build never drops them.
+ */
+export function keepOtherApps(source, existing) {
+  const others = (Array.isArray(existing?.apps) ? existing.apps : []).filter(
+    (a) => a?.bundleIdentifier && !source.apps.some((mine) => mine.bundleIdentifier === a.bundleIdentifier),
+  );
+  return others.length ? { ...source, apps: [...source.apps, ...others] } : source;
+}
+
 function arg(name, fallback = '') {
   const idx = process.argv.indexOf(`--${name}`);
   return idx >= 0 && idx + 1 < process.argv.length ? process.argv[idx + 1] : fallback;
@@ -95,7 +106,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   }
   const size = statSync(ipa).size;
   const sha256 = shaFile ? readFileSync(shaFile, 'utf8').trim().split(/\s+/)[0] : undefined;
-  const json = buildSideStoreSource({ version, buildVersion, bundleIdentifier, downloadURL, sourceURL, iconURL, size, sha256 });
+  let json = buildSideStoreSource({ version, buildVersion, bundleIdentifier, downloadURL, sourceURL, iconURL, size, sha256 });
+  const existingFile = arg('existing');
+  if (existingFile && existsSync(existingFile)) {
+    try {
+      json = keepOtherApps(json, JSON.parse(readFileSync(existingFile, 'utf8')));
+    } catch {
+      console.warn(`${existingFile} is not valid JSON: writing the CrewMap-only feed`);
+    }
+  }
   writeFileSync(out, `${JSON.stringify(json, null, 2)}\n`);
   console.log(`sidestore source written: ${out} (${size} bytes, ${bundleIdentifier} v${version}+${buildVersion})`);
 }

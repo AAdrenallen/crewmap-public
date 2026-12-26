@@ -103,8 +103,13 @@ jobs:
 
       - name: Generate SideStore source feed
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           REPO="${{ github.repository }}"
+          # Other apps in the live feed (Govori) stay: take what is published now and keep every app but this one.
+          rm -f live-sidestore.json
+          gh release download ios-preview -R "$REPO" -p sidestore.json -O live-sidestore.json || echo "no live feed yet"
           node tools/release/generate-sidestore-source.mjs \
             --ipa apps/mobile/ios/out/CrewMap-iOS.ipa \
             --sha256-file apps/mobile/ios/out/CrewMap-iOS.ipa.sha256 \
@@ -114,6 +119,7 @@ jobs:
             --download-url "https://github.com/$REPO/releases/download/ios-preview/CrewMap-iOS.ipa" \
             --source-url "https://github.com/$REPO/releases/download/ios-preview/sidestore.json" \
             --icon-url "https://raw.githubusercontent.com/$REPO/main/apps/mobile/assets/icon.png" \
+            --existing live-sidestore.json \
             --out apps/mobile/ios/out/sidestore.json
 
       - name: Upload SideStore IPA + source JSON to ios-preview release
