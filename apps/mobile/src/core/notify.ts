@@ -115,7 +115,15 @@ async function applyLocale(): Promise<void> {
       { identifier: ACTION.pingOmw, buttonTitle: t('notif.pingOmw'), options: bg },
       { identifier: ACTION.pingHere, buttonTitle: t('ping.here'), options: bg },
     ]),
-    Notifications.setNotificationCategoryAsync(CATEGORY.overlayAsk, [{ identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } }]),
+    ...(Platform.OS === 'android'
+      ? [Notifications.setNotificationCategoryAsync(CATEGORY.overlayAsk, [{ identifier: ACTION.overlayOff, buttonTitle: t('ovl.always'), options: { ...bg, isDestructive: true } }])]
+      : []),
+    // SOS actions (D80): parity with Android SosAlertActivity buttons (Route / Mute / Dismiss).
+    Notifications.setNotificationCategoryAsync(CATEGORY.sos, [
+      { identifier: ACTION.sosRoute, buttonTitle: t('sos.route'), options: { opensAppToForeground: true } },
+      { identifier: ACTION.sosMute, buttonTitle: t('sos.muteRow'), options: { ...bg, isDestructive: true } },
+      { identifier: ACTION.sosDismiss, buttonTitle: t('sos.dismiss'), options: bg },
+    ]),
     // Safety check-in (D66): one big answer, from the lock screen too.
     Notifications.setNotificationCategoryAsync(CATEGORY.checkIn, [{ identifier: ACTION.imOk, buttonTitle: t('checkIn.ok'), options: bg }]),
     // Passenger Co-Pilot quick-actions on iOS (replaces Android's floating bubble when backgrounded).
@@ -171,7 +179,7 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
       title,
       body,
       data: { ...data },
-      ...(sos ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}),
+      ...(sos && Platform.OS === 'android' ? { priority: Notifications.AndroidNotificationPriority.MAX, sticky: true } : {}),
       ...(categoryIdentifier ? { categoryIdentifier } : {}),
       ...(Platform.OS === 'ios'
         ? {
@@ -186,25 +194,60 @@ export async function notify(title: string, body: string, opts: { channel?: 'cir
   });
 }
 
+const scheduledReminders = new Map<string, { at: number; title: string; body: string; opts: { data?: NotifData; silent?: boolean } }>();
+const reminderGen = new Map<string, number>();
+
+/** Prune already-past reminders so the in-memory map stays bounded over long sessions. */
+function pruneScheduledReminders(now: number): void {
+  for (const [id, r] of scheduledReminders) {
+    if (r.at <= now) scheduledReminders.delete(id);
+  }
+  if (scheduledReminders.size > 64) {
+    for (const id of scheduledReminders.keys()) {
+      scheduledReminders.delete(id);
+      if (scheduledReminders.size <= 64) break;
+    }
+  }
+}
+
 /**
  * A local notification at a future time (D115 leave reminders). Same identifier = replaces the earlier one. Android
  * may deliver it a little late without the exact-alarm permission; callers schedule an earlier heads-up for that.
  */
 export async function notifyAt(identifier: string, at: number, title: string, body: string, opts: { data?: NotifData; silent?: boolean } = {}): Promise<void> {
-  if (at <= Date.now()) return;
-  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
-  if (isBackgroundQuietDriving()) {
-    // Rescheduled (or shown, if its time passed) when the drive ends (D142).
-    hold({ title, body, data: opts.data ?? {}, identifier, silent: opts.silent, at });
+  const now = Date.now();
+  pruneScheduledReminders(now);
+  const gen = (reminderGen.get(identifier) ?? 0) + 1;
+  reminderGen.set(identifier, gen);
+  if (at <= now) {
+    scheduledReminders.delete(identifier);
     return;
   }
+  await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
+  if (reminderGen.get(identifier) !== gen) return;
+  const data = { ...(opts.data ?? {}) };
+  if (isBackgroundQuietDriving()) {
+    scheduledReminders.delete(identifier);
+    // Rescheduled (or shown, if its time passed) when the drive ends (D142).
+    hold({ title, body, data, identifier, silent: opts.silent, at });
+    return;
+  }
+  watchQuiet();
   await syncNotificationLocale();
+  if (reminderGen.get(identifier) !== gen) return;
+  if (isBackgroundQuietDriving()) {
+    scheduledReminders.delete(identifier);
+    hold({ title, body, data, identifier, silent: opts.silent, at });
+    return;
+  }
+  const categoryIdentifier = categoryFor(data);
   await Notifications.scheduleNotificationAsync({
     identifier,
     content: {
       title,
       body,
-      data: { ...(opts.data ?? {}) },
+      data,
+      ...(categoryIdentifier ? { categoryIdentifier } : {}),
       ...(Platform.OS === 'ios' ? { sound: opts.silent ? false : 'default', interruptionLevel: opts.silent ? 'passive' : 'active' } : opts.silent ? { sound: false } : {}),
     },
     trigger: {
@@ -213,6 +256,9 @@ export async function notifyAt(identifier: string, at: number, title: string, bo
       ...(Platform.OS === 'android' ? { channelId: opts.silent ? 'circleQuiet' : 'crew' } : {}),
     },
   });
+  if (reminderGen.get(identifier) === gen) {
+    scheduledReminders.set(identifier, { at, title, body, opts: { data, ...(opts.silent ? { silent: true } : {}) } });
+  }
 }
 
 /** An ongoing (sticky, silent) notification on the 'arrivals' channel; same identifier = updated in place (D122). Its
@@ -251,12 +297,15 @@ export async function cancelNotif(identifier: string, dismiss = true): Promise<v
     overlayAskTimer = null;
   }
   held = dropHeld(held, identifier);
+  reminderGen.set(identifier, (reminderGen.get(identifier) ?? 0) + 1);
+  scheduledReminders.delete(identifier);
   await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => undefined);
   if (dismiss) await Notifications.dismissNotificationAsync(identifier).catch(() => undefined);
 }
 
 /** After the overlay is closed by hand: a quiet prompt that can switch it off for good (ignoring it means "this time only"). */
 export async function postOverlayAsk(): Promise<void> {
+  if (Platform.OS !== 'android') return;
   await syncNotificationLocale();
   if (overlayAskTimer) {
     clearTimeout(overlayAskTimer);
@@ -271,9 +320,8 @@ export async function postOverlayAsk(): Promise<void> {
       categoryIdentifier: CATEGORY.overlayAsk,
       sound: false,
       priority: Notifications.AndroidNotificationPriority.LOW,
-      ...(Platform.OS === 'ios' ? { interruptionLevel: 'passive' } : {}),
     },
-    trigger: Platform.OS === 'android' ? ({ channelId: 'arrivals', seconds: 1 } as Notifications.NotificationTriggerInput) : null,
+    trigger: { channelId: 'arrivals', seconds: 1 } as Notifications.NotificationTriggerInput,
   });
   overlayAskTimer = setTimeout(() => {
     overlayAskTimer = null;
@@ -319,11 +367,24 @@ async function flushHeld(): Promise<void> {
   }
 }
 
+function holdPendingReminders(): void {
+  const now = Date.now();
+  for (const [id, r] of [...scheduledReminders.entries()]) {
+    scheduledReminders.delete(id);
+    if (r.at <= now) continue;
+    const isSafety = r.opts.data?.type !== undefined && SAFETY_NOTIF_TYPES.has(r.opts.data.type);
+    if (isSafety) continue;
+    void Notifications.cancelScheduledNotificationAsync(id).catch(() => undefined);
+    hold({ title: r.title, body: r.body, data: r.opts.data ?? {}, identifier: id, silent: r.opts.silent, at: r.at });
+  }
+}
+
 function onQuietMaybeChanged(): void {
   const quiet = isBackgroundQuietDriving();
   if (quiet === wasQuiet) return;
   wasQuiet = quiet;
-  if (!quiet) void flushHeld().catch(() => undefined);
+  if (quiet) holdPendingReminders();
+  else void flushHeld().catch(() => undefined);
   for (const l of quietListeners) l();
 }
 

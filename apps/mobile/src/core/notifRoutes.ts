@@ -16,6 +16,8 @@ export interface NotifData {
   /** Emote preset, for "send back". */
   preset?: string;
   placeName?: string;
+  /** Suppresses SOS action buttons for ended or muted notices. */
+  noActions?: string;
 }
 
 export const ACTION = {
@@ -31,13 +33,16 @@ export const ACTION = {
   copilotPothole: 'copilotPothole',
   copilotOpen: 'copilotOpen',
   overlayOff: 'overlayOff',
+  sosRoute: 'sosRoute',
+  sosMute: 'sosMute',
+  sosDismiss: 'sosDismiss',
 } as const;
 /** Quick pings offered on every emote notification next to "Send back" (Android shows at most 3 buttons). */
 export const PING_ACTIONS: Record<string, string> = { [ACTION.pingThink]: 'thinkingOfYou', [ACTION.pingOmw]: 'onMyWay', [ACTION.pingHere]: 'imHere' };
-export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot', overlayAsk: 'overlayAsk', crewPing: 'crewPing' } as const;
+export const CATEGORY = { chat: 'chat', arrival: 'arrival', emote: 'emote', checkIn: 'checkIn', copilot: 'copilot', overlayAsk: 'overlayAsk', crewPing: 'crewPing', sos: 'sos' } as const;
 
 const TYPES: readonly string[] = ['overlay', 'emote', 'chat', 'arrival', 'departure', 'hazard', 'trip', 'moment', 'crash', 'driveAlong', 'friendAlert', 'parked', 'sos', 'music', 'copilot', 'crewPing'];
-const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName'] as const;
+const KEYS = ['friendId', 'hazardId', 'tripId', 'placeId', 'chatId', 'preset', 'placeName', 'noActions'] as const;
 
 /** Narrows an untyped notification payload to NotifData (string fields only). */
 export function readData(raw: unknown): NotifData {
@@ -97,6 +102,8 @@ export function categoryFor(d: NotifData): string | undefined {
   if (d.type === 'copilot') return CATEGORY.copilot;
   // Ping crew (D139): one-tap "On my way" / "I'm here" back to the pinger.
   if (d.type === 'crewPing' && d.friendId) return CATEGORY.crewPing;
+  // SOS (D80): Route / Mute / Dismiss actions on iOS (and Android fallback notifications), never on ended/muted notices.
+  if (d.type === 'sos' && d.friendId && d.noActions !== '1') return CATEGORY.sos;
   return undefined;
 }
 
@@ -112,11 +119,17 @@ export type NotifCommand =
   | { kind: 'sendBack'; friendId: string; preset: string }
   | { kind: 'checkInOk' }
   | { kind: 'overlayOff' }
-  | { kind: 'copilotFlag'; hazard: 'brake' | 'pothole' };
+  | { kind: 'copilotFlag'; hazard: 'brake' | 'pothole' }
+  | { kind: 'sosRoute'; friendId: string }
+  | { kind: 'sosMute'; friendId: string }
+  | { kind: 'sosDismiss'; friendId: string };
 
 /** Maps a notification response (tap or action button) to what the app should do. */
 export function commandFor(actionId: string, d: NotifData, userText?: string): NotifCommand | null {
   if (actionId === ACTION.overlayOff) return { kind: 'overlayOff' };
+  if (actionId === ACTION.sosRoute && d.friendId) return { kind: 'sosRoute', friendId: d.friendId };
+  if (actionId === ACTION.sosMute && d.friendId) return { kind: 'sosMute', friendId: d.friendId };
+  if (actionId === ACTION.sosDismiss && d.friendId) return { kind: 'sosDismiss', friendId: d.friendId };
   if (actionId === ACTION.copilotBrake && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'brake' };
   if (actionId === ACTION.copilotPothole && d.type === 'copilot') return { kind: 'copilotFlag', hazard: 'pothole' };
   if (actionId === ACTION.copilotOpen && d.type === 'copilot') return { kind: 'open', path: '/copilot' };

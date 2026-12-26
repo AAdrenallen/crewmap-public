@@ -58,8 +58,9 @@ import { isCopilotPassenger, useCopilot } from './copilotGate';
 import { pullCollabEdits } from './placeCollab';
 import { resetSongLog, startSongLog } from './postcard';
 
-/** Radio governor: linger before closing (late acks, a quick re-open of the app), and a wake window's length. */
+/** Radio governor: linger before closing (late acks, quick re-open); iOS narrows faster before JS suspends. */
 const RADIO_LINGER_MS = 180_000;
+const RADIO_LINGER_MS_IOS = 10_000;
 const RADIO_WINDOW_MS = 45_000;
 
 /** Montréal offset for stats day boundaries, from the device's current offset. */
@@ -290,10 +291,19 @@ class Engine {
     this.tracking.onProfileChange = () => this.governRadio();
     this.tracking.beforeSend = () => this.radioWindow();
     this.tracking.onBackgroundFix = () => {
-      if (this.crews.started) return;
       if (platform.os !== 'ios') return;
-      if (this.tracking.currentProfile === 'still') {
-        const now = Date.now();
+      const now = Date.now();
+      if (this.crews.started) {
+        // In sentinel mode on iOS, check/sync in place without exiting sentinel (exiting reopens all relays and risks
+        // freezing windowTimer before re-narrowing).
+        if (this.radioMode === 'sentinel' && now - this.lastStillBgSyncAt >= 5 * 60_000) {
+          this.lastStillBgSyncAt = now;
+          void this.crews.catchUp().catch(() => undefined);
+        }
+        return;
+      }
+      const p = this.tracking.currentProfile;
+      if (p !== 'driving' && p !== 'navigating') {
         if (now - this.lastStillBgSyncAt < 15 * 60_000) return;
         this.lastStillBgSyncAt = now;
       }
@@ -384,7 +394,7 @@ class Engine {
     this.radioTimer = setTimeout(() => {
       this.radioTimer = null;
       stopRelaysNow();
-    }, RADIO_LINGER_MS);
+    }, platform.os === 'ios' ? RADIO_LINGER_MS_IOS : RADIO_LINGER_MS);
   }
 
   /**

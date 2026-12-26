@@ -28,9 +28,83 @@ public class CrewmapMusicModule: Module {
 
   private static var player: MPMusicPlayerController { MPMusicPlayerController.systemMusicPlayer }
 
+  private static let artLock = NSLock()
+  private static var lastArtKey: String?
+  private static var lastArtUri: String?
+  private static var artInFlightKey: String?
+
+  private static func sanitizeArtKey(_ raw: String) -> String {
+    let cleaned = raw.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    return cleaned.isEmpty ? "item" : String(cleaned.prefix(40))
+  }
+
+  private static func nowPlayingArt(_ item: MPMediaItem) -> String? {
+    let rawKey = item.playbackStoreID.isEmpty ? String(item.persistentID) : item.playbackStoreID
+    let key = sanitizeArtKey(rawKey)
+    artLock.lock()
+    let cachedKey = lastArtKey
+    let cachedUri = lastArtUri
+    let inFlight = artInFlightKey
+    artLock.unlock()
+    if key == cachedKey, let uri = cachedUri, let u = URL(string: uri), FileManager.default.fileExists(atPath: u.path) {
+      return uri
+    }
+    if inFlight == key { return nil }
+    guard let art = item.artwork, let img = art.image(at: CGSize(width: 160, height: 160)) else {
+      return nil
+    }
+    artLock.lock()
+    artInFlightKey = key
+    artLock.unlock()
+    DispatchQueue.global(qos: .utility).async {
+      defer {
+        artLock.lock()
+        if artInFlightKey == key { artInFlightKey = nil }
+        artLock.unlock()
+      }
+      guard let data = img.jpegData(compressionQuality: 0.85) else { return }
+      let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("music-art", isDirectory: true)
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      let f = dir.appendingPathComponent("nowplaying-\(key).jpg")
+      if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+        for old in files where old.lastPathComponent.hasPrefix("nowplaying-") && old != f {
+          try? FileManager.default.removeItem(at: old)
+        }
+      }
+      guard (try? data.write(to: f, options: .atomic)) != nil else { return }
+      artLock.lock()
+      lastArtKey = key
+      lastArtUri = f.absoluteString
+      artLock.unlock()
+    }
+    return nil
+  }
+
+  private static func clearNowPlayingArt() {
+    artLock.lock()
+    let had = lastArtUri != nil || lastArtKey != nil
+    lastArtKey = nil
+    lastArtUri = nil
+    artInFlightKey = nil
+    artLock.unlock()
+    if had {
+      DispatchQueue.global(qos: .utility).async {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("music-art", isDirectory: true)
+        if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+          for old in files where old.lastPathComponent.hasPrefix("nowplaying-") {
+            try? FileManager.default.removeItem(at: old)
+          }
+        }
+      }
+    }
+  }
+
   private static func nowPlaying() -> [String: Any]? {
     let p = player
-    guard let item = p.nowPlayingItem else { return nil }
+    guard let item = p.nowPlayingItem else {
+      clearNowPlayingArt()
+      return nil
+    }
     var d: [String: Any] = [
       "pkg": "music",
       "app": "Apple Music",
@@ -41,6 +115,7 @@ public class CrewmapMusicModule: Module {
     ]
     if let t = item.title { d["title"] = t }
     if let a = item.artist { d["artist"] = a }
+    if let uri = nowPlayingArt(item) { d["art"] = uri }
     if item.playbackDuration > 0 { d["duration"] = item.playbackDuration * 1000 }
     if !item.playbackStoreID.isEmpty { d["storeId"] = item.playbackStoreID }
     return d
@@ -85,11 +160,16 @@ public class CrewmapMusicModule: Module {
             p.skipToNextItem()
             p.play()
           }
+          promise.resolve(true)
         } else {
           p.setQueue(with: d)
-          p.play()
+          p.prepareToPlay { err in
+            DispatchQueue.main.async {
+              if err == nil { p.play() }
+              promise.resolve(err == nil)
+            }
+          }
         }
-        promise.resolve(true)
       }
     }
 

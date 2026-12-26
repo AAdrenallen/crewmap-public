@@ -95,12 +95,15 @@ internal class MediaBridge(private val ctx: Context) {
 
   fun refresh() = pick(sessions())
 
-  /** The preferred app's session when it has one, else the playing one, else the most recent external session (never CrewMap). */
+  private fun isActive(st: PlaybackState?): Boolean =
+    st?.state == PlaybackState.STATE_PLAYING || st?.state == PlaybackState.STATE_BUFFERING
+
+  /** The preferred app's session when it has one, else the playing/buffering one, else the most recent external session (never CrewMap). */
   private fun pick(list: List<MediaController>) {
     val clean = list.filter { !isSelfPackage(it.packageName) }
     val pref = preferred()
     val next = clean.firstOrNull { it.packageName == pref }
-      ?: clean.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+      ?: clean.firstOrNull { isActive(it.playbackState) }
       ?: clean.firstOrNull()
     if (next?.sessionToken != current?.sessionToken) {
       current?.unregisterCallback(cb)
@@ -135,7 +138,7 @@ internal class MediaBridge(private val ctx: Context) {
   private fun publish() {
     if (!running) return
     val s = snapshot()
-    val key = s?.let { "${it["pkg"]}|${it["title"]}|${it["artist"]}|${it["playing"]}|${it["canNext"]}|${it["canPrev"]}|${it["canNextPlaylist"]}" }
+    val key = s?.let { "${it["pkg"]}|${it["title"]}|${it["artist"]}|${it["playing"]}|${it["canNext"]}|${it["canPrev"]}|${it["canNextPlaylist"]}|${it["duration"]}" }
     if (key == lastKey) return
     lastKey = key
     CrewmapBus.emit("onMedia", Bundle().apply {
@@ -153,6 +156,7 @@ internal class MediaBridge(private val ctx: Context) {
       putBoolean("canPrev", s["canPrev"] as Boolean)
       putBoolean("canNext", s["canNext"] as Boolean)
       putBoolean("canNextPlaylist", s["canNextPlaylist"] as Boolean)
+      (s["duration"] as? Long)?.let { putDouble("duration", it.toDouble()) }
     })
   }
 
@@ -223,13 +227,9 @@ internal class MediaBridge(private val ctx: Context) {
   fun control(action: String): Boolean {
     val pref = preferred()
     val list = sessions()
-    // Target the currently playing/buffering session first; only fall back to preferred or wake when nothing is playing.
-    val isActive = { st: PlaybackState? ->
-      st?.state == PlaybackState.STATE_PLAYING || st?.state == PlaybackState.STATE_BUFFERING
-    }
-    val playing = list.firstOrNull { !isSelfPackage(it.packageName) && isActive(it.playbackState) }
-    val c = playing
-      ?: (if (pref != null) list.firstOrNull { it.packageName == pref } else null)
+    // Match pick() priority: preferred app's session first, else playing/buffering, else most recent external session.
+    val c = (if (pref != null) list.firstOrNull { !isSelfPackage(it.packageName) && it.packageName == pref } else null)
+      ?: list.firstOrNull { !isSelfPackage(it.packageName) && isActive(it.playbackState) }
       ?: list.firstOrNull { !isSelfPackage(it.packageName) }
     if (c == null) {
       val wakePkg = pref ?: installed().firstOrNull()?.get("pkg")

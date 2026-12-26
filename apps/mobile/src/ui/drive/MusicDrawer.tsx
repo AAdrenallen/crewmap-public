@@ -2,8 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   BackHandler,
   Image,
+  Keyboard,
+  Linking,
   PanResponder,
   Pressable,
   ScrollView,
@@ -60,10 +63,35 @@ function MusicDrawerBody() {
   const crews = useApp((s) => s.crews);
   const allFriends = useApp((s) => s.allFriends);
 
-  const [hasAccess, setHasAccess] = useState(() => platform.os !== 'android' || platform.media.hasAccess());
+  const am = platform.media.appleMusic;
+  const [amAuth, setAmAuth] = useState<'granted' | 'denied' | 'undetermined'>(() => am?.auth() ?? 'denied');
+  const [hasAccess, setHasAccess] = useState(() => platform.media.hasAccess());
   const [apps, setApps] = useState(() => platform.media.installed());
   const [selectedPkg, setSelectedPkg] = useState<string | null>(() => platform.media.preferred());
+  const [kbHeight, setKbHeight] = useState(0);
+  const [openErr, setOpenErr] = useState('');
+  const browseGen = useRef(0);
+  const openRef = useRef(open);
+  openRef.current = open;
   useEffect(() => platform.media.onAppsChange?.(setApps), []);
+  useEffect(() => {
+    const showEv = platform.os === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = platform.os === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const sSub = Keyboard.addListener(showEv, (e) => setKbHeight(e.endCoordinates?.height ?? 0));
+    const hSub = Keyboard.addListener(hideEv, () => setKbHeight(0));
+    return () => {
+      sSub.remove();
+      hSub.remove();
+    };
+  }, []);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') return;
+      if (am) setAmAuth(am.auth());
+      setHasAccess(platform.media.hasAccess());
+    });
+    return () => sub.remove();
+  }, [am]);
   const [items, setItems] = useState<MediaBrowseItem[]>([]);
   const [folderStack, setFolderStack] = useState<{ id: string; title: string }[]>([]);
   const [loading, setLoading] = useState(false);
@@ -82,11 +110,12 @@ function MusicDrawerBody() {
 
   useEffect(() => {
     if (!open) return;
-    setHasAccess(platform.os !== 'android' || platform.media.hasAccess());
+    if (am) setAmAuth(am.auth());
+    setHasAccess(platform.media.hasAccess());
     dragY.setValue(0);
     slide.setValue(0);
     Animated.spring(slide, { toValue: 1, useNativeDriver: true, friction: 8, tension: 75 }).start();
-  }, [open, slide, dragY]);
+  }, [open, slide, dragY, am]);
 
   useEffect(() => {
     if (!open) return;
@@ -102,15 +131,19 @@ function MusicDrawerBody() {
   }, [open, folderStack.length, close]);
 
   const loadBrowse = useCallback(async () => {
-    if (!open || !activePkg || !platform.media.hasAccess()) {
+    const gen = ++browseGen.current;
+    if (!open || !activePkg || !hasAccess) {
       setItems([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
     // A player that refuses browsing still has its queue here.
-    setItems(await platform.media.browse(activePkg, currentParent).catch((e: unknown) => (e instanceof BrowseError ? e.items : [])));
+    const next = await platform.media.browse(activePkg, currentParent).catch((e: unknown) => (e instanceof BrowseError ? e.items : []));
+    if (browseGen.current !== gen || !openRef.current) return;
+    setItems(next);
     setLoading(false);
-  }, [open, activePkg, currentParent]);
+  }, [open, activePkg, currentParent, hasAccess]);
 
   useEffect(() => {
     void loadBrowse();
@@ -134,7 +167,8 @@ function MusicDrawerBody() {
   const chooseApp = (pkg: string) => {
     engine.musicQueues.setPlayerApp(pkg);
     setSelectedPkg(pkg);
-    setHasAccess(platform.os !== 'android' || platform.media.hasAccess());
+    if (am) setAmAuth(am.auth());
+    setHasAccess(platform.media.hasAccess());
     setFolderStack([]);
     setItems([]);
   };
@@ -218,6 +252,9 @@ function MusicDrawerBody() {
     </Pressable>
   );
 
+  const availH = Math.max(120, lay.height - insets.top - Math.max(insets.bottom + 24, kbHeight + 16));
+  const drawerBottom = Math.max(insets.bottom + 12, kbHeight + 8);
+
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.layer]}>
       <Pressable testID="music-drawer-backdrop" accessibilityRole="button" accessibilityLabel={t('common.close')} style={styles.backdrop} onPress={dismissAnimated} />
@@ -226,8 +263,8 @@ function MusicDrawerBody() {
         style={[
           styles.drawer,
           lay.wide
-            ? { right: insets.right + 12, bottom: insets.bottom + 12, width: Math.min(390, lay.width * 0.48), maxHeight: lay.height - insets.top - insets.bottom - 24 }
-            : { left: 10, right: 10, bottom: insets.bottom + 12, maxHeight: Math.min(540, lay.height * 0.68) },
+            ? { right: insets.right + 12, bottom: drawerBottom, width: Math.min(390, lay.width * 0.48), maxHeight: availH }
+            : { left: 10, right: 10, bottom: drawerBottom, maxHeight: Math.min(540, lay.height * 0.68, availH) },
           {
             backgroundColor: th.card,
             borderColor: th.border,
@@ -264,9 +301,18 @@ function MusicDrawerBody() {
                 accessibilityRole="button"
                 accessibilityLabel={t('music.openApp', { app: activeLabel })}
                 onPress={() => {
-                  if (platform.os === 'ios') void platform.media.openSplit(activePkg);
-                  else platform.media.playItem(activePkg, 'open', '');
-                  close();
+                  setOpenErr('');
+                  if (platform.os === 'ios') {
+                    void platform.media.openSplit(activePkg).then((res) => {
+                      if (!openRef.current) return;
+                      if (res !== 'none') close();
+                      else setOpenErr(t('mq.notInstalled', { app: activeLabel }));
+                    });
+                  } else if (platform.media.playItem(activePkg, 'open', '')) {
+                    close();
+                  } else {
+                    setOpenErr(t('mq.notInstalled', { app: activeLabel }));
+                  }
                 }}
                 style={[styles.openChip, { backgroundColor: th.cardAlt, borderColor: th.border }]}
               >
@@ -336,13 +382,43 @@ function MusicDrawerBody() {
                     ) : null}
                   </View>
                 </View>
-                {platform.media.hasAccess() && (
+                {platform.media.hasAccess() ? (
                   <View style={styles.transportRow}>
                     {transportBtn('prev', t('music.prev'), () => act('previous'), false, 'music-drawer-prev')}
                     {transportBtn(np?.playing ? 'pause' : 'play', t(np?.playing ? 'music.pause' : 'music.play'), () => act('toggle'), true, 'music-drawer-toggle')}
                     {transportBtn('next', t('music.next'), () => act('next'), false, 'music-drawer-next')}
                     {np?.canNextPlaylist && transportBtn('list', t('music.nextPlaylist'), () => act('nextPlaylist'), false, 'music-drawer-next-list')}
                   </View>
+                ) : platform.os === 'ios' && am && activePkg === 'music' && amAuth !== 'granted' ? (
+                  <View style={{ gap: 8, alignItems: 'center' }}>
+                    {amAuth === 'denied' && (
+                      <Text style={[type.caption, { color: th.textSoft, textAlign: 'center' }]}>{t('mq.amDenied')}</Text>
+                    )}
+                    <Pressable
+                      testID="music-drawer-am-allow"
+                      onPress={() => {
+                        if (amAuth === 'denied') {
+                          void Linking.openSettings().catch(() => undefined);
+                          return;
+                        }
+                        void am.requestAuth().then((st) => {
+                          setAmAuth(st);
+                          setHasAccess(platform.media.hasAccess());
+                          if (st === 'granted') void loadBrowse();
+                        });
+                      }}
+                      style={[styles.grantBtn, { backgroundColor: th.accent }]}
+                    >
+                      <Text style={[type.small, font('bold'), { color: th.onAccent }]}>
+                        {amAuth === 'denied' ? t('onb.openSettings') : t('mq.amAllow')}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : platform.os === 'ios' && activePkg !== 'music' ? (
+                  <Text style={[type.caption, { color: th.textSoft, textAlign: 'center' }]}>{t('music.iosThirdParty')}</Text>
+                ) : null}
+                {!!openErr && (
+                  <Text style={[type.caption, { color: th.danger, textAlign: 'center' }]}>{openErr}</Text>
                 )}
               </View>
             )}

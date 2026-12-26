@@ -50,7 +50,7 @@ export class DashcamController {
   private reconcileChain: Promise<void> = Promise.resolve();
   private running = false;
   private foreground = AppState.currentState === 'active';
-  private battery = { level: 100, charging: false };
+  private battery: { level: number | null; charging: boolean } = { level: 100, charging: false };
   private powerSave = false;
   private thermal: ThermalState = null;
   private lastFrameAt = 0;
@@ -167,7 +167,7 @@ export class DashcamController {
       this.stopPowerWatch();
       this.batteryOff = platform.power.onBattery((b) => {
         this.battery = b;
-        if ((useApp.getState().settings.dashcamChargingOnly && !b.charging) || b.level < 20) {
+        if ((useApp.getState().settings.dashcamChargingOnly && !b.charging) || (!b.charging && (b.level === null || b.level < 20))) {
           if (this.running) this.applyGate();
           return;
         }
@@ -191,7 +191,7 @@ export class DashcamController {
       driving: st.driving,
       charging: this.battery.charging,
       chargingOnly: st.settings.dashcamChargingOnly,
-      batteryPct: this.battery.level,
+      batteryPct: this.battery.level ?? (this.battery.charging ? 100 : 0),
       powerSave: this.powerSave,
       thermal: this.thermal,
       speedKmh,

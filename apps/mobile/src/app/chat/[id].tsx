@@ -280,11 +280,13 @@ export default function ChatScreen() {
 
   // Keyboard up: drop the nav-bar inset under the input (the keyboard covers it); keep the latest in view if following.
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => {
+    const showEv = platform.os === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = platform.os === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const show = Keyboard.addListener(showEv, () => {
       setKb(true);
       if (pinned.current) requestAnimationFrame(() => list.current?.scrollToEnd({ animated: true }));
     });
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKb(false));
+    const hide = Keyboard.addListener(hideEv, () => setKb(false));
     return () => {
       show.remove();
       hide.remove();

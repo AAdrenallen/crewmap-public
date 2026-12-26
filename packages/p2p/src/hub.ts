@@ -28,6 +28,8 @@ export const HUB = {
   /** Wi-Fi first (the hub's relay traffic then costs no mobile data), then the charger, then battery. */
   wifiBonus: 200,
   chargingBonus: 100,
+  /** Modest durability bonus for OSes with a persistent background FGS (Android), reducing hub churn on phone lock. */
+  bgBonus: 60,
   /** Peers considered for one group (the best-scored); beat entries kept is twice this. */
   maxGroup: 8,
   /** Home Wi-Fi warm links (D135 part 1). */
@@ -48,14 +50,16 @@ export interface HubStatus {
   bat: number | null;
   chg: boolean;
   wifi: boolean;
+  /** True when the OS keeps the app's background relay reliably alive (Android FGS); optional for legacy callers. */
+  bgStable?: boolean;
 }
 
-/** Hub fitness: Wi-Fi, then charging, then battery. null = never a hub (low battery off the charger, or unknown). */
+/** Hub fitness: Wi-Fi, then charging, then background durability & battery. null = never a hub (low battery off charger, or unknown). */
 export function hubScore(s: HubStatus): number | null {
   const known = s.bat !== null && Number.isFinite(s.bat);
   if (!s.chg && (!known || s.bat! < HUB.minBatteryPct)) return null;
   const bat = known ? Math.max(0, Math.min(100, Math.round(s.bat!))) : 50;
-  return (s.wifi ? HUB.wifiBonus : 0) + (s.chg ? HUB.chargingBonus : 0) + bat;
+  return (s.wifi ? HUB.wifiBonus : 0) + (s.chg ? HUB.chargingBonus : 0) + (s.bgStable ? HUB.bgBonus : 0) + bat;
 }
 
 export interface HubCandidate {
@@ -288,7 +292,7 @@ export class GroupHub {
   }
 
   setStatus(s: HubStatus): void {
-    if (s.bat === this.status.bat && s.chg === this.status.chg && s.wifi === this.status.wifi) return;
+    if (s.bat === this.status.bat && s.chg === this.status.chg && s.wifi === this.status.wifi && s.bgStable === this.status.bgStable) return;
     this.status = { ...s };
     this.evaluate(true);
     this.poke();
@@ -424,7 +428,7 @@ export class GroupHub {
       if (old !== null) this.beats.delete(old);
     }
     const list = (x: unknown) => (Array.isArray(x) ? x.filter(isStr).slice(0, HUB.maxGroup) : null);
-    const maxScore = HUB.wifiBonus + HUB.chargingBonus + 100;
+    const maxScore = HUB.wifiBonus + HUB.chargingBonus + HUB.bgBonus + 100;
     const rawScore = typeof b.s === 'number' && Number.isInteger(b.s) && b.s >= HUB.minBatteryPct && b.s <= maxScore ? b.s : null;
     this.beats.set(sender, {
       score: rawScore,

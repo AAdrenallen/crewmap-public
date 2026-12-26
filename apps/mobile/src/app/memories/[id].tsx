@@ -11,7 +11,7 @@ import { formatClock, formatKm } from '@crewmap/shared/units';
 import { engine } from '../../core/engine';
 import { loadMemory, memoryTz, photoUri, useMemories, type StoredMemory } from '../../core/memories';
 import { useApp } from '../../core/store';
-import { MODAL_ORIENTATIONS } from '../../ui/afterModal';
+import { MODAL_ORIENTATIONS, afterModal } from '../../ui/afterModal';
 import { ConfirmSheet } from '../../ui/ConfirmSheet';
 import { Bouncy, Button, Card, EmptyState, Field, IconButton, ScreenHeader, SectionLabel, Toast } from '../../ui/kit';
 import { Icon, type IconName } from '../../ui/kitIcons';
@@ -44,6 +44,16 @@ export default function MemoryScreen() {
   const [confirm, setConfirm] = useState(false);
   const [photoAsk, setPhotoAsk] = useState(false);
   const [pendingRemoveH, setPendingRemoveH] = useState<string | null>(null);
+  const viewerSeqRef = useRef(0);
+  useEffect(() => {
+    if (viewer) viewerSeqRef.current++;
+  }, [viewer]);
+  useEffect(
+    () => () => {
+      viewerSeqRef.current++;
+    },
+    [],
+  );
   /** Deleting: the memory goes before the screen does, which must not read as "gone". */
   const [leaving, setLeaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -96,7 +106,7 @@ export default function MemoryScreen() {
       const ok = uri ? await platform.photos.share(uri, 'image/png', memoryTitle({ ...(mem.title ? { title: mem.title } : {}), start: mem.outing.start })).catch(() => false) : false;
       if (!ok) setToast(t('mem.shareFailed'));
     } finally {
-      if (uri) {
+      if (uri && platform.os !== 'ios') {
         try {
           const { File } = await import('expo-file-system');
           new File(uri).delete();
@@ -288,9 +298,12 @@ export default function MemoryScreen() {
                   label={t('mem.photo.remove')}
                   onPress={() => {
                     const h = viewing.h;
+                    const seq = ++viewerSeqRef.current;
                     setViewer(null);
                     setPendingRemoveH(h);
-                    setTimeout(() => setPhotoAsk(true), 250);
+                    afterModal(() => {
+                      if (viewerSeqRef.current === seq) setPhotoAsk(true);
+                    });
                   }}
                 />
               )}

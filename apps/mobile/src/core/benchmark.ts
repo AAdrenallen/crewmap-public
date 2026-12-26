@@ -8,7 +8,7 @@ type Mode = PhaseResult['mode'];
 
 interface Sample {
   t: number;
-  battery: number;
+  battery: number | null;
   charging: boolean;
   staleness: number[];
   fps: number | null;
@@ -137,8 +137,9 @@ class Benchmark {
 
   private summarise(m: Mode, hours: number): PhaseResult {
     const s = this.samples[m].filter((x) => !x.charging);
-    const first = s[0];
-    const last = s[s.length - 1];
+    const batSamples = s.filter((x): x is Sample & { battery: number } => x.battery !== null);
+    const first = batSamples[0];
+    const last = batSamples[batSamples.length - 1];
     const h = first && last ? (last.t - first.t) / 3600_000 : 0;
     const d = this.deliveries[m];
     const fps = s.map((x) => x.fps).filter((x): x is number => x !== null);

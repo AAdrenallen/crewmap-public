@@ -459,14 +459,15 @@ export class MusicQueues {
 
   // --- resolution tiers (D148) -----------------------------------------------------------------------------------
 
-  /** The provider the player plays with: the picked app, else the active session's app, else Apple Music on iOS. */
+  /** The provider the player plays with: the picked app, else the active session's app, else Apple Music (if installed) on iOS. */
   playerApp(): ProviderId {
     const pref = platform.media.preferred();
     if (pref) return providerOf(pref);
     const cur = platform.media.current();
     if (cur?.pkg) return providerOf(cur.pkg);
-    if (platform.os === 'ios') return 'apple';
-    const first = platform.media.installed().find((a) => providerOf(a.pkg) !== 'other');
+    const installed = platform.media.installed();
+    if (platform.os === 'ios' && installed.some((a) => providerOf(a.pkg) === 'apple')) return 'apple';
+    const first = installed.find((a) => providerOf(a.pkg) !== 'other');
     return first ? providerOf(first.pkg) : 'other';
   }
 

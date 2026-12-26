@@ -26,38 +26,51 @@ TaskManager.defineTask<{ eventType: Location.GeofencingEventType; region: Locati
 );
 
 let appliedKey: string | null = null;
+let chain: Promise<void> = Promise.resolve();
+const serial = (fn: () => Promise<void>): Promise<void> => {
+  const run = chain.then(fn, fn);
+  chain = run.catch(() => undefined);
+  return run;
+};
 
 export const iosGeofence: GeofenceService = {
-  set: async (regions) => {
-    const capped = regions.slice(0, MAX_GEOFENCES_IOS);
-    const key = capped.map((r) => `${r.id}:${r.lat.toFixed(5)},${r.lng.toFixed(5)}:${Math.round(r.radiusM)}`).join('|');
-    if (key === appliedKey) return;
-    if (capped.length === 0) {
-      if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) {
-        await Location.stopGeofencingAsync(GEOFENCE_TASK);
+  set: (regions) =>
+    serial(async () => {
+      const capped = regions.slice(0, MAX_GEOFENCES_IOS);
+      const key = capped.map((r) => `${r.id}:${r.lat.toFixed(5)},${r.lng.toFixed(5)}:${Math.round(r.radiusM)}`).join('|');
+      let started: boolean | null;
+      try {
+        started = await Location.hasStartedGeofencingAsync(GEOFENCE_TASK);
+      } catch {
+        started = null;
       }
+      if (started !== null && key === appliedKey && (capped.length === 0 ? !started : started)) return;
+      appliedKey = null;
+      if (capped.length === 0) {
+        if (started !== false) {
+          await Location.stopGeofencingAsync(GEOFENCE_TASK).catch(() => undefined);
+        }
+        appliedKey = key;
+        return;
+      }
+      await Location.startGeofencingAsync(
+        GEOFENCE_TASK,
+        capped.map((r) => ({
+          identifier: r.id,
+          latitude: r.lat,
+          longitude: r.lng,
+          radius: Math.max(100, r.radiusM),
+          notifyOnEnter: true,
+          notifyOnExit: true,
+        })),
+      );
       appliedKey = key;
-      return;
-    }
-    await Location.startGeofencingAsync(
-      GEOFENCE_TASK,
-      capped.map((r) => ({
-        identifier: r.id,
-        latitude: r.lat,
-        longitude: r.lng,
-        radius: Math.max(100, r.radiusM),
-        notifyOnEnter: true,
-        notifyOnExit: true,
-      })),
-    );
-    appliedKey = key;
-  },
-  clear: async () => {
-    if (await Location.hasStartedGeofencingAsync(GEOFENCE_TASK).catch(() => false)) {
-      await Location.stopGeofencingAsync(GEOFENCE_TASK);
-    }
-    appliedKey = null;
-  },
+    }),
+  clear: () =>
+    serial(async () => {
+      await Location.stopGeofencingAsync(GEOFENCE_TASK).catch(() => undefined);
+      appliedKey = null;
+    }),
   onEvent: (cb) => {
     listeners.add(cb);
     if (pending.length > 0) {

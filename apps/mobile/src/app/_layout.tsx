@@ -7,6 +7,7 @@ import { routeOf } from '../core/errorScrub';
 import * as Notifications from 'expo-notifications';
 import { Stack, router as rootRouter, useRouter, useSegments } from 'expo-router';
 import { t } from '@crewmap/shared/i18n';
+import { sosMuteFor } from '@crewmap/shared/safety';
 import type { EmotePreset } from '@crewmap/shared/emotes';
 import * as SplashScreen from 'expo-splash-screen';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -29,6 +30,7 @@ import { CrashCountdown } from '../ui/safety/CrashCountdown';
 import { RingBanner } from '../ui/safety/RingBanner';
 import { answerCheckIn } from '../core/checkIn';
 import { turnOffOverlay } from '../core/overlay';
+import { getSosAlert, silenceSosAlarm } from '../core/sos';
 import { commandFor, navigatePath, readData, type NotifCommand, type NotifData } from '../core/notifRoutes';
 import { syncNotificationLocale } from '../core/notify';
 import { useApp } from '../core/store';
@@ -89,6 +91,21 @@ async function execute(cmd: NotifCommand, data: NotifData): Promise<void> {
       await engine.copilot.flag(cmd.hazard);
       engine.copilot.refreshBubble();
       return;
+    case 'sosRoute': {
+      const a = getSosAlert(cmd.friendId);
+      const name = useApp.getState().allFriends[cmd.friendId]?.profile.name ?? '';
+      rootRouter.push((a && a.lat !== null && a.lng !== null ? navigatePath(name, a.lat, a.lng) : `/friend/${encodeURIComponent(cmd.friendId)}`) as never);
+      return;
+    }
+    case 'sosMute': {
+      const mutes = useApp.getState().settings.sosMutes ?? {};
+      void engine.saveSettings({ sosMutes: { ...mutes, [cmd.friendId]: sosMuteFor('1h', Date.now()) } });
+      silenceSosAlarm(cmd.friendId);
+      return;
+    }
+    case 'sosDismiss':
+      silenceSosAlarm(cmd.friendId);
+      return;
     case 'navigate': {
       const f = useApp.getState().allFriends[cmd.friendId];
       const p = f?.presence;
@@ -135,17 +152,18 @@ export default function RootLayout() {
   const lang = useApp((s) => s.settings.lang);
   const navActive = useApp((s) => s.nav?.active === true || s.freeDrive === true);
 
-  // Keep the display awake for the entire duration of active turn-by-turn navigation (both JS expo-keep-awake & native window flag).
+  // Keep the display awake during active turn-by-turn navigation. On iOS, platform.screen owns the expo-keep-awake tag;
+  // on Android keep expo-keep-awake as fallback for pre-rebuild binaries without native setKeepScreenOn.
   useEffect(() => {
     if (navActive) {
-      void activateKeepAwakeAsync('crewmap-nav').catch(() => undefined);
+      if (platform.os === 'android') void activateKeepAwakeAsync('crewmap-nav').catch(() => undefined);
       platform.screen.setKeepAwake(true);
       return () => {
-        void deactivateKeepAwake('crewmap-nav');
+        if (platform.os === 'android') void deactivateKeepAwake('crewmap-nav');
         platform.screen.setKeepAwake(false);
       };
     }
-    void deactivateKeepAwake('crewmap-nav');
+    if (platform.os === 'android') void deactivateKeepAwake('crewmap-nav');
     platform.screen.setKeepAwake(false);
     return undefined;
   }, [navActive]);

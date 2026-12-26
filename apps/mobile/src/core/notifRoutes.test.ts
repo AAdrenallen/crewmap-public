@@ -97,3 +97,15 @@ describe('crew ping notification (D139)', () => {
     expect(categoryFor({ type: 'crewPing' })).toBeUndefined();
   });
 });
+
+describe('SOS notification actions (D80)', () => {
+  it('assigns sos category and maps Route / Mute / Dismiss buttons', () => {
+    const d = readData({ type: 'sos', friendId: 'f1' });
+    expect(categoryFor(d)).toBe(CATEGORY.sos);
+    expect(commandFor(ACTION.sosRoute, d)).toEqual({ kind: 'sosRoute', friendId: 'f1' });
+    expect(commandFor(ACTION.sosMute, d)).toEqual({ kind: 'sosMute', friendId: 'f1' });
+    expect(commandFor(ACTION.sosDismiss, d)).toEqual({ kind: 'sosDismiss', friendId: 'f1' });
+    expect(categoryFor({ type: 'sos' })).toBeUndefined();
+    expect(categoryFor(readData({ type: 'sos', friendId: 'f1', noActions: '1' }))).toBeUndefined();
+  });
+});

@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { platform } from '@crewmap/platform';
 import {
   authorKeys,
@@ -139,7 +140,7 @@ export class Network {
       // Newest fix held per friend (same cache): an app-open fetch asks only for fixes after it.
       presenceHeldAt: (id) => this.presenceBook?.get(id)?.t,
       // D135 group relay hub (setting; status and near crewmates come from LinkBoost via applyLinks).
-      groupHub: s.groupHub,
+      groupHub: s.groupHub && !(platform.os === 'ios' && AppState.currentState !== 'active'),
     });
     this.router = router;
     const sync = new CircleSync(this.doc.doc, router, ydocStore(st.circleId));

@@ -190,8 +190,8 @@ export interface PowerService {
   requestIgnoreBatteryOptimizations(): boolean;
   openOemBatterySettings(): boolean;
   device(): DeviceInfo;
-  battery(): Promise<{ level: number; charging: boolean }>;
-  onBattery(cb: (b: { level: number; charging: boolean }) => void): () => void;
+  battery(): Promise<{ level: number | null; charging: boolean }>;
+  onBattery(cb: (b: { level: number | null; charging: boolean }) => void): () => void;
   network(): Promise<{ online: boolean; wifi: boolean }>;
   /** OS battery-saver mode on (D105 ghost heartbeat). */
   powerSave?(): Promise<boolean>;

@@ -23,6 +23,11 @@ const preview = env.APP_VARIANT === 'preview';
  * Invites (`crewmap://join#…`) still reach every variant through the join intent filter.
  */
 const dev = !preview && env.APP_VARIANT !== 'release';
+/**
+ * Free Personal Team sideloading (SideStore) rejects provisioning profiles containing entitlements that require a
+ * paid Apple Developer account (`time-sensitive`, APNs). Opt in via `IOS_PAID_SIGNING=1` for paid-account builds.
+ */
+const paidIos = env.IOS_PAID_SIGNING === '1';
 
 const LOCATION_WHY =
   'CrewMap shares your location with your circle, detects drives and gives turn-by-turn directions, including when the app is in the background.';
@@ -94,12 +99,19 @@ const config: ExpoConfig = {
       // D147: iOS asks before an app touches the LAN (home Wi-Fi warm links, D135) or the Apple Music library.
       NSLocalNetworkUsageDescription: 'CrewMap connects to friends’ phones on the same Wi-Fi directly.',
       NSAppleMusicUsageDescription: 'CrewMap plays the songs your crew queues in Apple Music.',
-      LSApplicationQueriesSchemes: ['waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic', 'deezer', 'amazonmusic', 'tidal', 'soundcloud', 'pandora'],
+      LSApplicationQueriesSchemes: ['maps', 'waze', 'comgooglemaps', 'spotify', 'music', 'youtubemusic', 'deezer', 'amazonmusic', 'tidal', 'soundcloud', 'pandora'],
       // The refresh identifier is registered by patches/expo-background-task (D129): it must be listed, or iOS aborts at launch.
       BGTaskSchedulerPermittedIdentifiers: ['com.expo.modules.backgroundtask.processing', 'com.expo.modules.backgroundtask.refresh'],
-      UIBackgroundModes: ['location', 'fetch', 'processing', 'remote-notification', 'audio'],
+      UIBackgroundModes: ['location', 'fetch', 'processing', ...(paidIos ? ['remote-notification'] : []), 'audio'],
       ITSAppUsesNonExemptEncryption: true,
     },
+    ...(paidIos
+      ? {
+          entitlements: {
+            'com.apple.developer.usernotifications.time-sensitive': true,
+          },
+        }
+      : {}),
   },
   plugins: [
     'expo-router',

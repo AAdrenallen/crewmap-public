@@ -1,11 +1,11 @@
-import { useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { t } from '@crewmap/shared/i18n';
 import { engine } from '../../core/engine';
 import { useApp } from '../../core/store';
-import { MODAL_ORIENTATIONS } from '../afterModal';
+import { MODAL_ORIENTATIONS, afterModal } from '../afterModal';
 import { Bouncy, Icon } from '../kit';
 import { elevation, font, radius, type, useTheme } from '../theme';
 import { crewColor, crewInitial } from './sheetLogic';
@@ -25,11 +25,25 @@ export function CrewFilterMenu() {
   const crews = useApp((s) => s.crews);
   const crewFilter = useApp((s) => s.crewFilter);
   const btn = useRef<ComponentRef<typeof View>>(null);
+  const closingRef = useRef(false);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<Anchor>({ x: 0, y: 0, w: 0, h: 0 });
   const p = useSharedValue(0);
 
+  useEffect(
+    () => () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current);
+    },
+    [],
+  );
+
   const show = () => {
+    closingRef.current = false;
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = null;
+    }
     btn.current?.measureInWindow((x, y, w, h) => {
       setAnchor({ x, y, w, h });
       setOpen(true);
@@ -37,10 +51,13 @@ export function CrewFilterMenu() {
     });
   };
   const hide = (after?: () => void) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
     p.value = withTiming(0, { duration: 110 });
-    setTimeout(() => {
+    hideTimer.current = setTimeout(() => {
+      hideTimer.current = null;
       setOpen(false);
-      after?.();
+      if (after) afterModal(after, 100);
     }, 110);
   };
   const style = useAnimatedStyle(() => ({ opacity: p.value, transform: [{ translateY: (1 - p.value) * -8 }, { scale: 0.96 + 0.04 * p.value }] }));

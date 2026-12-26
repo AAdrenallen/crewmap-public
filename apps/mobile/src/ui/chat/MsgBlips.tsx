@@ -141,13 +141,16 @@ function Bubble({ b, isOpen }: { b: Blip; isOpen: boolean }) {
               borderColor: isOpen ? th.accent : th.separator,
               borderWidth: isOpen ? 2 : StyleSheet.hairlineWidth,
             },
+            elevation.mid,
           ]}
         >
+          <View style={[styles.bubbleInner, { borderRadius: size / 2 }]}>
           {avatar ? (
             <AvatarStill avatar={avatar} size={size - 4} />
           ) : (
             <Text style={[styles.initial, { color: th.text, fontSize: size * 0.42 }]}>{b.name.slice(0, 1).toUpperCase()}</Text>
           )}
+          </View>
         </View>
         <View style={[styles.badge, b.tiny && styles.badgeTiny]}>
           <Text style={styles.badgeText}>{b.count > 9 ? '9+' : b.count}</Text>
@@ -355,7 +358,8 @@ const styles = StyleSheet.create({
   layer: { zIndex: 25 },
   col: { position: 'absolute', alignItems: 'flex-start' },
   bubbleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-  bubble: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', elevation: 4 },
+  bubble: { alignItems: 'center', justifyContent: 'center' },
+  bubbleInner: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   initial: { fontWeight: '700' },
   badge: {
     position: 'absolute',

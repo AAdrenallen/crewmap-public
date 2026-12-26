@@ -10,7 +10,7 @@ export const iosNotifications: NotificationPermission = {
     perm(
       (
         await Notifications.requestPermissionsAsync({
-          ios: { allowAlert: true, allowBadge: true, allowSound: true },
+          ios: { allowAlert: true, allowBadge: false, allowSound: true },
         })
       ).status,
     ),

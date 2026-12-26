@@ -1,7 +1,8 @@
 import { useCoarseFix } from '../ui/useCoarseFix';
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haversineM } from '@crewmap/shared/geo';
 import { lang, t } from '@crewmap/shared/i18n';
 import { PARKING } from '@crewmap/shared/parking';
@@ -10,7 +11,7 @@ import { engine } from '../core/engine';
 import { forgetParked, noteParked, shareParked, stopWalk, useParking, walkToParked } from '../core/parking';
 import { useApp } from '../core/store';
 import { useBackClose } from '../ui/useBackClose';
-import { Button, Card, Field, H, T } from '../ui/kit';
+import { Button, Card, Field, H, KeyboardScroll, T } from '../ui/kit';
 import { IconTile } from '../ui/screens-common/Icon';
 import { ConfirmSheet } from '../ui/ConfirmSheet';
 import { useNotice } from '../ui/useNotice';
@@ -20,6 +21,7 @@ import { useTheme } from '../ui/theme';
 export default function ParkedSheet() {
   const router = useRouter();
   const th = useTheme();
+  const insets = useSafeAreaInsets();
   const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
   useBackClose(close);
   const spot = useParking((s) => s.state.spot);
@@ -51,7 +53,7 @@ export default function ParkedSheet() {
   };
   return (
     <>
-    <ScrollView style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+    <KeyboardScroll style={{ backgroundColor: th.bg }} contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 16 }} keyboardShouldPersistTaps="handled">
       <Card style={{ gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <IconTile name="car" color={th.accent} size={46} />
@@ -112,7 +114,7 @@ export default function ParkedSheet() {
           />
         )}
       </Card>
-    </ScrollView>
+    </KeyboardScroll>
     <ConfirmSheet
       visible={forgetAsk}
       title={t('park.forgetQ')}

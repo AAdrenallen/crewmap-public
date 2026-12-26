@@ -1,5 +1,5 @@
 import { Linking } from 'react-native';
-import { appleMapsUrl, EXTERNAL_NAV } from '@crewmap/shared/navigation/externalNav';
+import { appleMapsUrl, EXTERNAL_NAV, wazeUrl } from '@crewmap/shared/navigation/externalNav';
 import type { ExternalNavApp, ExternalNavService } from '../contracts';
 
 const coord = (p: { lat: number; lng: number }) => `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
@@ -29,12 +29,15 @@ export const iosExternalNav: ExternalNavService = {
       await Linking.openURL(iosNavUrl(app, dest, via));
       return true;
     } catch {
-      try {
-        await Linking.openURL(appleMapsUrl(dest, via));
-        return true;
-      } catch {
-        return false;
+      if (app === 'waze') {
+        try {
+          await Linking.openURL(wazeUrl(dest));
+          return true;
+        } catch {
+          return false;
+        }
       }
+      return false;
     }
   },
 };

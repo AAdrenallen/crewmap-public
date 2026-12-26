@@ -16,6 +16,7 @@ interface CrewmapMusicNative {
 interface NativeMusicNow {
   title?: string;
   artist?: string;
+  art?: string | null;
   duration?: number;
   playing?: boolean;
 }
@@ -29,7 +30,7 @@ const toNow = (e: NativeMusicNow | null | undefined): NowPlaying | null =>
         app: 'Apple Music',
         title: e.title ?? null,
         artist: e.artist ?? null,
-        art: null,
+        art: e.art ?? null,
         playing: !!e.playing,
         canPrev: true,
         canNext: true,
@@ -75,6 +76,7 @@ function sameNow(a: NowPlaying | null, b: NowPlaying | null): boolean {
   return (
     a?.title === b?.title &&
     a?.artist === b?.artist &&
+    a?.art === b?.art &&
     a?.playing === b?.playing &&
     a?.durationMs === b?.durationMs
   );

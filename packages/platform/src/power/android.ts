@@ -39,6 +39,9 @@ function nativeOnNetwork(cb: (n: NetworkChange) => void): (() => void) | null {
   };
 }
 
+const toBatteryPct = (level: number): number | null =>
+  level < 0 || !Number.isFinite(level) ? null : Math.max(0, Math.min(100, Math.round(level * 100)));
+
 export const androidPower: PowerService = {
   isIgnoringBatteryOptimizations: () => native.isIgnoringBatteryOptimizations(),
   requestIgnoreBatteryOptimizations: () => native.requestIgnoreBatteryOptimizations(),
@@ -47,13 +50,13 @@ export const androidPower: PowerService = {
   battery: async () => {
     const [level, state] = await Promise.all([Battery.getBatteryLevelAsync(), Battery.getBatteryStateAsync()]);
     return {
-      level: Math.round(level * 100),
+      level: toBatteryPct(level),
       charging: state === Battery.BatteryState.CHARGING || state === Battery.BatteryState.FULL,
     };
   },
   onBattery: (cb) => {
     let alive = true;
-    let cur = { level: 100, charging: false };
+    let cur: { level: number | null; charging: boolean } = { level: null, charging: false };
     let levelSet = false;
     let stateSet = false;
     const emit = () => {
@@ -69,7 +72,7 @@ export const androidPower: PowerService = {
       () => undefined,
     );
     const a = Battery.addBatteryLevelListener(({ batteryLevel }) => {
-      cur = { ...cur, level: Math.max(0, Math.round(batteryLevel * 100)) };
+      cur = { ...cur, level: toBatteryPct(batteryLevel) };
       levelSet = true;
       emit();
     });

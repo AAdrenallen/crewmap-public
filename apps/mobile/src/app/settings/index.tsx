@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppState, Linking, Pressable, StyleSheet, Text, ToastAndroid } from 'react-native';
+import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { ALL_FRIENDS_CREW_ID } from '@crewmap/p2p';
@@ -10,6 +10,7 @@ import { useApp } from '../../core/store';
 import { afterTransition } from '../../ui/afterTransition';
 import { Group, ListRow, Page, SwitchRow } from '../../ui/screens-common/Layout';
 import { useVersionTap } from '../../ui/shell/devGate';
+import { useNotice } from '../../ui/useNotice';
 import { type, useTheme } from '../../ui/theme';
 
 /** Settings (D152): who sees me first, then one row per topic. Rare technical switches live under Advanced. */
@@ -23,6 +24,7 @@ export default function Settings() {
   const shareAllFriends = useApp((x) => x.shareAllFriends);
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
   const versionTap = useVersionTap();
+  const { notice, show } = useNotice();
   const version = Constants.expoConfig?.version ?? '';
   const go = (path: string) => () => router.push(path as never);
 
@@ -60,6 +62,7 @@ export default function Settings() {
   };
 
   return (
+    <View style={{ flex: 1 }}>
     <Page title={t('set.title')}>
       {bgIssue && (
         <Group>
@@ -123,7 +126,7 @@ export default function Settings() {
         onPress={() => {
           if (versionTap()) {
             platform.haptics.play('success');
-            if (platform.os === 'android') ToastAndroid.show(t('set.developer'), ToastAndroid.SHORT);
+            show(t('set.developer'));
           }
         }}
         style={styles.verBox}
@@ -131,6 +134,8 @@ export default function Settings() {
         <Text style={[type.caption, { color: th.textSoft, textAlign: 'center' }]}>{`${t('set.version')} ${version} · Mapbox · © OpenStreetMap`}</Text>
       </Pressable>
     </Page>
+    {notice}
+    </View>
   );
 }
 

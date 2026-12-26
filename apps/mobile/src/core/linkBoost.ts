@@ -78,7 +78,7 @@ export class LinkBoost {
     // Nobody owns the lists any more: drop warm and near links.
     if (this.lastKey) {
       this.lastKey = '';
-      const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi };
+      const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi, bgStable: platform.os === 'android' };
       this.crews.applyLinks({ groupHub: false, status, warm: [], near: [] });
     }
   }
@@ -110,7 +110,7 @@ export class LinkBoost {
     const iosBgIdle = platform.os === 'ios' && AppState.currentState !== 'active' && !st.driving && !st.nav?.active;
     const allowGroupHub = s.groupHub && !iosBgIdle;
     const plan = linkPlan({
-      homeBoost: s.homeWifiBoost,
+      homeBoost: s.homeWifiBoost && !iosBgIdle,
       groupHub: allowGroupHub,
       wifi: this.wifi,
       me: fix ? { lat: fix.lat, lng: fix.lng, acc: fix.accuracy } : null,
@@ -119,7 +119,7 @@ export class LinkBoost {
       now,
       lastBulkAt: this.lastBulkAt,
     });
-    const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi };
+    const status = { bat: this.battery.level, chg: this.battery.charging, wifi: this.wifi, bgStable: platform.os === 'android' };
     // Only changes reach the routers (each crew filters the lists to its own members).
     const key = JSON.stringify([allowGroupHub, hubScore(status), plan.warm, plan.near]);
     if (key !== this.lastKey) {

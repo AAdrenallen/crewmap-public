@@ -307,6 +307,14 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
     setFilter('');
   };
   const loadLists = async () => {
+    if (platform.os === 'ios' && am && app === 'apple') {
+      const curAuth = am.auth();
+      setAmAuth(curAuth);
+      if (curAuth !== 'granted') {
+        onAccess?.(false);
+        return;
+      }
+    }
     setBusy(true);
     setErr('');
     const l = await engine.musicQueues.playlists().catch(() => null);
@@ -352,6 +360,9 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
         onPress={apps.length > 0 ? cycleApp : undefined}
       />
       {missing && <Text style={[type.small, { color: th.danger }]}>{t('mq.notInstalled', { app: appLabel(app) })}</Text>}
+      {platform.os === 'ios' && app !== 'apple' && (
+        <Text style={[type.caption, { color: th.textSoft }]}>{t('music.iosThirdParty')}</Text>
+      )}
       {platform.os === 'ios' && am && app === 'apple' && amAuth !== 'granted' && (
         <View style={{ gap: 6 }}>
           {amAuth === 'denied' && <Text style={[type.small, { color: th.textSoft }]}>{t('mq.amDenied')}</Text>}
@@ -386,7 +397,17 @@ function PlayerCard({ onAccess }: { onAccess?: (ok: boolean) => void }) {
       ) : null}
       <View style={styles.row}>
         {app !== 'other' && <Button testID="mq-open-player" compact kind="secondary" label={t('mq.openIn', { app: appLabel(app) })} onPress={() => void engine.musicQueues.openPlayer().then((ok) => setErr(ok ? '' : t('mq.notInstalled', { app: appLabel(app) })))} />}
-        {pin && <Button testID="mq-play-pin" compact icon="volume" label={t('mq.playPinned')} onPress={() => engine.musicQueues.playPinned()} />}
+        {pin && (
+          <Button
+            testID="mq-play-pin"
+            compact
+            icon="volume"
+            label={t('mq.playPinned')}
+            onPress={() => {
+              if (!engine.musicQueues.playPinned()) setErr(t('mq.notInstalled', { app: appLabel(app) }));
+            }}
+          />
+        )}
         {canList && <Button testID="mq-lists" compact kind="secondary" label={t('mq.playlists')} loading={busy && lists === null} onPress={() => void loadLists()} />}
       </View>
       {lists && lists.length > 0 && (

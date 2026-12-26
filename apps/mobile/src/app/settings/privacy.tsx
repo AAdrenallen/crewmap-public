@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Share, Text, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { Directory, File } from 'expo-file-system';
@@ -22,6 +22,7 @@ export default function PrivacySettings() {
   const set = (p: Parameters<typeof engine.saveSettings>[0]) => void engine.saveSettings(p);
   const [restoreKey, setRestoreKey] = useState('');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [keyShown, setKeyShown] = useState<string | null>(null);
   /** Key of the backup just saved: without it the file cannot be opened. */
   const [lastKey, setLastKey] = useState<string | null>(null);
@@ -40,12 +41,18 @@ export default function PrivacySettings() {
   const fail = (title: string, e: unknown) => Alert.alert(title, e instanceof Error ? e.message : String(e));
 
   const backup = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const { file, recoveryKey } = await engine.exportBackup();
-      // React Native never answers when an iPhone share action is cancelled half-way: the row must not wait for it.
-      if (platform.os === 'ios') setBusy(false);
-      // The key only once the file is somewhere safe, and after the share sheet: iOS shows one of the two at a time.
+      // Keep the recovery key reachable on iOS before opening Share.share: if a share extension hangs or cancels
+      // after saving, the user must never lose the key for their encrypted backup.
+      if (platform.os === 'ios') {
+        setLastKey(recoveryKey);
+        busyRef.current = false;
+        setBusy(false);
+      }
       const saved = await deliverBackup(file, {
         ios: platform.os === 'ios',
         share: async (url) => (await Share.share({ url })).action !== Share.dismissedAction,
@@ -57,6 +64,7 @@ export default function PrivacySettings() {
     } catch (e) {
       fail(t('set.backup'), e);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -129,6 +137,7 @@ export default function PrivacySettings() {
           // Comes back when nothing was sent; the row under Backup opens it again until this screen is left.
           const key = keyShown;
           if (!key) return;
+          if (platform.os === 'android') setKeyShown(null);
           void Share.share({ message: key }).then(
             (r) => r.action === Share.dismissedAction && afterModal(() => setKeyShown(key)),
             () => afterModal(() => setKeyShown(key)),

@@ -40,15 +40,21 @@ export class WebRtcLinks implements DirectLinks {
 
   constructor(private readonly selfId: string) {}
 
+  private isChannelOpen(p: Peer): boolean {
+    if (!p.open || !p.dc) return false;
+    const rs = (p.dc as { readyState?: string }).readyState;
+    return rs === undefined || rs === 'open';
+  }
+
   connected(): string[] {
-    return [...this.peers.entries()].filter(([, p]) => p.open).map(([id]) => id);
+    return [...this.peers.entries()].filter(([, p]) => this.isChannelOpen(p)).map(([id]) => id);
   }
 
   send(peer: string, bytes: Uint8Array): boolean {
     const p = this.peers.get(peer);
-    if (!p?.open || !p.dc) return false;
+    if (!p || !this.isChannelOpen(p)) return false;
     try {
-      p.dc.send(b64(bytes));
+      p.dc!.send(b64(bytes));
       this.touchIdle(peer, p);
       return true;
     } catch {
@@ -65,7 +71,11 @@ export class WebRtcLinks implements DirectLinks {
   }
 
   connect(peer: string): void {
-    if (this.peers.has(peer)) return;
+    const existing = this.peers.get(peer);
+    if (existing) {
+      if (existing.open && !this.isChannelOpen(existing)) this.drop(peer, existing);
+      else return;
+    }
     const p = this.create(peer);
     const dc = p.pc.createDataChannel('crewmap', { ordered: true });
     this.wireChannel(peer, p, dc);
@@ -188,13 +198,35 @@ export class WebRtcLinks implements DirectLinks {
       if (this.peers.get(peer) !== p) return;
       this.wireChannel(peer, p, (e as unknown as { channel: NonNullable<Peer['dc']> }).channel);
     });
+    const armDiscTimer = () => {
+      if (p.discTimer) return;
+      p.discTimer = setTimeout(() => {
+        p.discTimer = null;
+        if (this.peers.get(peer) !== p) return;
+        if (pc.connectionState !== 'connected' && pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed') {
+          this.drop(peer, p);
+        }
+      }, DISCONNECT_GRACE_MS);
+    };
     pc.addEventListener('connectionstatechange', () => {
       if (this.peers.get(peer) !== p) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         this.drop(peer, p);
       } else if (pc.connectionState === 'disconnected') {
-        if (!p.discTimer) p.discTimer = setTimeout(() => { if (pc.connectionState !== 'connected') this.drop(peer, p); }, DISCONNECT_GRACE_MS);
+        armDiscTimer();
       } else if (pc.connectionState === 'connected' && p.discTimer) {
+        clearTimeout(p.discTimer);
+        p.discTimer = null;
+      }
+    });
+    pc.addEventListener('iceconnectionstatechange', () => {
+      if (this.peers.get(peer) !== p) return;
+      const st = pc.iceConnectionState;
+      if (st === 'failed' || st === 'closed') {
+        this.drop(peer, p);
+      } else if (st === 'disconnected') {
+        armDiscTimer();
+      } else if ((st === 'connected' || st === 'completed') && pc.connectionState === 'connected' && p.discTimer) {
         clearTimeout(p.discTimer);
         p.discTimer = null;
       }

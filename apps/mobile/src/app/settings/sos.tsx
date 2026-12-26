@@ -71,7 +71,7 @@ export default function SosSettings() {
           })}
         </Group>
       )}
-      {access && (
+      {access ? (
         <Group title={t('sosSet.receive')}>
           <SwitchRow
             testID="set-sos-dnd"
@@ -83,6 +83,12 @@ export default function SosSettings() {
             }}
           />
           {access.fullScreen !== null && <SwitchRow testID="set-sos-fullscreen" label={t('sosSet.fullScreen')} value={access.fullScreen} onChange={() => platform.sosAlert.requestFullScreen()} />}
+        </Group>
+      ) : (
+        <Group title={t('sosSet.receive')}>
+          <Block>
+            <Text style={[type.caption, { color: th.textSoft }]}>{t('sosSet.iosNote')}</Text>
+          </Block>
         </Group>
       )}
       <Group title={t('watch.title')}>

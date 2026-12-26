@@ -1,7 +1,7 @@
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { type MediaOpenResult } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
-import { useTheme } from '../theme';
+import { elevation, useTheme } from '../theme';
 import { useNowPlaying } from './MusicCard';
 import { MusicIcon } from './MusicIcons';
 import { useMusicUi } from './musicState';
@@ -49,6 +49,7 @@ export function MusicButton({ size = 64, style, testID = 'music-split', besideCa
           borderColor: th.separator,
           opacity: pressed ? 0.75 : 1,
         },
+        elevation.mid,
         style,
       ]}
     >
@@ -58,5 +59,5 @@ export function MusicButton({ size = 64, style, testID = 'music-split', besideCa
 }
 
 const s = StyleSheet.create({
-  btn: { alignItems: 'center', justifyContent: 'center', elevation: 4, borderWidth: StyleSheet.hairlineWidth },
+  btn: { alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth },
 });

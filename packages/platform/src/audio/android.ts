@@ -19,6 +19,16 @@ let recordResolve: ((v: { uri: string; durationMs: number; bytes: number }) => v
 let recordStartedAt = 0;
 let recordStarting = false;
 let stopWanted = false;
+let stoppingPromise: Promise<void> | null = null;
+
+function restoreIdleMode(): Promise<void> {
+  return setAudioModeAsync({
+    allowsRecording: false,
+    interruptionMode: speaking > 0 ? 'duckOthers' : 'mixWithOthers',
+    playsInSilentMode: true,
+    shouldPlayInBackground: true,
+  }).catch(() => undefined);
+}
 
 /** Navigation voice ducks other apps (music/podcasts); emote clips mix in quietly underneath. */
 async function voiceMode(): Promise<void> {
@@ -40,18 +50,36 @@ async function speakSegments(segments: readonly { text: string; lang: SpeechLang
 
 const perm = (granted: boolean, canAsk: boolean): PermissionState => (granted ? 'granted' : canAsk ? 'undetermined' : 'denied');
 
-async function finishRecording(): Promise<void> {
+function finishRecording(): Promise<void> {
+  if (stoppingPromise) return stoppingPromise;
   const r = recorder;
   const resolve = recordResolve;
   recorder = null;
   recordResolve = null;
   if (recordTimer) clearTimeout(recordTimer);
   recordTimer = null;
-  if (!r || !resolve) return;
-  await r.stop();
-  const uri = r.uri ?? '';
-  const bytes = uri ? (new File(uri).size ?? 0) : 0;
-  resolve({ uri, durationMs: Date.now() - recordStartedAt, bytes });
+  if (!r || !resolve) return Promise.resolve();
+  const run = (async () => {
+    let uri = '';
+    let bytes = 0;
+    try {
+      await r.stop();
+      uri = r.uri ?? '';
+      bytes = uri ? (new File(uri).size ?? 0) : 0;
+    } catch {
+      uri = '';
+      bytes = 0;
+    } finally {
+      if (!recordStarting && !recorder) {
+        await restoreIdleMode();
+      }
+      resolve({ uri, durationMs: Date.now() - recordStartedAt, bytes });
+    }
+  })().finally(() => {
+    if (stoppingPromise === run) stoppingPromise = null;
+  });
+  stoppingPromise = run;
+  return run;
 }
 
 export const androidAudio: AudioService = {
@@ -106,7 +134,7 @@ export const androidAudio: AudioService = {
           resolve();
         };
         const sub = player.addListener('playbackStatusUpdate', (s) => {
-          if (s.didJustFinish) finish();
+          if (s.didJustFinish || (s as { error?: unknown }).error) finish();
         });
         player.play();
         // Safety net: clips are ≤ 5 s.
@@ -117,10 +145,12 @@ export const androidAudio: AudioService = {
     }
   },
   record: async (maxMs, onStart) => {
+    if (stoppingPromise) await stoppingPromise;
     if (recorder) await finishRecording();
     clipModeReady = false;
     recordStarting = true;
     stopWanted = false;
+    let started = false;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
       const preset = RecordingPresets.HIGH_QUALITY;
@@ -136,14 +166,15 @@ export const androidAudio: AudioService = {
       // Released before the microphone was ready: nothing to record (the old code kept recording the full limit).
       if (stopWanted) {
         stopWanted = false;
-        await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
         return { uri: '', durationMs: 0, bytes: 0 };
       }
       recorder = r;
       recordStartedAt = Date.now();
       r.record();
+      started = true;
     } finally {
       recordStarting = false;
+      if (!started && !recorder) await restoreIdleMode();
     }
     onStart?.();
     return new Promise((resolve) => {
@@ -154,7 +185,9 @@ export const androidAudio: AudioService = {
   stopRecording: async () => {
     if (recordStarting && !recorder) stopWanted = true;
     await finishRecording();
-    await setAudioModeAsync({ allowsRecording: false });
+    if (!recordStarting && !recorder) {
+      await restoreIdleMode();
+    }
   },
   micPermission: async () => {
     const p = await getRecordingPermissionsAsync();

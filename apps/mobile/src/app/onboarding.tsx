@@ -434,8 +434,22 @@ export default function Onboarding() {
              
               state={perms.fg !== 'granted' ? shown('fg', perms.fg) : shown('bg', perms.bg)}
               onAllow={async () => {
-                if (perms.fg !== 'granted') await platform.location.requestForeground();
-                await ask('bg', perms.bg, () => platform.location.requestBackground());
+                if (perms.fg !== 'granted') {
+                  const fg = await platform.location.requestForeground();
+                  setAsked((a) => (a.includes('fg') ? a : [...a, 'fg']));
+                  if (fg !== 'granted') {
+                    if (perms.fg === 'denied') await Linking.openSettings().catch(() => undefined);
+                    await refresh();
+                    return;
+                  }
+                }
+                const bgNow = await platform.location.backgroundPermission();
+                if (platform.os === 'ios' && bgNow === 'denied' && asked.includes('bg')) {
+                  await Linking.openSettings().catch(() => undefined);
+                  await refresh();
+                  return;
+                }
+                await ask('bg', bgNow, () => platform.location.requestBackground());
               }}
             />
             <PermCard testID="perm-motion" icon="motion" label={t('onb.motion')} state={shown('motion', perms.motion)} onAllow={() => void ask('motion', perms.motion, () => platform.motion.request())} />

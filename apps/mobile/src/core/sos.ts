@@ -207,7 +207,7 @@ function onSos(m: Incoming, msg: SosMsg): void {
   if (ev === 'new') {
     // Muted sender (D80): still delivered, logged and on the banner; quiet notice, no alarm or full screen.
     const silent = sosDelivery(settings.sosMutes, m.sender, now) === 'silent';
-    if (silent) void notify(t('sos.alert', { name }), '', { channel: 'circle', silent: true, data: { type: 'sos', friendId: m.sender }, identifier: id });
+    if (silent) void notify(t('sos.alert', { name }), '', { channel: 'circle', silent: true, data: { type: 'sos', friendId: m.sender, noActions: '1' }, identifier: id });
     else {
       void alarm(m.sender, name, id);
       bubbleAlert({ kind: 'sos', id: m.sender, title: t('sos.alert', { name }), body: distanceLabel(inbox.snapshot()[m.sender]), path: `/friend/${encodeURIComponent(m.sender)}` });
@@ -217,22 +217,27 @@ function onSos(m: Incoming, msg: SosMsg): void {
     if (!silent && Platform.OS === 'android' && !settings.sosDndAsked && !platform.sosAlert.hasDndAccess()) useSos.setState({ dndPrompt: true });
   }
   if (ev === 'stop') {
-    if (Platform.OS === 'android') platform.sosAlert.cancel(m.sender);
+    platform.sosAlert.cancel(m.sender);
     bubbleRemove('sos', m.sender);
     void Notifications.dismissNotificationAsync(id).catch(() => undefined);
-    void notify(t('sos.ended', { name }), '', { channel: 'circle', data: { type: 'sos', friendId: m.sender }, identifier: id });
+    void notify(t('sos.ended', { name }), '', { channel: 'circle', data: { type: 'sos', friendId: m.sender, noActions: '1' }, identifier: `${id}-end` });
   }
 }
 
 /** Muting a sender (D80) also silences the alarm already ringing for them. */
 export function silenceSosAlarm(sender: string): void {
-  if (Platform.OS === 'android') platform.sosAlert.cancel(sender);
+  platform.sosAlert.cancel(sender);
   void Notifications.dismissNotificationAsync(`${NOTIF_ID}-${sender}`).catch(() => undefined);
   useSos.setState((s) => {
     const suggest = { ...s.suggest };
     delete suggest[sender];
     return { suggest };
   });
+}
+
+/** Current alert for a notification action (iOS Route button). */
+export function getSosAlert(sender: string): SosAlert | null {
+  return inbox.snapshot()[sender] ?? null;
 }
 
 /** Engine calls this once the crews are online (also on headless wake-ups); handlers survive crew restarts. */
@@ -251,7 +256,7 @@ function syncAlerts(): void {
   const alerts = inbox.snapshot();
   const prev = useSos.getState().alerts;
   // A sender gone silent past the end: take their alarm down too.
-  for (const k of Object.keys(prev)) if (!alerts[k] && Platform.OS === 'android') platform.sosAlert.cancel(k);
+  for (const k of Object.keys(prev)) if (!alerts[k]) platform.sosAlert.cancel(k);
   const prevKeys = Object.keys(prev);
   const nextKeys = Object.keys(alerts);
   const changed = prevKeys.length !== nextKeys.length || nextKeys.some((k) => prev[k] !== alerts[k]);

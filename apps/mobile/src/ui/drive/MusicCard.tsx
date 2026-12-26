@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, AppState, Image, PanResponder, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { platform, type MediaAction, type NowPlaying } from '@crewmap/platform';
 import { t } from '@crewmap/shared/i18n';
-import { useTheme } from '../theme';
+import { elevation, useTheme } from '../theme';
 import { useApp } from '../../core/store';
 import { MusicIcon, type MusicGlyph } from './MusicIcons';
 import { useMusicUi } from './musicState';
@@ -141,9 +141,11 @@ export function MusicCard({ speedKmh: speedProp, collapsed, style, testID = 'mus
             borderColor: np.playing ? th.accent : th.separator,
             transform: [{ translateX: tx }, { scale }],
           },
+          elevation.mid,
           style,
         ]}
       >
+        <View style={s.circleInner}>
         <Pressable
           testID="music-circle-expand"
           accessibilityRole="button"
@@ -160,6 +162,7 @@ export function MusicCard({ speedKmh: speedProp, collapsed, style, testID = 'mus
             <MusicIcon name="note" size={24} color={np.playing ? th.accent : th.text} />
           )}
         </Pressable>
+        </View>
       </Animated.View>
     );
   }
@@ -188,6 +191,7 @@ export function MusicCard({ speedKmh: speedProp, collapsed, style, testID = 'mus
       style={[
         s.pill,
         { backgroundColor: th.glass, borderColor: th.separator, transform: [{ translateX: tx }, { scale }] },
+        elevation.mid,
         style,
       ]}
     >
@@ -232,7 +236,6 @@ const s = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     padding: 5,
     gap: 2,
-    elevation: 5,
     maxWidth: 340,
   },
   info: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, minHeight: TARGET, paddingRight: 4 },
@@ -249,9 +252,8 @@ const s = StyleSheet.create({
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 5,
-    overflow: 'hidden',
   },
+  circleInner: { width: '100%', height: '100%', borderRadius: 25, overflow: 'hidden' },
   circleBtn: { width: '100%', height: '100%', alignItems: 'center', justifyContent: 'center' },
   circleArt: { width: 46, height: 46, borderRadius: 23 },
 });

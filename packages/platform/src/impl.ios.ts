@@ -4,7 +4,6 @@ import type {
   NavOverlayService,
   Platform,
   PulseWidgetService,
-  SosAlertService,
 } from './contracts';
 import { iosAudio } from './audio/ios';
 import { nativeSodium } from './crypto/android';
@@ -20,7 +19,10 @@ import { iosPhotos } from './photos/ios';
 import { iosPower } from './power/ios';
 import { WebRtcLinks } from './rtc/android';
 import { iosScreen } from './screen/ios';
+import { iosSosAlert } from './sosAlert/ios';
 import { iosWake } from './wake/ios';
+import { nativeIos } from './nativeIos';
+import { nativeCaps } from './nativeCaps';
 
 const unsupportedOverlay: NavOverlayService = {
   canDraw: () => false,
@@ -28,16 +30,6 @@ const unsupportedOverlay: NavOverlayService = {
   show: () => false,
   hide: () => undefined,
   update: () => undefined,
-};
-
-const unsupportedSosAlert: SosAlertService = {
-  available: () => false,
-  canFullScreen: () => false,
-  requestFullScreen: () => false,
-  hasDndAccess: () => false,
-  requestDndAccess: () => false,
-  show: () => false,
-  cancel: () => undefined,
 };
 
 const unsupportedAlertBubble: AlertBubbleService = {
@@ -76,12 +68,13 @@ export const platform: Platform = {
   notifications: iosNotifications,
   externalNav: iosExternalNav,
   navOverlay: unsupportedOverlay,
-  sosAlert: unsupportedSosAlert,
+  sosAlert: iosSosAlert,
   alertBubble: unsupportedAlertBubble,
   pulseWidget: unsupportedPulseWidget,
   externalNavStatus: unsupportedExternalNavStatus,
   media: iosMedia,
   photos: iosPhotos,
+  caps: () => nativeCaps(nativeIos),
   sodium: nativeSodium,
   createDirectLinks: (id) => new WebRtcLinks(id),
 };

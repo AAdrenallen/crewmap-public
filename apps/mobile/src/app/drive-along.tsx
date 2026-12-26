@@ -3,6 +3,7 @@ import { TipBanner } from '../ui/shell/TipBanner';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useBackClose } from '../ui/useBackClose';
 import { DEFAULT_AVATAR, DEFAULT_CAR } from '@crewmap/shared/avatar';
 import { CONVOY, convoyCrew, convoyLeader, driveAlongScreenState, groupRows, roughEtaMs, type GroupDest } from '@crewmap/shared/companions';
@@ -32,6 +33,7 @@ type DriveMode = 'regular' | 'convoy';
 export default function DriveAlongScreen() {
   const router = useRouter();
   const th = useTheme();
+  const insets = useSafeAreaInsets();
   const lay = useLayoutMode();
   const p = useLocalSearchParams<{ crew?: string; name?: string; lat?: string; lng?: string; with?: string }>();
   const session = useDriveAlong((s) => s.session);
@@ -275,7 +277,7 @@ export default function DriveAlongScreen() {
     <ScrollView
       scrollEnabled={!draggingMii}
       style={{ flex: 1, backgroundColor: th.bg }}
-      contentContainerStyle={[{ paddingVertical: 28, gap: 14 }, pageX(lay)]}
+      contentContainerStyle={[{ paddingTop: insets.top + 8, paddingBottom: insets.bottom + 28, gap: 14 }, pageX(lay)]}
     >
       <ScreenHeader testID="da-back" title={t('gd.title')} onBack={handleBack} />
       <TipBanner screen="drive-along" />

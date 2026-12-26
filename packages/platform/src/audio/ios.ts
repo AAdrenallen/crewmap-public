@@ -62,7 +62,63 @@ async function voiceMode(): Promise<void> {
   });
 }
 
-function speakOne(text: string, lang: SpeechLang): Promise<void> {
+let bestVoiceCache: Partial<Record<SpeechLang, Speech.Voice>> = {};
+let voicesPromise: Promise<Speech.Voice[]> | null = null;
+let lastVoicesAt = 0;
+const VOICE_CACHE_TTL_MS = 5 * 60_000;
+
+AppState.addEventListener('change', (st) => {
+  if (st === 'active') {
+    bestVoiceCache = {};
+    lastVoicesAt = 0;
+  }
+});
+
+function loadVoices(): Promise<Speech.Voice[]> {
+  if (!voicesPromise) {
+    voicesPromise = Speech.getAvailableVoicesAsync()
+      .catch(() => [] as Speech.Voice[])
+      .finally(() => {
+        voicesPromise = null;
+      });
+  }
+  return voicesPromise;
+}
+
+function voiceTier(v: Speech.Voice): number {
+  const id = v.identifier.toLowerCase();
+  if (id.includes('.premium.')) return 600;
+  if (v.quality === Speech.VoiceQuality.Enhanced || id.includes('.enhanced.')) return 500;
+  return 300;
+}
+
+/** Prefer highest quality (Premium > Enhanced > Default), then exact Canadian locale, then same language. */
+async function pickBestVoice(lang: SpeechLang): Promise<Speech.Voice | null> {
+  const now = Date.now();
+  if (now - lastVoicesAt > VOICE_CACHE_TTL_MS) {
+    bestVoiceCache = {};
+    lastVoicesAt = now;
+  }
+  if (lang in bestVoiceCache) return bestVoiceCache[lang]!;
+  const all = await loadVoices();
+  if (all.length === 0) return null;
+  const target = LOCALES[lang].toLowerCase();
+  const candidates = all.filter((v) => v.language.toLowerCase().startsWith(lang));
+  candidates.sort((a, b) => {
+    const qa = voiceTier(a);
+    const qb = voiceTier(b);
+    if (qa !== qb) return qb - qa;
+    const ea = a.language.toLowerCase() === target ? 1 : 0;
+    const eb = b.language.toLowerCase() === target ? 1 : 0;
+    return eb - ea;
+  });
+  const picked = candidates[0] ?? null;
+  if (picked) bestVoiceCache[lang] = picked;
+  return picked;
+}
+
+async function speakOne(text: string, lang: SpeechLang): Promise<void> {
+  const best = await pickBestVoice(lang);
   return new Promise((resolve) => {
     let done = false;
     let safety: ReturnType<typeof setTimeout> | null = null;
@@ -75,7 +131,8 @@ function speakOne(text: string, lang: SpeechLang): Promise<void> {
     };
     safety = setTimeout(finish, Math.max(10_000, text.length * 150));
     Speech.speak(text, {
-      language: LOCALES[lang],
+      language: best?.language ?? LOCALES[lang],
+      ...(best?.identifier ? { voice: best.identifier } : {}),
       onDone: finish,
       onStopped: finish,
       onError: finish,
@@ -141,15 +198,15 @@ export const iosAudio: AudioService = {
     }
   },
   voiceName: async (lang) => {
-    const all = await Speech.getAvailableVoicesAsync().catch(() => []);
-    const pref = all.find((v) => v.language.toLowerCase() === LOCALES[lang].toLowerCase()) ?? all.find((v) => v.language.toLowerCase().startsWith(lang));
+    delete bestVoiceCache[lang];
+    const pref = await pickBestVoice(lang);
     return pref?.name ?? null;
   },
   voices: async () => {
     const all = await Speech.getAvailableVoicesAsync().catch(() => []);
     return all
       .filter((v) => /^(en|fr|ru)\b/i.test(v.language))
-      .map((v) => ({ name: v.name, locale: v.language, quality: v.quality === Speech.VoiceQuality.Enhanced ? 500 : 300, network: false }));
+      .map((v) => ({ name: v.name, locale: v.language, quality: voiceTier(v), network: false }));
   },
   playClip: async (uri, opts) => {
     if (!opts.duckOthers && activeClips >= MAX_CONCURRENT_CLIPS) return;
@@ -224,8 +281,8 @@ export const iosAudio: AudioService = {
     let started = false;
     try {
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'doNotMix' });
-      const preset = RecordingPresets.LOW_QUALITY;
-      // 24 kHz / 32 kbps AAC mono (.m4a): identical format to Android for seamless iOS <-> Android Walkie-Horn.
+      const preset = RecordingPresets.HIGH_QUALITY;
+      // 24 kHz / 32 kbps AAC mono (.m4a) with MAX encoder quality (LOW_QUALITY sets audioQuality=0/MIN on iOS).
       const r = new AudioModule.AudioRecorder({ ...preset, ...preset.ios, sampleRate: 24_000, bitRate: 32_000, numberOfChannels: 1 }) as AudioRecorder;
       await r.prepareToRecordAsync();
       if (stopWanted) {

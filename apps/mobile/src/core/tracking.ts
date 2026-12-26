@@ -511,7 +511,7 @@ export class Tracking {
     // Same PendingIntent: re-requesting replaces the sampling interval; transitions stay registered.
     if (force || ACTIVITY_MS[p] !== ACTIVITY_MS[prev])
       await platform.motion.startActivity(ACTIVITY_MS[p]).catch(() => undefined);
-    await this.armHere(p === 'still');
+    await this.armHere(p === 'still' || (platform.os === 'ios' && p === 'walking' && isCopilotPassenger()));
     this.onProfileChange(p);
     const driving = p === 'driving' || p === 'navigating';
     if (driving && !this.stopImu) {
@@ -542,10 +542,17 @@ export class Tracking {
       // platform throws only when the service really isn't running.
       // Ensure the minimal-priority Background Service notification channel exists BEFORE expo-location starts its FGS.
       await syncNotificationLocale().catch(() => undefined);
-      // D105: in minimal heartbeat mode there is no continuous request while still/walking; driving always keeps background fixes active.
-      if (this.hb.minimal && p !== 'driving') await platform.location.stopBackground();
+      // D105: in minimal heartbeat mode stop continuous location while still/walking only when a push/wake channel exists
+      // (iOS builds without APNs keep coarse `still` updates so incoming crew messages remain reachable); active driving
+      // and navigation always keep their requested profile.
+      const moving = p === 'driving' || p === 'navigating';
+      const keepReachable = platform.os === 'ios';
+      if (this.hb.minimal && !moving && !keepReachable) await platform.location.stopBackground();
       else {
-        await platform.location.startBackground(p, { title: t('notif.sharing'), body: t('notif.sharingBody') });
+        await platform.location.startBackground(this.hb.minimal && !moving ? 'still' : p, {
+          title: t('notif.sharing'),
+          body: t('notif.sharingBody'),
+        });
       }
       this.locationPending = false;
       this.deferLogged = false;
@@ -656,10 +663,10 @@ export class Tracking {
       this.checkDrivingHome(f);
     }
     const last = fixes[fixes.length - 1]!;
-    // iOS: a fix while "still" in the background came from significant-change or a fence wake; if the phone has
-    // moved away from where it stopped, the paused request must resume.
+    // iOS: a fix while "still" (or co-pilot passenger "walking", which auto-pauses) came from significant-change or a
+    // fence wake; if the phone moved away from where it stopped, resume the paused request.
     if (
-      this.profile === 'still' &&
+      (this.profile === 'still' || (platform.os === 'ios' && this.profile === 'walking' && isCopilotPassenger())) &&
       AppState.currentState !== 'active' &&
       this.here &&
       haversineM(this.here, last) > HERE_FENCE.radiusM + Math.min(last.accuracy, 1000)

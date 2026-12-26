@@ -166,6 +166,9 @@ describe('hub election (pure)', () => {
     expect(hubScore({ bat: HUB.minBatteryPct - 1, chg: false, wifi: true })).toBeNull();
     expect(hubScore({ bat: null, chg: false, wifi: true })).toBeNull();
     expect(hubScore({ bat: 5, chg: true, wifi: false })).not.toBeNull();
+    expect(hubScore({ bat: 60, chg: false, wifi: true, bgStable: true })!).toBeGreaterThan(hubScore({ bat: 80, chg: false, wifi: true, bgStable: false })!);
+    expect(hubScore({ bat: 60, chg: false, wifi: true })!).toBe(hubScore({ bat: 60, chg: false, wifi: true, bgStable: false })!);
+    expect(hubScore({ bat: 100, chg: true, wifi: true, bgStable: true })).toBe(HUB.wifiBonus + HUB.chargingBonus + HUB.bgBonus + 100);
   });
 
   const cand = fc.record({

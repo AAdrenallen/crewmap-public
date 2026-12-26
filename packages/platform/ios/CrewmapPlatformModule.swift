@@ -22,6 +22,7 @@ public class CrewmapPlatformModule: Module {
   }()
   private let lock = NSLock()
   private var lastActivityDict: [String: Any]?
+  private var lastActivityEmittedMs: Int64 = 0
   private var activityRunning = false
   private var imuRunning = false
   private var imuGravity: (Double, Double, Double) = (0, 0, 0)
@@ -96,9 +97,7 @@ public class CrewmapPlatformModule: Module {
       if status == .denied || status == .restricted { return false }
       self.lock.lock()
       let already = self.activityRunning && status == .authorized
-      if status == .authorized {
-        self.activityRunning = true
-      }
+      self.activityRunning = true
       self.lock.unlock()
       if already { return true }
 
@@ -130,11 +129,15 @@ public class CrewmapPlatformModule: Module {
         self.lock.lock()
         self.activityRunning = true
         let prevKind = self.lastActivityDict?["activity"] as? String
-        let prevT = self.lastActivityDict?["t"] as? Int64 ?? 0
+        let prevEmitted = self.lastActivityEmittedMs
         self.lastActivityDict = payload
+        let shouldEmit = kind != prevKind || (kind != "still" && nowMs - prevEmitted >= 15_000)
+        if shouldEmit {
+          self.lastActivityEmittedMs = nowMs
+        }
         self.lock.unlock()
         // Deduplicate steady-state repeats; stationary devices stay silent instead of waking JS every 15 s.
-        if kind != prevKind || (kind != "still" && nowMs - prevT >= 15_000) {
+        if shouldEmit {
           self.sendEvent("onActivity", payload)
         }
       }
@@ -182,7 +185,8 @@ public class CrewmapPlatformModule: Module {
         var x = acc.x * g
         var y = acc.y * g
         var z = acc.z * g
-        let alpha = 0.9
+        // Fixed ~0.5 s gravity low-pass time constant regardless of sampling rate.
+        let alpha = exp(-1.0 / (clampedHz * 0.5))
         let nowMs = Double(Date().timeIntervalSince1970 * 1000.0)
         let uptimeMs = ProcessInfo.processInfo.systemUptime * 1000.0
         var flush: [String: Any]?
@@ -296,14 +300,28 @@ public class CrewmapPlatformModule: Module {
     emitScreen("screenOff", interactive: false)
   }
 
-  private static func compressPhoto(uri: String, maxEdge: Int, maxBytes: Int) -> [String: Any]? {
+  private static func loadImageSource(uri: String) -> CGImageSource? {
+    // Only file:// or plain paths are accepted (DocumentPicker copies PhotoKit picks to cache; calling PHAsset read
+    // APIs without NSPhotoLibraryUsageDescription triggers an iOS TCC SIGABRT crash).
     let url: URL
-    if uri.hasPrefix("file://"), let u = URL(string: uri) {
-      url = u
+    if uri.hasPrefix("file://") {
+      if let u = URL(string: uri) {
+        url = u
+      } else {
+        let stripped = String(uri.dropFirst("file://".count))
+        let decoded = stripped.removingPercentEncoding ?? stripped
+        url = URL(fileURLWithPath: decoded)
+      }
+    } else if uri.contains("://") {
+      return nil
     } else {
       url = URL(fileURLWithPath: uri)
     }
-    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return CGImageSourceCreateWithURL(url as CFURL, nil)
+  }
+
+  private static func compressPhoto(uri: String, maxEdge: Int, maxBytes: Int) -> [String: Any]? {
+    guard let src = loadImageSource(uri: uri) else { return nil }
     let opts: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
