@@ -282,17 +282,29 @@ export class Navigator {
       // A full discovery per O/D and period (peak / other) once a week; then the kept corridors are re-asked (D60).
       const fullKey = `routeFull:${odKey(origin, dest)}:${periodOf(timeBucket(now))}${exclude.length ? `:${exclude.join('+')}` : ''}`;
       const mode = discoveryMode({ from: origin, to: dest, lastFullAt: await db.kvGet<number | null>(fullKey, null), now, budget: budgetLevel('directions') });
-      const res = await discoverRoutes(
-        { from: origin, to: dest, heading: originHeading, learned, cachedVias, samples, now, exclude, hazardCostS: hazardCost, traces, crew, mode },
-        (q) => directionsQuery(q, lang),
-        snapToRoads,
-      );
-      candidates = res.candidates;
-      if (candidates.length === 0) throw new Error('no route');
-      countSaved('directions', DISCOVERY.callBudget - res.calls);
-      routeResults.set(resultKey, { candidates, calls: res.calls }, now);
-      if (mode === 'full') void db.kvSet(fullKey, now);
-      if (mode !== 'lean') void db.kvSet(cacheKey, nextViaCache(cachedVias, res.triedVias, res.keptVias, res.plausibleVias));
+      let res: { candidates: RouteCandidate[]; calls: number; triedVias: Via[]; keptVias: Via[]; plausibleVias: Via[] } | null;
+      try {
+        res = await discoverRoutes(
+          { from: origin, to: dest, heading: originHeading, learned, cachedVias, samples, now, exclude, hazardCostS: hazardCost, traces, crew, mode },
+          (q) => directionsQuery(q, lang),
+          snapToRoads,
+        );
+      } catch {
+        res = null;
+      }
+      if (res && res.candidates.length > 0) {
+        candidates = res.candidates;
+        countSaved('directions', DISCOVERY.callBudget - res.calls);
+        routeResults.set(resultKey, { candidates, calls: res.calls }, now);
+        if (mode === 'full') void db.kvSet(fullKey, now);
+        if (mode !== 'lean') void db.kvSet(cacheKey, nextViaCache(cachedVias, res.triedVias, res.keptVias, res.plausibleVias));
+        void saveToVault(resultKey, candidates, now);
+      } else {
+        // Commute Vault: offline/garage departures reuse the last saved route for this O/D corridor instead of failing.
+        const vaulted = await loadFromVault(resultKey, now);
+        if (!vaulted) throw new Error('no route');
+        candidates = recommend(vaulted, { learned, samples, now, traces, crew, hazardCostS: hazardCost });
+      }
     }
     const first = candidates[0];
     if (!first) throw new Error('no route');
@@ -854,6 +866,41 @@ export class Navigator {
     if (offer && Date.now() >= offer.expiresAt) this.dismissFaster();
     // A re-evaluation asks Directions from the last real fix: not while that fix is stale behind an estimate.
     if (!est) void this.maybeReevaluate('timer');
+  }
+}
+
+/** Commute Vault: persists the last 10 complete routes (~350 KB cap) for offline/underground-garage departures. */
+const VAULT_KEY = 'navVault.v1';
+const VAULT_MAX_ENTRIES = 10;
+const VAULT_MAX_AGE_MS = 30 * 86_400_000;
+const VAULT_MAX_BYTES = 350_000;
+type VaultEntry = { key: string; at: number; candidates: RouteCandidate[] };
+let vaultChain: Promise<void> = Promise.resolve();
+
+function saveToVault(key: string, candidates: RouteCandidate[], now: number): Promise<void> {
+  const run = vaultChain.then(async () => {
+    try {
+      const raw = await db.kvGet<unknown>(VAULT_KEY, []);
+      const prev = Array.isArray(raw) ? (raw as VaultEntry[]) : [];
+      const next = [{ key, at: now, candidates }, ...prev.filter((e) => e && e.key !== key && now - e.at < VAULT_MAX_AGE_MS)].slice(0, VAULT_MAX_ENTRIES);
+      while (next.length > 1 && JSON.stringify(next).length > VAULT_MAX_BYTES) next.pop();
+      if (JSON.stringify(next).length <= VAULT_MAX_BYTES) await db.kvSet(VAULT_KEY, next);
+    } catch {
+      // non-fatal
+    }
+  });
+  vaultChain = run.catch(() => undefined);
+  return run;
+}
+
+async function loadFromVault(key: string, now: number): Promise<RouteCandidate[] | null> {
+  try {
+    const raw = await db.kvGet<unknown>(VAULT_KEY, []);
+    if (!Array.isArray(raw)) return null;
+    const hit = (raw as VaultEntry[]).find((e) => e && e.key === key && now - e.at < VAULT_MAX_AGE_MS && Array.isArray(e.candidates) && e.candidates.length > 0);
+    return hit ? hit.candidates : null;
+  } catch {
+    return null;
   }
 }
 

@@ -837,12 +837,14 @@ export class Router {
     const opts = to ? { durable: spec.durable, ttlS: spec.ttlS, to } : { durable: spec.durable, ttlS: spec.ttlS, presenceTopic };
     const ev = this.carrier.buildEvent(this.o.circle(), env, now, opts);
     // D135: following a group hub: it publishes this exact event (my author key, my sealed and signed envelope).
-    // Never delegate safety-critical outbox kinds to an unacked WebRTC uplink.
+    // For safety kinds, race BOTH the hub uplink AND our own relays (two carriers beat one); never skip own relays.
     const safetyKind = kind === 'sos' || kind === 'check-in' || kind === 'beacon';
-    if (!skipHub && !safetyKind && this.hub?.following) {
-      if (this.hub.uplink(ev, env, { presenceTopic: !!presenceTopic, copies: copies ?? 0, to: to ?? null })) {
+    let hubOk = false;
+    if (!skipHub && this.hub?.following) {
+      hubOk = this.hub.uplink(ev, env, { presenceTopic: !!presenceTopic, copies: copies ?? 0, to: to ?? null });
+      if (hubOk) {
         this.stats.sentHub++;
-        return true;
+        if (!safetyKind) return true;
       }
     }
     let ok = await this.carrier.publish(relays, ev);
@@ -856,7 +858,7 @@ export class Router {
       else this.stats.sentNostr++;
       this.stats.bytesOut += ev.content.length;
     }
-    return ok;
+    return ok || hubOk;
   }
 
   private scheduleRetry(p: Pending): void {

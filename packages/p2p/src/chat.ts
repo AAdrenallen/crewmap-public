@@ -149,7 +149,7 @@ export interface ChatPersistence {
   has?(id: string): Promise<boolean>;
   setStatus(id: string, status: ChatStatus): Promise<void>;
   markRead(thread: string): Promise<void>;
-  thread(thread: string): Promise<StoredChat[]>;
+  thread(thread: string, limit?: number, beforeT?: number): Promise<StoredChat[]>;
   unread(): Promise<Record<string, number>>;
   purgeBefore(t: number): Promise<number>;
   deleteThread(thread: string): Promise<void>;

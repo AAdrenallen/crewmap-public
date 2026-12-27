@@ -331,18 +331,16 @@ export class Memories {
 
   private async tripsSince(since: number): Promise<TripLite[]> {
     const out: TripLite[] = [];
-    for (const s of await db.tripSummaries(since)) {
-      const tr = await db.loadTrip(s.id);
-      if (!tr || tr.points.length < 2) continue;
+    for (const tr of await db.loadTripsSince(since)) {
+      if (tr.points.length < 2) continue;
       out.push({ id: tr.id, startedAt: tr.startedAt, endedAt: tr.endedAt, distanceM: tr.distanceM, durationS: tr.durationS, topSpeedKph: tr.topSpeedKph, passenger: tr.passenger, line: thinTrack(tr.points.map((p) => ({ t: p.t, lat: p.lat, lng: p.lng, spd: p.speed })), 400) });
     }
     return out;
   }
 
-  /** Names for stops: my places first, else the city of a visit recorded there. */
-  private async nameStops(o: Outing): Promise<(string | null)[]> {
+  /** Names for stops: my places first, else the city of a visit already loaded in memory. */
+  private nameStops(o: Outing, recentVisits: readonly { city: string; t: number }[]): (string | null)[] {
     const places = useApp.getState().places;
-    const d = await sql();
     const out: (string | null)[] = [];
     for (const s of o.stops) {
       const pl = places.find((p) => haversineM(p, s) <= Math.max(150, p.radiusM));
@@ -351,7 +349,7 @@ export class Memories {
         out.push(null);
         continue;
       }
-      const v = await d.getFirstAsync<{ city: string | null }>('SELECT city FROM visits WHERE t BETWEEN ? AND ? AND city IS NOT NULL ORDER BY t LIMIT 1', s.start - 10 * 60_000, s.end);
+      const v = recentVisits.find((x) => x.t >= s.start - 10 * 60_000 && x.t <= s.end);
       s.name = v?.city ?? null;
       out.push(v?.city ?? null);
     }
@@ -389,8 +387,11 @@ export class Memories {
       notable: (o) => notableReasons(o, { history, knownCities: new Set(cityRows.filter((c) => c.t < o.start).map((c) => c.city)), stopCities: o.stops.map(cityAt) }),
     });
     const existing = await loadAll();
+    const toSave: StoredMemory[] = [];
+    const toDeleteIds: string[] = [];
+    const toShare: StoredMemory[] = [];
     for (const o of outs) {
-      await this.nameStops(o);
+      this.nameStops(o, recentVisits);
       const myTrack = thinTrack(trips.filter((t) => o.tripIds.includes(t.id)).flatMap((t) => t.line), 600);
       const ft: Record<string, TrackPt[]> = {};
       for (const m of o.members) ft[m.id] = thinTrack((friendTracks[m.id] ?? []).filter((p) => p.t >= o.start - MEMORY.windowSlackMs && p.t <= o.end + MEMORY.windowSlackMs), 400);
@@ -417,21 +418,28 @@ export class Memories {
         shared: prev?.shared ?? false,
         ...(prev?.sharedSig ? { sharedSig: prev.sharedSig } : {}),
       };
-      if (prev && prev.id !== o.id) await (await sql()).runAsync('DELETE FROM memories WHERE id = ?', prev.id);
-      await save(next);
+      if (prev && prev.id !== o.id) toDeleteIds.push(prev.id);
+      toSave.push(next);
       // Ended group outing: one recap card, and my recap goes to whoever was there.
       const ended = useApp.getState().tripStartedAt === null;
       if (ended && o.kind === 'group' && !next.seen && now - o.end < MEMORY.recapCardMs && useMemories.getState().card !== o.id) {
         useMemories.setState({ card: o.id });
         platform.haptics.play('success');
       }
-      if (ended && o.kind === 'group') await this.shareRecap(next);
+      if (ended && o.kind === 'group') toShare.push(next);
     }
     // Outings whose drives were deleted or merged: drop rows that are mine, unkept and have nothing from crewmates.
     for (const x of existing) {
       if (x.remote || x.kept || x.outing.start < since || outs.some((o) => o.id === x.id)) continue;
-      if (!x.photos.length && !x.posts.length) await (await sql()).runAsync('DELETE FROM memories WHERE id = ?', x.id);
+      if (!x.photos.length && !x.posts.length) toDeleteIds.push(x.id);
     }
+    if (toDeleteIds.length > 0 || toSave.length > 0) {
+      await db.withTx(async () => {
+        for (const id of toDeleteIds) await d.runAsync('DELETE FROM memories WHERE id = ?', id);
+        for (const m of toSave) await save(m);
+      });
+    }
+    for (const m of toShare) await this.shareRecap(m);
     await refreshMemories();
   }
 

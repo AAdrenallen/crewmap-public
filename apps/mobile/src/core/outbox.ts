@@ -67,6 +67,11 @@ export function flushOutboxNow(): void {
   if (box.size) void flush(true);
 }
 
+/** Number of envelopes currently queued in the persistent offline outbox (safety + comms). */
+export function delayOutboxSize(): number {
+  return box.size;
+}
+
 /** Sends due rows (`all` on the online transition). */
 async function flush(all: boolean): Promise<void> {
   if (timer) clearTimeout(timer);

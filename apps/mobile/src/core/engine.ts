@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import Constants from 'expo-constants';
 import { startArrivalChip, stopArrivalChip } from './arrivalChip';
 import { clearErrors } from './errorLog';
 import { Asset } from 'expo-asset';
@@ -271,7 +272,9 @@ class Engine {
     void platform.wake.register().catch(() => false);
     void loadVoices().catch(() => undefined);
     await this.crews.rotateIfStale();
-    await this.maintenance();
+    void this.maintenance().catch((e: unknown) => {
+      if (__DEV__) console.warn('maintenance failed', e);
+    });
     this.purgeTimer = setInterval(() => void this.maintenance(), 6 * 3600_000);
     // A saved drive (the store clears tripStartedAt after saving) refreshes the stats; senders skip unchanged ones.
     this.radioOffs.push(useApp.subscribe((st, prev) => {
@@ -556,24 +559,38 @@ class Engine {
     if (!now.driving && !now.nav?.active) void db.compactDb();
   }
 
+  private lastStatsDigest = '';
+
   /** Stats summary into the crew docs, plus the leaderboard aggregate sealed per friend (D57). */
   private async publishStats(): Promise<void> {
     const me = useApp.getState().me;
     if (!me || !this.net.router) return;
-    const input = {
-      trips: await db.tripSummaries(),
-      walks: await db.walks(),
-      visits: await db.visits(),
-      riskingItAt: await loadRiskingIt(),
-      lifetime: await db.lifetime(),
-    };
+    const [trips, walks, visits, life, riskingItAt] = await Promise.all([
+      db.tripSummaries(),
+      db.walks(),
+      db.visits(),
+      db.lifetime(),
+      loadRiskingIt(),
+    ]);
+    const homes = new Set(this.places.filter((p) => p.type === 'home' && p.owner === me.deviceId).map((p) => p.id));
     const now = Date.now();
     const tz = tzOffsetMin();
+    const dayKey = Math.floor((now + tz * 60_000) / 86_400_000);
+    const lastTrip = trips.reduce((m, x) => Math.max(m, x.endedAt), 0);
+    const paxScoreSum = trips.reduce((a, x) => a + (x.passenger ? 1 : 0) + (x.score ?? 0), 0);
+    const lastWalk = walks.reduce((m, x) => Math.max(m, x.endedAt), 0);
+    const lastVisit = visits.reduce((m, x) => Math.max(m, x.t), 0);
+    const lastRisk = riskingItAt.reduce((m, x) => Math.max(m, x), 0);
+    const digest = `${dayKey}|${tz}|${trips.length}:${lastTrip}:${paxScoreSum}|${walks.length}:${lastWalk}|${visits.length}:${lastVisit}|${riskingItAt.length}:${lastRisk}|${life.drives}:${Math.round(life.drivenM)}:${life.walks}:${Math.round(life.walkedM)}|${[...homes].sort().join(',')}`;
+    if (!this.lastStatsDigest) this.lastStatsDigest = await db.kvGet<string>('statsDigest.v1', '');
+    if (digest === this.lastStatsDigest) return;
+    const input = { trips, walks, visits, riskingItAt, lifetime: life };
     const periods = ['week', 'month', 'all'] as const;
     const stats = Object.fromEntries(periods.map((p) => [p, shareableStats(computeStats(input, p, now, tz), ALL_VISIBLE, now)]));
     this.net.publishProfile({ stats });
-    const homes = new Set(this.places.filter((p) => p.type === 'home' && p.owner === me.deviceId).map((p) => p.id));
     this.net.publishStatsAgg(Object.fromEntries(periods.map((p) => [p, aggregateFor(input, p, now, tz, homes)])));
+    this.lastStatsDigest = digest;
+    void db.kvSet('statsDigest.v1', digest);
   }
 
   /** Runs headlessly after a push ping / periodic WorkManager job / boot: catch up, ack, notify. */
@@ -944,10 +961,18 @@ function sweepTempCache(all: boolean): void {
   try {
     const cache = new Directory(Paths.cache);
     sweepTemp(cache, Date.now(), all);
-    if (sweptOnce) return;
+    if (sweptOnce || all) return;
     sweptOnce = true;
-    // The same hash expo-asset names its copy after.
-    sweepStaleParts(cache, () => new Set(Object.values(PARTS).flatMap((m) => (m ? [Asset.fromModule(m()).hash ?? ''] : [])).filter(Boolean)));
+    // Only invoke all 330 GLB require() thunks once per app version upgrade, not on every cold launch.
+    const ver = String(Constants.expoConfig?.version ?? '');
+    void db
+      .kvGet<string>('partsSweptVer', '')
+      .then((last) => {
+        if (ver && last === ver) return;
+        sweepStaleParts(cache, () => new Set(Object.values(PARTS).flatMap((m) => (m ? [Asset.fromModule(m()).hash ?? ''] : [])).filter(Boolean)));
+        if (ver) void db.kvSet('partsSweptVer', ver);
+      })
+      .catch(() => undefined);
   } catch {
     // non-fatal
   }

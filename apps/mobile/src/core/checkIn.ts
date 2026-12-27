@@ -6,7 +6,7 @@ import { beacon, openJson, type CheckInValue, type DeviceIdentity, type Incoming
 import type { Activity } from '@crewmap/shared/driving';
 import { haversineM } from '@crewmap/shared/geo';
 import { t } from '@crewmap/shared/i18n';
-import { detectStops, expectedStopS, learnStopDelays, type StopDelayModel } from '@crewmap/shared/insight';
+import { expectedStopS, learnStopDelays, type StopDelayModel } from '@crewmap/shared/insight';
 import type { Place } from '@crewmap/shared/places';
 import {
   assessStop,
@@ -27,6 +27,7 @@ import { formatClock } from '@crewmap/shared/units';
 import { countRequest } from './apiBudget';
 import type { Crews } from './crews';
 import * as db from './db';
+import { loadStopObs } from './tripInsights';
 import { recordError } from './errorLog';
 import { notify } from './notify';
 import { armSmsFallback, disarmSmsFallback } from './outbox';
@@ -66,7 +67,6 @@ const OK_KEY = 'checkInOkCells.v1';
 const SURR_MAX_AGE_MS = 90 * 86_400_000;
 const SURR_CAP = 200;
 const MODEL_MAX_AGE_MS = 6 * 3600_000;
-const MODEL_TRIPS = 20;
 const FETCH_TIMEOUT_MS = 20_000;
 const HAZARD_JAM = new Set(['jam', 'closure', 'accident']);
 
@@ -197,16 +197,10 @@ function contextFor(s: Stop): StopContext {
   };
 }
 
-/** Learned stop delays (D63) from my recent drives: lights, junctions and queues I wait at anyway. */
+/** Learned stop delays (D63) from the persisted insightStops.v1 cache (avoids reloading full Trip blobs). */
 async function refreshModel(): Promise<void> {
   if (model && now() - model.at < MODEL_MAX_AGE_MS) return;
-  // tripSummaries is ORDER BY started_at DESC, so slice(0, N) takes the newest trips (not slice(-N) which took the oldest).
-  const recent = (await db.tripSummaries(now() - 60 * 86_400_000)).slice(0, MODEL_TRIPS);
-  const stops = [];
-  for (const s of recent) {
-    const trip = await db.loadTrip(s.id);
-    if (trip) stops.push(...detectStops(trip.points.map((p) => ({ t: p.t, lat: p.lat, lng: p.lng, speed: p.speed, heading: p.heading, accuracy: 10 }))));
-  }
+  const stops = await loadStopObs();
   model = { at: now(), m: learnStopDelays(stops) };
 }
 

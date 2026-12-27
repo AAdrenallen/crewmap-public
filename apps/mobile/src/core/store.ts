@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { FuelGrade, MergedHazard, Poi, SourceHealth } from '@crewmap/hazards';
+import type { FuelGrade, MergedHazard, Poi, SourceHealth, VehicleProfile } from '@crewmap/hazards';
 import type { FriendPresence, QuipMeta, SharingPolicy, TransportConfig, UserOverride } from '@crewmap/p2p';
 import type { AvatarConfig, CarConfig } from '@crewmap/shared/avatar';
 import type { Activity, RiskyEvent } from '@crewmap/shared/driving';
@@ -144,6 +144,8 @@ export interface Settings {
   mapEv: boolean;
   /** Car consumption for trip fuel cost (D119), L/100 km; 0 = off. */
   fuelL100: number;
+  /** Optional car profile from Gas settings (API #6: FuelEconomy.gov / NHTSA / Transport Canada recalls). */
+  vehicle?: VehicleProfile | null;
   /** Fuel prices, chargers and traffic cameras on the map. */
   mapPois: boolean;
   /** Floating overlay (Android) or lock-screen notification (iOS) after a handoff to Waze / Google Maps. */

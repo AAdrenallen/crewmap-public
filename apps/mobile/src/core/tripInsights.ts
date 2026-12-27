@@ -140,12 +140,13 @@ export async function recordTripInsights(
   const cells = [...driveRough.values()];
   if (cells.length === 0) return null;
 
-  const prevCells = await db.kvGet<RoughCell[]>(ROUGH_CELLS_KEY, []).catch(() => []);
-  const byKey = new Map<string, RoughCell>();
+  const prevCells = await db.kvGet<(RoughCell & { lastAt?: number })[]>(ROUGH_CELLS_KEY, []).catch(() => []);
+  const byKey = new Map<string, RoughCell & { lastAt?: number }>();
   for (const c of prevCells) byKey.set(c.key, c);
+  const now = Date.now();
   for (const c of cells) {
     const old = byKey.get(c.key);
-    byKey.set(c.key, old ? { ...c, spikes: old.spikes + c.spikes, samples: old.samples + c.samples } : c);
+    byKey.set(c.key, old ? { ...c, spikes: old.spikes + c.spikes, samples: old.samples + c.samples, lastAt: now } : { ...c, lastAt: now });
   }
   await db.kvSet(ROUGH_CELLS_KEY, [...byKey.values()].slice(-MAX_ROUGH_CELLS)).catch(() => undefined);
 
@@ -159,4 +160,18 @@ export async function recordTripInsights(
     (h) => (h.type === 'pothole' || h.type === 'hazard') && haversineM(h, top) < 150,
   );
   return alreadyKnown ? null : { lat: top.lat, lng: top.lng };
+}
+
+/** Read persisted stop-delay observations (O(1) KV read instead of reloading full GPS trip blobs). */
+export async function loadStopObs(): Promise<StopObs[]> {
+  return db.kvGet<StopObs[]>(STOP_OBS_KEY, []).catch(() => []);
+}
+
+/** Read learned rough-road cells (drops stale cells when caller passes a cutoff timestamp). */
+export async function loadRoughCells(nowMs = Date.now(), maxAgeMs = 30 * 86_400_000): Promise<RoughCell[]> {
+  const cells = await db.kvGet<RoughCell[]>(ROUGH_CELLS_KEY, []).catch(() => []);
+  return cells.filter((c) => {
+    const t = (c as { lastAt?: number; at?: number }).lastAt ?? (c as { at?: number }).at;
+    return typeof t !== 'number' || nowMs - t <= maxAgeMs;
+  });
 }

@@ -624,7 +624,10 @@ export class Crews {
     await this.crews.get(id)?.circle.rename(name);
   }
 
-  /** True if every non-self member of `id` is allowed to see my exact location right now (crew + All Friends + overrides + tripOnly + Ghost). */
+  /**
+   * True if every non-self member of `id` is allowed to see my exact location right now (crew + All Friends + overrides +
+   * tripOnly + Ghost). Keeps per-member overrides respected on shared Y.Doc road/hazard/report broadcasts.
+   */
   private crewSharesLocation(id: string): boolean {
     if (useApp.getState().settings.ghost) return false;
     const onTrip = onTripNow();
@@ -633,6 +636,33 @@ export class Crews {
     if (!st) return false;
     const others = [...st.members.keys()].filter((m) => m !== this.me.deviceId);
     return others.length > 0 && others.every((m) => applyTripOnly(this.effective(id, m), onTrip).location === 'exact');
+  }
+
+  /** Highest live location visibility `friendId` receives across all shared crews (multi-crew override transparency). */
+  effectiveVisibilityOf(friendId: string): { location: 'exact' | 'approx' | 'city' | 'hidden'; viaCrew: string | null } {
+    if (useApp.getState().settings.ghost) return { location: 'hidden', viaCrew: null };
+    const onTrip = onTripNow();
+    const rank: Record<'exact' | 'approx' | 'city' | 'hidden', number> = { hidden: 0, city: 1, approx: 2, exact: 3 };
+    let best: 'exact' | 'approx' | 'city' | 'hidden' = 'hidden';
+    let viaCrew: string | null = null;
+    for (const [id, c] of this.crews) {
+      if (!c.circle.state?.members.has(friendId)) continue;
+      const loc = applyTripOnly(this.effective(id, friendId), onTrip).location;
+      if (rank[loc] > rank[best]) {
+        best = loc;
+        viaCrew = c.circle.state.name;
+      }
+    }
+    return { location: best, viaCrew };
+  }
+
+  /** Names of crews whose newest epoch key could not be opened on this device (crypto split-brain). */
+  lockedOutCrews(): string[] {
+    const out: string[] = [];
+    for (const c of this.crews.values()) {
+      if (c.circle.state?.lockedOut) out.push(c.circle.state.name);
+    }
+    return out;
   }
 
   /** Crew road knowledge (D81): writes my entries into every crew that shares location; hidden keeps them local. */

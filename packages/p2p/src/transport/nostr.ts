@@ -269,25 +269,52 @@ export class NostrCarrier {
     ) as NostrEvent;
   }
 
-  /** Publish to all relays with a 4 s per-relay cap so a hung socket never stalls a background wake. */
-  async publish(relays: string[], ev: NostrEvent): Promise<boolean> {
+  /**
+   * Publish to all relays with a 4 s per-relay cap and quorum-fast return (durable: 2 ACKs, ephemeral: 1 ACK, capped at
+   * relays.length) so a single zombie public relay never stalls chat/presence/headless sync. Remaining relays finish in
+   * the background.
+   */
+  async publish(relays: string[], ev: NostrEvent, quorum?: number): Promise<boolean> {
     if (relays.length === 0) return false;
     // Record our own event id first so relay echoes are dropped in alreadyHaveEvent before JSON.parse / Schnorr verify.
     this.markSeen(ev.id);
     this.noteCreated(ev.id, ev.created_at);
+    const need = Math.max(1, Math.min(relays.length, quorum ?? (ev.kind === KIND_DURABLE ? 2 : 1)));
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const bounded = this.pool.publish(relays, ev).map((p) => {
       let timer: ReturnType<typeof setTimeout> | null = null;
       return Promise.race([
         p.then(() => true, () => false),
         new Promise<boolean>((resolve) => {
           timer = setTimeout(() => resolve(false), 4000);
+          timers.push(timer);
         }),
       ]).finally(() => {
         if (timer) clearTimeout(timer);
       });
     });
-    const results = await Promise.all(bounded);
-    return results.some(Boolean);
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let oks = 0;
+      let remaining = bounded.length;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        for (const t of timers) clearTimeout(t);
+        timers.length = 0;
+        resolve(ok);
+      };
+      for (const p of bounded) {
+        void p.then((ok) => {
+          if (ok) {
+            oks++;
+            if (oks >= need) done(true);
+          }
+          remaining--;
+          if (remaining === 0) done(oks > 0);
+        });
+      }
+    });
   }
 
   /**

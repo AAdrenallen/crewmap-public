@@ -142,12 +142,21 @@ export const beacon = {
 
 // --- delay outbox ---------------------------------------------------------------------------------------------------
 
-/** Kinds the outbox keeps when they reached nobody. */
-export const OUTBOX_KINDS: readonly string[] = ['sos', 'check-in', 'beacon'];
+/** Kinds the outbox keeps when they reached nobody (safety P0, comms P1, fun P2). */
+export const OUTBOX_KINDS: readonly string[] = ['sos', 'check-in', 'beacon', 'chat', 'arrival', 'meetup', 'regroup', 'emote'];
+
+export const outboxPriority = (kind: string): 0 | 1 | 2 => {
+  if (kind === 'sos' || kind === 'check-in' || kind === 'beacon') return 0;
+  if (kind === 'chat' || kind === 'arrival' || kind === 'meetup' || kind === 'regroup') return 1;
+  return 2;
+};
 
 export const OUTBOX = {
-  /** Rows older than this are dropped (SOS lives 15 min on relays, check-in 6 h; 48 h covers a long dead zone). */
+  /** Rows older than this are dropped (P0 safety 48 h, P1 comms 24 h, P2 emotes 72 h). */
   maxAgeMs: 48 * 3600_000,
+  maxAgeByPriority: [48 * 3600_000, 24 * 3600_000, 72 * 3600_000] as readonly number[],
+  /** Cap non-safety rows so a chat/emote backlog can never starve SOS on a 1-bar reconnect. */
+  maxNonSafetyRows: 50,
   /** Re-send delays after a failed flush; the online transition always flushes at once. */
   backoffMs: [5_000, 15_000, 30_000, 60_000, 120_000, 300_000] as readonly number[],
   /** Per-relay connect + publish limit when racing relays. */
@@ -214,9 +223,19 @@ export class DelayOutbox {
 
   stranded(r: Omit<OutboxRow, 'attempts' | 'nextAt'>, now: number): void {
     if (!OUTBOX_KINDS.includes(r.kind) || this.rows.has(r.id)) return;
+    if (outboxPriority(r.kind) > 0) {
+      const nonSafety = [...this.rows.values()].filter((x) => outboxPriority(x.kind) > 0);
+      if (nonSafety.length >= OUTBOX.maxNonSafetyRows) {
+        // Evict lowest-priority (highest number), then oldest non-safety row so P0 safety is never crowded out.
+        nonSafety.sort((a, b) => outboxPriority(b.kind) - outboxPriority(a.kind) || a.createdAt - b.createdAt);
+        const drop = nonSafety[0];
+        if (drop && outboxPriority(drop.kind) >= outboxPriority(r.kind)) this.reached(drop.id);
+        else return;
+      }
+    }
     this.lastCreated = Math.max(r.createdAt, this.lastCreated + 1);
     const row: OutboxRow = { ...r, createdAt: this.lastCreated, attempts: 0, nextAt: now + OUTBOX.backoffMs[0]! };
-    this.rows.set(r.id, row);
+    this.rows.set(row.id, row);
     void this.store.put(row).catch(() => undefined);
   }
 
@@ -224,12 +243,15 @@ export class DelayOutbox {
     if (this.rows.delete(id)) void this.store.remove(id).catch(() => undefined);
   }
 
-  /** Drops rows past 48 h. Returns how many. */
+  /** Drops rows past their priority TTL. Returns how many. */
   prune(now: number): number {
     let n = 0;
-    for (const r of [...this.rows.values()]) if (now - r.createdAt > OUTBOX.maxAgeMs) {
-      this.reached(r.id);
-      n++;
+    for (const r of [...this.rows.values()]) {
+      const ttl = OUTBOX.maxAgeByPriority[outboxPriority(r.kind)] ?? OUTBOX.maxAgeMs;
+      if (now - r.createdAt > ttl) {
+        this.reached(r.id);
+        n++;
+      }
     }
     return n;
   }
@@ -281,9 +303,10 @@ export class DelayOutbox {
 
   private async pass(now: number, send: (r: OutboxRow) => Promise<boolean>, all: boolean): Promise<number> {
     this.prune(now);
-    // Oldest first: a beacon row is created right after its full row, so a start never lands after its own stop
-    // (a beacon stop sent before the full start would make the full start ring again on the receiver).
-    const due = [...this.rows.values()].filter((r) => all || r.nextAt <= now).sort((a, b) => a.createdAt - b.createdAt);
+    // Safety priority first (P0 -> P1 -> P2), then oldest first within the same priority so a start never lands after stop.
+    const due = [...this.rows.values()]
+      .filter((r) => all || r.nextAt <= now)
+      .sort((a, b) => outboxPriority(a.kind) - outboxPriority(b.kind) || a.createdAt - b.createdAt);
     let ok = 0;
     for (const r of due) {
       const sent = await send(r).catch(() => false);

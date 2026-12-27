@@ -5,3 +5,4 @@ export * from './nearby';
 export * from './snowLots';
 export * from './aqhi';
 export * from './bixi';
+export * from './vehicle';

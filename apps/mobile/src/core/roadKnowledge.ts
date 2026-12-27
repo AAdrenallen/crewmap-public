@@ -5,6 +5,7 @@ import {
   type RoadEntries, type RoadSpot,
 } from '@crewmap/shared/insight';
 import type { Crews } from './crews';
+import { loadRoughCells } from './tripInsights';
 
 export interface RoadNotice {
   kind: 'brake' | 'wait' | 'park';
@@ -78,3 +79,12 @@ class RoadKnowledge {
 }
 
 export const roadKnowledge = new RoadKnowledge();
+
+/** Learned rough-road cells within `radiusM` of `pos` (wires dark `insightRough.v1` data into road warnings). */
+export async function roughSpotsNear(pos: LatLng, radiusM = 400, nowMs = Date.now()): Promise<{ lat: number; lng: number; spikes: number; index: number }[]> {
+  const cells = await loadRoughCells(nowMs);
+  return cells
+    .filter((c) => c.spikes >= 2 && haversineM(pos, c) <= radiusM)
+    .sort((a, b) => b.spikes - a.spikes || b.index - a.index)
+    .map((c) => ({ lat: c.lat, lng: c.lng, spikes: c.spikes, index: c.index }));
+}

@@ -56,6 +56,46 @@ export function qcUrl(layer: QcLayer, b: BBox): string {
   return `${QC_WFS}?service=wfs&version=2.0.0&request=getfeature&typename=${layer}&srsname=EPSG:4326&outputformat=geojson&bbox=${encodeURIComponent(bbox)}`;
 }
 
+/** API #1: Québec MTMD rest areas, truck stops & belvédères (`ms:parc_routier`, zero-key, CC BY 4.0). Static POIs — cache 7–30 d. */
+export const QC_REST_AREA_LAYER = 'ms:parc_routier';
+export const QC_REST_AREA_TTL_MS = 14 * 86_400_000;
+
+export interface QcRestArea {
+  id: string;
+  lat: number;
+  lng: number;
+  name: string;
+  kind: 'rest_area' | 'truck_stop' | 'viewpoint';
+}
+
+export function qcRestAreasUrl(b: BBox): string {
+  const bbox = `${b.south},${b.west},${b.north},${b.east},urn:ogc:def:crs:EPSG::4326`;
+  return `${QC_WFS}?service=wfs&version=2.0.0&request=getfeature&typename=${QC_REST_AREA_LAYER}&srsname=EPSG:4326&outputformat=geojson&bbox=${encodeURIComponent(bbox)}`;
+}
+
+export function parseQcRestAreas(raw: unknown): QcRestArea[] {
+  const fc = FC.safeParse(raw);
+  if (!fc.success) return [];
+  const out: QcRestArea[] = [];
+  for (const item of fc.data.features) {
+    const f = Feature.safeParse(item);
+    if (!f.success || !f.data.geometry) continue;
+    const pt = firstPoint(f.data.geometry);
+    if (!pt) continue;
+    const [lng, lat] = pt;
+    const p = f.data.properties;
+    const label = str(p.nom) ?? str(p.Nom) ?? str(p.description) ?? 'Rest area';
+    const rawType = (str(p.type) ?? str(p.categorie) ?? label).toLowerCase();
+    const kind: QcRestArea['kind'] = rawType.includes('camion') || rawType.includes('truck')
+      ? 'truck_stop'
+      : rawType.includes('belv') || rawType.includes('halte')
+        ? 'viewpoint'
+        : 'rest_area';
+    out.push({ id: `qc-rest:${String(p.identifiant ?? f.data.id ?? `${lat.toFixed(4)},${lng.toFixed(4)}`)}`, lat, lng, name: label, kind });
+  }
+  return out;
+}
+
 function validTuple(x: unknown): [number, number] | null {
   if (!Array.isArray(x) || x.length < 2) return null;
   const lng = x[0];

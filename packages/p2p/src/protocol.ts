@@ -81,20 +81,26 @@ export function capMask(caps: Capability[]): number {
 
 export const LOCAL_CAP_MASK = capMask(LOCAL_CAPS);
 
-/** Fields every presence message carries. */
-export const protocolStamp = (): { pv: number; cp: number } => ({ pv: PROTOCOL_VERSION, cp: LOCAL_CAP_MASK });
+export const HIGH_CAPS: Record<string, number> = {};
+export type HighCapability = keyof typeof HIGH_CAPS;
+
+/** Fields every presence message carries. `cp2` is reserved for future capability bits past 2^30 (avoids 32-bit overflow). */
+export const protocolStamp = (highMask = 0): { pv: number; cp: number; cp2?: number } =>
+  highMask !== 0 ? { pv: PROTOCOL_VERSION, cp: LOCAL_CAP_MASK, cp2: highMask } : { pv: PROTOCOL_VERSION, cp: LOCAL_CAP_MASK };
 
 export interface PeerProtocol {
   pv?: number;
   cp?: number;
+  cp2?: number;
 }
 
-export function protocolOf(p: PeerProtocol | null | undefined): { version: number; known: boolean; caps: Set<Capability> } {
-  if (!p) return { version: 0, known: false, caps: new Set() };
-  if (typeof p.cp !== 'number') return { version: 1, known: true, caps: new Set(BASELINE_CAPS) };
+export function protocolOf(p: PeerProtocol | null | undefined): { version: number; known: boolean; caps: Set<Capability>; cp2: number } {
+  if (!p) return { version: 0, known: false, caps: new Set(), cp2: 0 };
+  if (typeof p.cp !== 'number') return { version: 1, known: true, caps: new Set(BASELINE_CAPS), cp2: 0 };
   const caps = new Set<Capability>();
-  for (const [name, bit] of Object.entries(CAPS) as [Capability, number][]) if (p.cp & bit) caps.add(name);
-  return { version: typeof p.pv === 'number' ? p.pv : 2, known: true, caps };
+  for (const [name, bit] of Object.entries(CAPS) as [Capability, number][]) if ((p.cp & bit) !== 0) caps.add(name);
+  const cp2 = typeof p.cp2 === 'number' && Number.isFinite(p.cp2) ? p.cp2 >>> 0 : 0;
+  return { version: typeof p.pv === 'number' ? p.pv : 2, known: true, caps, cp2 };
 }
 
 /**

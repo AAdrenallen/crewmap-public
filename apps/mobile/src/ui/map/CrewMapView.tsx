@@ -482,8 +482,31 @@ const HazardLayers = memo(function HazardLayers({
   );
 });
 
-/** Position shell: the only part that changes per frame-clock tick (just the native MarkerView coordinate). */
+/** Position shell: subscribes to its own friend slice so one friend moving only re-renders that marker. */
 const FriendMarker = memo(function FriendMarker({
+  id,
+  onPress,
+  visible,
+  now,
+}: {
+  id: string;
+  onPress: (id: string) => void;
+  visible: boolean;
+  now: number;
+}) {
+  const f = useApp((s) => s.friends[id]);
+  if (!f?.presence || f.paused) return null;
+  const m = markerState(f.presence, now);
+  const since =
+    m.since === null
+      ? null
+      : m.old
+        ? (({ unit, n }) => t(`friend.ago.${unit}`, { n }))(agoParts(m.since, now))
+        : t('map.since', { time: formatClock(m.since) });
+  return <FriendMarkerLive f={f} onPress={onPress} visible={visible} stale={m.stale} since={since} lowBat={m.lowBat} />;
+});
+
+const FriendMarkerLive = memo(function FriendMarkerLive({
   f,
   onPress,
   visible,
@@ -593,23 +616,13 @@ const FriendMarkers = memo(function FriendMarkers({
   hidden: ReadonlySet<string>;
   visible: boolean;
 }) {
-  const friends = useApp((s) => s.friends);
+  const idKey = useApp((s) => Object.keys(s.friends).sort().join('\n'));
+  const ids = useMemo(() => (idKey ? idKey.split('\n') : []), [idKey]);
   // One minute tick for every marker's stale/since state (D146); markers get primitives, so they re-render on a flip.
-  const now = useNow(60_000, visible && Object.keys(friends).length > 0);
+  const now = useNow(60_000, visible && ids.length > 0);
   return (
     <>
-      {Object.values(friends).map((f) => {
-        // Paused = ghost mode, hidden from me or trip-only off a trip: their position is withdrawn, never a pin (D146).
-        if (!f.presence || f.paused || hidden.has(f.profile.deviceId)) return null;
-        const m = markerState(f.presence, now);
-        const since =
-          m.since === null
-            ? null
-            : m.old
-              ? (({ unit, n }) => t(`friend.ago.${unit}`, { n }))(agoParts(m.since, now))
-              : t('map.since', { time: formatClock(m.since) });
-        return <FriendMarker key={f.profile.deviceId} f={f} onPress={onPress} visible={visible} stale={m.stale} since={since} lowBat={m.lowBat} />;
-      })}
+      {ids.map((id) => (hidden.has(id) ? null : <FriendMarker key={id} id={id} onPress={onPress} visible={visible} now={now} />))}
     </>
   );
 });
@@ -1011,14 +1024,20 @@ const CrewMapViewImpl = forwardRef<CrewMapHandle, Props>(function CrewMapView(pr
     const m = mapRef.current;
     if (!m) return;
     const { width, height } = Dimensions.get('window');
+    const skipBearing = followRef.current && useSelfPose.getState().bearing !== null;
     void Promise.all([
       m.getVisibleBounds(),
-      m.getCoordinateFromView([width / 2, height * 0.75]),
-      m.getCoordinateFromView([width / 2, height * 0.35]),
       m.getZoom(),
+      skipBearing ? Promise.resolve(null) : m.getCoordinateFromView([width / 2, height * 0.75]),
+      skipBearing ? Promise.resolve(null) : m.getCoordinateFromView([width / 2, height * 0.35]),
     ])
-      .then(([b, lo, hi, zoom]) => {
-        setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
+      .then(([b, zoom, lo, hi]) => {
+        if (lo && hi) {
+          setMapBearing(bearingDeg({ lat: lo[1]!, lng: lo[0]! }, { lat: hi[1]!, lng: hi[0]! }));
+        } else {
+          const sb = useSelfPose.getState().bearing;
+          if (sb !== null) setMapBearing(sb);
+        }
         setMapZoom(zoom);
         if (exploreRef.current) {
           setExploreView({ north: b[0]![1]!, east: b[0]![0]!, south: b[1]![1]!, west: b[1]![0]! });

@@ -10,6 +10,7 @@ export class SqliteStore implements EventStore {
   private readonly stmtPurge: StatementSync;
   private readonly stmtPurgeTags: StatementSync;
   private readonly stmtCount: StatementSync;
+  private readonly tagQueryCache = new Map<number, StatementSync>();
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -59,16 +60,33 @@ export class SqliteStore implements EventStore {
     // Fast indexed path when every filter constrains `#t` (all CrewMap subscriptions).
     const allHaveT = filters.every((f) => Array.isArray(f['#t']) && f['#t'].length > 0 && f['#t'].length <= 256);
     const vals = allHaveT ? [...new Set(filters.flatMap((f) => f['#t']!))] : [];
+    const allHaveUntil = filters.every((f) => typeof f.until === 'number' && Number.isFinite(f.until));
+    const maxUntil = allHaveUntil ? Math.max(...filters.map((f) => f.until!)) : null;
+    const singlePlainT =
+      allHaveT &&
+      filters.length === 1 &&
+      Object.keys(filters[0]!).every((k) => k === '#t' || k === 'since' || k === 'until' || k === 'limit');
     let rows: { json: string }[];
     if (allHaveT && vals.length <= 512) {
-      const ph = vals.map(() => '?').join(',');
-      rows = this.db
-        .prepare(
+      const cacheKey = vals.length * 4 + (maxUntil !== null ? 2 : 0) + (singlePlainT ? 1 : 0);
+      let stmt = this.tagQueryCache.get(cacheKey);
+      if (!stmt) {
+        const ph = vals.map(() => '?').join(',');
+        const untilSql = maxUntil !== null ? ' AND e.created_at <= ?' : '';
+        const limitSql = singlePlainT ? ' LIMIT ?' : '';
+        stmt = this.db.prepare(
           `SELECT DISTINCT e.json, e.created_at FROM events e JOIN event_tags et ON et.event_id = e.id ` +
-            `WHERE et.tag = 't' AND et.val IN (${ph}) AND e.created_at >= ? AND (e.expires_at IS NULL OR e.expires_at > ?) ` +
-            `ORDER BY e.created_at DESC`,
-        )
-        .all(...vals, since, now) as { json: string }[];
+            `WHERE et.tag = 't' AND et.val IN (${ph}) AND e.created_at >= ?${untilSql} AND (e.expires_at IS NULL OR e.expires_at > ?) ` +
+            `ORDER BY e.created_at DESC${limitSql}`,
+        );
+        if (this.tagQueryCache.size >= 32) this.tagQueryCache.delete(this.tagQueryCache.keys().next().value!);
+        this.tagQueryCache.set(cacheKey, stmt);
+      }
+      const args: (string | number)[] = [...vals, since];
+      if (maxUntil !== null) args.push(maxUntil);
+      args.push(now);
+      if (singlePlainT) args.push(limit);
+      rows = stmt.all(...args) as { json: string }[];
     } else {
       rows = this.stmtQueryAll.all(since, now) as { json: string }[];
     }
@@ -84,8 +102,20 @@ export class SqliteStore implements EventStore {
   }
 
   purgeExpired(now: number): number {
-    this.stmtPurgeTags.run(now);
-    return Number(this.stmtPurge.run(now).changes);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.stmtPurgeTags.run(now);
+      const deleted = Number(this.stmtPurge.run(now).changes);
+      this.db.exec('COMMIT');
+      return deleted;
+    } catch (e) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw e;
+    }
   }
 
   count(): number {

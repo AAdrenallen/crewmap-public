@@ -221,6 +221,19 @@ export async function loadTrip(id: string): Promise<Trip | null> {
   };
 }
 
+/** Batch load full trips started at or after `since` (eliminates N+1 loads in memories rebuild). */
+export async function loadTripsSince(since: number): Promise<Trip[]> {
+  const rows = await the().getAllAsync<{
+    id: string; started_at: number; ended_at: number; distance_m: number; duration_s: number; top_kph: number;
+    avg_kph: number; score: number | null; passenger: number; events: string; points: string;
+  }>('SELECT * FROM trips WHERE started_at >= ? ORDER BY started_at DESC', since);
+  return rows.map((r) => ({
+    id: r.id, startedAt: r.started_at, endedAt: r.ended_at, distanceM: r.distance_m, durationS: r.duration_s,
+    topSpeedKph: r.top_kph, avgSpeedKph: r.avg_kph, score: r.score, passenger: r.passenger === 1,
+    events: JSON.parse(r.events), points: JSON.parse(r.points),
+  }));
+}
+
 export async function tripSummaries(since = 0): Promise<TripSummary[]> {
   const rows = await the().getAllAsync<{
     id: string; started_at: number; ended_at: number; distance_m: number; duration_s: number; top_kph: number;
@@ -416,13 +429,15 @@ export async function deleteCrewKv(circleId: string): Promise<void> {
  */
 async function dropOrphanCrewKv(): Promise<number> {
   let n = 0;
-  for (const prefix of CREW_KV)
+  for (const prefix of CREW_KV) {
+    const hi = `${prefix.slice(0, -1)}${String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)}`;
     n += (
       await the().runAsync(
-        "DELETE FROM kv WHERE substr(key, 1, ?) = ? AND key <> 'lastOnline:mailbox' AND substr(key, ?) NOT IN (SELECT circle_id FROM circle_ops)",
-        prefix.length, prefix, prefix.length + 1,
+        "DELETE FROM kv WHERE key >= ? AND key < ? AND key <> 'lastOnline:mailbox' AND substr(key, ?) NOT IN (SELECT circle_id FROM circle_ops)",
+        prefix, hi, prefix.length + 1,
       )
     ).changes;
+  }
   return n;
 }
 
@@ -473,9 +488,9 @@ export async function purgeOlderThan(days: number, now: number, tzOffsetMin = -n
     const mEvents = (await the().runAsync('DELETE FROM mem_events WHERE t < ?', cutoff)).changes;
     const geo = (await the().runAsync('DELETE FROM geocache WHERE t < ?', geoCutoff)).changes;
     const bench = (await the().runAsync('DELETE FROM bench WHERE t < ?', benchCutoff)).changes;
-    // Prune stale wiki.* and routeVias:*/routeFull:* KV cache entries (> 30 d) so kv stays bounded.
+    // Indexed range scans prune stale wiki.*, routeVias:*, and routeFull:* KV cache entries (> 30 d) without full-table LIKE scans.
     const kvRows = await the().getAllAsync<{ key: string; value: string }>(
-      "SELECT key, value FROM kv WHERE key LIKE 'wiki.%' OR key LIKE 'routeVias:%' OR key LIKE 'routeFull:%'",
+      "SELECT key, value FROM kv WHERE (key >= 'wiki.' AND key < 'wiki/') OR (key >= 'routeVias:' AND key < 'routeVias;') OR (key >= 'routeFull:' AND key < 'routeFull;')",
     );
     let kvPruned = 0;
     for (const key of staleKvKeys(kvRows, now - 30 * 86_400_000)) kvPruned += (await the().runAsync('DELETE FROM kv WHERE key = ?', key)).changes;
@@ -558,8 +573,17 @@ export const chatDb: ChatPersistence = {
   markRead: async (thread: string) => {
     await the().runAsync('UPDATE chat SET read = 1 WHERE thread = ? AND read = 0', thread);
   },
-  thread: async (thread: string) => {
-    const rows = await the().getAllAsync<ChatRow>('SELECT * FROM chat WHERE thread = ? ORDER BY t, rowid', thread);
+  thread: async (thread: string, limit = 200, beforeT?: number) => {
+    const rows =
+      beforeT !== undefined
+        ? await the().getAllAsync<ChatRow>(
+            'SELECT * FROM (SELECT * FROM chat WHERE thread = ? AND t < ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rowid',
+            thread, beforeT, limit,
+          )
+        : await the().getAllAsync<ChatRow>(
+            'SELECT * FROM (SELECT * FROM chat WHERE thread = ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rowid',
+            thread, limit,
+          );
     return rows.map((r) => ({ id: r.id, thread: r.thread, from: r.from_id, to: r.to_id, text: r.text, t: r.t, mine: r.mine === 1, status: r.status as ChatStatus, read: r.read === 1, ...chatAtt(r.att) }));
   },
   unread: async () => {

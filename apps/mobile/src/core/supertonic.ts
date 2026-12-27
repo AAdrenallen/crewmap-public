@@ -138,38 +138,28 @@ function touchIdle(): void {
   }, IDLE_RELEASE_MS);
 }
 
-/** Release ONNX sessions and free ~200 MB RAM when idle or disabled. Serialized with active synthesis. */
+/** Release ONNX sessions and style tensors (~200 MB RAM) when idle or disabled. Serialized with active synthesis. */
 export async function releaseSupertonic(): Promise<void> {
   if (idleTimer) {
     clearTimeout(idleTimer);
     idleTimer = null;
   }
-  const run = synthChain.then(
-    async (): Promise<string | null> => {
-      const p = enginePromise;
-      enginePromise = null;
-      if (!p) return null;
-      try {
-        const e = await p;
-        await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
-      } catch {
-        // ignore release errors
-      }
-      return null;
-    },
-    async (): Promise<string | null> => {
-      const p = enginePromise;
-      enginePromise = null;
-      if (!p) return null;
-      try {
-        const e = await p;
-        await Promise.allSettled([e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])].map((x) => x.release()));
-      } catch {
-        // ignore release errors
-      }
-      return null;
-    },
-  );
+  const disposeCurrent = async (): Promise<string | null> => {
+    const p = enginePromise;
+    enginePromise = null;
+    if (!p) return null;
+    try {
+      const e = await p;
+      const sessions = [e.dp, e.te, e.ve, e.vo, ...(e.names ? [e.names.dp, e.names.te] : [])];
+      await Promise.allSettled(sessions.map((x) => x.release()));
+      (e.styleTtl as { dispose?: () => void }).dispose?.();
+      (e.styleDp as { dispose?: () => void }).dispose?.();
+    } catch {
+      // ignore release errors
+    }
+    return null;
+  };
+  const run = synthChain.then(disposeCurrent, disposeCurrent);
   synthChain = run.catch(() => null);
   await run;
 }

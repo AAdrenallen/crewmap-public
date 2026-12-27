@@ -35,3 +35,17 @@ export function radarTileUrl(lat: number, lng: number, nowMs: number): string | 
   }
   return null;
 }
+
+/**
+ * ECCC GeoMet `Lightning_2.5km_Density` WMS overlay (zero-key, Canada + northern border corridor).
+ * Shares the 10-minute cache bucket with precipitation radar tiles.
+ */
+export function lightningTileUrl(lat: number, lng: number, nowMs: number): string | null {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < 43.0 || lat > 64.0 || lng < -141.0 || lng > -52.0) return null;
+  const b = radarBucket(nowMs);
+  return (
+    `${ECCC_RADAR_WMS}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image/png&TRANSPARENT=true` +
+    `&LAYERS=Lightning_2.5km_Density&STYLES=&WIDTH=256&HEIGHT=256&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&_t=${b}`
+  );
+}
