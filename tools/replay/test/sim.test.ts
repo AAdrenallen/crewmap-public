@@ -10,13 +10,14 @@ describe('X5 multi-peer simulator', () => {
     expect(r.emotes.rate).toBeGreaterThanOrEqual(0.9);
     expect(r.arrivals.sent).toBeGreaterThanOrEqual(1);
     expect(r.wakePings).toBeGreaterThan(0);
-  });
+    // Matches tools/replay/vitest.config.ts; root `pnpm test` passes --testTimeout=30000 which overrides project config.
+  }, 120_000);
 
   it('relay mode carries the same traffic through the PC relay only', async () => {
     const r = await runScenario({ name: 'drive-1h', mode: 'relay', durationMin: 10 });
     expect(r.staleness!.p95S).toBeLessThan(60);
     expect(r.emotes.rate).toBeGreaterThanOrEqual(0.9);
-  });
+  }, 120_000);
 });
 
 describe('D135 group relay hub (simulator)', () => {

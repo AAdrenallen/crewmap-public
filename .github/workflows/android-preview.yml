@@ -1,0 +1,90 @@
+name: Android Preview APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload the APK to the rolling preview release (off = compile check only)
+        type: boolean
+        default: true
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-preview:
+    name: Build Android Preview APK
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    # Job-wide: Expo regenerates the embedded app.config during Gradle, not only at prebuild.
+    env:
+      APP_VARIANT: preview
+      CI: 1
+      MAPBOX_PUBLIC_TOKEN: ${{ secrets.MAPBOX_PUBLIC_TOKEN }}
+    steps:
+      - name: Free disk and add swap (runner has 7 GB RAM)
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL"
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 > /dev/null && sudo swapon /swapfile2
+          free -h; df -h / | tail -1
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: corepack enable && corepack prepare pnpm@12.23.0 --activate
+
+      - name: Mapbox token present
+        run: test -n "$MAPBOX_PUBLIC_TOKEN" || { echo "secrets.MAPBOX_PUBLIC_TOKEN is empty"; exit 1; }
+
+      - name: Set monotonic Android versionCode
+        run: echo "ANDROID_VERSION_CODE=$(( ${GITHUB_RUN_NUMBER} + 1 ))" >> "$GITHUB_ENV"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: CMake 3.31.6 (long-path-capable ninja, same as local)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.31.6" > /dev/null
+
+      - name: Expo prebuild (Android preview)
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform android
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK (arm64-v8a)
+        working-directory: apps/mobile/android
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: |
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=2 -PreactNativeArchitectures=arm64-v8a \
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m" -Pkotlin.compiler.execution.strategy=in-process
+
+      - name: Verify embedded config, 16 KB page alignment, and signer
+        run: |
+          APK=apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+          node tools/release/check-embedded-config.mjs "$APK" --variant preview
+          node tools/release/check-page-size.mjs "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs "$APK"
+
+      - name: Publish preview APK to rolling and dated prereleases
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLIC_REPO: ${{ github.repository }}
+        run: bash tools/release/publish-preview.sh apps/mobile/android/app/build/outputs/apk/release/app-release.apk

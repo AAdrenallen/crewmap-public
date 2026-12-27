@@ -28,6 +28,7 @@ const dev = !preview && env.APP_VARIANT !== 'release';
  * paid Apple Developer account (`time-sensitive`, APNs). Opt in via `IOS_PAID_SIGNING=1` for paid-account builds.
  */
 const paidIos = env.IOS_PAID_SIGNING === '1';
+const androidVersionCode = env.ANDROID_VERSION_CODE ? Math.max(1, Number.parseInt(env.ANDROID_VERSION_CODE, 10) || 1) : 1;
 
 const LOCATION_WHY =
   'CrewMap shares your location with your circle, detects drives and gives turn-by-turn directions, including when the app is in the background.';
@@ -36,13 +37,13 @@ const config: ExpoConfig = {
   name: preview ? 'CrewMap Preview' : 'CrewMap',
   slug: 'crewmap',
   scheme: dev ? ['crewmapdev', 'crewmap'] : 'crewmap',
-  version: env.IOS_BUILD_NUMBER ? `1.0.${env.IOS_BUILD_NUMBER}` : '1.0.0',
+  version: env.IOS_BUILD_NUMBER ? `1.0.${env.IOS_BUILD_NUMBER}` : env.ANDROID_VERSION_CODE ? `1.0.${androidVersionCode}` : '1.0.0',
   orientation: 'default',
   icon: './assets/icon.png',
   userInterfaceStyle: 'automatic',
   android: {
     package: preview ? 'app.crewmap.preview' : 'app.crewmap',
-    versionCode: 1,
+    versionCode: androidVersionCode,
     adaptiveIcon: {
       foregroundImage: './assets/android-icon-foreground.png',
       backgroundImage: './assets/android-icon-background.png',
