@@ -1,0 +1,87 @@
+name: iOS voice engine check
+
+# Can the iPhone engines open and correctly run packs that use MatMulNBits? Runs on an arm64 iPhone simulator, with the
+# official engine the app falls back to and with our slim one. Publishes nothing. Says nothing about speed on a phone.
+on:
+  push:
+    branches: [ios-voice-check]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-voice-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Packs and reference outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/packs"; mkdir -p "$W"; cd "$W"
+          VER="$(node -p "require('$GITHUB_WORKSPACE/tools/voice/ort/required_ops.json').ort")"
+          python3 -m venv py; py/bin/pip -q install "onnxruntime==$VER" onnx numpy huggingface_hub
+          gh release download voice-supertonic-fp16 -R AAdrenallen/crewmap-public -D published
+          py/bin/python - <<'P'
+          from huggingface_hub import snapshot_download
+          from pathlib import Path
+          import shutil
+          from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
+          src = Path(snapshot_download("Supertone/supertonic-3", allow_patterns=["onnx/*", "voice_styles/M1.json"], local_dir="up"))
+          for bits in (8, 4):
+              d = Path(f"q{bits}"); d.mkdir()
+              shutil.copy(src / "onnx/unicode_indexer.json", d)
+              for f in (src / "onnx").glob("*.onnx"):
+                  q = MatMulNBitsQuantizer(str(f), bits=bits, block_size=32, is_symmetric=True, accuracy_level=4)
+                  q.process()
+                  q.model.save_model_to_file(str(d / f.name), False)
+                  print(bits, f.name, "MatMulNBits nodes:", sum(x.op_type == "MatMulNBits" for x in q.model.model.graph.node))
+          Path("voice_styles").mkdir(); shutil.copy(src / "voice_styles/M1.json", "voice_styles")
+          P
+          py/bin/python "$GITHUB_WORKSPACE/tools/voice/ort/engine_cases.py" "$W/cases" "$W/published" "$W/q8" "$W/q4" > args.txt
+          cat args.txt
+
+      - name: Boot an iPhone simulator
+        run: |
+          set -euo pipefail
+          ID="$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone' | grep -oE '[0-9A-F-]{36}')"
+          xcrun simctl boot "$ID"; xcrun simctl bootstatus "$ID" -b
+
+      - name: Official engine (the fallback)
+        id: official
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"; V=1.24.3
+          curl -fsSL -o ort.nupkg "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/$V/microsoft.ml.onnxruntime.$V.nupkg"
+          unzip -q ort.nupkg runtimes/ios/native/onnxruntime.xcframework.zip -d pkg
+          unzip -q pkg/runtimes/ios/native/onnxruntime.xcframework.zip -d official
+          echo "official engine $V"; bash "$GITHUB_WORKSPACE/tools/ci/ios-engine-test.sh" official/onnxruntime.xcframework
+
+      - uses: actions/cache@v4
+        with:
+          path: .cache/ort-ios-sim
+          key: ort-ios-sim-${{ hashFiles('tools/voice/ort/required_ops.config', 'tools/voice/ort/required_ops.json', 'tools/ci/build-ort-ios.sh') }}
+
+      - name: Build the slim engine for the simulator
+        run: |
+          sed -e 's/iphoneos/iphonesimulator/g' tools/ci/build-ort-ios.sh > tools/ci/build-ort-ios-sim.sh
+          bash tools/ci/build-ort-ios-sim.sh .cache/ort-ios-sim
+
+      - name: Slim engine
+        run: bash tools/ci/ios-engine-test.sh .cache/ort-ios-sim/onnxruntime.xcframework
+
+      - name: Result of the official engine
+        if: steps.official.outcome != 'success'
+        run: exit 1
