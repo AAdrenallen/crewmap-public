@@ -69,6 +69,8 @@ run_flow() { # file [maestro args]; perl's alarm is the hard limit (macOS has no
   local file="$1" name rc; shift
   name="$(basename "$file" .yaml)"
   echo "::group::$name"
+  # A position set once at boot ages out of lastKnown (15 min) before the later flows start: set it again.
+  xcrun simctl location "$U" set "$HERE"
   perl -e 'alarm shift; exec @ARGV or die' "$FLOW_TIMEOUT" \
     maestro --udid "$U" test --format junit --output "$OUT/$name.xml" --test-output-dir "$OUT/$name" "$@" "$file"
   rc=$?
