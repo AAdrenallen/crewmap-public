@@ -185,7 +185,8 @@ describe('3-car convoy over the simulated network', () => {
     expect(b.alerts).toEqual([]);
     expect(h.alerts[0]!.at).toBeGreaterThan(start + 200_000);
     expect(h.alerts[0]!.at).toBeLessThan(start + 500_000);
-  });
+    // Matches tools/replay/vitest.config.ts testTimeout; root workspace runs bypass project-level timeout under parallel load.
+  }, 120_000);
 
   it('the leader hands over: every phone agrees on the new leader, and a leaving leader hands back to the host', async () => {
     const { clock, peers } = sim(3);
