@@ -1,7 +1,7 @@
 import * as Linking from 'expo-linking';
 import { AppState } from 'react-native';
 import { platform } from '@crewmap/platform';
-import { DelayOutbox, OnlineEdge, OUTBOX_KINDS, SmsFallback, smsUri, splitTarget, outboxTarget, type Kind } from '@crewmap/p2p';
+import { DelayOutbox, OnlineEdge, OUTBOX_KINDS, outboxPriority, SmsFallback, smsUri, splitTarget, outboxTarget, type Kind } from '@crewmap/p2p';
 import { t } from '@crewmap/shared/i18n';
 import type { Crews } from './crews';
 import * as db from './db';
@@ -39,7 +39,7 @@ export async function startDelayOutbox(c: Crews): Promise<void> {
     if (o.reached) {
       box.reached(o.id);
       // Something of this SOS / check-in left the phone: IP works, no SMS needed.
-      sms.disarm();
+      if (outboxPriority(o.kind) === 0) sms.disarm();
     } else box.stranded({ id: o.id, target: outboxTarget(crewId, o.to), kind: o.kind, bytes: o.env, createdAt: Date.now() }, Date.now());
     schedule();
   });

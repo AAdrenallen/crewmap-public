@@ -143,7 +143,7 @@ export const beacon = {
 // --- delay outbox ---------------------------------------------------------------------------------------------------
 
 /** Kinds the outbox keeps when they reached nobody (safety P0, comms P1, fun P2). */
-export const OUTBOX_KINDS: readonly string[] = ['sos', 'check-in', 'beacon', 'chat', 'arrival', 'meetup', 'regroup', 'emote'];
+export const OUTBOX_KINDS: readonly string[] = ['sos', 'check-in', 'beacon', 'chat', 'meetup', 'regroup', 'emote'];
 
 export const outboxPriority = (kind: string): 0 | 1 | 2 => {
   if (kind === 'sos' || kind === 'check-in' || kind === 'beacon') return 0;
@@ -207,6 +207,11 @@ export class DelayOutbox {
     this.loaded = true;
     const saved = await this.store.load().catch(() => [] as OutboxRow[]);
     for (const r of saved) if (!this.rows.has(r.id)) {
+      // A kind an earlier version queued and this one no longer does (arrival) is dropped, not sent.
+      if (!OUTBOX_KINDS.includes(r.kind)) {
+        void this.store.remove(r.id).catch(() => undefined);
+        continue;
+      }
       this.rows.set(r.id, r);
       this.lastCreated = Math.max(this.lastCreated, r.createdAt);
     }

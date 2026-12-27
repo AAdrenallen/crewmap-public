@@ -252,3 +252,14 @@ describe('SMS fallback (D106)', () => {
     expect(d.take(NOW + 91_000, true, '5550100199')).toBe(false);
   });
 });
+
+describe('rows of a kind no longer queued', () => {
+  it('are removed on load, not sent', async () => {
+    const removed: string[] = [];
+    const row = (id: string, kind: string) => ({ id, target: 't', kind, bytes: new Uint8Array(1), createdAt: 1000, attempts: 0, nextAt: 0 });
+    const box = new DelayOutbox({ load: async () => [row('a', 'arrival'), row('s', 'sos')], put: async () => undefined, remove: async (id) => void removed.push(id) });
+    await box.load(2000);
+    expect(box.list().map((r) => r.id)).toEqual(['s']);
+    expect(removed).toEqual(['a']);
+  });
+});

@@ -45,29 +45,6 @@ export const sameRelay = (a: string, b: string): boolean => {
 const pingChoice = new Map<string, number>();
 const dropListeners = new Set<(url: string) => void>();
 
-/** Local EWMA relay health scores (latency + ACK success) to demote sluggish/blocking public relays on writes. */
-const relayHealth = new Map<string, { ewmaMs: number; failStreak: number }>();
-
-export function noteRelayPublish(url: string, ok: boolean, ms: number): void {
-  const k = pingKey(url);
-  const prev = relayHealth.get(k);
-  const sample = ok ? Math.max(20, Math.min(4000, ms)) : 4000;
-  const ewmaMs = prev ? prev.ewmaMs * 0.7 + sample * 0.3 : sample;
-  const failStreak = ok ? 0 : Math.min(10, (prev?.failStreak ?? 0) + 1);
-  relayHealth.set(k, { ewmaMs, failStreak });
-}
-
-export function rankRelays(urls: string[]): string[] {
-  if (urls.length <= 1 || relayHealth.size === 0) return urls;
-  return [...urls].sort((a, b) => {
-    const ha = relayHealth.get(pingKey(a));
-    const hb = relayHealth.get(pingKey(b));
-    const sa = ha ? ha.ewmaMs + ha.failStreak * 1500 : 500;
-    const sb = hb ? hb.ewmaMs + hb.failStreak * 1500 : 500;
-    return sa - sb;
-  });
-}
-
 /** Called when the pool forgets a relay (its socket closed for good or failed): the sentinel uses it to fail over. */
 export function onRelayDropped(cb: (url: string) => void): () => void {
   dropListeners.add(cb);
@@ -108,24 +85,6 @@ export function createRelayPool(): RelayPool {
     const had = del(url);
     if (had) for (const cb of dropListeners) cb(url);
     return had;
-  };
-  const origPublish = pool.publish.bind(pool);
-  pool.publish = (urls: string[], ev: Parameters<typeof origPublish>[1]) => {
-    const start = Date.now();
-    const ranked = rankRelays(urls);
-    const ps = origPublish(ranked, ev);
-    return ps.map((p, i) =>
-      p.then(
-        (v) => {
-          noteRelayPublish(ranked[i]!, true, Date.now() - start);
-          return v;
-        },
-        (err) => {
-          noteRelayPublish(ranked[i]!, false, Date.now() - start);
-          throw err;
-        },
-      ),
-    );
   };
   return pool as unknown as RelayPool;
 }

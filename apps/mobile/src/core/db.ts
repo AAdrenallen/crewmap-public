@@ -573,15 +573,16 @@ export const chatDb: ChatPersistence = {
   markRead: async (thread: string) => {
     await the().runAsync('UPDATE chat SET read = 1 WHERE thread = ? AND read = 0', thread);
   },
-  thread: async (thread: string, limit = 200, beforeT?: number) => {
+  // A negative LIMIT is no limit: nothing in the app pages back yet. `rid` because a subquery has no rowid of its own.
+  thread: async (thread: string, limit = -1, beforeT?: number) => {
     const rows =
       beforeT !== undefined
         ? await the().getAllAsync<ChatRow>(
-            'SELECT * FROM (SELECT * FROM chat WHERE thread = ? AND t < ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rowid',
+            'SELECT * FROM (SELECT *, rowid AS rid FROM chat WHERE thread = ? AND t < ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rid',
             thread, beforeT, limit,
           )
         : await the().getAllAsync<ChatRow>(
-            'SELECT * FROM (SELECT * FROM chat WHERE thread = ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rowid',
+            'SELECT * FROM (SELECT *, rowid AS rid FROM chat WHERE thread = ? ORDER BY t DESC, rowid DESC LIMIT ?) ORDER BY t, rid',
             thread, limit,
           );
     return rows.map((r) => ({ id: r.id, thread: r.thread, from: r.from_id, to: r.to_id, text: r.text, t: r.t, mine: r.mine === 1, status: r.status as ChatStatus, read: r.read === 1, ...chatAtt(r.att) }));

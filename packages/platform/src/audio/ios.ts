@@ -131,8 +131,9 @@ async function speakOne(text: string, lang: SpeechLang): Promise<void> {
     };
     safety = setTimeout(finish, Math.max(10_000, text.length * 150));
     Speech.speak(text, {
-      language: best?.language ?? LOCALES[lang],
-      ...(best?.identifier ? { voice: best.identifier } : {}),
+      // Only an Enhanced or Premium voice is named: among the basic ones iOS's own default is better than the first listed.
+      language: best && voiceTier(best) >= 500 ? best.language : LOCALES[lang],
+      ...(best && voiceTier(best) >= 500 ? { voice: best.identifier } : {}),
       onDone: finish,
       onStopped: finish,
       onError: finish,

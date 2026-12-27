@@ -768,7 +768,7 @@ export class Router {
     // the first ack timeout. The message waits on the relay, so it is there the moment the phone connects.
     if (p && this.peerLooksAsleep(peer, now)) this.wakeEarly(peer, now);
     const reached = await this.transmit(peer, kind, env, now);
-    if (p) this.emitOutgoing(p, reached);
+    if (p && (reached || this.pending.has(id))) this.emitOutgoing(p, reached); // an ack may have beaten transmit()
     if (p && this.pending.has(id)) this.scheduleRetry(p);
     return { id, reached };
   }
@@ -858,7 +858,8 @@ export class Router {
       else this.stats.sentNostr++;
       this.stats.bytesOut += ev.content.length;
     }
-    return ok || hubOk;
+    // A hub uplink is only a write to a channel: a safety message counts as sent when a relay took it (SMS fallback).
+    return safetyKind ? ok : ok || hubOk;
   }
 
   private scheduleRetry(p: Pending): void {
@@ -891,6 +892,7 @@ export class Router {
     if (!p || p.to !== m.sender) return;
     this.pending.delete(id);
     if (p.timer) this.clock.clearTimeout(p.timer);
+    this.emitOutgoing(p, true); // acknowledged, maybe by way of a hub: drop any queued copy and the SMS fallback
     const r: DeliveryReport = { id, kind: p.kind, to: p.to, ok: true, latencyMs: m.receivedAt - p.sentAt, attempts: p.attempts };
     for (const l of this.deliveryListeners) l(r);
   }

@@ -24,10 +24,11 @@ const vehicleHttp: HttpGet = async (url, headers) => {
   const timer = setTimeout(() => ctrl.abort(), 10_000);
   try {
     const res = await fetch(url, { ...(headers ? { headers } : {}), signal: ctrl.signal });
+    const body = await res.text(); // inside the timeout: a stalled body must not leave the button spinning
     return {
       status: res.status,
-      json: () => res.json(),
-      text: () => res.text(),
+      json: async () => JSON.parse(body) as unknown,
+      text: async () => body,
       headers: { get: (name: string) => res.headers.get(name) },
     };
   } finally {

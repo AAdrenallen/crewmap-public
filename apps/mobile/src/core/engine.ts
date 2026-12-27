@@ -582,7 +582,6 @@ class Engine {
     const lastVisit = visits.reduce((m, x) => Math.max(m, x.t), 0);
     const lastRisk = riskingItAt.reduce((m, x) => Math.max(m, x), 0);
     const digest = `${dayKey}|${tz}|${trips.length}:${lastTrip}:${paxScoreSum}|${walks.length}:${lastWalk}|${visits.length}:${lastVisit}|${riskingItAt.length}:${lastRisk}|${life.drives}:${Math.round(life.drivenM)}:${life.walks}:${Math.round(life.walkedM)}|${[...homes].sort().join(',')}`;
-    if (!this.lastStatsDigest) this.lastStatsDigest = await db.kvGet<string>('statsDigest.v1', '');
     if (digest === this.lastStatsDigest) return;
     const input = { trips, walks, visits, riskingItAt, lifetime: life };
     const periods = ['week', 'month', 'all'] as const;
@@ -590,7 +589,6 @@ class Engine {
     this.net.publishProfile({ stats });
     this.net.publishStatsAgg(Object.fromEntries(periods.map((p) => [p, aggregateFor(input, p, now, tz, homes)])));
     this.lastStatsDigest = digest;
-    void db.kvSet('statsDigest.v1', digest);
   }
 
   /** Runs headlessly after a push ping / periodic WorkManager job / boot: catch up, ack, notify. */

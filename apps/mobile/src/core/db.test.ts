@@ -113,3 +113,15 @@ describe('compactDb', () => {
     expect(await db.compactDb()).toBe(false);
   }, 30_000);
 });
+
+describe('chat threads', () => {
+  const msg = (id: string, t: number) => ({ id, thread: 'th', from: 'a', to: 'b', text: id, t, mine: false, status: 'delivered' as const, read: false });
+
+  // Runs the real SQL: an earlier version failed on every thread with "no such column: rowid".
+  it('returns every message oldest first, and the newest ones when a limit is given', async () => {
+    for (let i = 0; i < 250; i++) await db.chatDb.put(msg(`m${i}`, NOW + i));
+    const all = await db.chatDb.thread('th');
+    expect(all.map((m) => m.id)).toEqual(Array.from({ length: 250 }, (_, i) => `m${i}`));
+    expect((await db.chatDb.thread('th', 2)).map((m) => m.id)).toEqual(['m248', 'm249']);
+  });
+});
