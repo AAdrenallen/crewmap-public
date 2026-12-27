@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           W="$RUNNER_TEMP/packs"; mkdir -p "$W"; cd "$W"
           VER="$(node -p "require('$GITHUB_WORKSPACE/tools/voice/ort/required_ops.json').ort")"
-          python3 -m venv py; py/bin/pip -q install "onnxruntime==$VER" onnx numpy huggingface_hub
+          python3 -m venv py; py/bin/pip -q install "onnxruntime==$VER" onnx onnx-ir numpy huggingface_hub
           gh release download voice-supertonic-fp16 -R AAdrenallen/crewmap-public -D published
           py/bin/python - <<'P'
           from huggingface_hub import snapshot_download
