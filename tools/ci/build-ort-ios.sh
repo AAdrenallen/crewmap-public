@@ -17,7 +17,7 @@ cat > "$TMP/settings.json" <<'JSON'
   "build_osx_archs": { "iphoneos": ["arm64"] },
   "build_params": {
     "base": ["--parallel", "--build_apple_framework", "--use_coreml", "--skip_tests", "--skip_submodule_sync", "--no_kleidiai", "--no_telemetry",
-      "--disable_ml_ops", "--disable_generation_ops", "--cmake_extra_defines=onnxruntime_BUILD_UNIT_TESTS=OFF"],
+      "--disable_ml_ops", "--disable_generation_ops", "--cmake_extra_defines=onnxruntime_BUILD_UNIT_TESTS=OFF", "--cmake_extra_defines=CMAKE_POLICY_VERSION_MINIMUM=3.5"],
     "iphoneos": ["--ios", "--use_xcode", "--apple_deploy_target=15.1"]
   }
 }
